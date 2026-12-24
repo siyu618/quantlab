@@ -41,6 +41,15 @@ uv run quantlab data init
 uv run quantlab data sync --datasets reference
 uv run quantlab data sync --datasets etf_bars,etf_dividends --etf-symbols 510300 --start 2024-01-01 --end 2024-12-31
 uv run quantlab data sync ... --resume          # retry partial/failed checkpoints
+uv run quantlab data sync-all --start 2015-01-01 --concurrency 4 --background
+uv run quantlab data sync-all --status [--job-id ID]
+uv run quantlab data sync-all --resume
+uv run quantlab data sync-all --failed-only
+uv run quantlab data update
+uv run quantlab data coverage [--report]
+uv run quantlab data audit
+uv run quantlab data versions
+uv run quantlab data restore --version <dv_id>
 uv run quantlab data validate
 uv run quantlab data status [--json]
 uv run quantlab data query "SELECT ... " --format csv
@@ -50,6 +59,7 @@ uv run ruff check .
 uv run pytest -q
 QUANTLAB_RUN_LIVE=1 uv run pytest tests/integration/test_live_akshare.py -q
 uv run python scripts/probe_akshare.py
+uv run python scripts/benchmark_queries.py
 ```
 
 Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
@@ -61,11 +71,15 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
 * Architecture & data flow: `docs/ARCHITECTURE.md`
 * Observed AKShare 1.20.94 interfaces/errors: `docs/AKSHARE_PROBE.md`
 * Real coverage, gaps, adjustment policy: `docs/DATA_COVERAGE.md`
+* Phase 1 audit findings/fixes: `docs/AUDIT_PHASE1.md`
+* Phase 1.5 full-market run, staged validation, reports: `docs/PHASE1_5_RESULTS.md`
+* Query performance benchmarks: `docs/PERFORMANCE.md`
 * Live E2E run, metrics, hashes, test results: `docs/VALIDATION_RESULTS.md`
 * Dataset schemas/units: `src/quantlab/schemas.py`; gaps: `src/quantlab/gaps.py`
 * Engine rules: `src/quantlab/backtest/engine.py`; metrics: `metrics.py`; runner: `runner.py`
 * Provider: `src/quantlab/providers/akshare_provider.py`; retries/limiter: `providers/call.py`
-* Sync/resume/incremental: `src/quantlab/data/sync.py`; validation: `data/validate.py`
+* Sync/resume/incremental/concurrency: `src/quantlab/data/sync.py`; full-market orchestration: `data/fullmarket.py`; audit/coverage reports: `data/audit.py`; validation: `data/validate.py`
+* Storage revisions/objects/restore: `src/quantlab/storage/store.py`, `metadata.py`
 * Skills: `skills/quant-data/SKILL.md`, `skills/quant-backtest/SKILL.md`
 
 ## Conventions

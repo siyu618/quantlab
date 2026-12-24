@@ -70,11 +70,21 @@ Key flags: `--symbol`, `--asset-type etf|stock|index`, `--start`, `--end`,
 `--dividend-tax-rate`, `--warmup-days`, `--run-id`, `--expected-data-version`,
 `--expected-input-hash`, `--no-report`, `--json`.
 
-Prerequisites: a synced, validated warehouse (`data init`, `data sync`,
-`data validate`). Required data: `trade_calendar`, the asset's bars dataset
-(`etf_bars` / `stock_bars` / `index_bars`) covering `[start − warmup, end]`, and
-`etf_dividends` (ETF) or `adj_factors` (stock). If the calendar or bars are
-missing the runner raises a clear error telling you which sync to run.
+Prerequisites: a synced, validated warehouse (`data init`, `data sync` or
+`data sync-all`, `data validate`). Required data: `trade_calendar`, the asset's
+bars dataset (`etf_bars` / `stock_bars` / `index_bars`) covering
+`[start − warmup, end]`, and `etf_dividends` (ETF) or `adj_factors` (stock). If
+the calendar or bars are missing the runner raises a clear error telling you
+which sync to run.
+
+The full-market warehouse also stores `stock_dividends` (cash + bonus/transfer
+shares) and `limit_status`/`suspensions`/`st_status`. Stock cash dividends are
+**not yet wired into the engine** (stored for Phase 2); only ETF dividends and
+stock `hfq_factor` signals are used by `backtest run`. Do not present stock
+backtests as dividend-adjusted cash-return results. `limit_status` pools (recent
+days only), suspensions (loose trailing snapshot) and ST history (SZ only) are
+stored/validated but not yet used as execution constraints; missing rows mean
+unknown, not clean.
 
 ## Artifacts and metrics
 

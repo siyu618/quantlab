@@ -1,4 +1,4 @@
-# Architecture (Phase 1)
+# Architecture (Phase 1 + Phase 1.5)
 
 ## Scope
 
@@ -26,13 +26,17 @@ src/quantlab/
 │   ├── akshare_provider.py  First provider: verified AKShare 1.20.94 interfaces + fallback chains
 │   └── call.py            Call executor: RateLimiter, retry/backoff, error classification, call recording
 ├── storage/
-│   ├── store.py           DataStore: raw + standardized writes, idempotent merge, versions, gaps, provenance
-│   ├── metadata.py        SQLite metadata DB (runs, provenance, checkpoints, versions, gaps, validation, backtests)
+│   ├── store.py           DataStore: raw + standardized writes, idempotent merge, revision audit,
+│   │                      content-addressed object archive, versions, restore, gaps, provenance
+│   ├── metadata.py        SQLite metadata DB (runs, provenance, checkpoints, versions, gaps,
+│   │                      revisions, jobs, validation, backtests; WAL + busy timeout)
 │   ├── parquet.py         Atomic parquet writes, sha256 content hashing, deterministic merge
 │   └── duckdb_store.py    DuckDB views over standardized Parquet + read-only SQL runner
 ├── data/
-│   ├── sync.py            Task planning, incremental ranges, checkpoints/resume, sync summaries
-│   ├── validate.py        Structural, semantic and gap-based validation report
+│   ├── sync.py            Task planning, incremental ranges, checkpoints/resume, concurrency, sync summaries
+│   ├── fullmarket.py      Full-market universe (stocks+delisted+ETFs+indices), sync-all/update phases, job progress
+│   ├── audit.py           Coverage + data-quality report (Markdown/HTML/JSON) from the real warehouse
+│   ├── validate.py        Structural, semantic and gap-based validation report (streaming per bar partition)
 │   ├── status.py          Coverage / version / gap / run status summary
 │   └── query.py           DuckDB query builders for CLI
 ├── backtest/
@@ -188,3 +192,73 @@ Pure function `run_backtest(bars, trade_dates, config, dividends=None, adj_facto
 * **New strategy**: add a signal builder in `backtest/engine.py` (or parameterize
   `compute_signal_frame`) while keeping the next-open execution and cash
   accounting loop untouched; store strategy name/params in `BacktestConfig`.
+
+
+## Phase 1.5 additions
+
+### Storage and versioning
+
+* **Upstream revision audit**: before every standardized write the incoming
+  frame is compared with the existing partition on the primary key
+  (`detect_revisions`). Changed and removed rows are stored in SQLite
+  `data_revisions` (old/new values, changed fields, old/new sha256, policy
+  `keyed_merge_newest_wins` or `snapshot_replace_newest_wins`, run id). The
+  newest value is applied, but never silently.
+* **Content-addressed object archive**: every standardized partition's
+  Parquet bytes are also written to `data/objects/<sha[:2]>/<sha>.parquet`.
+  `DataStore.restore_version(version_id)` verifies the archive, materialises the
+  exact bytes of a recorded version into `standardized/`, removes partitions
+  absent from that manifest, refreshes DuckDB views, and checks that the
+  recomputed data version equals the requested id (`data versions`,
+  `data restore --version`).
+* **Partition-scoped failure gaps**: transient provider gap codes
+  (`all_sources_failed`, `fetch_incomplete`, `source_fallback`, …) are stored as
+  `<code>@<partition_key>` so one symbol's success never clears another symbol's
+  gap and failing symbols do not overwrite each other's messages.
+* **SQLite concurrency**: WAL mode + 30 s busy timeout + in-process write lock
+  allow status queries while a detached background job writes progress; job
+  state lives in the `jobs` table (status, pid, heartbeat, progress JSON, log).
+* **New dataset** `stock_dividends`: per-symbol cash dividends and bonus/transfer
+  shares (`ex_date`, per-share amounts converted from per-10-share source
+  units, record/pay dates, plan progress). Stored separately from raw prices.
+
+### Sync and CLI
+
+* `run_sync` supports `concurrency` (thread pool for provider calls behind one
+  thread-safe global `RateLimiter`; storage writes serialized), `failed_only`
+  (rerun only tasks whose latest checkpoint is failed/partial),
+  `refresh_factors` (refetch factor/dividend snapshots), and a `progress_cb`
+  reporting completed/total/elapsed/ETA.
+* `data sync-all` builds the universe from reference snapshots (current stocks
+  + historically delisted stocks + configured major broad-based ETFs +
+  benchmark indices) and runs phases: reference/status snapshots → market data
+  (bars, factors, dividends) → recent limit pools. `data update` is the daily
+  incremental variant (`refresh_days=5`, factor/dividend refresh, reference and
+  recent limit status). Both accept `--background` (detached process via
+  `python -m quantlab`, log under `artifacts/jobs/<job_id>.log`, PID + progress
+  in SQLite), `--status [--job-id]`, `--resume`, `--failed-only`,
+  `--concurrency`, `--stock-symbols/--stock-limit/--etf-symbols/--index-symbols`,
+  `--datasets` tokens (`all`, `reference`, `stocks`, `etfs`, `indices`,
+  `status`, `limits`, `bars`, `factors`).
+* `data coverage` / `data audit` compute coverage and quality reports directly
+  from the warehouse (per-partition streaming for bar datasets) and write
+  Markdown + HTML + JSON under `artifacts/data_reports/`.
+* `data versions` / `data restore` expose version listing and rollback.
+
+### Providers and validation
+
+* `_first_successful_bars`: an explicit empty answer from a working source is a
+  valid complete empty result (e.g. range before listing / old delisted symbol
+  without history); fallbacks continue only after errors.
+* Index fallback chain: Sina → Tencent `index_zh_daily_tx` (amount/turnover) →
+  Eastmoney. `932000` (CSI 2000) remains unavailable in this environment and is
+  documented as a static gap (`csi2000_932000_unavailable`).
+* Stock dividends: Sina `stock_history_dividend_detail(symbol, indicator="分红")`
+  with Eastmoney `stock_fhps_detail_em(symbol)` fallback; implemented plans with
+  an ex-date and a non-zero action only.
+* ETF dividends: zero-cumulative placeholder rows from Sina are dropped (not
+  events); positive increments stored.
+* Validation streams bar partitions file-by-file, classifies all-zero OHLC rows
+  (`zero_price_rows` warning, preserved raw) separately from invalid prices
+  (error), and flags bar dates absent from the trade calendar
+  (`non_calendar_dates` warning).

@@ -32,8 +32,18 @@ uv run quantlab data sync --datasets index_bars --index-symbols 000300 --start 2
 uv run quantlab data sync --datasets st_status,suspensions
 uv run quantlab data sync --datasets limit_status --start 2026-12-10 --end 2026-12-23 --limit-days 5
 uv run quantlab data sync --datasets limit_status --start 2026-12-10 --end 2026-12-23 --limit-days 5 --resume
+uv run quantlab data sync-all --start 2015-01-01 --concurrency 4        # full market (stocks+delisted+ETFs+indices)
+uv run quantlab data sync-all --background                              # detached; query with --status
+uv run quantlab data sync-all --status [--job-id ID] [--json]
+uv run quantlab data sync-all --resume                                  # continue interrupted/failed tasks
+uv run quantlab data sync-all --failed-only                             # retry only failed/partial tasks
+uv run quantlab data update [--background]                              # daily incremental to latest closed day
 uv run quantlab data validate [--json] [--show-info] [--strict]
 uv run quantlab data status [--json]
+uv run quantlab data coverage [--json] [--report]
+uv run quantlab data audit [--json] [--no-report]
+uv run quantlab data versions [--json]
+uv run quantlab data restore --version <dv_id>
 uv run quantlab data query --list
 uv run quantlab data query "SELECT symbol, COUNT(*) AS n FROM etf_bars GROUP BY symbol" --format csv
 uv run quantlab data query --dataset etf_bars --symbol 510300 --start 2024-01-01 --end 2024-01-31 --limit 10 --format table
@@ -46,7 +56,20 @@ symbol flags), `factors` (`adj_factors` for stocks, `etf_dividends` for ETFs),
 Bars require `--start/--end` and the matching `--*-symbols` flag.
 `limit_status` needs the trade calendar and only fetches dates in the recent
 retention window (last 30 calendar days, at most `--limit-days` dates).
-`--full` refetches everything; `--refresh-days N` refetches a trailing overlap.
+`--full` refetches everything; `--refresh-days N` refetches a trailing overlap;
+`--refresh-factors` refetches factor/dividend snapshots.
+
+`data sync-all` builds the universe from reference snapshots: current
+`stock_list` + historically delisted `delistings` (~5,925 symbols) + configured
+major broad-based ETFs (`DEFAULT_ETFS` in `data/fullmarket.py`) + benchmark
+indices (`DEFAULT_INDICES`, including 932000 which is unavailable live and
+recorded as a gap). It runs phases reference/status → bars+factors+dividends →
+recent limit pools with a global rate limiter and configurable concurrency.
+`--background` spawns a detached process and records job id/pid/progress/log in
+SQLite (`jobs` table, `artifacts/jobs/<job_id>.log`); `--status` shows
+progress/ETA and detects interrupted processes (resume with `--resume`).
+`data update` is the daily incremental variant (tail refresh 5 days, factor and
+dividend snapshots refreshed, reference + recent limit pools refreshed).
 
 ## Dataset map and storage
 
@@ -59,7 +82,8 @@ retention window (last 30 calendar days, at most `--limit-days` dates).
 | `etf_bars` | per symbol | `fund_etf_hist_sina` → `fund_etf_hist_em` | raw full history filtered to range |
 | `index_bars` | per symbol | `index_zh_daily_sina` → `index_zh_hist_em` | Sina lacks amount/pct |
 | `adj_factors` | per symbol snapshot | `stock_zh_a_hist_sina(adjust="hfq-factor")` | multiplicative hfq factors, stocks only |
-| `etf_dividends` | per symbol snapshot | `fund_etf_dividend_sina` | cumulative → per-event diff |
+| `etf_dividends` | per symbol snapshot | `fund_etf_dividend_sina` | cumulative → per-event diff; zero-cumulative placeholder rows dropped |
+| `stock_dividends` | per symbol snapshot | `stock_history_dividend_detail(symbol, "分红")` → `stock_fhps_detail_em` | cash dividend + bonus/transfer shares per share (source per-10-share), implemented plans with ex-date; stocks only |
 | `st_status` | single snapshot | `stock_info_sz_change_name("简称变更")` | SZ only, name-prefix proxy |
 | `suspensions` | single merge | `stock_tfp_em` (+ optional Baidu dates) | loose trailing window, not PIT |
 | `limit_status` | per trade date | `stock_zt_pool_em`, `stock_zt_pool_dtgc_em` | recent days only |
@@ -69,7 +93,11 @@ Layout: `data/raw/<provider>/<dataset>/<partition>/<function>__<paramshash>.parq
 (canonical schemas in `src/quantlab/schemas.py`), `data/meta.sqlite` (runs,
 provenance, dataset_files, task_checkpoints, gaps, data_versions,
 validation_reports, backtest_runs), `data/quantlab.duckdb` (one view per dataset),
-`data/versions/<dv_id>.json`, `data/reports/`.
+`data/versions/<dv_id>.json`, `data/reports/`, `data/objects/<sha[:2]>/<sha>.parquet`
+(content-addressed archive used by `data restore`). `data_revisions` records
+upstream changes/removals detected on re-fetch; newest values win but old/new
+values and sha256 are kept. Dynamic failure gaps are partition-scoped as
+`<code>@<partition_key>`.
 
 ## Workflow for data tasks
 
@@ -113,6 +141,15 @@ validation_reports, backtest_runs), `data/quantlab.duckdb` (one view per dataset
 - **Idempotency**: keyed partitions merge with `unique(primary_key, keep="last")`
   and sort; snapshots replace atomically; writes are temp-file + `os.replace`.
   Re-running the same sync must not add rows or change the data version.
+- **Revisions & versions**: always write through `DataStore.save_fetch_result`
+  so revision diffs and the object archive are maintained; `data restore
+  --version` materialises exact archived bytes and verifies the version id.
+- **Empty vs failed fetches**: an explicit empty answer from a working bar
+  source is a valid complete empty result (pre-listing ranges, old delisted
+  symbols); only all-sources-error is `partial`/`all_sources_failed`.
+- **Real anomalies**: all-zero OHLC rows (BJ/NEEQ legacy) and non-calendar bar
+  dates are preserved raw and flagged (`zero_price_rows`, `non_calendar_dates`
+  warnings), never dropped silently.
 
 ## Checklist
 
@@ -122,6 +159,8 @@ validation_reports, backtest_runs), `data/quantlab.duckdb` (one view per dataset
 - [ ] Raw + standardized data both persisted; adjustment factors/dividends
       separate from raw prices.
 - [ ] `data status` shows expected rows/ranges/sources; `data validate` 0 errors
-      (warnings explained).
+      (warnings explained); `data audit --report` writes Markdown+HTML under
+      `artifacts/data_reports/` with real coverage numbers, completeness
+      classification, anomalies, revisions and gaps.
 - [ ] Partial syncs resumed; no duplicate rows; data version reported.
 - [ ] `uv run ruff check .` and `uv run pytest -q` still pass after code changes.

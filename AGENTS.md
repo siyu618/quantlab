@@ -79,13 +79,17 @@ src/quantlab/
     akshare_provider.py  verified AKShare 1.20.94 endpoints, fallbacks, normalization, gaps
     call.py          RateLimiter + retry/backoff + call recording
   storage/
-    store.py         DataStore (raw+standardized, idempotent merge, versions, provenance, gaps)
-    metadata.py      SQLite metadata (runs, provenance, dataset_files, checkpoints, versions, gaps, validation, backtests)
+    store.py         DataStore (raw+standardized, idempotent merge, revisions, object archive,
+                     versions, restore, provenance, gaps)
+    metadata.py      SQLite metadata (runs, provenance, dataset_files, checkpoints, versions,
+                     gaps, revisions, jobs, validation, backtests)
     parquet.py       atomic writes, deterministic bytes, sha256, merge
     duckdb_store.py  DuckDB views + SQL runner
   data/
-    sync.py          task planning, incremental ranges, checkpoints/resume, sync summary
-    validate.py      structural/semantic/gap validation report
+    sync.py          task planning, incremental ranges, checkpoints/resume, concurrency, sync summary
+    fullmarket.py    full-market universe + sync-all/update phases + job progress
+    audit.py         coverage + data-quality report (Markdown/HTML/JSON)
+    validate.py      structural/semantic/gap validation report (streaming per bar partition)
     status.py        coverage/status summary
     query.py         DuckDB query builders
   backtest/
@@ -101,9 +105,13 @@ skills/              quant-data/SKILL.md, quant-backtest/SKILL.md
 ```
 
 Data layout: `data/raw/<provider>/<dataset>/<partition>/...parquet`,
-`data/standardized/<dataset>/<partition>.parquet`, `data/meta.sqlite`,
-`data/quantlab.duckdb` (views named like datasets), `data/versions/<id>.json`,
-`data/reports/`. `artifacts/backtests/<run_id>/` holds `config.json`,
+`data/standardized/<dataset>/<partition>.parquet`,
+`data/objects/<sha[:2]>/<sha>.parquet` (content-addressed archive for version
+restore), `data/meta.sqlite`, `data/quantlab.duckdb` (views named like
+datasets), `data/versions/<id>.json`, `data/reports/`. Artifacts include
+`artifacts/jobs/<job_id>.log` (background job logs),
+`artifacts/data_reports/` (coverage/audit MD+HTML+JSON) and
+`artifacts/performance/` (query benchmarks). `artifacts/backtests/<run_id>/` holds `config.json`,
 `metrics.json`, `daily.parquet|csv`, `trades.parquet|csv`,
 `benchmark_trades.csv`, `dividends.parquet|csv`, `report.html`. `data/` and
 `artifacts/` are git-ignored; never commit them.
@@ -123,6 +131,13 @@ uv run quantlab data sync --datasets index_bars --index-symbols 000300 --start 2
 uv run quantlab data sync --datasets st_status,suspensions
 uv run quantlab data sync --datasets limit_status --start 2026-12-10 --end 2026-12-23 --limit-days 5
 uv run quantlab data sync --datasets limit_status --start 2026-12-10 --end 2026-12-23 --limit-days 5 --resume
+uv run quantlab data sync-all --start 2015-01-01 --concurrency 4 [--resume] [--failed-only] [--background]
+uv run quantlab data sync-all --status [--job-id ID] [--json]
+uv run quantlab data update [--background] [--resume]
+uv run quantlab data coverage [--json] [--report]
+uv run quantlab data audit [--json] [--no-report]
+uv run quantlab data versions [--json]
+uv run quantlab data restore --version <dv_id>
 uv run quantlab data validate
 uv run quantlab data status [--json]
 uv run quantlab data query "SELECT COUNT(*) FROM etf_bars" --format csv
@@ -137,6 +152,7 @@ uv run ruff check .
 uv run pytest -q
 QUANTLAB_RUN_LIVE=1 uv run pytest tests/integration/test_live_akshare.py -q
 uv run python scripts/probe_akshare.py     # network; regenerates docs/AKSHARE_PROBE.md
+uv run python scripts/benchmark_queries.py # query performance -> artifacts/performance
 ```
 
 Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
@@ -160,7 +176,20 @@ queries, reproducibility mismatches, missing runs.
   `st_status`, `limit_status` partitions) are never overwritten when incomplete.
 * Every provider call goes through `execute_call` (rate limiter + retries).
   Rate-limit errors get longer backoff and fewer attempts; `ValueError` is not
-  retried. Do not bypass the limiter for Eastmoney endpoints.
+  retried. Do not bypass the limiter for Eastmoney endpoints. The limiter is a
+  thread-safe process-wide minimum-interval limiter shared by concurrent sync
+  workers; storage writes are serialized.
+* Upstream revisions: re-fetches are diffed against stored rows on the primary
+  key before the newest-wins policy is applied; changes/removals are recorded in
+  `data_revisions`. Standardized bytes are archived content-addressed in
+  `data/objects/` so `data restore --version` can roll back/forward. Never
+  bypass `DataStore.save_fetch_result` when writing standardized partitions.
+* Dynamic failure gaps are partition-scoped (`code@partition_key`) so one
+  symbol's success never clears another symbol's failure gap.
+* Long-running syncs: `data sync-all` / `data update` support `--background`
+  (detached `python -m quantlab` process; job row in SQLite `jobs` with pid,
+  heartbeat, progress/ETA, log path under `artifacts/jobs/`), `--status`,
+  `--resume`, `--failed-only`. One symbol's failure must not abort others.
 * Sync tasks are checkpointed by signature (provider version + dataset +
   partition + params). Keep `--resume` meaningful: `done` skipped, `partial` /
   `failed` retried. Clear transient failure gaps when a retry succeeds.
@@ -198,6 +227,16 @@ queries, reproducibility mismatches, missing runs.
   errors); push2ex limit-pool calls intermittently time out at 10 s → `--resume`.
 * One real anomaly: limit-up pool row 603360 on 2026-12-22 has `pct_chg=-100.0`;
   validation flags `limit_sign`, row is preserved.
+* CSI 2000 (`932000`) bars are unavailable in this environment (Sina KeyError,
+  Tencent empty, Eastmoney SSLError/rate limit); recorded as static gap
+  `csi2000_932000_unavailable` (12 static gaps total).
+* ETF dividend cumulative files contain zero-cumulative placeholder rows
+  (510500/512100); dropped as non-events, raw payloads retained.
+* Real bar anomalies are preserved raw and flagged: all-zero OHLC rows in
+  Beijing/NEEQ legacy history (`zero_price_rows` warning) and bar dates absent
+  from `trade_calendar` (`non_calendar_dates` warning, e.g. 300104 2021-06-27).
+* Stock dividends/bonus shares (`stock_dividends`) are stored, but stock cash
+  dividends are not yet wired into the backtest engine (ETF dividends are).
 
 ## Checklist before reporting a result to a user or coordinator
 
