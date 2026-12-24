@@ -1,0 +1,209 @@
+# AGENTS.md — working agreement for agents in `quantlab`
+
+This repository is an AI-native quantitative research project. Phase 1 is data
+infrastructure + one minimal daily backtest (ETF 510300 MA20 timing) as the
+end-to-end proof. Agents (Claude Code, Codex, skills, workers) must follow the
+rules below; they exist because backtests are easy to make look good and hard to
+make honest.
+
+## Non-negotiable research constraints
+
+1. **No look-ahead.** A signal computed at the close of day *t* may use only data
+   available at or before that close. Rolling windows look backward only; never
+   shift future values into the past, never backfill signals from later bars, and
+   never use full-sample statistics (e.g. full-period mean/vol) in a signal.
+   Tests must show that truncating future bars leaves past signals/trades unchanged.
+2. **Next-open execution.** Signals generated after close *t* are executed at the
+   **open of the next trading day with a bar** (*t+1*). Never fill at the same
+   day's close or at the signal day's open. A signal on the last day of the window
+   is not filled. Missing bars (suspension) block trading that day; valuation
+   carries the last close forward.
+3. **Adjusted prices and dividends never double count.** Bars are stored and used
+   unadjusted for execution, cash and valuation. Adjustment factors
+   (`adj_factors`, stocks) and dividend events (`etf_dividends`) live in separate
+   datasets. The engine uses total-return-adjusted closes **only** for signal
+   MA computation; cash dividends are credited separately to shares held at the
+   previous close on the ex-date (no stamp/commission on dividends; tax
+   configurable). Never value the portfolio with adjusted prices while also
+   crediting dividends.
+4. **Data gap honesty.**
+   - Probe the *installed* AKShare version and live endpoints before changing or
+     adding an interface. Do not invent function names, parameters or columns from
+     memory. Use `scripts/probe_akshare.py` and update `docs/AKSHARE_PROBE.md`.
+   - Where AKShare cannot supply a dataset or historical slice, **record the gap**
+     in `src/quantlab/gaps.py` (static) or as `GapRecord` from the provider
+     (dynamic). Gaps flow into SQLite, `data status`, `data validate` and reports.
+   - **Never substitute current status for historical status.** Current ST names,
+     current suspension lists, current limit pools must not be written as historical
+     state. Missing ST/suspension/limit rows mean **unknown**, not false/clean.
+   - `stock_list` is an as-of snapshot; historical membership is unavailable.
+   - Raw payloads are kept under `data/raw/`; standardized tables under
+     `data/standardized/`. Do not discard provenance.
+5. **No fabricated results.** Never invent market data, backtest numbers, test
+   outputs, coverage numbers or "passing" logs. If a live call fails, record the
+   exact error and continue with fallbacks or gaps; report failures plainly.
+   Synthetic fixtures are **TEST DATA** and must be labelled (`synthetic_test:*`
+   sources, docs/tests say so). Never present test-data metrics as real research.
+   Small real results may be summarized in `docs/` only with the actual commands,
+   data version and observed numbers.
+6. **Reproducibility.** Same code + config + data version must reproduce the same
+   experiment:
+   - `config_hash` = sha256 of canonical config; `input_hash` = sha256 of canonical
+     Parquet bytes of the exact input frames (`bars`, window trade dates,
+     `dividends`, `adj_factors`); `data_version` = `dv_<hash>` of the warehouse
+     manifest. Backtests store all three in artifacts and SQLite.
+   - `--expected-data-version` / `--expected-input-hash` must fail fast on mismatch.
+   - Writes are deterministic: sorted frames, deduped primary keys, atomic
+     temp-file + rename, sha256 over deterministic Parquet bytes. Re-running a
+     sync must not create duplicates and should keep the same data version.
+   - HTML reports are built from saved artifacts and regenerate byte-identically.
+7. **Costs and constraints are modeled, not ignored.** Commission (with minimum),
+   sell-side stamp duty (0 for ETFs by default), adverse slippage, 100-unit lots,
+   long-only, no leverage, cash never negative. Compare against buy-and-hold over
+   the same period with the same costs, lots and dividend mechanics.
+8. **Be explicit in reports.** Every report/user-facing result states: symbol,
+   date window, data version, config hash/input hash, cost assumptions, recorded
+   gaps that affect interpretation, and "not investment advice".
+
+## Architecture (where things live)
+
+```text
+src/quantlab/
+  cli.py             Typer CLI (data init|sync|validate|status|query, backtest run, report generate)
+  config.py          Settings (QUANTLAB_DATA_DIR / QUANTLAB_ARTIFACTS_DIR)
+  schemas.py         canonical dataset registry: columns, dtypes, primary keys, partitions, merge policy
+  symbols.py         symbol / exchange / Sina prefix helpers
+  gaps.py            known AKShare gaps recorded at data init
+  providers/
+    base.py          DataProvider ABC + FetchResult/SourceCall/RawFrame/GapRecord
+    akshare_provider.py  verified AKShare 1.20.94 endpoints, fallbacks, normalization, gaps
+    call.py          RateLimiter + retry/backoff + call recording
+  storage/
+    store.py         DataStore (raw+standardized, idempotent merge, versions, provenance, gaps)
+    metadata.py      SQLite metadata (runs, provenance, dataset_files, checkpoints, versions, gaps, validation, backtests)
+    parquet.py       atomic writes, deterministic bytes, sha256, merge
+    duckdb_store.py  DuckDB views + SQL runner
+  data/
+    sync.py          task planning, incremental ranges, checkpoints/resume, sync summary
+    validate.py      structural/semantic/gap validation report
+    status.py        coverage/status summary
+    query.py         DuckDB query builders
+  backtest/
+    config.py        BacktestConfig + config_hash
+    engine.py        signal frame, next-open execution loop, benchmark, dividends
+    metrics.py       NAV/trade metrics (252-day annualization, Sharpe ddof=1, drawdown, turnover)
+    runner.py        load versioned inputs, hash, run, persist artifacts + SQLite record
+  report/html.py     standalone Plotly HTML report from artifacts
+tests/               unit + integration (offline; live opt-in via QUANTLAB_RUN_LIVE=1)
+scripts/probe_akshare.py  live probe → docs/AKSHARE_PROBE.md
+docs/                AKSHARE_PROBE.md, DATA_COVERAGE.md, VALIDATION_RESULTS.md, ARCHITECTURE.md
+skills/              quant-data/SKILL.md, quant-backtest/SKILL.md
+```
+
+Data layout: `data/raw/<provider>/<dataset>/<partition>/...parquet`,
+`data/standardized/<dataset>/<partition>.parquet`, `data/meta.sqlite`,
+`data/quantlab.duckdb` (views named like datasets), `data/versions/<id>.json`,
+`data/reports/`. `artifacts/backtests/<run_id>/` holds `config.json`,
+`metrics.json`, `daily.parquet|csv`, `trades.parquet|csv`,
+`benchmark_trades.csv`, `dividends.parquet|csv`, `report.html`. `data/` and
+`artifacts/` are git-ignored; never commit them.
+
+## Common commands
+
+```bash
+uv sync
+uv run quantlab --help
+
+# data
+uv run quantlab data init
+uv run quantlab data sync --datasets reference
+uv run quantlab data sync --datasets etf_bars,etf_dividends --etf-symbols 510300 --start 2024-01-01 --end 2024-12-31
+uv run quantlab data sync --datasets stock_bars,adj_factors --stock-symbols 600519,000001 --start 2024-01-01 --end 2024-01-31
+uv run quantlab data sync --datasets index_bars --index-symbols 000300 --start 2024-01-01 --end 2024-01-31
+uv run quantlab data sync --datasets st_status,suspensions
+uv run quantlab data sync --datasets limit_status --start 2026-12-10 --end 2026-12-23 --limit-days 5
+uv run quantlab data sync --datasets limit_status --start 2026-12-10 --end 2026-12-23 --limit-days 5 --resume
+uv run quantlab data validate
+uv run quantlab data status [--json]
+uv run quantlab data query "SELECT COUNT(*) FROM etf_bars" --format csv
+uv run quantlab data query --dataset etf_bars --symbol 510300 --limit 5 --format json
+
+# backtest & report
+uv run quantlab backtest run --symbol 510300 --asset-type etf --start 2024-01-01 --end 2024-12-31 --ma-window 20
+uv run quantlab report generate --run-id <run_id>
+
+# quality gates
+uv run ruff check .
+uv run pytest -q
+QUANTLAB_RUN_LIVE=1 uv run pytest tests/integration/test_live_akshare.py -q
+uv run python scripts/probe_akshare.py     # network; regenerates docs/AKSHARE_PROBE.md
+```
+
+Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
+`--max-attempts`, `--retry-delay`, `--rate-limit-delay`) go **before** the
+subcommand. CLI exit codes: 1 on sync partial/failed, validation errors, bad
+queries, reproducibility mismatches, missing runs.
+
+## Development conventions
+
+* Python 3.11+, `uv` only (`uv run ...`), Ruff config in `pyproject.toml`
+  (line length 100, rules E/F/I/W/UP/B/SIM; E501 and B008 ignored). Keep
+  `uv run ruff check .` clean.
+* New code uses Polars (pandas only at the AKShare boundary inside the provider).
+* Canonical tables and units are defined **only** in `schemas.py`. Never store
+  adjusted prices in bar tables; never mix units (volume = shares, amount = CNY,
+  pct/turnover = percent; document any source conversion).
+* Providers never raise for ordinary upstream failures: record a `SourceCall`
+  with `status="error"` and `error` text, return partial/empty standard frames,
+  set `complete=False`, and add a `GapRecord` when relevant. Snapshot datasets
+  (`trade_calendar`, `stock_list`, `delistings`, `adj_factors`, `etf_dividends`,
+  `st_status`, `limit_status` partitions) are never overwritten when incomplete.
+* Every provider call goes through `execute_call` (rate limiter + retries).
+  Rate-limit errors get longer backoff and fewer attempts; `ValueError` is not
+  retried. Do not bypass the limiter for Eastmoney endpoints.
+* Sync tasks are checkpointed by signature (provider version + dataset +
+  partition + params). Keep `--resume` meaningful: `done` skipped, `partial` /
+  `failed` retried. Clear transient failure gaps when a retry succeeds.
+* CLI output is human-readable by default and `--json` for automation; never
+  print secrets. Use `typer.BadParameter` for bad inputs and exit 1 for failures.
+* Tests: deterministic and offline by default. Put synthetic fixtures in
+  `tests/helpers.py` (sources `synthetic_test:*`). Any test hitting the network
+  must be marked `@pytest.mark.live` and skipped unless `QUANTLAB_RUN_LIVE=1`.
+  When fixing a bug, add a test that fails before and passes after. Test the
+  invariants above explicitly — do not delete or weaken them.
+* Adding a dataset: add `DatasetSpec` in `schemas.py` → provider method returning
+  canonical frame + calls + gaps → planning/execution in `data/sync.py` →
+  validation checks in `data/validate.py` → coverage/gaps docs.
+* Adding a provider: implement `DataProvider` in `providers/`, return canonical
+  frames via `schemas.normalize_frame`, record gaps and calls honestly, register
+  in `create_provider`. Never let provider-specific columns leak into storage.
+* Adding a strategy: keep the execution/accounting loop intact; add only the
+  signal construction (with the same no-look-ahead property and next-open fill),
+  put parameters in `BacktestConfig`, add synthetic tests for timing/costs/NAV.
+* Git: make small logical commits; run `ruff` and `pytest` before committing;
+  do not commit `data/`, `artifacts/`, `.venv/`, caches or secrets. Keep the
+  worktree clean. Update `docs/` when behavior, coverage or observed results change.
+
+## Known provider gaps (see `src/quantlab/gaps.py` / `docs/DATA_COVERAGE.md`)
+
+* ST history: SZ only (name-change proxy); SH/BJ unavailable.
+* Suspensions: `stock_tfp_em` loose trailing window (14 rows for today's date),
+  not point-in-time; Baidu calendar is per-date and flaky.
+* Limit status: Eastmoney pools cover only recent trading days; older dates
+  unavailable (2026-12-01 returned empty / `ValueError`).
+* ETF 510300 has no multiplicative factor in AKShare (Sina gives cumulative
+  dividends; Eastmoney hfq is additive) → uses dividend events.
+* `stock_list` snapshot; `delistings` SSE+SZSE only; Sina index bars lack amount.
+* Eastmoney push2his rate-limits aggressively (`Push2RateLimitError` / SSL
+  errors); push2ex limit-pool calls intermittently time out at 10 s → `--resume`.
+* One real anomaly: limit-up pool row 603360 on 2026-12-22 has `pct_chg=-100.0`;
+  validation flags `limit_sign`, row is preserved.
+
+## Checklist before reporting a result to a user or coordinator
+
+- [ ] `uv run ruff check .` clean, `uv run pytest -q` run and real counts reported.
+- [ ] Live runs: exact commands, data version, sync statuses, any partial/errors.
+- [ ] Backtest: window, config (costs/slippage/lots/dividends), `config_hash`,
+      `input_hash`, `data_version`; benchmark comparison included.
+- [ ] Gaps that affect interpretation stated; synthetic vs real data clearly
+      separated; no unverified numbers; no investment-advice framing.

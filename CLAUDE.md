@@ -1,0 +1,84 @@
+# CLAUDE.md — Claude Code guide for `quantlab`
+
+`quantlab` is an AI-native quantitative research workspace. Phase 1 = data
+infrastructure (AKShare → raw/standardized Parquet, DuckDB, SQLite metadata,
+versioning, gaps) + one minimal daily backtest (ETF 510300 MA20 timing vs
+buy-and-hold) + Plotly HTML report. Full conventions live in
+[`AGENTS.md`](AGENTS.md); this file is the quick operational guide.
+
+## Hard rules (never violate)
+
+* **No look-ahead**: signals at close *t* use data ≤ *t* only. Future bars must
+  not change past signals/trades (tested by truncation).
+* **Next-open execution**: a close signal on day *t* fills at day *t+1* open,
+  never at the same close; the last day's signal is not filled; missing bars
+  block trading and carry the last close.
+* **No double-counted returns**: bars are raw unadjusted prices; adjusted closes
+  are used only for the MA signal; dividends are credited as cash on ex-date to
+  shares held at the previous close; adjustment factors and dividends are stored
+  separately (`adj_factors`, `etf_dividends`).
+* **Data gap honesty**: verify the installed AKShare version live
+  (`scripts/probe_akshare.py` → `docs/AKSHARE_PROBE.md`); never invent endpoint
+  names/columns. Record gaps in `src/quantlab/gaps.py` / `GapRecord`. Never write
+  current ST/suspension/limit status as historical state — missing means unknown.
+* **No fabrication**: never invent data, metrics, coverage or passing tests.
+  Synthetic fixtures are TEST DATA (`synthetic_test:*`) and must be labelled as
+  such; report real failures with exact error text. Real results go in `docs/`
+  only with exact commands, data version and observed numbers.
+* **Reproducibility**: record/enforce `config_hash`, `input_hash` and
+  `data_version`; idempotent writes (dedupe + deterministic Parquet bytes);
+  same code + config + data version → identical metrics/NAV/trades; report
+  regeneration from artifacts is byte-identical.
+* **Costs & constraints**: commission (min), sell stamp duty (0 for ETF), adverse
+  slippage, 100-unit lots, long-only, no leverage, cash ≥ 0; benchmark uses the
+  same costs/lots/dividends over the same period.
+
+## Commands
+
+```bash
+uv sync
+uv run quantlab data init
+uv run quantlab data sync --datasets reference
+uv run quantlab data sync --datasets etf_bars,etf_dividends --etf-symbols 510300 --start 2024-01-01 --end 2024-12-31
+uv run quantlab data sync ... --resume          # retry partial/failed checkpoints
+uv run quantlab data validate
+uv run quantlab data status [--json]
+uv run quantlab data query "SELECT ... " --format csv
+uv run quantlab backtest run --symbol 510300 --asset-type etf --start 2024-01-01 --end 2024-12-31 --ma-window 20
+uv run quantlab report generate [--run-id ID]
+uv run ruff check .
+uv run pytest -q
+QUANTLAB_RUN_LIVE=1 uv run pytest tests/integration/test_live_akshare.py -q
+uv run python scripts/probe_akshare.py
+```
+
+Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
+`--max-attempts`, `--retry-delay`, `--rate-limit-delay`) precede the subcommand.
+`data/` and `artifacts/` are git-ignored; never commit them or `.venv/`.
+
+## Where to look
+
+* Architecture & data flow: `docs/ARCHITECTURE.md`
+* Observed AKShare 1.20.94 interfaces/errors: `docs/AKSHARE_PROBE.md`
+* Real coverage, gaps, adjustment policy: `docs/DATA_COVERAGE.md`
+* Live E2E run, metrics, hashes, test results: `docs/VALIDATION_RESULTS.md`
+* Dataset schemas/units: `src/quantlab/schemas.py`; gaps: `src/quantlab/gaps.py`
+* Engine rules: `src/quantlab/backtest/engine.py`; metrics: `metrics.py`; runner: `runner.py`
+* Provider: `src/quantlab/providers/akshare_provider.py`; retries/limiter: `providers/call.py`
+* Sync/resume/incremental: `src/quantlab/data/sync.py`; validation: `data/validate.py`
+* Skills: `skills/quant-data/SKILL.md`, `skills/quant-backtest/SKILL.md`
+
+## Conventions
+
+* Python 3.11+, `uv run` for everything, Ruff config in `pyproject.toml`
+  (keep `ruff check .` clean), Polars for new code (pandas only inside provider
+  boundary), canonical columns/units only from `schemas.py`.
+* Provider methods return `FetchResult` (standard frame, raw frames, per-call
+  records, gaps, `complete`). Upstream errors are recorded, not swallowed;
+  snapshot datasets are never overwritten by an incomplete fetch. All calls go
+  through `execute_call` (rate limit + retry; non-retryable `ValueError`).
+* Synthetic tests live in `tests/` with fixtures in `tests/helpers.py`;
+  network tests must be `@pytest.mark.live` + `QUANTLAB_RUN_LIVE=1`.
+* Make small logical commits after `ruff` + `pytest`; update docs when coverage,
+  gaps or observed results change. Before reporting results, run the checklist at
+  the bottom of `AGENTS.md`.
