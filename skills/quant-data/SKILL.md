@@ -70,6 +70,19 @@ SQLite (`jobs` table, `artifacts/jobs/<job_id>.log`); `--status` shows
 progress/ETA and detects interrupted processes (resume with `--resume`).
 `data update` is the daily incremental variant (tail refresh 5 days, factor and
 dividend snapshots refreshed, reference + recent limit pools refreshed).
+Sporadic 10 s ReadTimeouts leave tasks `partial`; rerun them with
+`--failed-only`. Keep concurrency 6-8 and `--min-interval` 0.3-0.5 s (16
+concurrent connections caused proxy/Sina timeouts; py_mini_racer V8 is not
+thread-safe and is guarded by a shared locked decoder in the provider).
+
+Data status snapshot (2026-12-24, AKShare 1.20.94, data version
+`dv_aa0f5ec7e4e8`): 5,925 universe symbols (5,584 current + 341 delisted);
+`stock_bars` 12,037,296 rows / 5,842 files; `etf_bars` 18,491 / 7; `index_bars`
+14,550 / 5 (932000 unavailable); `adj_factors` 72,693 / 5,924; `stock_dividends`
+57,694 / 5,606; `etf_dividends` 58 / 5; `st_status` 893 (SZ only);
+`suspensions` 14; `limit_status` 971 rows / 14 dates. Stock completeness
+97.6895%; validation 0 errors / 80 warnings. See docs/DATA_COVERAGE.md,
+docs/PHASE1_5_RESULTS.md, docs/AUDIT_PHASE1.md, docs/PERFORMANCE.md.
 
 ## Dataset map and storage
 

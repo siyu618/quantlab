@@ -231,12 +231,25 @@ queries, reproducibility mismatches, missing runs.
   Tencent empty, Eastmoney SSLError/rate limit); recorded as static gap
   `csi2000_932000_unavailable` (12 static gaps total).
 * ETF dividend cumulative files contain zero-cumulative placeholder rows
-  (510500/512100); dropped as non-events, raw payloads retained.
-* Real bar anomalies are preserved raw and flagged: all-zero OHLC rows in
-  Beijing/NEEQ legacy history (`zero_price_rows` warning) and bar dates absent
-  from `trade_calendar` (`non_calendar_dates` warning, e.g. 300104 2021-06-27).
+  (510500/512100); dropped as non-events, raw payloads retained. ETF raw price
+  discontinuities (510500 2015-04-15, 512100 2022-09-05) have no adjustment
+  model yet — unresolved before long-horizon ETF backtests.
+* Real bar anomalies are preserved raw and flagged: zero-OHL placeholder rows
+  (`zero_price_rows` warning: NEEQ/BJ legacy all-zero rows and suspended
+  carried-close STAR rows such as 688089/688143/688173 on 2024-11-06) and bar
+  dates absent from `trade_calendar` (`non_calendar_dates` warning, e.g. 300104
+  2021-06-27). Non-monotonic historical `hfq_factor` events (e.g. 000568
+  2002-11-11) are preserved and flagged `factor_monotonic` warnings.
 * Stock dividends/bonus shares (`stock_dividends`) are stored, but stock cash
-  dividends are not yet wired into the backtest engine (ETF dividends are).
+  dividends and bonus/transfer share adjustments are not yet wired into the
+  backtest engine (ETF dividends are).
+* Transient failure gaps are partition-scoped (`code@partition_key`); fallback
+  and no-history outcomes are recorded (`symbol_not_available`,
+  `adj_factor_unavailable`, `source_fallback`).
+* Empty answers from a working bar source (range before listing / old delisted
+  symbol with no history) are valid complete empty results, not failures;
+  concrete observed coverage: 12,037,296 stock bar rows / 5,842 symbols,
+  completeness 97.6895% (see docs/DATA_COVERAGE.md).
 
 ## Checklist before reporting a result to a user or coordinator
 

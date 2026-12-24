@@ -196,7 +196,7 @@ same values as the AKShare path.
 
 ```text
 uv run ruff check .                         → All checks passed!
-uv run pytest -o addopts="" -q              → 92 passed, 1 skipped (offline)
+uv run pytest -o addopts="" -q              → 93 passed, 1 skipped (offline)
 ```
 
 The skipped test is the opt-in live AKShare test (`QUANTLAB_RUN_LIVE=1`).

@@ -108,6 +108,48 @@ and [`docs/DATA_COVERAGE.md`](docs/DATA_COVERAGE.md).
 * `report generate` reproduced `report.html` byte-for-byte (sha256
   `a89f55d92d9e052318cc19d5e4999e70ce5540dcdc3eca26bdac910c29530d70`).
 
+### Phase 1.5 full-market build (2026-12-24, AKShare 1.20.94)
+
+Details: [`docs/PHASE1_5_RESULTS.md`](docs/PHASE1_5_RESULTS.md),
+[`docs/DATA_COVERAGE.md`](docs/DATA_COVERAGE.md),
+[`docs/PERFORMANCE.md`](docs/PERFORMANCE.md), [`docs/AUDIT_PHASE1.md`](docs/AUDIT_PHASE1.md).
+
+* Real warehouse at `/Users/zhiyutian/quantlab/data`, final data version
+  **`dv_aa0f5ec7e4e8`**; validation **passed_with_warnings: 0 errors, 80
+  warnings**; 14 recorded gap rows (12 static + 2 dynamic partition-scoped).
+* Coverage: **5,925** universe symbols = 5,584 current stocks (SH main 1,700,
+  SH STAR 618, SZ main 1,493, SZ ChiNext 1,413, BJ 360) + 341 delisted;
+  `stock_bars` **12,037,296 rows / 5,842 symbols** (2015-01-05..2026-12-23;
+  all 5,584 current stocks + 258/341 delisted = 75.66%); `etf_bars` 18,491 rows
+  / 7 major broad-based ETFs; `index_bars` 14,550 rows / 5 indices (CSI 2000
+  `932000` unavailable, recorded gap); `adj_factors` 72,693 events / 5,924
+  files; `stock_dividends` 57,694 events / 5,606 files; `etf_dividends` 58 / 5;
+  `st_status` 893 SZ intervals; `suspensions` 14 snapshot rows; `limit_status`
+  971 rows / 566 symbols over 14 dates (2026-12-04..2026-12-23).
+* Completeness (stocks, 2015-01-01..2026-12-23): **97.6895%** (12,014,885 of
+  12,299,051 expected listed-window days; 284,166 missing = 48 matched to
+  recorded suspensions + 284,118 unclassified; 4,464,068 not-yet-listed and
+  237,101 already-delisted days excluded and reported separately).
+* Storage: standardized 388,086,051 B, raw 376,525,505 B, object archive
+  388,090,620 B, meta.sqlite 57,511,936 B (data dir ~1.25 GB). Full build:
+  staged 10 stocks (30 tasks, 23.8 s) -> 100 stocks (300 tasks, 253 s, partial
+  5 fixed via `--failed-only` in 9.6 s) -> full market via background jobs
+  (bars 4,367 s + factors/dividends 4,943 s in parallel, sporadic 89 partial
+  tasks retried in 99 s); 19,089 upstream calls recorded.
+* Query benchmarks (DuckDB views over 12M rows): one stock 10y **0.735 s**
+  (wall 1.68 s, 329 MB RSS); one day full market **0.963 s** (2.53 s, 991 MB);
+  last 20 days **0.995 s**; 20-day return **0.671 s**; 20-day volatility
+  **0.699 s**. No year partitioning needed (decision in `PERFORMANCE.md`).
+* Reports generated from the real warehouse: `artifacts/data_reports/
+  data_audit_latest.{md,html,json}` and `data_coverage_*.{md,html,json}`;
+  benchmarks in `artifacts/performance/benchmark_latest.json`.
+* Real anomalies preserved and flagged: limit-pool `603360` 2026-12-22
+  `up`/`-100.0%`; 200 zero-OHL placeholder rows; 7 non-calendar bar dates; 12
+  non-monotonic historical hfq factors; ETF raw-price discontinuities (`510500`
+  2015-04-15, `512100` 2022-09-05 — unresolved). Known gaps: SH/BJ ST history,
+  suspension history, limit-pool history, CSI 2000, ETF multiplicative factors,
+  83 pre-2015 delisted symbols without bars.
+
 **Disclaimer:** single-ETF, single-year historical backtest with modeled costs —
 Phase 1 research validation only, not investment advice.
 
@@ -195,9 +237,9 @@ QUANTLAB_RUN_LIVE=1 uv run pytest tests/integration/test_live_akshare.py -q   # 
 uv run python scripts/probe_akshare.py                       # re-probe AKShare (network)
 ```
 
-Recorded results on 2026-12-24:
+Recorded results on 2026-12-24 (Phase 1.5):
 
-* `uv run pytest -o addopts="" -q` → **68 passed, 1 skipped** (live test skipped by default)
+* `uv run pytest -o addopts="" -q` → **93 passed, 1 skipped** (live test skipped by default)
 * `QUANTLAB_RUN_LIVE=1 uv run pytest tests/integration/test_live_akshare.py -q` → **1 passed**
 * `uv run ruff check .` → **All checks passed!**
 
@@ -218,18 +260,32 @@ code (`src/quantlab/gaps.py`), in SQLite, in `data status`/`data validate`, and 
 every report. Highlights (details in [`docs/DATA_COVERAGE.md`](docs/DATA_COVERAGE.md)):
 
 * Historical ST status: Shenzhen only, reconstructed from short-name changes
-  (`stock_info_sz_change_name`); SH/BJ unavailable (never substituted with current names).
+  (`stock_info_sz_change_name`); SH/BJ unavailable (`stock_zh_a_st_em` is a
+  current-only snapshot and failed live with SSLError; `stock_info_change_name`
+  is undated) — never substituted with current names.
 * Suspensions: `stock_tfp_em` returns a loose trailing window (one record per
-  security, 14 rows for today's date), not a complete point-in-time history.
-* Limit status: Eastmoney pools retain only recent trading days; older dates are
-  unavailable and recorded as a gap.
-* ETF 510300 adjustment: Sina provides cumulative cash dividends only; Eastmoney
-  ETF `hfq` was observed additive, so ETF adjustments are stored as dividend
-  events, not as a multiplicative factor.
-* `stock_list` is a current snapshot; delistings cover SSE+SZSE only (no BSE).
-* Eastmoney push2his rate-limits aggressively (`Push2RateLimitError`); Sina is
-  primary for bars/factors/dividends with fallbacks recorded in provenance.
-* Index bars from Sina have no amount/pct fields.
+  security, 14 rows for today's date), not a complete point-in-time history;
+  Baidu per-date calendar is flaky (probe raised `TypeError`).
+* Limit status: Eastmoney pools retain only recent trading days (~30); live
+  coverage is 14 dates 2026-12-04..2026-12-23 (971 rows); earlier dates recorded
+  as gap; missing dates mean unknown.
+* ETF adjustment: Sina provides cumulative cash dividends only (zero-cumulative
+  placeholder rows dropped); no multiplicative ETF factor is available, and raw
+  price discontinuities exist (`510500` 2015-04-15, `512100` 2022-09-05) — must
+  be resolved before long-horizon ETF backtests.
+* CSI 2000 (`932000`) index bars are unavailable in this environment (Sina
+  KeyError, Tencent empty, Eastmoney SSLError/rate limit); other 5 indices work.
+* `stock_list` is a current snapshot; delistings cover SSE+SZSE only (no BSE);
+  83 old delisted symbols have no bars since 2015 (`symbol_not_available`).
+* Eastmoney push2his rate-limits aggressively (`Push2RateLimitError` / SSL);
+  Sina is primary for bars/factors/dividends with Tencent/Eastmoney fallbacks
+  recorded in provenance; py_mini_racer V8 is not thread-safe (handled with a
+  shared locked decoder).
+* Index bars from Sina have no amount/pct fields (Tencent fallback has them).
+* Stock dividends/bonus shares are stored (`stock_dividends`) but not yet wired
+  into the backtest engine; real source anomalies (zero-OHL placeholder rows,
+  non-calendar dates, non-monotonic historical hfq factors) are preserved and
+  flagged as warnings.
 
 ## Documentation
 
