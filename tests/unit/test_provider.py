@@ -806,3 +806,34 @@ def test_provider_id_includes_version(fake_ak: FakeAK) -> None:
     p = _provider(fake_ak)
     assert p.provider_id == "akshare==0.0-fake"
     assert AKShareProvider.__name__ == "AKShareProvider"
+
+
+def test_bars_empty_from_primary_is_valid_empty_without_eastmoney_fallback(fake_ak: FakeAK) -> None:
+    def empty_sina(**kwargs: Any) -> pd.DataFrame:
+        return pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume", "amount"])
+
+    fake_ak.stock_zh_a_hist_sina = empty_sina  # type: ignore[method-assign]
+    p = _provider(fake_ak)
+    res = p.get_stock_bars("000003", dt.date(2015, 1, 1), dt.date(2026, 12, 23))
+    assert res.complete is True
+    assert res.standard.height == 0
+    assert [c.function for c in res.calls] == ["stock_zh_a_hist_sina"]
+    assert not any(c[0] == "stock_zh_a_hist_em" for c in fake_ak.calls)
+
+
+def test_bars_empty_after_failed_primary_records_fallback_gap(fake_ak: FakeAK) -> None:
+    def fail_sina(**kwargs: Any) -> pd.DataFrame:
+        raise ConnectionError("sina down")
+
+    def empty_tx(**kwargs: Any) -> pd.DataFrame:
+        return pd.DataFrame(columns=["date", "open", "close", "high", "low", "volume"])
+
+    fake_ak.stock_zh_a_hist_sina = fail_sina  # type: ignore[method-assign]
+    fake_ak.stock_zh_a_hist_tx = empty_tx  # type: ignore[method-assign]
+    res = _provider(fake_ak, retry=RetryConfig(max_attempts=1, base_delay=0.0)).get_stock_bars(
+        "600519", dt.date(2015, 1, 1), dt.date(2015, 1, 4)
+    )
+    assert res.complete is True
+    assert res.standard.height == 0
+    assert any(g.code == "source_fallback" for g in res.gaps)
+    assert not any(c[0] == "stock_zh_a_hist_em" for c in fake_ak.calls)

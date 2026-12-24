@@ -692,7 +692,6 @@ class AKShareProvider(DataProvider):
     ) -> FetchResult:
         calls: list[SourceCall] = []
         raws: list[RawFrame] = []
-        last_empty: pl.DataFrame | None = None
         for idx, (function, params, fn, standardizer) in enumerate(sources):
             res = self._call(dataset=dataset, function=function, params=params, fn=fn)
             calls.append(res.call)
@@ -725,33 +724,48 @@ class AKShareProvider(DataProvider):
                     gaps=gaps,
                     complete=True,
                 )
-            if res.call.status == "empty" and last_empty is None:
-                last_empty = schemas.empty_frame(dataset)
-        had_error = any(c.status == "error" for c in calls)
-        if had_error:
-            # No source produced rows and at least one errored: unresolved failure.
-            gap = GapRecord(
-                dataset=dataset,
-                code="all_sources_failed",
-                message="; ".join(f"{c.function}: {c.error}" for c in calls if c.status == "error")[:500],
-            )
-            return FetchResult(
-                dataset=dataset,
-                standard=schemas.empty_frame(dataset),
-                raws=raws,
-                calls=calls,
-                gaps=[gap],
-                complete=False,
-            )
-        # All sources returned empty (e.g. date range before listing) -> valid empty.
-        standard = last_empty if last_empty is not None else schemas.empty_frame(dataset)
+            if res.call.status == "empty":
+                # An explicit empty answer from a working source (e.g. a range
+                # before listing or a delisted symbol with no history) is a valid
+                # result; do not keep hammering fallbacks (and rate-limited
+                # Eastmoney) for symbols that simply have no bars in the range.
+                gaps = []
+                prior_errors = [c for c in calls[:-1] if c.status == "error"]
+                if prior_errors:
+                    gaps.append(
+                        GapRecord(
+                            dataset=dataset,
+                            code="source_fallback",
+                            message=(
+                                f"Primary source(s) {[c.function for c in prior_errors]} errored; "
+                                f"{function} returned no rows for {symbol} {start}..{end} "
+                                "(treated as valid empty after fallback)."
+                            ),
+                        )
+                    )
+                return FetchResult(
+                    dataset=dataset,
+                    standard=schemas.empty_frame(dataset),
+                    raws=raws,
+                    calls=calls,
+                    gaps=gaps,
+                    complete=True,
+                )
+        # Every source errored: unresolved failure.
+        gap = GapRecord(
+            dataset=dataset,
+            code="all_sources_failed",
+            message="; ".join(f"{c.function}: {c.error}" for c in calls if c.status == "error")[
+                :500
+            ],
+        )
         return FetchResult(
             dataset=dataset,
-            standard=standard,
+            standard=schemas.empty_frame(dataset),
             raws=raws,
             calls=calls,
-            gaps=[],
-            complete=True,
+            gaps=[gap],
+            complete=False,
         )
 
     # --------------------------------------------------------- adj factors
