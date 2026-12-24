@@ -172,7 +172,7 @@ uv run python scripts/probe_akshare.py                       # re-probe AKShare 
 
 Recorded results on 2026-12-24:
 
-* `uv run pytest -o addopts="" -q` → **67 passed, 1 skipped** (live test skipped by default)
+* `uv run pytest -o addopts="" -q` → **68 passed, 1 skipped** (live test skipped by default)
 * `QUANTLAB_RUN_LIVE=1 uv run pytest tests/integration/test_live_akshare.py -q` → **1 passed**
 * `uv run ruff check .` → **All checks passed!**
 

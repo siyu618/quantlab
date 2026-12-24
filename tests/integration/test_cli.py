@@ -21,6 +21,12 @@ def _cli(data_dir: Path, artifacts_dir: Path, *args: str):
     )
 
 
+def test_cli_version() -> None:
+    res = runner.invoke(app, ["--version"])
+    assert res.exit_code == 0, res.output
+    assert "quantlab" in res.output
+
+
 def test_cli_init_and_validation_of_empty_warehouse(tmp_path: Path) -> None:
     data_dir, art_dir = tmp_path / "data", tmp_path / "artifacts"
     res = _cli(data_dir, art_dir, "data", "init")

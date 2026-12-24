@@ -71,6 +71,12 @@ app.add_typer(backtest_app, name="backtest")
 app.add_typer(report_app, name="report")
 
 
+def _version_callback(value: bool) -> None:
+    if value:
+        console.print(f"quantlab {__version__}")
+        raise typer.Exit()
+
+
 @app.callback()
 def main(
     ctx: typer.Context,
@@ -91,11 +97,14 @@ def main(
     rate_limit_delay: float = typer.Option(
         15.0, "--rate-limit-delay", help="Base backoff seconds for provider rate-limit errors."
     ),
-    version: bool = typer.Option(False, "--version", help="Show version and exit."),
+    version: bool = typer.Option(
+        False,
+        "--version",
+        callback=_version_callback,
+        is_eager=True,
+        help="Show version and exit.",
+    ),
 ) -> None:
-    if version:
-        console.print(f"quantlab {__version__}")
-        raise typer.Exit()
     ctx.obj = AppState(
         settings=Settings(data_dir=data_dir, artifacts_dir=artifacts_dir),
         retry=RetryConfig(

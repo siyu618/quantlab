@@ -266,7 +266,7 @@ backtest error: expected data version dv_000000000000 but current warehouse is d
 
 ```text
 $ uv run pytest -o addopts="" -q
-67 passed, 1 skipped in 3.32s
+68 passed, 1 skipped in ~3.5s (timing varies)
 
 $ QUANTLAB_RUN_LIVE=1 uv run pytest tests/integration/test_live_akshare.py -q
 .   (1 passed — live AKShare calendar + 510300 bars/dividends + validate + backtest)
