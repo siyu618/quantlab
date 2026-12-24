@@ -868,7 +868,33 @@ class AKShareProvider(DataProvider):
                     gaps=gaps,
                     complete=True,
                 )
-        # Every source errored: unresolved failure.
+        # Every source errored. If every error is an explicit "symbol/date has
+        # no data here" answer from the primary sources (e.g. very old delisted
+        # codes absent from Sina/Tencent), treat it as a valid empty result with
+        # a recorded gap instead of an unresolved failure (and skip rate-limited
+        # Eastmoney retries). Genuine network/rate-limit errors stay failures.
+        error_texts = [str(c.error or "") for c in calls]
+        not_found_markers = ("no history", "没有", "未返回", "InvalidParameterError", "APIError")
+        all_not_found = bool(error_texts) and all(
+            any(marker in text for marker in not_found_markers) for text in error_texts
+        )
+        if all_not_found:
+            gap = GapRecord(
+                dataset=dataset,
+                code="symbol_not_available",
+                message=(
+                    f"No source has bars for {symbol} {start}..{end}: "
+                    + "; ".join(f"{c.function}: {(c.error or '')[:80]}" for c in calls)
+                )[:500],
+            )
+            return FetchResult(
+                dataset=dataset,
+                standard=schemas.empty_frame(dataset),
+                raws=raws,
+                calls=calls,
+                gaps=[gap],
+                complete=True,
+            )
         gap = GapRecord(
             dataset=dataset,
             code="all_sources_failed",
