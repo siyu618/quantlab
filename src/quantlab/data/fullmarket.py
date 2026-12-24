@@ -98,19 +98,37 @@ def latest_closed_trading_day(
 def _expand_dataset_tokens(tokens: list[str]) -> set[str]:
     out: set[str] = set()
     mapping = {
-        "all": {"reference", "status_snapshot", "stocks", "etfs", "indices", "limits"},
+        "all": {
+            "reference",
+            "status_snapshot",
+            "stock_bars",
+            "adj_factors",
+            "stock_dividends",
+            "etf_bars",
+            "etf_dividends",
+            "index_bars",
+            "limits",
+        },
         "reference": {"reference"},
         "status_snapshot": {"status_snapshot"},
         "status": {"status_snapshot", "limits"},
-        "stocks": {"stocks"},
-        "stock_bars": {"stocks"},
-        "etfs": {"etfs"},
-        "indices": {"indices"},
+        "stocks": {"stock_bars", "adj_factors", "stock_dividends"},
+        "etfs": {"etf_bars", "etf_dividends"},
+        "indices": {"index_bars"},
         "limits": {"limits"},
         "limit_status": {"limits"},
-        "bars": {"stocks", "etfs", "indices"},
-        "factors": {"stocks", "etfs"},
+        "bars": {"stock_bars", "etf_bars", "index_bars"},
+        "factors": {"adj_factors", "etf_dividends", "stock_dividends"},
     }
+    for ds in (
+        "stock_bars",
+        "adj_factors",
+        "stock_dividends",
+        "etf_bars",
+        "etf_dividends",
+        "index_bars",
+    ):
+        mapping[ds] = {ds}
     for raw in tokens or ["all"]:
         for tok in str(raw).split(","):
             tok = tok.strip()
@@ -183,9 +201,17 @@ def run_sync_all(
         if options.refresh_days == 0:
             options.refresh_days = 5
         if not options.datasets or options.datasets == ["all"]:
-            tokens = {"reference", "stocks", "etfs", "indices", "limits"}
-            # Daily update refreshes snapshots/status too.
-            tokens.add("status_snapshot")
+            tokens = {
+                "reference",
+                "status_snapshot",
+                "stock_bars",
+                "adj_factors",
+                "stock_dividends",
+                "etf_bars",
+                "etf_dividends",
+                "index_bars",
+                "limits",
+            }
 
     started_at = now_iso()
     state: dict[str, Any] = {
@@ -298,13 +324,18 @@ def run_sync_all(
 
         # Phase 2: market data over the universe.
         universe = build_universe(store, options)
-        market_datasets: list[str] = []
-        if "stocks" in tokens:
-            market_datasets.extend(["stock_bars", "adj_factors", "stock_dividends"])
-        if "etfs" in tokens:
-            market_datasets.extend(["etf_bars", "etf_dividends"])
-        if "indices" in tokens:
-            market_datasets.extend(["index_bars"])
+        market_datasets: list[str] = [
+            ds
+            for ds in (
+                "stock_bars",
+                "adj_factors",
+                "stock_dividends",
+                "etf_bars",
+                "etf_dividends",
+                "index_bars",
+            )
+            if ds in tokens
+        ]
         if market_datasets:
             opts_market = SyncOptions(
                 datasets=market_datasets,
