@@ -392,7 +392,11 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
     for r in delist_rows:
         ex = r.get("exchange") or "?"
         delist_by_exchange[ex] = delist_by_exchange.get(ex, 0) + 1
-        delist_dates[str(r["symbol"])] = r.get("delist_date")
+        sym = str(r["symbol"])
+        delist_dates[sym] = r.get("delist_date")
+        if sym not in list_dates:
+            # Delisted-only symbols get their listing date from delistings.
+            list_dates[sym] = r.get("list_date")
     current_syms = set(list_dates)
     delisted_syms = set(delist_dates)
     delisted_only = sorted(delisted_syms - current_syms)
@@ -480,14 +484,15 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
     # ------------------------------------------------------------------- ST
     st = store.read_dataset("st_status")
     st_syms = set(st["symbol"].unique().to_list()) if st.height else set()
+    st_sz_syms = {s for s in st_syms if str(s).startswith(("0", "3"))}
     st_info = {
         "rows": st.height,
         "symbols": len(st_syms),
         "min_start": str(st["start_date"].min()) if st.height else None,
         "max_start": str(st["start_date"].max()) if st.height else None,
-        "sz_symbols_with_st": len(st_syms),
+        "sz_symbols_with_st": len(st_sz_syms),
         "sz_current_symbols": sum(1 for r in stock_list_rows if str(r["symbol"]).startswith(("0", "3"))),
-        "sh_bj_symbols_with_st": 0,
+        "sh_bj_symbols_with_st": len(st_syms - st_sz_syms),
         "coverage_note": (
             "Shenzhen listings only (short-name change proxy); Shanghai/Beijing historical ST "
             "status is unavailable from AKShare 1.20.94 and is recorded as a data gap."
@@ -553,6 +558,23 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
     gaps = store.db.list_gaps()
     revisions = store.db.revision_summary()
     recent_revisions = store.db.list_revisions(limit=20)
+    latest_val = store.db.latest_validation()
+    validation_summary = None
+    if latest_val:
+        vrep = latest_val.get("report", {})
+        validation_summary = {
+            "validation_id": latest_val["validation_id"],
+            "created_at": latest_val["created_at"],
+            "status": latest_val["status"],
+            "errors": latest_val["errors"],
+            "warnings": latest_val["warnings"],
+            "report_path": latest_val.get("report_path"),
+            "warning_checks": [
+                {"dataset": c["dataset"], "check": c["check"], "message": c["message"]}
+                for c in vrep.get("checks", [])
+                if c.get("severity") in ("warning", "error")
+            ],
+        }
 
     # ------------------------------------------------------ quality summary
     quality_by_dataset: dict[str, dict[str, Any]] = {}
@@ -648,6 +670,17 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
                     "message": f"{f['calls']} calls with status={f['status']} ({f['rows']} rows)",
                 }
             )
+    if validation_summary:
+        for chk in validation_summary["warning_checks"]:
+            if not chk["check"].startswith("gap:"):
+                issues.append(
+                    {
+                        "kind": "validation",
+                        "dataset": chk["dataset"],
+                        "code": chk["check"],
+                        "message": chk["message"][:300],
+                    }
+                )
 
     return {
         "report_kind": "data_audit",
@@ -748,6 +781,7 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
             "jobs": job_summaries,
         },
         "gaps": gaps,
+        "validation": validation_summary,
         "issues": issues,
         "disclaimer": (
             "Generated from the local standardized warehouse; all counts are observed values "
@@ -1050,6 +1084,16 @@ def render_markdown(report: dict[str, Any]) -> str:
                 f"| `{r['dataset']}` | `{r['source_function']}` | {r['status']} | {r['calls']} | "
                 f"{r['rows']} | {round(float(r['latency_s']), 1)} |"
             )
+        L.append("")
+    val = report.get("validation")
+    if val:
+        L.append("### Latest validation report")
+        L.append("")
+        L.append(
+            f"- `{val['validation_id']}` at {val['created_at']}: status={val['status']}, "
+            f"errors={val['errors']}, warnings={val['warnings']} "
+            f"(report: `{val.get('report_path')}`)"
+        )
         L.append("")
     L.append(f"> {report['disclaimer']}")
     L.append("")

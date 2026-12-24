@@ -476,13 +476,23 @@ def _validate_factors(c: _Collector, factors: pl.DataFrame) -> None:
         c.error("factor_positive", "adj_factors", f"{nonpos.height} rows have non-positive hfq_factor.")
     groups = _symbol_groups(factors)
     for sym, sub in sorted(groups.items()):
-        sub = sub.sort("effective_date")
-        dec = sub.filter(pl.col("hfq_factor") < pl.col("hfq_factor").shift(1))
+        sub = sub.sort("effective_date").with_columns(
+            pl.col("hfq_factor").shift(1).alias("prev_factor")
+        )
+        dec = sub.filter(
+            pl.col("prev_factor").is_not_null()
+            & (pl.col("hfq_factor") < pl.col("prev_factor"))
+        )
         if dec.height:
-            c.error(
+            max_drop = float(
+                (1.0 - dec["hfq_factor"] / dec["prev_factor"]).max()
+            )
+            c.warning(
                 "factor_monotonic",
                 "adj_factors",
-                f"{sym}: hfq_factor decreases on {dec.height} event dates (should be non-decreasing).",
+                f"{sym}: hfq_factor decreases on {dec.height} event dates "
+                f"(max decrease {max_drop:.2%}); upstream source anomaly preserved as-is.",
+                dec.select("effective_date", "prev_factor", "hfq_factor").to_dicts(),
             )
         c.info(
             "factor_coverage",

@@ -100,8 +100,11 @@ def test_decreasing_factor_and_bad_st_interval_flagged(store: DataStore) -> None
 
     report = run_validation(store)
     failed = {c.check for c in report.checks if c.severity == "error"}
-    assert "factor_monotonic" in failed
     assert "st_interval" in failed
+    # A non-monotonic historical hfq factor is a preserved source anomaly (warning),
+    # not a structural error: real data contains small historical decreases.
+    mono = [c for c in report.checks if c.check == "factor_monotonic"]
+    assert mono and mono[0].severity == "warning"
 
 
 def test_bars_missing_trading_days_warn(store: DataStore) -> None:
