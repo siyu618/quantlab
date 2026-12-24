@@ -221,7 +221,10 @@ def replay_research(
 
     cfg_mapping = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
     cfg = research_config_from_mapping(cfg_mapping)
-    cfg.research_id = new_research_id or f"replay_{research_id}"
+    # replay with the identical config content (research_id is part of the artifact
+    # identity) into a separate artifacts root so original artifacts are untouched.
+    replay_cfg_id = new_research_id or research_id
+    cfg.research_id = replay_cfg_id
     cfg.use_cache = True
     if artifacts_root is None:
         ts = dt.datetime.now().strftime("%Y%m%d_%H%M%S")

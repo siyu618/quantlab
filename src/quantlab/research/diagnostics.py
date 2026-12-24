@@ -439,6 +439,7 @@ def run_factor_analysis(
             config=ExtremeConfig(
                 horizons=tuple(config.extreme_horizons),
                 include_characteristics=config.include_characteristics,
+                min_obs=config.min_obs,
             ),
             future_delisted_by_horizon=future_del_by_h,
             st_matrix=panel.st_matrix[wr],

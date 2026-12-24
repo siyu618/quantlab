@@ -127,9 +127,10 @@ def quantile_analysis(
     Tw, S = factor.shape
     if Tw == 0:
         raise ValueError("empty factor matrix")
-    factor_valid = np.isfinite(factor)
-    ret_valid = np.isfinite(forward) & factor_valid
     bins, ranks = assign_quantiles(factor, G, min_obs=cfg.min_obs)
+    # cells only participate when the cross-section has enough valid observations
+    factor_valid = np.isfinite(factor) & (bins >= 0)
+    ret_valid = np.isfinite(forward) & factor_valid
     ti, si = np.nonzero(factor_valid)
     f_bins = bins[ti, si]
     total_groups = Tw * G
@@ -224,12 +225,16 @@ def quantile_analysis(
             tot = np.maximum(counts_f.reshape(Tw, G)[:, g], 1)
             row["mean_amount"] = round_or_none(float((amt_grid[:, g] / tot).mean()))
             if amt_med_grid is not None:
-                row["median_amount"] = round_or_none(float(np.nanmean(amt_med_grid[:, g])))
+                vals_m = amt_med_grid[:, g]
+                vals_m = vals_m[np.isfinite(vals_m)]
+                row["median_amount"] = round_or_none(float(vals_m.mean())) if vals_m.size else None
         if px_grid is not None:
             tot = np.maximum(counts_f.reshape(Tw, G)[:, g], 1)
             row["mean_price"] = round_or_none(float((px_grid[:, g] / tot).mean()))
             if px_med_grid is not None:
-                row["median_price"] = round_or_none(float(np.nanmean(px_med_grid[:, g])))
+                vals_p = px_med_grid[:, g]
+                vals_p = vals_p[np.isfinite(vals_p)]
+                row["median_price"] = round_or_none(float(vals_p.mean())) if vals_p.size else None
         if vol_grid is not None:
             tot = np.maximum(counts_f.reshape(Tw, G)[:, g], 1)
             row["mean_volatility"] = round_or_none(float((vol_grid[:, g] / tot).mean()))
@@ -257,7 +262,7 @@ def quantile_analysis(
     group_idx = np.arange(1, G + 1, dtype=np.float64)
     ok = np.isfinite(group_means)
     monotonicity = None
-    if ok.sum() >= 3:
+    if ok.sum() >= 2:
         x = group_idx[ok]
         y = group_means[ok]
         if np.std(x) > 0 and np.std(y) > 0:
@@ -267,14 +272,14 @@ def quantile_analysis(
     for t in range(Tw):
         row = means_grid[t]
         m = np.isfinite(row)
-        if m.sum() >= 3:
+        if m.sum() >= 2:
             r = rank_rows(row[None, m]).ravel()
             if np.std(r) > 0:
-                gm_rank[t] = r
+                gm_rank[t, m] = r
     per_date_mono = []
     for t in range(Tw):
         m = np.isfinite(means_grid[t]) & np.isfinite(gm_rank[t])
-        if m.sum() >= 3:
+        if m.sum() >= 2:
             x = group_idx[m]
             y = gm_rank[t, m]
             if np.std(y) > 0:

@@ -447,8 +447,10 @@ class ForwardReturnCalculator:
         if return_mode in ("excess_return", "market_adjusted_return"):
             base = self.forward_returns(h, "close_to_close", sample)
             if return_mode == "excess_return":
-                with np.errstate(invalid="ignore"):
-                    row_mean = np.nanmean(np.where(np.isfinite(base), base, np.nan), axis=1, keepdims=True)
+                fmask = np.isfinite(base)
+                cnt = fmask.sum(axis=1, keepdims=True)
+                ssum = np.where(fmask, base, 0.0).sum(axis=1, keepdims=True)
+                row_mean = np.where(cnt > 0, ssum / np.maximum(cnt, 1), np.nan)
                 out = (base - row_mean).astype(np.float32)
             else:
                 bench = self._benchmark_return(h)

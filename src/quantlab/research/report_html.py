@@ -99,10 +99,11 @@ def _base_layout(fig: go.Figure, height: int, title: str) -> None:
     fig.update_yaxes(gridcolor=GRID, linecolor=GRID, tickfont={"color": TEXT_SECONDARY})
 
 
-def _fig(fig: go.Figure, *, first: bool = False) -> str:
+def _fig(fig: go.Figure, *, name: str, first: bool = False) -> str:
     return fig.to_html(
         full_html=False,
         include_plotlyjs=bool(first),
+        div_id=f"fr-{name}-chart",
         config={"displaylogo": False, "responsive": True},
     )
 
@@ -626,10 +627,11 @@ def generate_factor_report(research_dir: Path, cfg: Any | None = None) -> Path:
     summary = _read_json(rd / "factor_summary.json")
     meta = _read_json(rd / "metadata.json")
     factor_summary = summary.get("factors", {})
-    primary_fid = summary.get("factors") and next(iter(summary["factors"].keys())) or ""
+    cfg_factors = (summary.get("config") or {}).get("factors") or []
+    primary_fid = cfg_factors[0].get("factor_id") if cfg_factors else ""
     if not primary_fid:
         factors_list = meta.get("factors") or []
-        primary_fid = factors_list[0] if factors_list else ""
+        primary_fid = factors_list[0] if factors_list else (next(iter(factor_summary.keys())) if factor_summary else "")
     fs = factor_summary.get(primary_fid, {})
     lib_rows = summary.get("library_summary") or []
     lib = next((r for r in lib_rows if r.get("factor_id") == primary_fid), {})
@@ -696,7 +698,7 @@ def generate_factor_report(research_dir: Path, cfg: Any | None = None) -> Path:
         if f is None:
             charts[name] = ""
             continue
-        charts[name] = _fig(f, first=fig_first)
+        charts[name] = _fig(f, name=name, first=fig_first)
         fig_first = False
 
     cards = f"""

@@ -48,8 +48,9 @@ def purged_splits(
     splits: list[dict[str, Any]] = []
 
     def _purge_train(train: np.ndarray, test_start: int) -> tuple[np.ndarray, int]:
-        # remove training observations whose label window overlaps the test start
-        keep = train[train + purge <= test_start]
+        # remove training observations whose label window [t, t+horizon] touches
+        # the test window (test starts at row test_start): keep t + purge < test_start
+        keep = train[train + purge < test_start]
         return keep, int(train.size - keep.size)
 
     if mode == "in_sample_validation_oos":
@@ -64,8 +65,8 @@ def purged_splits(
         test_start = val_start + n_val + embargo_days
         test = np.arange(test_start, min(n_dates, test_start + n_test))
         # purge validation labels overlapping test, purge train labels overlapping validation
-        val_keep = val[val + purge <= test_start] if test.size else val
-        train_keep = train[train + purge <= val_start]
+        val_keep = val[val + purge < test_start] if test.size else val
+        train_keep = train[train + purge < val_start]
         splits = [
             {
                 "fold": 1,

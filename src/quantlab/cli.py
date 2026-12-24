@@ -1894,7 +1894,7 @@ def factor_analyze(
                 include_stability=not no_stability,
                 include_turnover=not no_turnover,
                 top_n=top_n,
-                min_obs=20,
+                min_obs=min_observations or 20,
                 bootstrap=bootstrap,
                 warmup_calendar_days=warmup_days or 420,
             )
@@ -2382,6 +2382,7 @@ def _quick_research_config(
     bootstrap: int = 0,
     research_stage: str = "exploratory",
     quantiles: int = 10,
+    min_obs: int = 20,
 ):
     from quantlab.research.engine import FactorSpecConfig, ResearchConfig
 
@@ -2402,6 +2403,7 @@ def _quick_research_config(
         extreme_horizons=(horizon,) if quick else (1, 5, 10, 20),
         quantiles=quantiles,
         quantile_group_sets=(5, 10) if quick else (5, 10, 20),
+        min_obs=min_obs,
         sample=sample,
         return_mode=return_mode,
         top_n=top_n,
@@ -2425,6 +2427,7 @@ def factor_analyze_all(
     window_mode: str = typer.Option("valid_observations", "--window-mode", help="valid_observations | trading_days."),
     full: bool = typer.Option(False, "--full", help="Full extreme/stability analyses (slower)."),
     top_n: int = typer.Option(30, "--top-n", help="Top-N for turnover."),
+    min_observations: int = typer.Option(20, "--min-observations", help="Minimum cross-section observations."),
     research_id: str | None = typer.Option(None, "--research-id", help="Explicit research id."),
     force: bool = typer.Option(False, "--force", help="Rerun even if a completed run exists."),
     bootstrap: int = typer.Option(0, "--bootstrap", help="Block bootstrap draws (0 = off)."),
@@ -2451,6 +2454,7 @@ def factor_analyze_all(
         quick=not full,
         top_n=top_n,
         bootstrap=bootstrap,
+        min_obs=min_observations,
     )
     try:
         meta = run_research(store, cfg, force=force)
@@ -2491,6 +2495,7 @@ def factor_compare(
     end: str = typer.Option("2025-12-31", "--end"),
     horizon: int = typer.Option(5, "--horizon"),
     window_mode: str = typer.Option("valid_observations", "--window-mode"),
+    min_observations: int = typer.Option(20, "--min-observations"),
     force: bool = typer.Option(False, "--force"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -2505,7 +2510,7 @@ def factor_compare(
         hypothesis=f"比较 {factor_a} 与 {factor_b} 的预测能力、分组收益与相关性。",
         research_type="factor_comparison",
         research_id=f"res_compare_{factor_a}__{factor_b}_{start}_{end}_h{horizon}",
-        window_mode=window_mode, include_correlation=True, quick=True,
+        window_mode=window_mode, include_correlation=True, quick=True, min_obs=min_observations,
     )
     try:
         meta = run_research(store, cfg, force=force)
@@ -2544,6 +2549,7 @@ def factor_correlation(
     end: str = typer.Option("2025-12-31", "--end"),
     horizon: int = typer.Option(5, "--horizon"),
     window_mode: str = typer.Option("valid_observations", "--window-mode"),
+    min_observations: int = typer.Option(20, "--min-observations"),
     force: bool = typer.Option(False, "--force"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -2562,7 +2568,7 @@ def factor_correlation(
         hypothesis="分析因子间截面相关性、因子收益相关性、聚类与正交化增量预测能力，识别冗余因子。",
         research_type="correlation_analysis",
         research_id=f"res_correlation_{len(flist)}f_{start}_{end}_h{horizon}",
-        window_mode=window_mode, include_correlation=True, quick=True,
+        window_mode=window_mode, include_correlation=True, quick=True, min_obs=min_observations,
     )
     try:
         meta = run_research(store, cfg, force=force)
@@ -2671,6 +2677,7 @@ def factor_extreme_cmd(
     end: str = typer.Option("2025-12-31", "--end"),
     window_mode: str = typer.Option("valid_observations", "--window-mode"),
     window: int | None = typer.Option(None, "--window", help="Override factor window."),
+    min_observations: int | None = typer.Option(None, "--min-observations", help="Minimum cross-section observations."),
     sample: str = typer.Option("complete_case", "--sample"),
     return_mode: str = typer.Option("close_to_close", "--return-mode"),
     as_json: bool = typer.Option(False, "--json"),
@@ -2686,6 +2693,7 @@ def factor_extreme_cmd(
             window_mode=window_mode, window=window, sample=sample, return_mode=return_mode,
             include_extreme=True, include_stability=False, include_turnover=False,
             quantile_horizons=(horizon,), extreme_horizons=(horizon,),
+            min_obs=min_observations or 20,
         )
     except (QuantlabError, ValueError) as exc:
         err_console.print(f"[red]factor extreme error:[/red] {exc}")

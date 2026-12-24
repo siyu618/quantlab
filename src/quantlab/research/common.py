@@ -157,7 +157,7 @@ def betainc(a: float, b: float, x: float) -> float:
         return 0.0
     if x >= 1.0:
         return 1.0
-    lbeta = math.lgamma(a) + math.lgamma(b) - math.lgamma(a + b)
+    lbeta = math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
     front = math.exp(lbeta + a * math.log(x) + b * math.log(1.0 - x))
     if x < (a + 1.0) / (a + b + 2.0):
         return front * _betacf(a, b, x) / a
@@ -329,9 +329,9 @@ def benjamini_hochberg(pvalues: list[float], alpha: float = 0.05) -> list[dict[s
     for i, q in q_by_idx.items():
         out[i]["q_value"] = q
         out[i]["reject"] = bool(q <= alpha)
-    for i in idx:
-        out[i].setdefault("q_value", None)
-        out[i].setdefault("reject", False)
+    for entry in out:
+        entry.setdefault("q_value", None)
+        entry.setdefault("reject", False)
     return out
 
 

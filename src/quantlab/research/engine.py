@@ -205,7 +205,9 @@ class ResearchConfig:
         }
 
     def config_hash(self) -> str:
-        blob = json.dumps(self.to_dict(), sort_keys=True, default=str)
+        payload = self.to_dict()
+        payload.pop("research_id", None)
+        blob = json.dumps(payload, sort_keys=True, default=str)
         return "rc_" + hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
     def universe_hash(self) -> str:
@@ -612,6 +614,7 @@ def run_research(
     artifacts_dir = store.settings.artifacts_dir
     config_hash = cfg.config_hash()
     rid = research_id or default_research_id(cfg)
+    cfg.research_id = rid
     research_dir = artifacts_dir / "research" / rid
     research_dir.mkdir(parents=True, exist_ok=True)
     meta_path = research_dir / "metadata.json"
@@ -631,11 +634,6 @@ def run_research(
     timings: dict[str, float] = {}
     resolved_defs: list[dict[str, Any]] = []
     factor_analysis_cfgs: dict[str, FactorAnalysisConfig] = {}
-    for f in cfg.factors:
-        acfg, d = _analysis_config_for(cfg, f)
-        factor_analysis_cfgs[f.factor_id] = acfg
-        resolved_defs.append(d)
-    (research_dir / "hypothesis.md").write_text(_hypothesis_md(cfg, resolved_defs), encoding="utf-8")
     config_payload = cfg.to_dict()
     (research_dir / "config.yaml").write_text(dump_config_yaml(config_payload), encoding="utf-8")
     meta: dict[str, Any] = {
@@ -658,6 +656,12 @@ def run_research(
     checkpoints_dir = research_dir / "checkpoints"
     checkpoints_dir.mkdir(parents=True, exist_ok=True)
     try:
+        for f in cfg.factors:
+            acfg, d = _analysis_config_for(cfg, f)
+            factor_analysis_cfgs[f.factor_id] = acfg
+            resolved_defs.append(d)
+        (research_dir / "hypothesis.md").write_text(_hypothesis_md(cfg, resolved_defs), encoding="utf-8")
+        meta["factor_definitions"] = resolved_defs
         t_panel = time.perf_counter()
         panel = load_research_panel(
             store,
