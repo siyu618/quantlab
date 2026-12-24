@@ -72,6 +72,7 @@ class PortfolioConfig:
     st_covered_exchanges: tuple[str, ...] = ("SZ",)
     universe_mode: str = "research"  # research | strict
     markets: tuple[str, ...] = ("BJ", "SH", "SZ")
+    boards: tuple[str, ...] = ()  # optional board subset: main | chinext | star | bse
     universe_symbols: tuple[str, ...] = ()  # optional custom universe subset
     min_listing_days: int = 0
     exclude_suspended: bool = True
@@ -219,6 +220,13 @@ class PortfolioConfig:
         bad = set(self.markets) - set(_MARKETS)
         if bad:
             raise ValueError(f"unsupported markets {sorted(bad)}; allowed {list(_MARKETS)}")
+        boards = _norm_tuple_str(self.boards, "boards", upper=False)
+        bad_boards = set(boards) - {"main", "chinext", "star", "bse"}
+        if bad_boards:
+            raise ValueError(
+                f"unsupported boards {sorted(bad_boards)}; allowed main,chinext,star,bse"
+            )
+        object.__setattr__(self, "boards", boards)
         syms = _norm_tuple_str(self.universe_symbols, "universe_symbols", upper=False)
         if syms:
             syms = tuple(sorted({normalize_symbol(s) for s in syms}))
@@ -282,7 +290,7 @@ class PortfolioConfig:
         ):
             if d.get(key) is not None:
                 d[key] = to_iso(d[key])[:10]
-        for key in ("markets", "universe_symbols", "st_covered_exchanges"):
+        for key in ("markets", "boards", "universe_symbols", "st_covered_exchanges"):
             d[key] = list(d[key])
         d["custom_weights"] = {k: v for k, v in d.get("custom_weights", ())}
         return d

@@ -1138,3 +1138,102 @@ def test_stale_valuation_haircut_applies_after_configured_missing_days() -> None
     ).to_dicts()
     assert pos24 and pos24[0]["stale_days"] == 10 and pos24[0]["mark_price"] == pytest.approx(5.0)
     assert daily[str(DATES[25])]["nav"] == pytest.approx(100_000.0)  # resumed
+
+
+def test_corporate_action_reconciliation_uses_adj_factor_ratio() -> None:
+    """Missing/inconsistent stock_dividends rows are reconciled to adj_factors jumps.
+
+    A: adj factor 1.0 -> 1.5 on ex-date with NO stock_dividends row (missing 10转5):
+       derived transfer = 0.5; raw close 10 -> 6.6667; 4000 -> 6000 shares; value flat.
+    B: adj factor 1.0 -> 1.1, stock_dividends wrongly says transfer 1.0 (10转10):
+       reconciled to transfer = 0.1; raw close 10 -> 9.0909; 3500 -> 3850 shares; flat.
+    C: adj factor varies (1.0 -> 1.05 at d10) but has no change on ex-date while
+       stock_dividends has a share row -> row ignored; 2000 shares unchanged.
+    """
+    d15 = DATES[15]
+    a_close = 10.0 / 1.5
+    b_close = 10.0 / 1.1
+    closes = {
+        "000001": [10.0] * 15 + [a_close] * 15,
+        "600000": [10.0] * 15 + [b_close] * 15,
+        "000002": [10.0] * 30,
+    }
+    bars = _frame(["000001", "600000", "000002"], DATES, closes)
+    specs = [
+        {"symbol": "000001", "exchange": "SZ", "board": "main"},
+        {"symbol": "600000", "exchange": "SH", "board": "main"},
+        {"symbol": "000002", "exchange": "SZ", "board": "main"},
+    ]
+    cfg = _base_cfg(
+        strategy="custom_weights",
+        weighting="custom",
+        custom_weights={"000001": 0.40, "600000": 0.35, "000002": 0.20},
+        rebalance="every_n",
+        rebalance_every_n=10,
+    )
+    divs = pl.DataFrame(
+        {
+            "symbol": ["600000", "000002"],
+            "ex_date": [d15, d15],
+            "record_date": [DATES[14], DATES[14]],
+            "pay_date": [d15, d15],
+            "cash_dividend_per_share": [0.0, 0.0],
+            "bonus_shares_per_share": [0.0, 0.0],
+            "transfer_shares_per_share": [1.0, 1.0],
+        }
+    )
+    adj = pl.DataFrame(
+        {
+            "symbol": ["000001", "000001", "600000", "600000", "000002", "000002"],
+            "effective_date": [dt.date(1900, 1, 1), d15, dt.date(1900, 1, 1), d15,
+                               dt.date(1900, 1, 1), DATES[0]],
+            "hfq_factor": [1.0, 1.5, 1.0, 1.1, 1.0, 1.05],
+        }
+    )
+    res = _run(bars, specs, cfg, stock_dividends=divs, adj_factors=adj)
+    # d10 open: equity 100000 -> A 4000 sh, B 3500 sh, C 2000 sh, cash 5000.
+    # d15 ex-date: total-return-preserving share adjustments -> NAV stays 100000.
+    daily = {str(r["date"]): r for r in res.daily.to_dicts()}
+    assert daily[str(DATES[14])]["nav"] == pytest.approx(100_000.0)
+    assert daily[str(d15)]["nav"] == pytest.approx(100_000.0)
+    pos = {
+        r["symbol"]: int(r["shares"])
+        for r in res.positions.filter(pl.col("date") == DATES[16]).to_dicts()
+    }
+    assert pos == {"000001": 6000, "600000": 3850, "000002": 2000}
+    ca = res.corporate_actions.filter(pl.col("portfolio") == "strategy").to_dicts()
+    by_sym = {r["symbol"]: r for r in ca}
+    assert by_sym["000001"]["event_type"] == "bonus_shares"
+    assert by_sym["000001"]["source"] == "adj_factors_ratio"
+    assert by_sym["000001"]["derived"] is True
+    assert by_sym["000001"]["shares_added"] == pytest.approx(2000.0)
+    assert by_sym["600000"]["source"] == "adj_factors_ratio"
+    assert by_sym["600000"]["shares_added"] == pytest.approx(350.0)
+    assert "000002" not in by_sym  # non-adjusting share row ignored
+    resolution = res.info["corporate_actions"]["resolution"]
+    assert resolution["derived_from_factor"] == 1
+    assert resolution["reconciled_from_factor"] == 1
+    assert resolution["ignored_non_adjusting_share_rows"] == 1
+
+
+def test_universe_board_filter() -> None:
+    bars = _frame(
+        ["600000", "688001"],
+        DATES,
+        {"600000": [10.0] * 30, "688001": [10.0] * 30},
+    )
+    specs = [
+        {"symbol": "600000", "exchange": "SH", "board": "main"},
+        {"symbol": "688001", "exchange": "SH", "board": "star"},
+    ]
+    cfg = _base_cfg(
+        strategy="custom_weights",
+        weighting="custom",
+        custom_weights={"600000": 0.5, "688001": 0.5},
+        boards=("star",),
+    )
+    res = _run(bars, specs, cfg)
+    traded = {t["symbol"] for t in res.trades.to_dicts()}
+    assert traded == {"688001"}
+    assert res.info["selection"]["filter_reason_counts"].get("board_excluded") == 2
+    assert res.info["universe_filters"]["boards"] == ["star"]

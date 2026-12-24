@@ -66,6 +66,7 @@ from quantlab.execution.rules import (
 )
 from quantlab.factors.compute import compute_factor_panel
 from quantlab.portfolio.config import PortfolioConfig
+from quantlab.portfolio.corporate_actions import resolve_corporate_actions
 from quantlab.portfolio.data import prepare_bars
 from quantlab.strategies.registry import strategy_spec
 from quantlab.universe.calendar import TradingCalendar
@@ -203,6 +204,8 @@ CORPORATE_ACTION_SCHEMA: dict[str, pl.DataType] = {
     "record_date": pl.Date,
     "pay_date": pl.Date,
     "pay_date_assumed": pl.Boolean,
+    "source": pl.String,
+    "derived": pl.Boolean,
 }
 
 
@@ -392,6 +395,7 @@ def _filter_candidates(
     sig_list_pos: int,
     exec_ord: int,
     market_ok: np.ndarray,
+    board_ok: np.ndarray,
     custom_ok: np.ndarray,
     st_true_mask: np.ndarray,
     st_unknown_mask: np.ndarray,
@@ -419,6 +423,7 @@ def _filter_candidates(
     _fail((list_ord[cols] > sig_ord) | (list_ord[cols] >= 10**9), "not_listed_or_unknown_list_date")
     _fail(exec_ord >= delist_ord[cols], "delisted_or_delisting")
     _fail(~market_ok[cols], "market_excluded")
+    _fail(~board_ok[cols], "board_excluded")
     _fail(~custom_ok[cols], "custom_symbol_excluded")
     if config.min_listing_days > 0:
         listing_days = sig_list_pos - list_pos[cols]
@@ -627,6 +632,11 @@ def run_portfolio_backtest(
         for x in universe["exchange"].to_list()
     )
     market_ok = np.array([e in config.markets for e in exchanges], dtype=bool)
+    board_ok = (
+        np.array([bk in set(config.boards) for bk in board_kinds], dtype=bool)
+        if config.boards
+        else np.ones(n_syms, dtype=bool)
+    )
     custom_ok = np.ones(n_syms, dtype=bool)
     if config.universe_symbols:
         allowed = set(config.universe_symbols)
@@ -751,74 +761,52 @@ def run_portfolio_backtest(
         "delisted_settlement_proceeds": 0.0,
         "delisted_settlement_realized_pnl": 0.0,
     }
-    if (
-        stock_dividends is not None
-        and stock_dividends.height
-        and {"symbol", "ex_date"} <= set(stock_dividends.columns)
-    ):
-        dv = stock_dividends
-        for name in (
-            "cash_dividend_per_share",
-            "bonus_shares_per_share",
-            "transfer_shares_per_share",
-        ):
-            if name not in dv.columns:
-                dv = dv.with_columns(pl.lit(0.0, dtype=pl.Float64).alias(name))
-        for name in ("record_date", "pay_date"):
-            if name not in dv.columns:
-                dv = dv.with_columns(pl.lit(None, dtype=pl.Date).alias(name))
-        dv = (
-            dv.select(
-                pl.col("symbol").cast(pl.String),
-                pl.col("ex_date").cast(pl.Date),
-                pl.col("cash_dividend_per_share").cast(pl.Float64).fill_null(0.0),
-                pl.col("bonus_shares_per_share").cast(pl.Float64).fill_null(0.0),
-                pl.col("transfer_shares_per_share").cast(pl.Float64).fill_null(0.0),
-                pl.col("record_date").cast(pl.Date),
-                pl.col("pay_date").cast(pl.Date),
-            )
-            .drop_nulls(["symbol", "ex_date"])
-            .filter(
-                pl.col("ex_date").is_in(list(window_set))
-                & pl.col("symbol").is_in(symbols)
-            )
-            .sort("symbol", "ex_date")
+    ca_resolution_stats: dict[str, int] = {}
+    resolved_ca, ca_resolution_stats = resolve_corporate_actions(
+        symbols=symbols,
+        stock_dividends=stock_dividends,
+        adj_factors=adj_factors,
+        bars=prepared,
+        start_date=window[0],
+        end_date=window[-1],
+    )
+    for r in resolved_ca:
+        col = sym_to_idx.get(r["symbol"])
+        row = window_date_to_row.get(r["ex_date"])
+        if col is None or row is None:
+            continue
+        cash = float(r["cash"] or 0.0)
+        bonus = float(r["bonus"] or 0.0)
+        transfer = float(r["transfer"] or 0.0)
+        if cash <= 0 and bonus <= 0 and transfer <= 0:
+            continue
+        pay_date = r["pay_date"] if isinstance(r["pay_date"], dt.date) else None
+        record_date = r["record_date"] if isinstance(r["record_date"], dt.date) else None
+        ca_events_by_row.setdefault(row, []).append(
+            {
+                "col": col,
+                "symbol": r["symbol"],
+                "cash": cash,
+                "bonus": bonus,
+                "transfer": transfer,
+                "record_date": record_date,
+                "pay_date": pay_date,
+                "source": r.get("source"),
+                "derived": bool(r.get("derived")),
+            }
         )
-        for r in dv.to_dicts():
-            col = sym_to_idx.get(r["symbol"])
-            row = window_date_to_row.get(r["ex_date"])
-            if col is None or row is None:
-                continue
-            cash = float(r["cash_dividend_per_share"] or 0.0)
-            bonus = float(r["bonus_shares_per_share"] or 0.0)
-            transfer = float(r["transfer_shares_per_share"] or 0.0)
-            if cash <= 0 and bonus <= 0 and transfer <= 0:
-                continue
-            pay_date = r["pay_date"] if isinstance(r["pay_date"], dt.date) else None
-            record_date = r["record_date"] if isinstance(r["record_date"], dt.date) else None
-            ca_events_by_row.setdefault(row, []).append(
-                {
-                    "col": col,
-                    "symbol": r["symbol"],
-                    "cash": cash,
-                    "bonus": bonus,
-                    "transfer": transfer,
-                    "record_date": record_date,
-                    "pay_date": pay_date,
-                }
-            )
-            bucket = ca_ref_by_row.setdefault(row, {}).setdefault(col, [0.0, 0.0, 0.0])
-            bucket[0] += cash
-            bucket[1] += bonus
-            bucket[2] += transfer
-            ca_stats["events_in_window"] += 1
-            if cash > 0:
-                if pay_date is None:
-                    ca_stats["pay_date_unknown_assumed_ex_date"] += 1
-                elif pay_date > r["ex_date"]:
-                    ca_stats["pay_date_deferred"] += 1
-                else:
-                    ca_stats["pay_date_immediate_known"] += 1
+        bucket = ca_ref_by_row.setdefault(row, {}).setdefault(col, [0.0, 0.0, 0.0])
+        bucket[0] += cash
+        bucket[1] += bonus
+        bucket[2] += transfer
+        ca_stats["events_in_window"] += 1
+        if cash > 0:
+            if pay_date is None:
+                ca_stats["pay_date_unknown_assumed_ex_date"] += 1
+            elif pay_date > r["ex_date"]:
+                ca_stats["pay_date_deferred"] += 1
+            else:
+                ca_stats["pay_date_immediate_known"] += 1
 
     # -------------------------------------------------- rebalance schedule
     t0 = time.perf_counter()
@@ -956,6 +944,7 @@ def run_portfolio_backtest(
                         sig_list_pos=sig_list_pos,
                         exec_ord=exec_ord,
                         market_ok=market_ok,
+                        board_ok=board_ok,
                         custom_ok=custom_ok,
                         st_true_mask=st_true_mask,
                         st_unknown_mask=st_unknown_mask,
@@ -1025,6 +1014,7 @@ def run_portfolio_backtest(
                     sig_list_pos=sig_list_pos,
                     exec_ord=exec_ord,
                     market_ok=market_ok,
+                    board_ok=board_ok,
                     custom_ok=custom_ok,
                     st_true_mask=st_true_mask,
                     st_unknown_mask=st_unknown_mask,
@@ -1078,6 +1068,7 @@ def run_portfolio_backtest(
                     sig_list_pos=sig_list_pos,
                     exec_ord=exec_ord,
                     market_ok=market_ok,
+                    board_ok=board_ok,
                     custom_ok=custom_ok,
                     st_true_mask=st_true_mask,
                     st_unknown_mask=st_unknown_mask,
@@ -1152,6 +1143,7 @@ def run_portfolio_backtest(
                 sig_list_pos=sig_list_pos,
                 exec_ord=exec_ord,
                 market_ok=market_ok,
+                board_ok=board_ok,
                 custom_ok=custom_ok,
                 st_true_mask=st_true_mask,
                 st_unknown_mask=st_unknown_mask,
@@ -1431,6 +1423,8 @@ def run_portfolio_backtest(
                             "record_date": None,
                             "pay_date": pay_date,
                             "pay_date_assumed": False,
+                        "source": "automatic",
+                        "derived": False,
                         }
                     )
                 else:
@@ -1464,6 +1458,8 @@ def run_portfolio_backtest(
                             "record_date": None,
                             "pay_date": pay_date,
                             "pay_date_assumed": False,
+                        "source": "automatic",
+                        "derived": False,
                         }
                     )
                 else:
@@ -1530,6 +1526,8 @@ def run_portfolio_backtest(
                             "record_date": record_date,
                             "pay_date": pay_date,
                             "pay_date_assumed": bool(pay_assumed),
+                            "source": str(ev.get("source") or "stock_dividends"),
+                            "derived": bool(ev.get("derived", False)),
                         }
                     )
             b_before = float(bench_shares[col])
@@ -1581,6 +1579,8 @@ def run_portfolio_backtest(
                             "record_date": record_date,
                             "pay_date": pay_date,
                             "pay_date_assumed": bool(pay_assumed),
+                            "source": str(ev.get("source") or "stock_dividends"),
+                            "derived": bool(ev.get("derived", False)),
                         }
                     )
 
@@ -2142,6 +2142,8 @@ def run_portfolio_backtest(
                         "record_date": None,
                         "pay_date": d,
                         "pay_date_assumed": False,
+                        "source": "automatic",
+                        "derived": False,
                     }
                 )
             bench_settle = np.nonzero((bench_shares > 0) & (delist_ord <= d_ord))[0]
@@ -2173,6 +2175,8 @@ def run_portfolio_backtest(
                         "record_date": None,
                         "pay_date": d,
                         "pay_date_assumed": False,
+                        "source": "automatic",
+                        "derived": False,
                     }
                 )
         strat_pv = float(np.dot(strategy_shares.astype(np.float64), marks))
@@ -2558,7 +2562,19 @@ def run_portfolio_backtest(
         f"({ca_stats['pay_date_deferred']} deferred event(s)); when pay_date is unavailable "
         f"({ca_stats['pay_date_unknown_assumed_ex_date']} event(s)) cash is credited on ex-date "
         "as a documented approximation. Bonus/transfer shares are added on ex-date; fractional "
-        "shares are floored for the strategy and kept fractional for the gross benchmark."
+        "shares are floored for the strategy and kept fractional for the gross benchmark. "
+        "Events are reconciled against adj_factors: "
+        f"{ca_resolution_stats.get('rows_from_dividend_table', 0)} row(s) from stock_dividends, "
+        f"{ca_resolution_stats.get('derived_from_factor', 0)} derived from adj-factor ratio "
+        "(missing stock_dividends record), "
+        f"{ca_resolution_stats.get('reconciled_from_factor', 0)} reconciled to adj-factor ratio "
+        "(row disagreed with the factor jump), "
+        f"{ca_resolution_stats.get('ignored_non_adjusting_share_rows', 0)} non-adjusting share "
+        "row(s) ignored (no adj-factor change), "
+        f"{ca_resolution_stats.get('cash_only_without_factor_change', 0)} cash-only row(s) "
+        "applied without a factor change. Derived events use transfer = factor_ratio - 1 "
+        "(cash = 0), which preserves total return on the ex-date exactly; the cash/share split "
+        "for those events is an approximation."
     )
     notes.append(
         "Daily account fields: cash = immediately available cash; frozen_cash = 0 because every "
@@ -2668,6 +2684,7 @@ def run_portfolio_backtest(
         "universe_mode": config.universe_mode,
         "universe_filters": {
             "markets": list(config.markets),
+            "boards": list(config.boards),
             "custom_symbols_count": len(config.universe_symbols),
             "min_listing_days": config.min_listing_days,
             "exclude_st": config.exclude_st,
@@ -2712,6 +2729,7 @@ def run_portfolio_backtest(
         "limit_status": limit_info,
         "corporate_actions": {
             **ca_stats,
+            "resolution": ca_resolution_stats,
             "log_rows": int(ca_df.height),
             "log_rows_by_portfolio": dict(Counter(ca_df["portfolio"].to_list()))
             if ca_df.height

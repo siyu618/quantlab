@@ -148,6 +148,7 @@ def portfolio_config_from_mapping(data: dict[str, Any]) -> PortfolioConfig:
         st_covered_exchanges=tuple(universe.get("st_covered_exchanges") or ("SZ",)),
         universe_mode=str(universe.get("mode") or universe.get("universe_mode") or "research").lower(),
         markets=tuple(markets),
+        boards=tuple(universe.get("boards") or ()),
         universe_symbols=tuple(symbols),
         min_listing_days=int(universe.get("min_listing_days", 0)),
         exclude_suspended=bool(universe.get("exclude_suspended", True)),

@@ -500,6 +500,101 @@ def _duplicate_rows_small(store: DataStore, dataset: str) -> int:
     return int(frame.height - frame.select(pk).unique().height)
 
 
+def _corporate_action_coverage(
+    store: DataStore, analysis_start: dt.date, analysis_end: dt.date
+) -> dict[str, Any]:
+    """Compare adj-factor changes with stock_dividends ex-date records (2015+)."""
+    adj = store.read_dataset("adj_factors")
+    divs = store.read_dataset("stock_dividends")
+    out: dict[str, Any] = {
+        "basis": "adj_factors hfq_factor changes vs stock_dividends rows with non-zero cash/bonus/transfer",
+        "adj_factor_change_events": 0,
+        "matched_dividend_rows": 0,
+        "missing_dividend_rows": 0,
+        "share_rows_without_factor_change": 0,
+        "samples_missing": [],
+        "samples_share_without_change": [],
+        "note": (
+            "Sina hfq factors are authoritative for symbols with varying factors; the engine "
+            "derives a value-preserving transfer ratio (factor_ratio - 1) for missing rows, "
+            "reconciles disagreeing rows to the factor jump, and ignores share rows without a "
+            "factor change (non-adjusting restructuring issuances)."
+        ),
+    }
+    if adj is None or adj.height == 0 or not {"symbol", "effective_date", "hfq_factor"} <= set(adj.columns):
+        return out
+    a = (
+        adj.select(
+            pl.col("symbol").cast(pl.String),
+            pl.col("effective_date").cast(pl.Date),
+            pl.col("hfq_factor").cast(pl.Float64),
+        )
+        .drop_nulls()
+        .filter(pl.col("hfq_factor") > 0)
+        .unique(subset=["symbol", "effective_date"], keep="last")
+        .sort("symbol", "effective_date")
+        .with_columns(pl.col("hfq_factor").shift(1).over("symbol").alias("prev_f"))
+    )
+    chg = a.filter(
+        pl.col("prev_f").is_not_null()
+        & (pl.col("effective_date") >= pl.lit(analysis_start, dtype=pl.Date))
+        & (pl.col("effective_date") <= pl.lit(analysis_end, dtype=pl.Date))
+        & ((pl.col("hfq_factor") / pl.col("prev_f") - 1.0).abs() > 1e-4)
+    ).with_columns((pl.col("hfq_factor") / pl.col("prev_f")).alias("ratio"))
+    out["adj_factor_change_events"] = int(chg.height)
+    if chg.height == 0:
+        return out
+    div_keys = pl.DataFrame(
+        schema={"symbol": pl.String, "effective_date": pl.Date}
+    )
+    share_keys = pl.DataFrame(schema={"symbol": pl.String, "effective_date": pl.Date})
+    if divs is not None and divs.height and {"symbol", "ex_date"} <= set(divs.columns):
+        dv = divs.select(
+            pl.col("symbol").cast(pl.String),
+            pl.col("ex_date").cast(pl.Date).alias("effective_date"),
+            (
+                pl.col("cash_dividend_per_share").cast(pl.Float64).fill_null(0.0)
+                if "cash_dividend_per_share" in divs.columns
+                else pl.lit(0.0, dtype=pl.Float64)
+            ).alias("cash"),
+            (
+                pl.col("bonus_shares_per_share").cast(pl.Float64).fill_null(0.0)
+                if "bonus_shares_per_share" in divs.columns
+                else pl.lit(0.0, dtype=pl.Float64)
+            ).alias("bonus"),
+            (
+                pl.col("transfer_shares_per_share").cast(pl.Float64).fill_null(0.0)
+                if "transfer_shares_per_share" in divs.columns
+                else pl.lit(0.0, dtype=pl.Float64)
+            ).alias("transfer"),
+        ).drop_nulls(["symbol", "effective_date"])
+        dv = dv.filter((pl.col("cash") > 0) | (pl.col("bonus") > 0) | (pl.col("transfer") > 0))
+        div_keys = dv.select("symbol", "effective_date").unique()
+        share_keys = dv.filter((pl.col("bonus") > 0) | (pl.col("transfer") > 0)).select(
+            "symbol", "effective_date"
+        ).unique()
+    joined = chg.select("symbol", "effective_date").join(
+        div_keys.with_columns(pl.lit(True).alias("_m")), on=["symbol", "effective_date"], how="left"
+    )
+    missing = joined.filter(pl.col("_m").is_null())
+    out["matched_dividend_rows"] = int(joined.height - missing.height)
+    out["missing_dividend_rows"] = int(missing.height)
+    out["samples_missing"] = [
+        f"{r['symbol']}@{r['effective_date']}" for r in missing.head(20).to_dicts()
+    ]
+    if share_keys.height:
+        sh = share_keys.join(
+            chg.select("symbol", "effective_date").with_columns(pl.lit(True).alias("_m")),
+            on=["symbol", "effective_date"],
+            how="left",
+        ).filter(pl.col("_m").is_null())
+        out["share_rows_without_factor_change"] = int(sh.height)
+        out["samples_share_without_change"] = [
+            f"{r['symbol']}@{r['effective_date']}" for r in sh.head(20).to_dicts()
+        ]
+    return out
+
+
 def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[str, Any]:
     """Collect coverage + data quality facts from the warehouse."""
     generated_at = now_iso()
@@ -986,6 +1081,31 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
             "note": "historical suspension history incomplete; absence is UNKNOWN",
         },
     }
+    corp_ca_cov = _corporate_action_coverage(store, analysis_start, analysis_end)
+    if corp_ca_cov["missing_dividend_rows"]:
+        issues.append(
+            {
+                "kind": "quality",
+                "dataset": "stock_dividends",
+                "message": (
+                    f"{corp_ca_cov['missing_dividend_rows']} adj-factor change event(s) since "
+                    f"{analysis_start} have no matching stock_dividends row; backtest accounting "
+                    "reconciles them from the adj-factor ratio (derived transfer = ratio - 1)."
+                ),
+            }
+        )
+    if corp_ca_cov["share_rows_without_factor_change"]:
+        issues.append(
+            {
+                "kind": "quality",
+                "dataset": "stock_dividends",
+                "message": (
+                    f"{corp_ca_cov['share_rows_without_factor_change']} share bonus/transfer row(s) "
+                    "have no adj-factor change on their ex-date (non-adjusting issuances or wrong "
+                    "ex-date); backtest accounting ignores these rows for factor-covered symbols."
+                ),
+            }
+        )
     return {
         "report_kind": "data_audit",
         "generated_at": generated_at,
@@ -1059,6 +1179,7 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
                 "max_date": max((e["max_date"] for e in etf_div_files if e.get("max_date")), default=None),
             },
         },
+        "corporate_action_coverage": corp_ca_cov,
         "delisted": {
             "total": len(delisted_syms),
             "with_bars": len(delisted_with_bars),
@@ -1282,6 +1403,17 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"| `etf_dividends` | {e['files']} | {e['rows']} | {e['symbols']} | {e['attempted_symbols']} | "
         f"{e['etf_bars_symbols']} | {e['missing_for_etf_bars_symbols']} | - | {e['min_date']}..{e['max_date']} |"
     )
+    L.append("")
+    cov = adj.get("corporate_action_coverage") or {}
+    if cov:
+        L.append(
+            f"- Corporate-action reconciliation basis: adj-factor changes in window = "
+            f"**{cov.get('adj_factor_change_events', 0)}**; matched stock_dividends rows = "
+            f"**{cov.get('matched_dividend_rows', 0)}**; missing dividend rows = "
+            f"**{cov.get('missing_dividend_rows', 0)}** (derived from factor ratio by the engine); "
+            f"share rows without factor change = **{cov.get('share_rows_without_factor_change', 0)}** "
+            "(ignored for factor-covered symbols)."
+        )
     L.append("")
 
     # Delisted
