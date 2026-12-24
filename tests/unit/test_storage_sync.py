@@ -403,3 +403,37 @@ def test_partition_scoped_failure_gaps_survive_other_success_and_clear_on_retry(
     assert s2["status"] == "succeeded"
     codes2 = {g["code"] for g in store.db.list_gaps(dataset="stock_bars")}
     assert "all_sources_failed@symbol=600519" not in codes2
+
+
+def test_bar_planning_clamps_to_trading_days_no_empty_head_tasks(store: DataStore) -> None:
+    provider = FakeProvider()
+    # Sync reference (calendar 2024 business days) and bars starting on the
+    # first trading day 2024-01-02, while requesting from 2023-12-30.
+    run_sync(store, provider, _opts(datasets=["reference"], start=None, end=None))
+    s1 = run_sync(
+        store,
+        provider,
+        _opts(
+            datasets=["bars"],
+            etf_symbols=["510300"],
+            start=dt.date(2024, 1, 1),
+            end=dt.date(2024, 1, 10),
+        ),
+    )
+    assert s1["status"] == "succeeded"
+    provider.calls.clear()
+    # Re-sync requesting from 2023-12-30 (non-trading days before first bar):
+    # clamping to calendar trading days must yield up_to_date, not head fetches.
+    s2 = run_sync(
+        store,
+        provider,
+        _opts(
+            datasets=["bars"],
+            etf_symbols=["510300"],
+            start=dt.date(2023, 12, 30),
+            end=dt.date(2024, 1, 10),
+        ),
+    )
+    assert s2["status"] == "succeeded"
+    assert [c for c in provider.calls if c[0] == "get_etf_bars"] == []
+    assert all(t["status"] == "up_to_date" for t in s2["tasks"])

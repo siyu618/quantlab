@@ -299,6 +299,15 @@ def plan_core_tasks(
                 }[dataset]
                 raise QuantlabError(f"dataset {dataset} requires {flag}")
             start, end = _require_range(options, dataset)
+            # Clamp requested bounds to actual trading days in the stored
+            # calendar so we do not generate empty head-range tasks for
+            # non-trading days (e.g. start=2015-01-01 when the first trading
+            # day is 2015-01-05 and all bars already start there).
+            if store.has_rows("trade_calendar"):
+                cal = store.read_dataset("trade_calendar", start=start, end=end)
+                cal_dates = [d for d in cal["trade_date"].to_list() if d is not None] if cal.height else []
+                if cal_dates:
+                    start, end = min(cal_dates), max(cal_dates)
             fetch = {
                 "stock_bars": provider.get_stock_bars,
                 "etf_bars": provider.get_etf_bars,
