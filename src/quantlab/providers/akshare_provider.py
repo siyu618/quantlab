@@ -957,6 +957,27 @@ class AKShareProvider(DataProvider):
             note="Event table; date range params are ignored by the source.",
         )
         raws = [res.raw] if res.raw is not None else []
+        if res.call.status == "error" and "hfq factor not available" in (res.call.error or ""):
+            # Observed for CDR 689009: Sina explicitly reports that no hfq factor
+            # table exists. Record as a gap with zero events (raw-close signals
+            # only) rather than an unresolved partial fetch.
+            return FetchResult(
+                dataset="adj_factors",
+                standard=schemas.empty_frame("adj_factors"),
+                raws=raws,
+                calls=[res.call],
+                gaps=[
+                    GapRecord(
+                        dataset="adj_factors",
+                        code="adj_factor_unavailable",
+                        message=(
+                            f"{sym}: Sina hfq-factor endpoint reports no factor table "
+                            "('sina hfq factor not available'); no factor events stored."
+                        ),
+                    )
+                ],
+                complete=True,
+            )
         if res.call.status != "ok" or res.raw is None:
             return FetchResult(
                 dataset="adj_factors",

@@ -858,3 +858,16 @@ def test_bars_no_history_from_primary_sources_is_valid_empty(fake_ak: FakeAK) ->
     assert res.standard.height == 0
     assert any(g.code == "symbol_not_available" for g in res.gaps)
     assert not any(c[0] == "stock_zh_a_hist_em" for c in fake_ak.calls)
+
+
+def test_adj_factors_unavailable_is_gap_complete(fake_ak: FakeAK) -> None:
+    def no_factor(**kwargs: Any) -> pd.DataFrame:
+        raise ValueError("sina hfq factor not available")
+
+    fake_ak.stock_zh_a_hist_sina = no_factor  # type: ignore[method-assign]
+    res = _provider(fake_ak, retry=RetryConfig(max_attempts=1, base_delay=0.0)).get_adj_factors(
+        "689009"
+    )
+    assert res.complete is True
+    assert res.standard.height == 0
+    assert any(g.code == "adj_factor_unavailable" for g in res.gaps)
