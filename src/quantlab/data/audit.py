@@ -10,6 +10,7 @@ counts. Reports are written as Markdown + HTML + JSON under
 from __future__ import annotations
 
 import bisect
+import contextlib
 import datetime as dt
 import html
 import json
@@ -368,9 +369,18 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
     delist_rows = delistings.to_dicts() if delistings.height else []
 
     try:
-        analysis_end = latest_closed_trading_day(cal, now)
+        latest_closed = latest_closed_trading_day(cal, now)
     except QuantlabError:
-        analysis_end = cal[-1] if cal else dt.date.today()
+        latest_closed = cal[-1] if cal else dt.date.today()
+    bar_max_dates: list[dt.date] = []
+    for _ds in ("stock_bars", "etf_bars", "index_bars"):
+        for _e in by_ds.get(_ds, []):
+            if _e.get("max_date"):
+                with contextlib.suppress(ValueError):
+                    bar_max_dates.append(dt.date.fromisoformat(str(_e["max_date"])[:10]))
+    # Completeness window ends at the last synced bar date, which may lag the
+    # latest closed trading day if the warehouse has not been updated yet.
+    analysis_end = min(latest_closed, max(bar_max_dates)) if bar_max_dates else latest_closed
     analysis_start = max(ANALYSIS_START, cal[0]) if cal else ANALYSIS_START
 
     by_exchange: dict[str, int] = {}
@@ -382,6 +392,7 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
         board = r.get("board") or "?"
         by_board[board] = by_board.get(board, 0) + 1
         list_dates[str(r["symbol"])] = r.get("list_date")
+    current_syms = set(list_dates)
     delist_by_exchange: dict[str, int] = {}
     delist_dates: dict[str, dt.date | None] = {}
     for r in delist_rows:
@@ -392,7 +403,6 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
         if sym not in list_dates:
             # Delisted-only symbols get their listing date from delistings.
             list_dates[sym] = r.get("list_date")
-    current_syms = set(list_dates)
     delisted_syms = set(delist_dates)
     delisted_only = sorted(delisted_syms - current_syms)
 
@@ -427,6 +437,9 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
         store, "index_bars", cal, cal_set, analysis_start=analysis_start, analysis_end=analysis_end
     )
     scans = {"stock_bars": stock_scan, "etf_bars": etf_scan, "index_bars": index_scan}
+    stock_scan["completeness"]["symbols_without_bars"] = len(
+        (current_syms | delisted_syms) - set(stock_scan["symbol_rows"])
+    )
 
     # --------------------------------------------------- other dataset stats
     duplicates_small: dict[str, int] = {}
@@ -684,6 +697,7 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
         "scope": {
             "analysis_start": str(analysis_start),
             "analysis_end": str(analysis_end),
+            "latest_closed_trading_day": str(latest_closed),
             "calendar_start": str(cal[0]) if cal else None,
             "calendar_end": str(cal[-1]) if cal else None,
             "calendar_days": len(cal),
@@ -803,7 +817,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"- Generated at (UTC): `{report['generated_at']}`\n"
         f"- Data version: `{report['data_version']}`\n"
         f"- Analysis window: `{report['scope']['analysis_start']}` .. `{report['scope']['analysis_end']}` "
-        f"(calendar `{report['scope']['calendar_start']}` .. `{report['scope']['calendar_end']}`, "
+        f"(latest closed trading day `{report['scope'].get('latest_closed_trading_day', report['scope']['analysis_end'])}`; "
+        f"calendar `{report['scope']['calendar_start']}` .. `{report['scope']['calendar_end']}`, "
         f"{report['scope']['calendar_days']} days)"
     )
     L.append("")
@@ -821,6 +836,7 @@ def render_markdown(report: dict[str, Any]) -> str:
     L.append(f"| Delisted stocks (SSE+SZSE) | {ref['delistings']} |")
     L.append(f"| Universe (current + delisted) | {ref['universe_current_plus_delisted']} |")
     L.append(f"| Stocks with daily bars | {bars['symbols_with_bars']} |")
+    L.append(f"| Universe symbols without bars | {bars.get('symbols_without_bars', 0)} |")
     L.append(f"| Stock bar rows | {report['quality']['stock_bars']['rows']} |")
     L.append(f"| Stock completeness rate | {bars['completeness_rate_pct']}% |")
     L.append(f"| Missing listed-window days (unclassified) | {bars['missing_unclassified_days']} |")
