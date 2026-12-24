@@ -1,0 +1,2440 @@
+"""Multi-asset daily portfolio backtest engine (Phase 2).
+
+Responsibilities kept deliberately separated:
+
+* ``quantlab.universe`` — trading calendar, point-in-time eligibility, filters,
+  tri-state status coverage.
+* ``quantlab.factors`` — backward-looking factor panel.
+* ``quantlab.strategies`` — selection specification (factor/direction/top-K).
+* ``quantlab.execution`` — cost model (historical fees), slippage, lot sizing,
+  order states, rejection reasons, limit-price rules.
+* ``quantlab.accounting`` — corporate actions, weighted-average cost basis,
+  realized/unrealized P&L, dividend receivables, account identity.
+* ``quantlab.analytics`` — performance, risk, benchmark-relative metrics.
+
+Core timing / pricing rules (unchanged from Phase 1):
+
+* Signals/factors use data <= close of day *t*; target weights execute at the
+  **open of the next trading day** *t+1*. The last day's signal is never filled.
+* Raw unadjusted prices are used for execution, cash and valuation. Adjusted
+  closes (raw close x total-return factor) are used only for signals/factors;
+  corporate actions are applied separately (cash dividends + bonus/transfer
+  shares) so returns are never double counted.
+* Missing/excluded bars, zero-volume bars and delisted names block trading that
+  day; valuation carries the last valid close (delisted holdings are frozen and
+  optionally haircut per policy).
+* Orders are attempted sells-first then buys, in deterministic symbol/weight
+  order; cash never negative, long-only, no leverage, T+1 tracked explicitly.
+"""
+
+from __future__ import annotations
+
+import bisect
+import datetime as dt
+import math
+import time
+from collections import Counter
+from dataclasses import dataclass, field
+from typing import Any
+
+import numpy as np
+import polars as pl
+
+from quantlab.accounting.account import (
+    bonus_shares_after,
+    check_account_identity,
+    cost_basis_after_buy,
+    dividend_amounts,
+    realized_pnl_on_sell,
+)
+from quantlab.analytics.performance import (
+    compare_returns,
+    comparison_metrics,
+    compute_period_metrics,
+    compute_portfolio_metrics,
+    compute_yearly_returns,
+)
+from quantlab.errors import BacktestError
+from quantlab.execution.costs import Broker, CostModel
+from quantlab.execution.models import Order, OrderStatus, RejectionReason
+from quantlab.execution.rules import (
+    board_of,
+    ex_rights_reference_price,
+    theoretical_limit_reason,
+)
+from quantlab.factors.compute import compute_factor_panel
+from quantlab.portfolio.config import PortfolioConfig
+from quantlab.portfolio.data import prepare_bars
+from quantlab.strategies.registry import strategy_spec
+from quantlab.universe.calendar import TradingCalendar
+from quantlab.universe.universe import build_reference_universe
+
+DAILY_SCHEMA: dict[str, pl.DataType] = {
+    "date": pl.Date,
+    "nav": pl.Float64,
+    "total_assets": pl.Float64,
+    "drawdown": pl.Float64,
+    "cash": pl.Float64,
+    "dividends_receivable": pl.Float64,
+    "position_value": pl.Float64,
+    "position_weight": pl.Float64,
+    "cash_weight": pl.Float64,
+    "n_positions": pl.Int64,
+    "dividend_cash": pl.Float64,
+    "traded_notional": pl.Float64,
+    "trade_count": pl.Int64,
+    "order_count": pl.Int64,
+    "rejected_order_count": pl.Int64,
+    "commission": pl.Float64,
+    "stamp_duty": pl.Float64,
+    "transfer_fee": pl.Float64,
+    "slippage_cost": pl.Float64,
+    "realized_pnl": pl.Float64,
+    "unrealized_pnl": pl.Float64,
+    "cost_basis": pl.Float64,
+    "benchmark_ew_nav": pl.Float64,
+    "benchmark_ew_drawdown": pl.Float64,
+    "benchmark_ew_cash": pl.Float64,
+    "benchmark_ew_dividends_receivable": pl.Float64,
+    "benchmark_ew_position_value": pl.Float64,
+    "benchmark_ew_position_weight": pl.Float64,
+    "benchmark_ew_dividend_cash": pl.Float64,
+    "benchmark_index_nav": pl.Float64,
+    "benchmark_index_drawdown": pl.Float64,
+}
+
+TRADE_SCHEMA: dict[str, pl.DataType] = {
+    "date": pl.Date,
+    "signal_date": pl.Date,
+    "symbol": pl.String,
+    "side": pl.String,
+    "shares": pl.Int64,
+    "open_price": pl.Float64,
+    "exec_price": pl.Float64,
+    "notional": pl.Float64,
+    "commission": pl.Float64,
+    "stamp_duty": pl.Float64,
+    "transfer_fee": pl.Float64,
+    "slippage_cost": pl.Float64,
+    "cash_after": pl.Float64,
+    "shares_after": pl.Int64,
+    "realized_pnl": pl.Float64,
+    "cost_basis_after": pl.Float64,
+    "reason": pl.String,
+}
+
+ORDER_SCHEMA: dict[str, pl.DataType] = {
+    "order_id": pl.String,
+    "date": pl.Date,
+    "signal_date": pl.Date,
+    "symbol": pl.String,
+    "side": pl.String,
+    "target_weight": pl.Float64,
+    "signal_value": pl.Float64,
+    "rank": pl.Int64,
+    "factor": pl.String,
+    "requested_shares": pl.Int64,
+    "filled_shares": pl.Int64,
+    "status": pl.String,
+    "reason": pl.String,
+    "open_price": pl.Float64,
+    "exec_price": pl.Float64,
+    "notional": pl.Float64,
+    "commission": pl.Float64,
+    "stamp_duty": pl.Float64,
+    "transfer_fee": pl.Float64,
+    "slippage_cost": pl.Float64,
+    "cash_after": pl.Float64,
+    "shares_after": pl.Int64,
+}
+
+SIGNAL_SCHEMA: dict[str, pl.DataType] = {
+    "date": pl.Date,
+    "execution_date": pl.Date,
+    "symbol": pl.String,
+    "factor": pl.String,
+    "factor_value": pl.Float64,
+    "rank": pl.Int64,
+    "selected": pl.Boolean,
+    "target_weight": pl.Float64,
+    "candidates": pl.Int64,
+    "eligible": pl.Int64,
+    "selected_count": pl.Int64,
+}
+
+POSITION_SCHEMA: dict[str, pl.DataType] = {
+    "date": pl.Date,
+    "symbol": pl.String,
+    "shares": pl.Int64,
+    "sellable": pl.Int64,
+    "close": pl.Float64,
+    "mark_price": pl.Float64,
+    "market_value": pl.Float64,
+    "cost_basis": pl.Float64,
+    "avg_cost": pl.Float64,
+    "unrealized_pnl": pl.Float64,
+    "weight": pl.Float64,
+    "target_weight": pl.Float64,
+    "delisted_frozen": pl.Boolean,
+}
+
+CORPORATE_ACTION_SCHEMA: dict[str, pl.DataType] = {
+    "date": pl.Date,
+    "symbol": pl.String,
+    "portfolio": pl.String,
+    "event_type": pl.String,
+    "shares_before": pl.Float64,
+    "cash_dividend_per_share": pl.Float64,
+    "bonus_shares_per_share": pl.Float64,
+    "transfer_shares_per_share": pl.Float64,
+    "gross_cash": pl.Float64,
+    "tax": pl.Float64,
+    "net_cash": pl.Float64,
+    "cash_credited": pl.Float64,
+    "receivable_added": pl.Float64,
+    "receivable_released": pl.Float64,
+    "shares_added": pl.Float64,
+    "shares_after": pl.Float64,
+    "record_date": pl.Date,
+    "pay_date": pl.Date,
+    "pay_date_assumed": pl.Boolean,
+}
+
+
+@dataclass
+class PortfolioBacktestResult:
+    daily: pl.DataFrame
+    trades: pl.DataFrame
+    orders: pl.DataFrame
+    rejected_orders: pl.DataFrame
+    signals: pl.DataFrame
+    positions: pl.DataFrame
+    corporate_actions: pl.DataFrame
+    metrics: dict[str, Any]
+    benchmark_metrics: dict[str, Any]
+    comparison: dict[str, Any]
+    yearly_returns: dict[str, Any]
+    monthly_returns: dict[str, Any]
+    sample_metrics: dict[str, Any]
+    info: dict[str, Any]
+    notes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class _RebalancePlan:
+    row: int
+    date: dt.date
+    signal_date: dt.date
+    target_cols: np.ndarray = field(default_factory=lambda: np.array([], dtype=np.int64))
+    target_weights: np.ndarray = field(default_factory=lambda: np.array([], dtype=np.float64))
+    selection_info: dict[int, tuple[float, float | None, int]] = field(default_factory=dict)
+    bench_candidates: np.ndarray = field(default_factory=lambda: np.array([], dtype=np.int64))
+    selection_stats: dict[str, int] = field(default_factory=dict)
+
+
+def _empty(schema: dict[str, pl.DataType]) -> pl.DataFrame:
+    return pl.DataFrame(schema=schema)
+
+
+def _window_dates(
+    trade_dates: list[dt.date], config: PortfolioConfig
+) -> tuple[list[dt.date], list[dt.date], TradingCalendar]:
+    cal = TradingCalendar(tuple(trade_dates))
+    window = cal.dates_in_range(config.start_date, config.end_date)
+    if not window:
+        raise BacktestError(
+            f"no trading dates in window {config.start_date}..{config.end_date}; "
+            "check the trading calendar sync"
+        )
+    return list(cal.dates), window, cal
+
+
+def _prepare_index_benchmark(
+    index_bars: pl.DataFrame | None,
+    config: PortfolioConfig,
+    window: list[dt.date],
+    notes: list[str],
+) -> tuple[list[float | None], list[float | None], dict[str, Any]]:
+    initial = float(config.initial_capital)
+    n = len(window)
+    nav: list[float | None] = [None] * n
+    dd: list[float | None] = [None] * n
+    info: dict[str, Any] = {
+        "benchmark_index": config.benchmark_index or None,
+        "available": False,
+        "entry_date": None,
+        "missing_days": 0,
+        "note": (
+            "Broad index buy-and-hold price benchmark (price index only; no dividend component, "
+            "gross of costs); enters at the first window open and carries the last close on "
+            "missing days."
+        ),
+    }
+    if not config.benchmark_index:
+        info["note"] = "Index benchmark disabled (benchmark_index is empty)."
+        return nav, dd, info
+    if index_bars is None or index_bars.height == 0:
+        notes.append(
+            f"Benchmark index {config.benchmark_index} bars unavailable; index benchmark omitted."
+        )
+        info["note"] = "Index bars unavailable."
+        return nav, dd, info
+    frame = index_bars
+    if "symbol" in frame.columns:
+        frame = frame.filter(pl.col("symbol") == config.benchmark_index)
+    required = {"date", "open", "close"}
+    if not required <= set(frame.columns) or frame.height == 0:
+        notes.append(
+            f"Benchmark index {config.benchmark_index} bars insufficient; index benchmark omitted."
+        )
+        info["note"] = "Index bars missing required columns or empty."
+        return nav, dd, info
+    frame = (
+        frame.select(
+            pl.col("date").cast(pl.Date),
+            pl.col("open").cast(pl.Float64),
+            pl.col("close").cast(pl.Float64),
+        )
+        .drop_nulls("date")
+        .unique(subset=["date"], keep="last")
+        .sort("date")
+    )
+    window_set = set(window)
+    lookup: dict[dt.date, tuple[float | None, float | None]] = {}
+    for row in frame.to_dicts():
+        if row["date"] in window_set:
+            lookup[row["date"]] = (row["open"], row["close"])
+    entry_open: float | None = None
+    entry_date: dt.date | None = None
+    last_close: float | None = None
+    peak = initial
+    missing_days = 0
+    for i, d in enumerate(window):
+        op, cl = lookup.get(d, (None, None))
+        if op is not None and op > 0 and entry_open is None:
+            entry_open = float(op)
+            entry_date = d
+        if cl is not None and cl > 0:
+            last_close = float(cl)
+        elif entry_open is not None:
+            missing_days += 1
+        if entry_open is None or last_close is None:
+            nav[i] = None if entry_open is None else initial
+            dd[i] = None if entry_open is None else 0.0
+            continue
+        value = initial * last_close / entry_open
+        peak = max(peak, value)
+        nav[i] = value
+        dd[i] = value / peak - 1.0
+    if entry_open is None:
+        notes.append(
+            f"Benchmark index {config.benchmark_index} has no usable bar in the window; "
+            "index benchmark omitted."
+        )
+        info["note"] = "Index bars present but no usable bar inside the window."
+        return [None] * n, [None] * n, info
+    if entry_date != window[0]:
+        notes.append(
+            f"Benchmark index {config.benchmark_index} first usable bar is {entry_date} "
+            f"(window starts {window[0]}); prior days hold starting cash."
+        )
+    if missing_days:
+        notes.append(
+            f"Benchmark index {config.benchmark_index} missing on {missing_days} window day(s); "
+            "last close carried forward."
+        )
+    info.update({"available": True, "entry_date": str(entry_date), "missing_days": missing_days})
+    return nav, dd, info
+
+
+def _snapshot_lookup(
+    snap: dict[str, np.ndarray] | None, cols: np.ndarray
+) -> dict[str, np.ndarray]:
+    """Align signal-date snapshot arrays (sorted by col) to ``cols``."""
+    n = len(cols)
+    if snap is None or len(snap.get("cols", [])) == 0:
+        return {
+            "has": np.zeros(n, dtype=bool),
+            "close": np.full(n, np.nan),
+            "tradable": np.zeros(n, dtype=bool),
+            "volume": np.zeros(n, dtype=np.float64),
+            "avg_amount_20": np.full(n, np.nan),
+        }
+    snap_cols = snap["cols"]
+    pos = np.searchsorted(snap_cols, cols)
+    pos_clipped = np.clip(pos, 0, len(snap_cols) - 1)
+    found = (pos < len(snap_cols)) & (snap_cols[pos_clipped] == cols)
+    idx = pos_clipped
+    return {
+        "has": found,
+        "close": np.where(found, snap["close"][idx], np.nan),
+        "tradable": np.where(found, snap["tradable"][idx], False),
+        "volume": np.where(found, snap["volume"][idx], 0.0),
+        "avg_amount_20": np.where(found, snap["avg_amount_20"][idx], np.nan),
+    }
+
+
+def _filter_candidates(
+    cols: np.ndarray,
+    snap: dict[str, np.ndarray],
+    *,
+    list_ord: np.ndarray,
+    delist_ord: np.ndarray,
+    list_pos: np.ndarray,
+    sig_ord: int,
+    sig_list_pos: int,
+    exec_ord: int,
+    market_ok: np.ndarray,
+    custom_ok: np.ndarray,
+    st_true_mask: np.ndarray,
+    st_unknown_mask: np.ndarray,
+    config: PortfolioConfig,
+) -> tuple[np.ndarray, Counter]:
+    """Apply point-in-time universe filters; return (keep_mask, reason_counts)."""
+    n = len(cols)
+    reasons: Counter = Counter()
+    if n == 0:
+        return np.zeros(0, dtype=bool), reasons
+    ok = np.ones(n, dtype=bool)
+    has = snap["has"]
+    close = snap["close"]
+    tradable = snap["tradable"]
+    avg_amt = snap["avg_amount_20"]
+
+    def _fail(mask: np.ndarray, label: str) -> None:
+        nonlocal ok
+        m = mask & ok
+        if m.any():
+            reasons[label] += int(m.sum())
+            ok &= ~mask
+
+    _fail(~has, "missing_bar")
+    _fail((list_ord[cols] > sig_ord) | (list_ord[cols] >= 10**9), "not_listed_or_unknown_list_date")
+    _fail(exec_ord >= delist_ord[cols], "delisted_or_delisting")
+    _fail(~market_ok[cols], "market_excluded")
+    _fail(~custom_ok[cols], "custom_symbol_excluded")
+    if config.min_listing_days > 0:
+        listing_days = sig_list_pos - list_pos[cols]
+        _fail(listing_days < config.min_listing_days, "listing_days_below_min")
+    if config.exclude_suspended or config.exclude_zero_volume:
+        _fail(~tradable, "suspended_or_zero_volume")
+    if config.min_price > 0:
+        _fail(~np.isfinite(close) | (close < config.min_price), "below_min_price")
+    if config.min_avg_amount_20 > 0:
+        _fail(
+            ~np.isfinite(avg_amt) | (avg_amt < config.min_avg_amount_20),
+            "below_min_avg_amount_20",
+        )
+    if config.exclude_st:
+        _fail(st_true_mask[cols], "st")
+        if config.universe_mode == "strict":
+            _fail(st_unknown_mask[cols], "st_unknown_strict")
+    return ok, reasons
+
+
+def _check_order(
+    col: int,
+    side: str,
+    *,
+    row: int,
+    exec_ord: int,
+    d: dt.date,
+    open_price: float,
+    valid_bar: bool,
+    tradable: bool,
+    delist_ord_col: int,
+    limit_model: str,
+    universe_mode: str,
+    covered_rows: set[int],
+    limit_up_by_row: dict[int, set[int]],
+    limit_down_by_row: dict[int, set[int]],
+    ref_price: float,
+    symbol: str,
+    board: str,
+    st_known_true: bool,
+    st_unknown: bool,
+    listing_days_exec: int,
+    limit_counters: dict[str, int],
+) -> str | None:
+    """Return a rejection reason for an order attempt, or None if executable."""
+    if not valid_bar or not np.isfinite(open_price) or open_price <= 0:
+        if delist_ord_col <= exec_ord:
+            return RejectionReason.DELISTED
+        return RejectionReason.MISSING_BAR
+    if not tradable:
+        return RejectionReason.SUSPENDED
+    if limit_model == "off":
+        return None
+    if limit_model == "recorded":
+        if row in covered_rows:
+            limit_counters["checked"] += 1
+            if side == "BUY" and col in limit_up_by_row.get(row, ()):
+                return RejectionReason.LIMIT_UP
+            if side == "SELL" and col in limit_down_by_row.get(row, ()):
+                return RejectionReason.LIMIT_DOWN
+            return None
+        limit_counters["unknown"] += 1
+        if universe_mode == "strict":
+            return RejectionReason.LIMIT_STATUS_UNKNOWN
+        return None
+    # theoretical price-limit model
+    limit_counters["checked"] += 1
+    if st_unknown:
+        limit_counters["theoretical_st_unknown_orders"] += 1
+    reason = theoretical_limit_reason(
+        date=d,
+        symbol=symbol,
+        board=board,
+        is_st_known_true=st_known_true,
+        listing_days=listing_days_exec,
+        reference_price=ref_price,
+        open_price=float(open_price),
+        side=side,
+    )
+    if reason:
+        return RejectionReason(reason)
+    return None
+
+
+def run_portfolio_backtest(
+    bars: pl.DataFrame,
+    trade_dates: list[dt.date],
+    config: PortfolioConfig,
+    *,
+    stock_list: pl.DataFrame | None = None,
+    delistings: pl.DataFrame | None = None,
+    universe: pl.DataFrame | None = None,
+    adj_factors: pl.DataFrame | None = None,
+    stock_dividends: pl.DataFrame | None = None,
+    st_status: pl.DataFrame | None = None,
+    limit_status: pl.DataFrame | None = None,
+    limit_covered_dates: list[dt.date] | set[dt.date] | None = None,
+    index_bars: pl.DataFrame | None = None,
+    all_trade_dates: list[dt.date] | None = None,
+) -> PortfolioBacktestResult:
+    t_start = time.perf_counter()
+    timings: dict[str, float] = {}
+    notes: list[str] = []
+    spec = strategy_spec(config.strategy)
+    cal_dates, window, calendar = _window_dates(trade_dates, config)
+    listing_calendar = sorted({d for d in (all_trade_dates or cal_dates) if d is not None})
+    window_set = set(window)
+    window_date_to_row = {d: i for i, d in enumerate(window)}
+    n_days = len(window)
+
+    if universe is None:
+        universe = build_reference_universe(stock_list, delistings)
+    if universe is None or universe.height == 0:
+        raise BacktestError(
+            "universe is empty: stock_list/delistings are required for a portfolio backtest"
+        )
+    if "name" not in universe.columns:
+        universe = universe.with_columns(pl.lit(None, dtype=pl.String).alias("name"))
+    if config.universe_symbols:
+        universe = universe.filter(pl.col("symbol").is_in(list(config.universe_symbols)))
+        if universe.height == 0:
+            raise BacktestError("config.universe_symbols do not match any reference symbol")
+    universe = universe.select(
+        pl.col("symbol").cast(pl.String),
+        pl.col("name").cast(pl.String) if "name" in universe.columns else pl.lit(None, dtype=pl.String).alias("name"),
+        pl.col("list_date").cast(pl.Date),
+        pl.col("delist_date").cast(pl.Date),
+        (
+            pl.col("exchange").cast(pl.String).fill_null("unknown")
+            if "exchange" in universe.columns
+            else pl.lit("unknown", dtype=pl.String).alias("exchange")
+        ),
+        (
+            pl.col("board").cast(pl.String)
+            if "board" in universe.columns
+            else pl.lit(None, dtype=pl.String).alias("board")
+        ),
+        (
+            pl.col("is_delisted").cast(pl.Boolean).fill_null(False)
+            if "is_delisted" in universe.columns
+            else pl.lit(False, dtype=pl.Boolean).alias("is_delisted")
+        ),
+    ).unique(subset=["symbol"], keep="first")
+
+    t0 = time.perf_counter()
+    prepared, prep_stats = prepare_bars(
+        bars,
+        trade_dates=cal_dates,
+        universe=universe,
+        adj_factors=adj_factors,
+        stock_dividends=stock_dividends,
+        notes=notes,
+    )
+    timings["prepare_bars"] = round(time.perf_counter() - t0, 4)
+    if prepared.height == 0:
+        raise BacktestError(
+            "no usable stock bars in the requested window/warm-up; check stock_bars sync and range"
+        )
+    symbols = sorted(prepared["symbol"].unique().to_list())
+    n_syms = len(symbols)
+    sym_to_idx = {s: i for i, s in enumerate(symbols)}
+    sym_map = pl.DataFrame({"symbol": symbols, "col": np.arange(n_syms, dtype=np.int64)})
+
+    # ---------------------------------------------------- universe metadata
+    uni_meta = (
+        pl.DataFrame({"symbol": symbols, "col": np.arange(n_syms, dtype=np.int64)})
+        .join(universe, on="symbol", how="left")
+        .sort("col")
+    )
+    list_dates = uni_meta["list_date"].to_list()
+    delist_dates = uni_meta["delist_date"].to_list()
+    BIG = 10**9
+    list_ord = np.array(
+        [d.toordinal() if isinstance(d, dt.date) else BIG for d in list_dates], dtype=np.int64
+    )
+    delist_ord = np.array(
+        [d.toordinal() if isinstance(d, dt.date) else BIG for d in delist_dates], dtype=np.int64
+    )
+    list_pos = np.array(
+        [
+            bisect.bisect_left(listing_calendar, d) if isinstance(d, dt.date) else BIG
+            for d in list_dates
+        ],
+        dtype=np.int64,
+    )
+    exchanges = [
+        str(e).upper() if e is not None else "UNKNOWN"
+        for e in uni_meta["exchange"].to_list()
+    ]
+    boards = [str(b) if b is not None else "" for b in uni_meta["board"].to_list()]
+    board_kinds = [board_of(s, b) for s, b in zip(symbols, boards, strict=True)]
+    uni_exchange_counts = Counter(
+        str(x).upper() if x is not None else "UNKNOWN"
+        for x in universe["exchange"].to_list()
+    )
+    market_ok = np.array([e in config.markets for e in exchanges], dtype=bool)
+    custom_ok = np.ones(n_syms, dtype=bool)
+    if config.universe_symbols:
+        allowed = set(config.universe_symbols)
+        custom_ok = np.array([s in allowed for s in symbols], dtype=bool)
+    universe_symbols = set(universe["symbol"].to_list())
+    bar_symbol_set = set(symbols)
+    delisted_symbols = set(universe.filter(pl.col("is_delisted"))["symbol"].to_list())
+    delisted_without_bars = sorted(delisted_symbols - bar_symbol_set)
+    current_without_bars = sorted(
+        (universe_symbols - delisted_symbols) - bar_symbol_set
+    )
+    symbol_exchange = {
+        r["symbol"]: (str(r["exchange"]).upper() if r["exchange"] is not None else "UNKNOWN")
+        for r in universe.select("symbol", "exchange").to_dicts()
+    }
+    if delisted_without_bars:
+        notes.append(
+            f"{len(delisted_without_bars)} delisted universe symbol(s) have no usable stock_bars "
+            "rows in the loaded window/warm-up (83 old delistings have no bars since 2015; others "
+            "were delisted before the loaded warm-up); they are excluded from the investment "
+            "universe (no synthetic bars)."
+        )
+    if current_without_bars:
+        notes.append(
+            f"{len(current_without_bars)} current universe symbol(s) have no stock_bars rows in "
+            "the loaded window/warm-up (e.g. listed after the window); they cannot be traded in "
+            "this window and are not included in the investment universe."
+        )
+
+    # ---------------------------------------------------------- ST intervals
+    st_intervals_by_col: dict[int, list[tuple[int, int]]] = {}
+    st_rows = 0
+    st_symbols_set: set[str] = set()
+    if (
+        st_status is not None
+        and st_status.height
+        and {"symbol", "start_date", "end_date"} <= set(st_status.columns)
+    ):
+        st_frame = (
+            st_status.select(
+                pl.col("symbol").cast(pl.String),
+                pl.col("start_date").cast(pl.Date),
+                pl.col("end_date").cast(pl.Date),
+            )
+            .drop_nulls(["symbol", "start_date"])
+            .filter(pl.col("symbol").is_in(symbols))
+        )
+        for r in st_frame.to_dicts():
+            col = sym_to_idx.get(r["symbol"])
+            if col is None:
+                continue
+            start = r["start_date"].toordinal()
+            end = r["end_date"].toordinal() if isinstance(r["end_date"], dt.date) else BIG
+            st_intervals_by_col.setdefault(col, []).append((start, end))
+            st_symbols_set.add(r["symbol"])
+            st_rows += 1
+    st_symbols_by_exchange = Counter(
+        symbol_exchange.get(s, "UNKNOWN") for s in sorted(st_symbols_set)
+    )
+    st_covered_exchanges = {e.upper() for e in config.st_covered_exchanges}
+    st_known_mask = np.array(
+        [(ex in st_covered_exchanges) or (s in st_symbols_set) for s, ex in zip(symbols, exchanges, strict=True)],
+        dtype=bool,
+    )
+    st_unknown_mask = ~st_known_mask
+
+    # --------------------------------------------------------- limit status
+    limit_up_by_row: dict[int, set[int]] = {}
+    limit_down_by_row: dict[int, set[int]] = {}
+    limit_rows_in_window = 0
+    if (
+        limit_status is not None
+        and limit_status.height
+        and {"symbol", "trade_date", "limit_type"} <= set(limit_status.columns)
+    ):
+        ls = (
+            limit_status.select(
+                pl.col("symbol").cast(pl.String),
+                pl.col("trade_date").cast(pl.Date),
+                pl.col("limit_type").cast(pl.String),
+            )
+            .drop_nulls(["symbol", "trade_date", "limit_type"])
+            .filter(
+                pl.col("trade_date").is_in(list(window_set))
+                & pl.col("symbol").is_in(symbols)
+            )
+        )
+        for r in ls.to_dicts():
+            col = sym_to_idx.get(r["symbol"])
+            row = window_date_to_row.get(r["trade_date"])
+            if col is None or row is None:
+                continue
+            lt = str(r["limit_type"]).strip().lower()
+            if "up" in lt:
+                limit_up_by_row.setdefault(row, set()).add(col)
+            elif "down" in lt:
+                limit_down_by_row.setdefault(row, set()).add(col)
+            else:
+                continue
+            limit_rows_in_window += 1
+    if limit_covered_dates is None:
+        covered_dates: set[dt.date] = set()
+        if limit_status is not None and limit_status.height and "trade_date" in limit_status.columns:
+            covered_dates = {
+                d
+                for d in limit_status["trade_date"].cast(pl.Date).unique().to_list()
+                if d in window_set
+            }
+    else:
+        covered_dates = {d for d in limit_covered_dates if d in window_set}
+    covered_rows = {window_date_to_row[d] for d in covered_dates}
+
+    # --------------------------------------------------- corporate actions
+    ca_events_by_row: dict[int, list[dict[str, Any]]] = {}
+    ca_ref_by_row: dict[int, dict[int, list[float]]] = {}
+    ca_stats = {
+        "events_in_window": 0,
+        "pay_date_deferred": 0,
+        "pay_date_immediate_known": 0,
+        "pay_date_unknown_assumed_ex_date": 0,
+    }
+    if (
+        stock_dividends is not None
+        and stock_dividends.height
+        and {"symbol", "ex_date"} <= set(stock_dividends.columns)
+    ):
+        dv = stock_dividends
+        for name in (
+            "cash_dividend_per_share",
+            "bonus_shares_per_share",
+            "transfer_shares_per_share",
+        ):
+            if name not in dv.columns:
+                dv = dv.with_columns(pl.lit(0.0, dtype=pl.Float64).alias(name))
+        for name in ("record_date", "pay_date"):
+            if name not in dv.columns:
+                dv = dv.with_columns(pl.lit(None, dtype=pl.Date).alias(name))
+        dv = (
+            dv.select(
+                pl.col("symbol").cast(pl.String),
+                pl.col("ex_date").cast(pl.Date),
+                pl.col("cash_dividend_per_share").cast(pl.Float64).fill_null(0.0),
+                pl.col("bonus_shares_per_share").cast(pl.Float64).fill_null(0.0),
+                pl.col("transfer_shares_per_share").cast(pl.Float64).fill_null(0.0),
+                pl.col("record_date").cast(pl.Date),
+                pl.col("pay_date").cast(pl.Date),
+            )
+            .drop_nulls(["symbol", "ex_date"])
+            .filter(
+                pl.col("ex_date").is_in(list(window_set))
+                & pl.col("symbol").is_in(symbols)
+            )
+            .sort("symbol", "ex_date")
+        )
+        for r in dv.to_dicts():
+            col = sym_to_idx.get(r["symbol"])
+            row = window_date_to_row.get(r["ex_date"])
+            if col is None or row is None:
+                continue
+            cash = float(r["cash_dividend_per_share"] or 0.0)
+            bonus = float(r["bonus_shares_per_share"] or 0.0)
+            transfer = float(r["transfer_shares_per_share"] or 0.0)
+            if cash <= 0 and bonus <= 0 and transfer <= 0:
+                continue
+            pay_date = r["pay_date"] if isinstance(r["pay_date"], dt.date) else None
+            record_date = r["record_date"] if isinstance(r["record_date"], dt.date) else None
+            ca_events_by_row.setdefault(row, []).append(
+                {
+                    "col": col,
+                    "symbol": r["symbol"],
+                    "cash": cash,
+                    "bonus": bonus,
+                    "transfer": transfer,
+                    "record_date": record_date,
+                    "pay_date": pay_date,
+                }
+            )
+            bucket = ca_ref_by_row.setdefault(row, {}).setdefault(col, [0.0, 0.0, 0.0])
+            bucket[0] += cash
+            bucket[1] += bonus
+            bucket[2] += transfer
+            ca_stats["events_in_window"] += 1
+            if cash > 0:
+                if pay_date is None:
+                    ca_stats["pay_date_unknown_assumed_ex_date"] += 1
+                elif pay_date > r["ex_date"]:
+                    ca_stats["pay_date_deferred"] += 1
+                else:
+                    ca_stats["pay_date_immediate_known"] += 1
+
+    # -------------------------------------------------- rebalance schedule
+    t0 = time.perf_counter()
+    exec_pairs = calendar.rebalance_execution_dates(
+        start=config.start_date,
+        end=config.end_date,
+        frequency=config.rebalance,
+        every_n=config.rebalance_every_n,
+    )
+    plans: list[_RebalancePlan] = []
+    for exec_date, prev in exec_pairs:
+        if prev is None:
+            notes.append(
+                f"No prior trading day before {exec_date} for the initial rebalance signal; "
+                "the first rebalance is deferred to the next period boundary."
+            )
+            continue
+        plans.append(
+            _RebalancePlan(
+                row=window_date_to_row[exec_date],
+                date=exec_date,
+                signal_date=prev,
+            )
+        )
+    if not plans:
+        notes.append("No rebalance execution dates were scheduled in the window.")
+    signal_dates = sorted({p.signal_date for p in plans})
+
+    # ---------------------------------------- signal-date snapshot & factor
+    t0 = time.perf_counter()
+    prep_ext = prepared.with_columns(
+        pl.col("amount")
+        .cast(pl.Float64)
+        .fill_null(0.0)
+        .rolling_mean(window_size=20, min_samples=20)
+        .over("symbol")
+        .alias("avg_amount_20")
+    )
+    snapshot_by_date: dict[dt.date, dict[str, np.ndarray]] = {}
+    if signal_dates:
+        snap_df = (
+            prep_ext.filter(pl.col("date").is_in(signal_dates))
+            .select(
+                "symbol",
+                "date",
+                "close",
+                "tradable",
+                "volume",
+                "amount",
+                "avg_amount_20",
+            )
+            .join(sym_map, on="symbol", how="inner")
+        )
+        for key, sub in snap_df.partition_by("date", as_dict=True).items():
+            d = key[0] if isinstance(key, tuple) else key
+            sub = sub.sort("col")
+            snapshot_by_date[d] = {
+                "cols": np.asarray(sub["col"].to_numpy(), dtype=np.int64),
+                "close": np.asarray(sub["close"].to_numpy(), dtype=np.float64),
+                "tradable": np.asarray(sub["tradable"].to_numpy(), dtype=bool),
+                "volume": np.asarray(sub["volume"].to_numpy(), dtype=np.float64),
+                "avg_amount_20": np.asarray(
+                    sub["avg_amount_20"].fill_null(float("nan")).to_numpy(),
+                    dtype=np.float64,
+                ),
+            }
+    factor_by_date: dict[dt.date, tuple[np.ndarray, np.ndarray]] = {}
+    factor_version = None
+    if spec.requires_factor and plans:
+        factor_panel = compute_factor_panel(prepared, config.factor, config.lookback_days)
+        factor_version = f"{config.factor}_w{config.lookback_days}_v{spec.version}"
+        if factor_panel.height:
+            fp_sel = (
+                factor_panel.filter(pl.col("date").is_in(signal_dates))
+                .join(sym_map, on="symbol", how="inner")
+            )
+            for key, sub in fp_sel.partition_by("date", as_dict=True).items():
+                d = key[0] if isinstance(key, tuple) else key
+                factor_by_date[d] = (
+                    np.asarray(sub["col"].to_numpy(), dtype=np.int64),
+                    np.asarray(sub["factor_value"].to_numpy(), dtype=np.float64),
+                )
+    timings["factor_and_snapshot"] = round(time.perf_counter() - t0, 4)
+    timings["schedule"] = round(
+        timings.get("schedule", 0.0) + (time.perf_counter() - t0), 4
+    )
+
+    # ------------------------------------------------------ selection plans
+    t0 = time.perf_counter()
+    filter_reason_counts: Counter = Counter()
+    signal_rows: list[dict[str, Any]] = []
+    selection_candidates_total = 0
+    eligible_total = 0
+    selected_total = 0
+    st_excluded_true_total = 0
+    st_excluded_unknown_total = 0
+    for plan in plans:
+        sig_ord = plan.signal_date.toordinal()
+        exec_ord = plan.date.toordinal()
+        sig_list_pos = bisect.bisect_right(listing_calendar, plan.signal_date)
+        st_true_mask = np.zeros(n_syms, dtype=bool)
+        if st_intervals_by_col:
+            for col, intervals in st_intervals_by_col.items():
+                for a, b in intervals:
+                    if (a <= exec_ord <= b) or (a <= sig_ord <= b):
+                        st_true_mask[col] = True
+                        break
+        snap = snapshot_by_date.get(plan.signal_date)
+        sel_cols = np.array([], dtype=np.int64)
+        sel_weights = np.array([], dtype=np.float64)
+        selection_info: dict[int, tuple[float, float | None, int]] = {}
+        candidates_plan = 0
+        eligible_plan = 0
+        st_excluded_true_plan = 0
+        st_excluded_unknown_plan = 0
+        if spec.selection_mode == "factor_top_k":
+            sub = factor_by_date.get(plan.signal_date)
+            if sub is not None and len(sub[0]):
+                cols, vals = sub
+                finite = np.isfinite(vals)
+                candidates_plan = int(finite.sum())
+                if finite.any():
+                    cols_f = cols[finite]
+                    vals_f = vals[finite]
+                    snap_aligned = _snapshot_lookup(snap, cols_f)
+                    keep, reasons = _filter_candidates(
+                        cols_f,
+                        snap_aligned,
+                        list_ord=list_ord,
+                        delist_ord=delist_ord,
+                        list_pos=list_pos,
+                        sig_ord=sig_ord,
+                        sig_list_pos=sig_list_pos,
+                        exec_ord=exec_ord,
+                        market_ok=market_ok,
+                        custom_ok=custom_ok,
+                        st_true_mask=st_true_mask,
+                        st_unknown_mask=st_unknown_mask,
+                        config=config,
+                    )
+                    filter_reason_counts.update(reasons)
+                    st_excluded_true_plan = int(reasons.get("st", 0))
+                    st_excluded_unknown_plan = int(reasons.get("st_unknown_strict", 0))
+                    cand_cols = cols_f[keep]
+                    cand_vals = vals_f[keep]
+                    eligible_plan = len(cand_cols)
+                    if len(cand_cols):
+                        if spec.direction == "top":
+                            order = np.lexsort((cand_cols, -cand_vals))
+                        else:
+                            order = np.lexsort((cand_cols, cand_vals))
+                        k = min(config.top_n, len(order))
+                        ranked = order[:k]
+                        sel_cols = cand_cols[ranked]
+                        n_sel = len(sel_cols)
+                        if n_sel:
+                            w = min(config.max_weight, (1.0 - config.cash_buffer) / n_sel)
+                            sel_weights = np.full(n_sel, w, dtype=np.float64)
+                            for rank_i, idx in enumerate(ranked, start=1):
+                                c = int(cand_cols[idx])
+                                selection_info[c] = (
+                                    float(w),
+                                    float(cand_vals[idx]),
+                                    rank_i,
+                                )
+                                signal_rows.append(
+                                    {
+                                        "date": plan.signal_date,
+                                        "execution_date": plan.date,
+                                        "symbol": symbols[c],
+                                        "factor": config.factor,
+                                        "factor_value": float(cand_vals[idx]),
+                                        "rank": rank_i,
+                                        "selected": True,
+                                        "target_weight": float(w),
+                                        "candidates": candidates_plan,
+                                        "eligible": eligible_plan,
+                                        "selected_count": n_sel,
+                                    }
+                                )
+        else:  # equal_weight_all
+            if snap is not None and len(snap.get("cols", [])):
+                cols = snap["cols"]
+                candidates_plan = len(cols)
+                snap_self = {
+                    "has": np.ones(len(cols), dtype=bool),
+                    "close": snap["close"],
+                    "tradable": snap["tradable"],
+                    "volume": snap["volume"],
+                    "avg_amount_20": snap["avg_amount_20"],
+                }
+                keep, reasons = _filter_candidates(
+                    cols,
+                    snap_self,
+                    list_ord=list_ord,
+                    delist_ord=delist_ord,
+                    list_pos=list_pos,
+                    sig_ord=sig_ord,
+                    sig_list_pos=sig_list_pos,
+                    exec_ord=exec_ord,
+                    market_ok=market_ok,
+                    custom_ok=custom_ok,
+                    st_true_mask=st_true_mask,
+                    st_unknown_mask=st_unknown_mask,
+                    config=config,
+                )
+                filter_reason_counts.update(reasons)
+                st_excluded_true_plan = int(reasons.get("st", 0))
+                st_excluded_unknown_plan = int(reasons.get("st_unknown_strict", 0))
+                cand_cols = np.sort(cols[keep])
+                eligible_plan = len(cand_cols)
+                sel_cols = cand_cols
+                n_sel = len(sel_cols)
+                if n_sel:
+                    w = min(config.max_weight, (1.0 - config.cash_buffer) / n_sel)
+                    sel_weights = np.full(n_sel, w, dtype=np.float64)
+                    for rank_i, c in enumerate(sel_cols, start=1):
+                        selection_info[int(c)] = (float(w), None, rank_i)
+                        signal_rows.append(
+                            {
+                                "date": plan.signal_date,
+                                "execution_date": plan.date,
+                                "symbol": symbols[int(c)],
+                                "factor": None,
+                                "factor_value": None,
+                                "rank": rank_i,
+                                "selected": True,
+                                "target_weight": float(w),
+                                "candidates": candidates_plan,
+                                "eligible": eligible_plan,
+                                "selected_count": n_sel,
+                            }
+                        )
+        # Benchmark candidates: same eligible universe (all snapshot symbols)
+        if snap is not None and len(snap.get("cols", [])):
+            bcols = snap["cols"]
+            snap_b = {
+                "has": np.ones(len(bcols), dtype=bool),
+                "close": snap["close"],
+                "tradable": snap["tradable"],
+                "volume": snap["volume"],
+                "avg_amount_20": snap["avg_amount_20"],
+            }
+            bkeep, _breasons = _filter_candidates(
+                bcols,
+                snap_b,
+                list_ord=list_ord,
+                delist_ord=delist_ord,
+                list_pos=list_pos,
+                sig_ord=sig_ord,
+                sig_list_pos=sig_list_pos,
+                exec_ord=exec_ord,
+                market_ok=market_ok,
+                custom_ok=custom_ok,
+                st_true_mask=st_true_mask,
+                st_unknown_mask=st_unknown_mask,
+                config=config,
+            )
+            bench_candidates = np.sort(bcols[bkeep])
+        else:
+            bench_candidates = np.array([], dtype=np.int64)
+        plan.target_cols = sel_cols
+        plan.target_weights = sel_weights
+        plan.selection_info = selection_info
+        plan.bench_candidates = bench_candidates
+        plan.selection_stats = {
+            "candidates": int(candidates_plan),
+            "eligible": int(eligible_plan),
+            "selected": int(len(sel_cols)),
+            "st_excluded_true": int(st_excluded_true_plan),
+            "st_excluded_unknown": int(st_excluded_unknown_plan),
+            "benchmark_eligible": int(len(bench_candidates)),
+        }
+        selection_candidates_total += candidates_plan
+        eligible_total += eligible_plan
+        selected_total += len(sel_cols)
+        st_excluded_true_total += st_excluded_true_plan
+        st_excluded_unknown_total += st_excluded_unknown_plan
+    plans_by_row = {p.row: p for p in plans}
+    timings["selection"] = round(time.perf_counter() - t0, 4)
+
+    # -------------------------------------------------------- dense matrices
+    t0 = time.perf_counter()
+    date_map = pl.DataFrame({"date": window, "row": np.arange(n_days, dtype=np.int64)})
+    win_df = (
+        prepared.filter(pl.col("date").is_in(window))
+        .join(date_map, on="date", how="inner")
+        .join(sym_map, on="symbol", how="inner")
+    )
+    rows_idx = win_df["row"].to_numpy().astype(np.int64)
+    cols_idx = win_df["col"].to_numpy().astype(np.int64)
+    close_mat = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+    open_mat = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+    valid_mat = np.zeros((n_days, n_syms), dtype=bool)
+    tradable_mat = np.zeros((n_days, n_syms), dtype=bool)
+    close_mat[rows_idx, cols_idx] = win_df["close"].to_numpy().astype(np.float64)
+    open_mat[rows_idx, cols_idx] = win_df["open"].to_numpy().astype(np.float64)
+    valid_mat[rows_idx, cols_idx] = True
+    tradable_mat[rows_idx, cols_idx] = win_df["tradable"].to_numpy().astype(bool)
+    timings["matrices"] = round(time.perf_counter() - t0, 4)
+
+    index_nav, index_dd, index_info = _prepare_index_benchmark(index_bars, config, window, notes)
+    index_available = bool(index_info.get("available"))
+
+    # ------------------------------------------------------ portfolio states
+    initial = float(config.initial_capital)
+    cost_model = CostModel(
+        commission_rate=config.commission_rate,
+        min_commission=config.min_commission,
+        stamp_duty_mode=config.stamp_duty_mode,
+        stamp_duty_rate=config.stamp_duty_rate,
+        transfer_fee_mode=config.transfer_fee_mode,
+        transfer_fee_rate=config.transfer_fee_rate,
+        slippage_mode=config.slippage_mode,
+        slippage_bps=config.slippage_bps,
+        slippage_fixed=config.slippage_fixed,
+        cost_multiplier=config.cost_multiplier,
+    )
+    broker = Broker(cost_model=cost_model, lot_size=config.lot_size, t_plus_one=config.t_plus_one)
+    lot = config.lot_size
+    div_tax = config.dividend_tax_rate
+    limit_model = config.limit_price_model if config.enforce_limit_status else "off"
+    delisted_haircut = config.effective_delisted_haircut
+
+    strategy_shares = np.zeros(n_syms, dtype=np.int64)
+    strategy_sellable = np.zeros(n_syms, dtype=np.int64)
+    strategy_cost_basis = np.zeros(n_syms, dtype=np.float64)
+    strategy_cash = float(initial)
+    strategy_receivable = 0.0
+    strategy_realized_cum = 0.0
+    strategy_peak = float(initial)
+    pending_strategy: list[tuple[dt.date, int, str, str, float]] = []
+    bench_shares = np.zeros(n_syms, dtype=np.float64)
+    bench_cash = float(initial)
+    bench_receivable = 0.0
+    bench_peak = float(initial)
+    pending_bench: list[tuple[dt.date, int, str, str, float]] = []
+    last_close = np.full(n_syms, np.nan, dtype=np.float64)
+    target_weights_now = np.zeros(n_syms, dtype=np.float64)
+
+    trades: list[dict[str, Any]] = []
+    orders: list[dict[str, Any]] = []
+    positions: list[dict[str, Any]] = []
+    ca_log: list[dict[str, Any]] = []
+    daily_rows: list[dict[str, Any]] = []
+
+    limit_counters = {
+        "checked": 0,
+        "unknown": 0,
+        "theoretical_st_unknown_orders": 0,
+    }
+    rejection_counters = {
+        "rejected": 0,
+        "limit_up": 0,
+        "limit_down": 0,
+        "unknown_limit": 0,
+    }
+    cash_constrained_orders = 0
+    bench_rebalances = 0
+    strategy_rebalances = 0
+    order_counter = 0
+
+    def add_order(
+        *,
+        date: dt.date,
+        signal_date: dt.date | None,
+        symbol: str,
+        side: str,
+        requested: int,
+        filled: int,
+        status: OrderStatus,
+        reason: str | None = None,
+        target_weight: float | None = None,
+        signal_value: float | None = None,
+        rank: int | None = None,
+        factor: str | None = None,
+        open_price: float | None = None,
+        exec_price: float | None = None,
+        notional: float = 0.0,
+        commission: float = 0.0,
+        stamp_duty: float = 0.0,
+        transfer_fee: float = 0.0,
+        slippage_cost: float = 0.0,
+        cash_after: float | None = None,
+        shares_after: int | None = None,
+    ) -> dict[str, Any]:
+        nonlocal order_counter
+        order_counter += 1
+        order = Order(
+            order_id=f"ord_{order_counter:07d}",
+            date=date,
+            signal_date=signal_date,
+            symbol=symbol,
+            side=side,
+            requested_shares=int(requested),
+            filled_shares=int(filled),
+            status=status.value,
+            reason=str(reason) if reason is not None else None,
+            target_weight=target_weight,
+            signal_value=signal_value,
+            rank=rank,
+            factor=factor,
+            open_price=open_price,
+            exec_price=exec_price,
+            notional=float(notional),
+            commission=float(commission),
+            stamp_duty=float(stamp_duty),
+            transfer_fee=float(transfer_fee),
+            slippage_cost=float(slippage_cost),
+            cash_after=cash_after,
+            shares_after=shares_after,
+        )
+        row = order.to_dict()
+        orders.append(row)
+        return row
+
+    def reject_order(
+        *,
+        col: int,
+        side: str,
+        requested: int,
+        reason: str,
+        date: dt.date,
+        signal_date: dt.date | None,
+        symbol: str,
+        info_tuple: tuple[float, float | None, int] | None,
+        selected_weight_map: dict[int, float],
+        open_price: float | None,
+        factor: str | None,
+        counters: dict[str, int],
+    ) -> None:
+        counters["rejected"] += 1
+        if reason == "limit_up":
+            counters["limit_up"] += 1
+        elif reason == "limit_down":
+            counters["limit_down"] += 1
+        elif reason == "limit_status_unknown":
+            counters["unknown_limit"] += 1
+        tw = info_tuple[0] if info_tuple else selected_weight_map.get(col)
+        sv = info_tuple[1] if info_tuple else None
+        rk = info_tuple[2] if info_tuple else None
+        add_order(
+            date=date,
+            signal_date=signal_date,
+            symbol=symbol,
+            side=side,
+            requested=requested,
+            filled=0,
+            status=OrderStatus.REJECTED,
+            reason=reason,
+            target_weight=tw,
+            signal_value=sv,
+            rank=rk,
+            factor=factor,
+            open_price=open_price,
+        )
+
+    # ------------------------------------------------------------- simulation
+    t0 = time.perf_counter()
+    for row, d in enumerate(window):
+        open_row = open_mat[row]
+        close_row = close_mat[row]
+        valid_row = valid_mat[row]
+        tradable_row = tradable_mat[row]
+        d_ord = d.toordinal()
+        trade_today: list[dict[str, Any]] = []
+        traded_notional_day = 0.0
+        strategy_div_day = 0.0
+        bench_div_day = 0.0
+        commission_day = stamp_day = transfer_day = slip_day = 0.0
+        realized_delta_day = 0.0
+        order_count_day = 0
+        rej_before_day = rejection_counters["rejected"]
+
+        # 1) T+1: all shares held at previous close become sellable today.
+        strategy_sellable = strategy_shares.copy()
+
+        # 2) Release dividend receivables whose pay date has arrived.
+        if pending_strategy:
+            still: list[tuple[dt.date, int, str, str, float]] = []
+            for pay_date, col, sym, pname, amount in pending_strategy:
+                if pay_date <= d:
+                    strategy_cash += amount
+                    strategy_receivable = max(0.0, strategy_receivable - amount)
+                    strategy_div_day += amount
+                    ca_log.append(
+                        {
+                            "date": d,
+                            "symbol": sym,
+                            "portfolio": "strategy",
+                            "event_type": "dividend_payment",
+                            "shares_before": float(strategy_shares[col]),
+                            "cash_dividend_per_share": 0.0,
+                            "bonus_shares_per_share": 0.0,
+                            "transfer_shares_per_share": 0.0,
+                            "gross_cash": 0.0,
+                            "tax": 0.0,
+                            "net_cash": float(amount),
+                            "cash_credited": float(amount),
+                            "receivable_added": 0.0,
+                            "receivable_released": float(amount),
+                            "shares_added": 0.0,
+                            "shares_after": float(strategy_shares[col]),
+                            "record_date": None,
+                            "pay_date": pay_date,
+                            "pay_date_assumed": False,
+                        }
+                    )
+                else:
+                    still.append((pay_date, col, sym, pname, amount))
+            pending_strategy = still
+        if pending_bench:
+            still_b: list[tuple[dt.date, int, str, str, float]] = []
+            for pay_date, col, sym, pname, amount in pending_bench:
+                if pay_date <= d:
+                    bench_cash += amount
+                    bench_receivable = max(0.0, bench_receivable - amount)
+                    bench_div_day += amount
+                    ca_log.append(
+                        {
+                            "date": d,
+                            "symbol": sym,
+                            "portfolio": "equal_weight_benchmark",
+                            "event_type": "dividend_payment",
+                            "shares_before": float(bench_shares[col]),
+                            "cash_dividend_per_share": 0.0,
+                            "bonus_shares_per_share": 0.0,
+                            "transfer_shares_per_share": 0.0,
+                            "gross_cash": 0.0,
+                            "tax": 0.0,
+                            "net_cash": float(amount),
+                            "cash_credited": float(amount),
+                            "receivable_added": 0.0,
+                            "receivable_released": float(amount),
+                            "shares_added": 0.0,
+                            "shares_after": float(bench_shares[col]),
+                            "record_date": None,
+                            "pay_date": pay_date,
+                            "pay_date_assumed": False,
+                        }
+                    )
+                else:
+                    still_b.append((pay_date, col, sym, pname, amount))
+            pending_bench = still_b
+
+        # 3) Corporate actions on holdings at the previous close.
+        for ev in ca_events_by_row.get(row, []):
+            col = ev["col"]
+            sym = ev["symbol"]
+            cash_ps = ev["cash"]
+            bonus_ps = ev["bonus"]
+            transfer_ps = ev["transfer"]
+            pay_date = ev["pay_date"]
+            record_date = ev["record_date"]
+            s_before = int(strategy_shares[col])
+            if s_before > 0:
+                gross, tax, net = dividend_amounts(s_before, cash_ps, div_tax)
+                new_s = int(bonus_shares_after(s_before, bonus_ps, transfer_ps, integer=True))
+                added = new_s - s_before
+                strategy_shares[col] = new_s
+                strategy_sellable[col] = min(new_s, int(strategy_sellable[col]) + added)
+                deferred = net > 0 and pay_date is not None and pay_date > d
+                cash_credited = 0.0
+                rec_added = 0.0
+                rec_released = 0.0
+                pay_assumed = pay_date is None and cash_ps > 0
+                if net > 0:
+                    if deferred:
+                        strategy_receivable += net
+                        rec_added = net
+                        pending_strategy.append((pay_date, col, sym, "strategy", net))  # type: ignore[arg-type]
+                    else:
+                        strategy_cash += net
+                        strategy_div_day += net
+                        cash_credited = net
+                if cash_ps > 0 and added > 0:
+                    ev_type = "dividend_and_bonus"
+                elif cash_ps > 0:
+                    ev_type = "dividend"
+                elif added > 0:
+                    ev_type = "bonus_shares"
+                else:
+                    ev_type = "noop"
+                if ev_type != "noop":
+                    ca_log.append(
+                        {
+                            "date": d,
+                            "symbol": sym,
+                            "portfolio": "strategy",
+                            "event_type": ev_type,
+                            "shares_before": float(s_before),
+                            "cash_dividend_per_share": float(cash_ps),
+                            "bonus_shares_per_share": float(bonus_ps),
+                            "transfer_shares_per_share": float(transfer_ps),
+                            "gross_cash": float(gross),
+                            "tax": float(tax),
+                            "net_cash": float(net),
+                            "cash_credited": float(cash_credited),
+                            "receivable_added": float(rec_added),
+                            "receivable_released": float(rec_released),
+                            "shares_added": float(added),
+                            "shares_after": float(new_s),
+                            "record_date": record_date,
+                            "pay_date": pay_date,
+                            "pay_date_assumed": bool(pay_assumed),
+                        }
+                    )
+            b_before = float(bench_shares[col])
+            if b_before > 0:
+                gross, tax, net = dividend_amounts(b_before, cash_ps, div_tax)
+                new_b = float(bonus_shares_after(b_before, bonus_ps, transfer_ps, integer=False))
+                added = new_b - b_before
+                bench_shares[col] = new_b
+                deferred = net > 0 and pay_date is not None and pay_date > d
+                cash_credited = 0.0
+                rec_added = 0.0
+                pay_assumed = pay_date is None and cash_ps > 0
+                if net > 0:
+                    if deferred:
+                        bench_receivable += net
+                        rec_added = net
+                        pending_bench.append((pay_date, col, sym, "equal_weight_benchmark", net))  # type: ignore[arg-type]
+                    else:
+                        bench_cash += net
+                        bench_div_day += net
+                        cash_credited = net
+                if cash_ps > 0 and added > 0:
+                    ev_type = "dividend_and_bonus"
+                elif cash_ps > 0:
+                    ev_type = "dividend"
+                elif added > 0:
+                    ev_type = "bonus_shares"
+                else:
+                    ev_type = "noop"
+                if ev_type != "noop":
+                    ca_log.append(
+                        {
+                            "date": d,
+                            "symbol": sym,
+                            "portfolio": "equal_weight_benchmark",
+                            "event_type": ev_type,
+                            "shares_before": float(b_before),
+                            "cash_dividend_per_share": float(cash_ps),
+                            "bonus_shares_per_share": float(bonus_ps),
+                            "transfer_shares_per_share": float(transfer_ps),
+                            "gross_cash": float(gross),
+                            "tax": float(tax),
+                            "net_cash": float(net),
+                            "cash_credited": float(cash_credited),
+                            "receivable_added": float(rec_added),
+                            "receivable_released": 0.0,
+                            "shares_added": float(added),
+                            "shares_after": float(new_b),
+                            "record_date": record_date,
+                            "pay_date": pay_date,
+                            "pay_date_assumed": bool(pay_assumed),
+                        }
+                    )
+
+        # 4) Rebalance execution at today's open.
+        plan = plans_by_row.get(row)
+        if plan is not None:
+            exec_ord = d_ord
+            exec_list_pos = bisect.bisect_right(listing_calendar, d)
+            st_true_mask = np.zeros(n_syms, dtype=bool)
+            if st_intervals_by_col:
+                for col_i, intervals in st_intervals_by_col.items():
+                    for a, b in intervals:
+                        if (a <= exec_ord <= b) or (a <= plan.signal_date.toordinal() <= b):
+                            st_true_mask[col_i] = True
+                            break
+            # Theoretical limit reference prices: previous close adjusted for
+            # today's ex-date corporate actions (or last valid close).
+            ref_prices = np.where(np.isfinite(last_close), last_close, 0.0).astype(np.float64)
+            for col_i, vals_ca in ca_ref_by_row.get(row, {}).items():
+                prev = ref_prices[col_i]
+                if prev > 0:
+                    ref_prices[col_i] = ex_rights_reference_price(
+                        float(prev),
+                        cash_dividend_per_share=vals_ca[0],
+                        bonus_shares_per_share=vals_ca[1],
+                        transfer_shares_per_share=vals_ca[2],
+                    )
+
+            val_prices = np.where(np.isfinite(open_row), open_row, last_close)
+            val_prices = np.nan_to_num(val_prices, nan=0.0)
+            equity_open = strategy_cash + float(
+                np.dot(strategy_shares.astype(np.float64), val_prices)
+            )
+            sel_cols = plan.target_cols
+            sel_weights = plan.target_weights
+            selected_weight_map: dict[int, float] = {
+                int(c): float(w) for c, w in zip(sel_cols, sel_weights, strict=True)
+            }
+            target_shares_map: dict[int, int] = {}
+
+            for col_raw, w_raw in zip(sel_cols, sel_weights, strict=True):
+                col = int(col_raw)
+                w = float(w_raw)
+                info_tuple = plan.selection_info.get(col)
+                op = float(open_row[col]) if np.isfinite(open_row[col]) else float("nan")
+                if not np.isfinite(op) or op <= 0:
+                    if int(strategy_shares[col]) == 0:
+                        order_count_day += 1
+                        reason = _check_order(
+                            col,
+                            "BUY",
+                            row=row,
+                            exec_ord=exec_ord,
+                            d=d,
+                            open_price=op,
+                            valid_bar=bool(valid_row[col]),
+                            tradable=bool(tradable_row[col]),
+                            delist_ord_col=int(delist_ord[col]),
+                            limit_model=limit_model,
+                            universe_mode=config.universe_mode,
+                            covered_rows=covered_rows,
+                            limit_up_by_row=limit_up_by_row,
+                            limit_down_by_row=limit_down_by_row,
+                            ref_price=float(ref_prices[col]),
+                            symbol=symbols[col],
+                            board=board_kinds[col],
+                            st_known_true=bool(st_true_mask[col]),
+                            st_unknown=bool(st_unknown_mask[col]),
+                            listing_days_exec=int(exec_list_pos - list_pos[col]),
+                            limit_counters=limit_counters,
+                        )
+                        reject_order(
+                            col=col,
+                            side="BUY",
+                            requested=0,
+                            reason=str(reason or RejectionReason.MISSING_BAR),
+                            date=d,
+                            signal_date=plan.signal_date,
+                            symbol=symbols[col],
+                            info_tuple=info_tuple,
+                            selected_weight_map=selected_weight_map,
+                            open_price=None,
+                            factor=config.factor or None,
+                            counters=rejection_counters,
+                        )
+                    continue
+                target_value = w * equity_open
+                lots = int(math.floor(target_value / (op * lot) + 1e-9))
+                target_shares_map[col] = max(0, lots * lot)
+
+            # ---- sells first (symbol order)
+            held_cols = np.nonzero(strategy_shares > 0)[0]
+            for col in sorted(int(c) for c in held_cols):
+                current = int(strategy_shares[col])
+                if col in selected_weight_map:
+                    if col not in target_shares_map:
+                        continue  # selected but no usable price today: hold
+                    target = target_shares_map[col]
+                else:
+                    target = 0
+                if current <= target:
+                    continue
+                sell_qty = current if target == 0 else min(current, ((current - target) // lot) * lot)
+                if sell_qty <= 0:
+                    continue
+                info_tuple = plan.selection_info.get(col)
+                requested = sell_qty
+                reason = _check_order(
+                    col,
+                    "SELL",
+                    row=row,
+                    exec_ord=exec_ord,
+                    d=d,
+                    open_price=float(open_row[col]) if np.isfinite(open_row[col]) else float("nan"),
+                    valid_bar=bool(valid_row[col]),
+                    tradable=bool(tradable_row[col]),
+                    delist_ord_col=int(delist_ord[col]),
+                    limit_model=limit_model,
+                    universe_mode=config.universe_mode,
+                    covered_rows=covered_rows,
+                    limit_up_by_row=limit_up_by_row,
+                    limit_down_by_row=limit_down_by_row,
+                    ref_price=float(ref_prices[col]),
+                    symbol=symbols[col],
+                    board=board_kinds[col],
+                    st_known_true=bool(st_true_mask[col]),
+                    st_unknown=bool(st_unknown_mask[col]),
+                    listing_days_exec=int(exec_list_pos - list_pos[col]),
+                    limit_counters=limit_counters,
+                )
+                order_count_day += 1
+                if reason is not None:
+                    reject_order(
+                        col=col,
+                        side="SELL",
+                        requested=requested,
+                        reason=str(reason),
+                        date=d,
+                        signal_date=plan.signal_date,
+                        symbol=symbols[col],
+                        info_tuple=info_tuple,
+                        selected_weight_map=selected_weight_map,
+                        open_price=float(open_row[col]) if np.isfinite(open_row[col]) else None,
+                        factor=config.factor or None,
+                        counters=rejection_counters,
+                    )
+                    continue
+                if config.t_plus_one and sell_qty > int(strategy_sellable[col]):
+                    sell_qty = int(strategy_sellable[col])
+                    if sell_qty <= 0:
+                        reject_order(
+                            col=col,
+                            side="SELL",
+                            requested=requested,
+                            reason=str(RejectionReason.T_PLUS_ONE),
+                            date=d,
+                            signal_date=plan.signal_date,
+                            symbol=symbols[col],
+                            info_tuple=info_tuple,
+                            selected_weight_map=selected_weight_map,
+                            open_price=float(open_row[col]),
+                            factor=config.factor or None,
+                            counters=rejection_counters,
+                        )
+                        continue
+                op = float(open_row[col])
+                fees = broker.fees(date=d, side="SELL", open_price=op, shares=sell_qty)
+                commission = fees["commission"]
+                stamp = fees["stamp_duty"]
+                transfer = fees["transfer_fee"]
+                notional = fees["notional"]
+                proceeds = notional - commission - stamp - transfer
+                shares_before = current
+                basis_before = float(strategy_cost_basis[col])
+                remaining_basis, sold_basis, realized = realized_pnl_on_sell(
+                    basis_before, shares_before, sell_qty, proceeds
+                )
+                strategy_cost_basis[col] = remaining_basis
+                strategy_realized_cum += realized
+                realized_delta_day += realized
+                strategy_cash += proceeds
+                strategy_shares[col] = current - sell_qty
+                strategy_sellable[col] = max(0, int(strategy_sellable[col]) - sell_qty)
+                traded_notional_day += notional
+                commission_day += commission
+                stamp_day += stamp
+                transfer_day += transfer
+                slip_day += fees["slippage_cost"]
+                status = (
+                    OrderStatus.FILLED
+                    if sell_qty == requested
+                    else OrderStatus.PARTIALLY_FILLED
+                )
+                partial_reason = (
+                    str(RejectionReason.T_PLUS_ONE) if sell_qty < requested else None
+                )
+                add_order(
+                    date=d,
+                    signal_date=plan.signal_date,
+                    symbol=symbols[col],
+                    side="SELL",
+                    requested=requested,
+                    filled=sell_qty,
+                    status=status,
+                    reason=partial_reason,
+                    target_weight=info_tuple[0] if info_tuple else 0.0,
+                    signal_value=info_tuple[1] if info_tuple else None,
+                    rank=info_tuple[2] if info_tuple else None,
+                    factor=config.factor or None,
+                    open_price=op,
+                    exec_price=fees["exec_price"],
+                    notional=notional,
+                    commission=commission,
+                    stamp_duty=stamp,
+                    transfer_fee=transfer,
+                    slippage_cost=fees["slippage_cost"],
+                    cash_after=strategy_cash,
+                    shares_after=int(strategy_shares[col]),
+                )
+                trade_today.append(
+                    {
+                        "date": d,
+                        "signal_date": plan.signal_date,
+                        "symbol": symbols[col],
+                        "side": "SELL",
+                        "shares": int(sell_qty),
+                        "open_price": float(op),
+                        "exec_price": float(fees["exec_price"]),
+                        "notional": float(notional),
+                        "commission": float(commission),
+                        "stamp_duty": float(stamp),
+                        "transfer_fee": float(transfer),
+                        "slippage_cost": float(fees["slippage_cost"]),
+                        "cash_after": float(strategy_cash),
+                        "shares_after": int(strategy_shares[col]),
+                        "realized_pnl": float(realized),
+                        "cost_basis_after": float(remaining_basis),
+                        "reason": "rebalance_exit" if target == 0 else "rebalance_reduce",
+                    }
+                )
+
+            # ---- buys (weight desc, symbol asc; cash constrained)
+            buy_candidates: list[tuple[int, float, int]] = []
+            for col_raw, w_raw in zip(sel_cols, sel_weights, strict=True):
+                col = int(col_raw)
+                w = float(w_raw)
+                if col not in target_shares_map:
+                    continue
+                current = int(strategy_shares[col])
+                desired = target_shares_map[col] - current
+                if desired <= 0:
+                    continue
+                buy_qty = (desired // lot) * lot
+                if buy_qty <= 0:
+                    continue
+                buy_candidates.append((col, w, int(buy_qty)))
+            buy_candidates.sort(key=lambda x: (-x[1], x[0]))
+            for col, _w, buy_qty_requested in buy_candidates:
+                buy_qty = buy_qty_requested
+                info_tuple = plan.selection_info.get(col)
+                op = float(open_row[col]) if np.isfinite(open_row[col]) else float("nan")
+                order_count_day += 1
+                reason = _check_order(
+                    col,
+                    "BUY",
+                    row=row,
+                    exec_ord=exec_ord,
+                    d=d,
+                    open_price=op,
+                    valid_bar=bool(valid_row[col]),
+                    tradable=bool(tradable_row[col]),
+                    delist_ord_col=int(delist_ord[col]),
+                    limit_model=limit_model,
+                    universe_mode=config.universe_mode,
+                    covered_rows=covered_rows,
+                    limit_up_by_row=limit_up_by_row,
+                    limit_down_by_row=limit_down_by_row,
+                    ref_price=float(ref_prices[col]),
+                    symbol=symbols[col],
+                    board=board_kinds[col],
+                    st_known_true=bool(st_true_mask[col]),
+                    st_unknown=bool(st_unknown_mask[col]),
+                    listing_days_exec=int(exec_list_pos - list_pos[col]),
+                    limit_counters=limit_counters,
+                )
+                if reason is not None:
+                    reject_order(
+                        col=col,
+                        side="BUY",
+                        requested=buy_qty,
+                        reason=str(reason),
+                        date=d,
+                        signal_date=plan.signal_date,
+                        symbol=symbols[col],
+                        info_tuple=info_tuple,
+                        selected_weight_map=selected_weight_map,
+                        open_price=op if np.isfinite(op) else None,
+                        factor=config.factor or None,
+                        counters=rejection_counters,
+                    )
+                    continue
+                exec_price = broker.execution_price(op, "BUY")
+                max_lots = broker.max_affordable_lots(strategy_cash, exec_price)
+                affordable = max_lots * lot
+                if affordable < buy_qty:
+                    if affordable > 0:
+                        cash_constrained_orders += 1
+                    buy_qty = affordable
+                while buy_qty > 0:
+                    fees_try = broker.fees(
+                        date=d, side="BUY", open_price=op, shares=buy_qty
+                    )
+                    cost_try = (
+                        fees_try["notional"]
+                        + fees_try["commission"]
+                        + fees_try["transfer_fee"]
+                    )
+                    if cost_try <= strategy_cash + 1e-9:
+                        break
+                    buy_qty -= lot
+                if buy_qty <= 0:
+                    reject_order(
+                        col=col,
+                        side="BUY",
+                        requested=buy_qty_requested,
+                        reason=str(RejectionReason.INSUFFICIENT_CASH),
+                        date=d,
+                        signal_date=plan.signal_date,
+                        symbol=symbols[col],
+                        info_tuple=info_tuple,
+                        selected_weight_map=selected_weight_map,
+                        open_price=op,
+                        factor=config.factor or None,
+                        counters=rejection_counters,
+                    )
+                    continue
+                fees = broker.fees(date=d, side="BUY", open_price=op, shares=buy_qty)
+                commission = fees["commission"]
+                transfer = fees["transfer_fee"]
+                notional = fees["notional"]
+                cost = notional + commission + transfer
+                if cost > strategy_cash + 1e-6:
+                    raise BacktestError(
+                        f"cash constraint violated on {d} for {symbols[col]}: "
+                        f"cost {cost} > cash {strategy_cash}"
+                    )
+                was_flat = int(strategy_shares[col]) == 0
+                strategy_cash -= cost
+                strategy_cost_basis[col] = cost_basis_after_buy(
+                    float(strategy_cost_basis[col]), notional, commission, transfer
+                )
+                strategy_shares[col] += buy_qty
+                if not config.t_plus_one:
+                    strategy_sellable[col] += buy_qty
+                traded_notional_day += notional
+                commission_day += commission
+                transfer_day += transfer
+                slip_day += fees["slippage_cost"]
+                status = (
+                    OrderStatus.FILLED
+                    if buy_qty == buy_qty_requested
+                    else OrderStatus.PARTIALLY_FILLED
+                )
+                partial_reason = (
+                    str(RejectionReason.INSUFFICIENT_CASH_REDUCED)
+                    if buy_qty < buy_qty_requested
+                    else None
+                )
+                add_order(
+                    date=d,
+                    signal_date=plan.signal_date,
+                    symbol=symbols[col],
+                    side="BUY",
+                    requested=buy_qty_requested,
+                    filled=buy_qty,
+                    status=status,
+                    reason=partial_reason,
+                    target_weight=info_tuple[0] if info_tuple else None,
+                    signal_value=info_tuple[1] if info_tuple else None,
+                    rank=info_tuple[2] if info_tuple else None,
+                    factor=config.factor or None,
+                    open_price=op,
+                    exec_price=fees["exec_price"],
+                    notional=notional,
+                    commission=commission,
+                    stamp_duty=0.0,
+                    transfer_fee=transfer,
+                    slippage_cost=fees["slippage_cost"],
+                    cash_after=strategy_cash,
+                    shares_after=int(strategy_shares[col]),
+                )
+                trade_today.append(
+                    {
+                        "date": d,
+                        "signal_date": plan.signal_date,
+                        "symbol": symbols[col],
+                        "side": "BUY",
+                        "shares": int(buy_qty),
+                        "open_price": float(op),
+                        "exec_price": float(fees["exec_price"]),
+                        "notional": float(notional),
+                        "commission": float(commission),
+                        "stamp_duty": 0.0,
+                        "transfer_fee": float(transfer),
+                        "slippage_cost": float(fees["slippage_cost"]),
+                        "cash_after": float(strategy_cash),
+                        "shares_after": int(strategy_shares[col]),
+                        "realized_pnl": 0.0,
+                        "cost_basis_after": float(strategy_cost_basis[col]),
+                        "reason": "rebalance_entry" if was_flat else "rebalance_add",
+                    }
+                )
+            if strategy_cash < -1e-6:
+                raise BacktestError(f"cash constraint violated on {d}: cash {strategy_cash}")
+            if strategy_cash < 0:
+                strategy_cash = 0.0
+            target_weights_now[:] = 0.0
+            for c, w in zip(sel_cols, sel_weights, strict=True):
+                target_weights_now[int(c)] = float(w)
+            strategy_rebalances += 1
+
+            # ---- equal-weight universe benchmark (gross, fractional shares)
+            cand = plan.bench_candidates
+            if len(cand):
+                ok = (
+                    valid_row[cand]
+                    & tradable_row[cand]
+                    & np.isfinite(open_row[cand])
+                    & (open_row[cand] > 0)
+                )
+                tgt = cand[ok]
+                if len(tgt):
+                    val_prices_b = np.where(np.isfinite(open_row), open_row, last_close)
+                    val_prices_b = np.nan_to_num(val_prices_b, nan=0.0)
+                    if delisted_haircut > 0:
+                        frozen_b = (delist_ord <= d_ord) & (~valid_row)
+                        val_prices_b = np.where(
+                            frozen_b, val_prices_b * (1.0 - delisted_haircut), val_prices_b
+                        )
+                    equity_b = bench_cash + float(np.dot(bench_shares, val_prices_b))
+                    new_shares = np.zeros(n_syms, dtype=np.float64)
+                    new_shares[tgt] = equity_b * (1.0 / len(tgt)) / open_row[tgt]
+                    bench_shares = new_shares
+                    bench_cash = 0.0
+                    bench_rebalances += 1
+
+        trades.extend(trade_today)
+
+        # 5) Mark to market at today's close (last valid close carried forward).
+        last_close[valid_row] = close_row[valid_row]
+        marks = np.where(np.isfinite(last_close), last_close, 0.0)
+        frozen_mask = (delist_ord <= d_ord) & (~valid_row)
+        if delisted_haircut > 0:
+            marks = np.where(frozen_mask, marks * (1.0 - delisted_haircut), marks)
+        strat_pv = float(np.dot(strategy_shares.astype(np.float64), marks))
+        strat_nav = strategy_cash + strat_pv + strategy_receivable
+        bench_pv = float(np.dot(bench_shares, marks))
+        bench_nav = bench_cash + bench_pv + bench_receivable
+        try:
+            check_account_identity(
+                cash=strategy_cash,
+                position_value=strat_pv,
+                dividends_receivable=strategy_receivable,
+                total_assets=strat_nav,
+            )
+        except ValueError as exc:
+            raise BacktestError(f"account identity check failed on {d}: {exc}") from exc
+        strategy_peak = max(strategy_peak, strat_nav)
+        bench_peak = max(bench_peak, bench_nav)
+        strat_dd = strat_nav / strategy_peak - 1.0 if strategy_peak > 0 else 0.0
+        bench_dd = bench_nav / bench_peak - 1.0 if bench_peak > 0 else 0.0
+        cost_basis_total = float(np.sum(strategy_cost_basis))
+        unrealized = strat_pv - cost_basis_total
+        n_positions = int(np.count_nonzero(strategy_shares > 0))
+        rejected_today = rejection_counters["rejected"] - rej_before_day
+        daily_rows.append(
+            {
+                "date": d,
+                "nav": float(strat_nav),
+                "total_assets": float(strat_nav),
+                "drawdown": float(strat_dd),
+                "cash": float(strategy_cash),
+                "dividends_receivable": float(strategy_receivable),
+                "position_value": float(strat_pv),
+                "position_weight": float(strat_pv / strat_nav) if strat_nav > 0 else 0.0,
+                "cash_weight": float((strategy_cash + strategy_receivable) / strat_nav)
+                if strat_nav > 0
+                else 0.0,
+                "n_positions": n_positions,
+                "dividend_cash": float(strategy_div_day),
+                "traded_notional": float(traded_notional_day),
+                "trade_count": len(trade_today),
+                "order_count": int(order_count_day),
+                "rejected_order_count": int(rejected_today),
+                "commission": float(commission_day),
+                "stamp_duty": float(stamp_day),
+                "transfer_fee": float(transfer_day),
+                "slippage_cost": float(slip_day),
+                "realized_pnl": float(strategy_realized_cum),
+                "unrealized_pnl": float(unrealized),
+                "cost_basis": float(cost_basis_total),
+                "benchmark_ew_nav": float(bench_nav),
+                "benchmark_ew_drawdown": float(bench_dd),
+                "benchmark_ew_cash": float(bench_cash),
+                "benchmark_ew_dividends_receivable": float(bench_receivable),
+                "benchmark_ew_position_value": float(bench_pv),
+                "benchmark_ew_position_weight": float(bench_pv / bench_nav)
+                if bench_nav > 0
+                else 0.0,
+                "benchmark_ew_dividend_cash": float(bench_div_day),
+                "benchmark_index_nav": index_nav[row] if index_available else None,
+                "benchmark_index_drawdown": index_dd[row] if index_available else None,
+            }
+        )
+
+        if config.store_daily_positions:
+            held = np.nonzero(strategy_shares > 0)[0]
+            for col in sorted(int(c) for c in held):
+                shares_i = int(strategy_shares[col])
+                last_c = float(last_close[col]) if np.isfinite(last_close[col]) else 0.0
+                mark_i = float(marks[col])
+                mv = shares_i * mark_i
+                basis = float(strategy_cost_basis[col])
+                positions.append(
+                    {
+                        "date": d,
+                        "symbol": symbols[col],
+                        "shares": shares_i,
+                        "sellable": int(strategy_sellable[col]),
+                        "close": last_c,
+                        "mark_price": mark_i,
+                        "market_value": mv,
+                        "cost_basis": basis,
+                        "avg_cost": float(basis / shares_i) if shares_i > 0 else 0.0,
+                        "unrealized_pnl": float(mv - basis),
+                        "weight": float(mv / strat_nav) if strat_nav > 0 else 0.0,
+                        "target_weight": float(target_weights_now[col]),
+                        "delisted_frozen": bool(frozen_mask[col]),
+                    }
+                )
+
+    timings["simulation"] = round(time.perf_counter() - t0, 4)
+
+    # ------------------------------------------------------------- frames
+    t0 = time.perf_counter()
+    daily = pl.DataFrame(daily_rows, schema=DAILY_SCHEMA)
+    trades_df = pl.DataFrame(trades, schema=TRADE_SCHEMA) if trades else _empty(TRADE_SCHEMA)
+    orders_df = pl.DataFrame(orders, schema=ORDER_SCHEMA) if orders else _empty(ORDER_SCHEMA)
+    rejected_df = (
+        orders_df.filter(pl.col("status") == OrderStatus.REJECTED.value)
+        if orders_df.height
+        else _empty(ORDER_SCHEMA)
+    )
+    signals_df = (
+        pl.DataFrame(signal_rows, schema=SIGNAL_SCHEMA)
+        if signal_rows
+        else _empty(SIGNAL_SCHEMA)
+    )
+    positions_df = (
+        pl.DataFrame(positions, schema=POSITION_SCHEMA) if positions else _empty(POSITION_SCHEMA)
+    )
+    ca_df = (
+        pl.DataFrame(ca_log, schema=CORPORATE_ACTION_SCHEMA)
+        if ca_log
+        else _empty(CORPORATE_ACTION_SCHEMA)
+    )
+
+    # ------------------------------------------------------------- metrics
+    analyzer_metrics = compute_portfolio_metrics(
+        daily,
+        trades_df,
+        nav_col="nav",
+        drawdown_col="drawdown",
+        dividend_col="dividend_cash",
+        exposure_series=[int(n) > 0 for n in daily["n_positions"].to_list()],
+        initial_capital=initial,
+        risk_free_rate=config.risk_free_rate,
+        with_trades=True,
+        orders=orders_df,
+        positions=positions_df,
+        end_date=window[-1],
+    )
+    strategy_monthly = analyzer_metrics.pop("monthly_returns", {})
+    avg_positions = float(sum(daily["n_positions"].to_list())) / n_days
+    avg_pos_w = float(sum(daily["position_weight"].to_list())) / n_days
+    avg_cash_w = float(sum(daily["cash_weight"].to_list())) / n_days
+    rejected_by_reason = (
+        dict(Counter(rejected_df["reason"].to_list())) if rejected_df.height else {}
+    )
+    analyzer_metrics.update(
+        {
+            "avg_position_count": round(avg_positions, 10),
+            "max_positions": int(max(daily["n_positions"].to_list())) if n_days else 0,
+            "avg_position_weight": round(avg_pos_w, 10),
+            "avg_cash_weight": round(avg_cash_w, 10),
+            "rejected_orders_by_reason": rejected_by_reason,
+            "cash_constrained_orders": int(cash_constrained_orders),
+            "cost_breakdown": {
+                "commission": analyzer_metrics["total_commission"],
+                "stamp_duty": analyzer_metrics["total_stamp_duty"],
+                "transfer_fee": analyzer_metrics["total_transfer_fee"],
+                "slippage_cost": analyzer_metrics["total_slippage_cost"],
+                "total_fees": analyzer_metrics["total_fees"],
+                "total_costs": analyzer_metrics["total_costs"],
+                "dividends_received": analyzer_metrics["dividends_received"],
+            },
+        }
+    )
+    ew_metrics = compute_portfolio_metrics(
+        daily,
+        None,
+        nav_col="benchmark_ew_nav",
+        drawdown_col="benchmark_ew_drawdown",
+        dividend_col="benchmark_ew_dividend_cash",
+        exposure_series=[
+            v is not None and float(v) > 0
+            for v in daily["benchmark_ew_position_value"].to_list()
+        ],
+        initial_capital=initial,
+        risk_free_rate=config.risk_free_rate,
+        with_trades=False,
+    )
+    ew_monthly = ew_metrics.pop("monthly_returns", {})
+    ew_metrics["note"] = (
+        "Gross equal-weight universe benchmark: fractional shares, zero costs/slippage/lots, "
+        "same eligible universe, rebalance schedule, corporate actions, dividend pay-date "
+        "handling and delisting policy as the strategy; dividends are held as cash/receivable "
+        "and reinvested at the next rebalance."
+    )
+    index_metrics: dict[str, Any] | None = None
+    index_monthly: dict[str, Any] = {}
+    if index_available:
+        index_metrics = compute_portfolio_metrics(
+            daily,
+            None,
+            nav_col="benchmark_index_nav",
+            drawdown_col="benchmark_index_drawdown",
+            dividend_col=None,
+            exposure_series=[v is not None for v in daily["benchmark_index_nav"].to_list()],
+            initial_capital=initial,
+            risk_free_rate=config.risk_free_rate,
+            with_trades=False,
+        )
+        index_monthly = index_metrics.pop("monthly_returns", {})
+        index_metrics["note"] = (
+            f"Broad index {config.benchmark_index} buy-and-hold price benchmark (price index only; "
+            "no dividend component, gross of costs); entry at the first window open."
+        )
+    benchmark_metrics: dict[str, Any] = {"equal_weight": ew_metrics, "index": index_metrics}
+    comparison: dict[str, Any] = {
+        "equal_weight": {
+            **comparison_metrics(analyzer_metrics, ew_metrics),
+            "relative": compare_returns(
+                daily, "benchmark_ew_nav", nav_col="nav", risk_free_rate=config.risk_free_rate
+            ),
+        },
+        "index": (
+            {
+                **comparison_metrics(analyzer_metrics, index_metrics),
+                "relative": compare_returns(
+                    daily,
+                    "benchmark_index_nav",
+                    nav_col="nav",
+                    risk_free_rate=config.risk_free_rate,
+                ),
+            }
+            if index_metrics is not None
+            else None
+        ),
+    }
+    yearly_returns = compute_yearly_returns(
+        daily,
+        columns={
+            "strategy": "nav",
+            "equal_weight": "benchmark_ew_nav",
+            "index": "benchmark_index_nav",
+        },
+        initial_capital=initial,
+    )
+    monthly_returns = {
+        "strategy": strategy_monthly,
+        "equal_weight": ew_monthly,
+        "index": index_monthly,
+    }
+
+    # ---------------------------------------------------------- sample splits
+    sample_metrics: dict[str, Any] = {}
+    period_columns = {"strategy": "nav", "equal_weight": "benchmark_ew_nav"}
+    if index_available:
+        period_columns["index"] = "benchmark_index_nav"
+    if config.in_sample_start and config.in_sample_end:
+        sample_metrics["in_sample"] = compute_period_metrics(
+            daily,
+            trades_df,
+            start=config.in_sample_start,
+            end=config.in_sample_end,
+            columns=period_columns,
+            initial_capital=initial,
+            risk_free_rate=config.risk_free_rate,
+            orders=orders_df,
+            positions=positions_df,
+        )
+        sample_metrics["in_sample"]["label"] = (
+            f"in_sample {config.in_sample_start}..{config.in_sample_end}"
+        )
+    if config.out_of_sample_start and config.out_of_sample_end:
+        sample_metrics["out_of_sample"] = compute_period_metrics(
+            daily,
+            trades_df,
+            start=config.out_of_sample_start,
+            end=config.out_of_sample_end,
+            columns=period_columns,
+            initial_capital=initial,
+            risk_free_rate=config.risk_free_rate,
+            orders=orders_df,
+            positions=positions_df,
+        )
+        sample_metrics["out_of_sample"]["label"] = (
+            f"out_of_sample {config.out_of_sample_start}..{config.out_of_sample_end}"
+        )
+
+    # ------------------------------------------------------ info & notes
+    covered_list = sorted(covered_dates)
+    limit_info = {
+        "model": limit_model,
+        "enforcement": "enabled" if config.enforce_limit_status else "disabled",
+        "universe_mode": config.universe_mode,
+        "rows_in_window": int(limit_rows_in_window),
+        "covered_window_days": len(covered_list),
+        "window_trading_days": n_days,
+        "covered_first_date": str(covered_list[0]) if covered_list else None,
+        "covered_last_date": str(covered_list[-1]) if covered_list else None,
+        "covered_dates": [str(d) for d in covered_list[:60]],
+        "orders_total_tradable_checked": int(limit_counters["checked"]),
+        "orders_limit_unknown": int(limit_counters["unknown"]),
+        "theoretical_st_unknown_orders": int(
+            limit_counters["theoretical_st_unknown_orders"]
+        ),
+        "orders_blocked_limit_up": int(rejection_counters["limit_up"]),
+        "orders_blocked_limit_down": int(rejection_counters["limit_down"]),
+        "orders_rejected_limit_status_unknown": int(rejection_counters["unknown_limit"]),
+    }
+    if limit_model == "off":
+        notes.append(
+            "Limit-up/limit-down enforcement is off (model=off); limit status is unknown on every "
+            "date and was not checked."
+        )
+    elif limit_model == "recorded":
+        notes.append(
+            "Limit-up/limit-down constraints used recorded limit_status pools only on "
+            f"{len(covered_list)} of {n_days} window trading days "
+            f"({limit_info['covered_first_date']}..{limit_info['covered_last_date']}); on all "
+            "other dates limit status is UNKNOWN (unavailable), NOT verified clean. "
+            f"Orders checked on covered dates: {limit_counters['checked']}; orders on uncovered "
+            f"dates: {limit_counters['unknown']}; "
+            + (
+                f"strict mode rejected {rejection_counters['unknown_limit']} order(s) with unknown limit status."
+                if config.universe_mode == "strict"
+                else "research mode allowed those orders and records this caveat."
+            )
+        )
+    else:
+        notes.append(
+            "Limit-up/limit-down constraints used the THEORETICAL price-limit model on every date "
+            "(previous close / ex-rights reference, board band, detected ST status): "
+            f"{limit_counters['checked']} tradable order attempts checked"
+            + (
+                f"; {limit_counters['theoretical_st_unknown_orders']} order(s) were on symbols with "
+                "UNKNOWN ST status and used the board band (approximate)."
+                if limit_counters["theoretical_st_unknown_orders"]
+                else "."
+            )
+            + " Opening at the theoretical limit price is treated conservatively as unfillable for "
+            "that side; this is a model, not observed limit-pool membership."
+        )
+    notes.append(
+        "ST exclusion: "
+        + (
+            f"used {st_rows} recorded st_status interval(s) across {len(st_symbols_set)} symbol(s) "
+            f"(exchange mix: {dict(sorted(st_symbols_by_exchange.items()))}); covered exchanges "
+            f"for FALSE status: {sorted(st_covered_exchanges)}; universe exchange mix: "
+            f"{dict(sorted(uni_exchange_counts.items()))}. "
+            "Shanghai/Beijing historical ST status is unavailable; unknown ST status is NOT "
+            "treated as clean (research mode keeps them with caveat; strict mode excludes them). "
+            f"ST-excluded candidates across rebalances: true={st_excluded_true_total}, "
+            f"unknown={(st_excluded_unknown_total)}."
+            if config.exclude_st
+            else "ST exclusion is disabled; ST status is unknown/not checked for all symbols."
+        )
+    )
+    notes.append(
+        "Delisted holdings policy: "
+        f"{config.delisted_policy}"
+        + (
+            f" (valuation haircut {delisted_haircut * 100:.1f}% applied once a held symbol's "
+            "delist_date has passed and it has no valid bar that day)"
+            if delisted_haircut > 0
+            else " (holdings marked at last available close, never traded again; no haircut)"
+        )
+        + "; no new purchases on or after a symbol's delist_date. Universe includes delisted "
+        "symbols from the reference delistings table."
+    )
+    notes.append(
+        "Corporate actions: cash dividends are credited from ex-date holdings at the previous "
+        "close; when pay_date is known and later than ex-date the net dividend is held as "
+        f"dividends_receivable and becomes spendable only on/after pay_date "
+        f"({ca_stats['pay_date_deferred']} deferred event(s)); when pay_date is unavailable "
+        f"({ca_stats['pay_date_unknown_assumed_ex_date']} event(s)) cash is credited on ex-date "
+        "as a documented approximation. Bonus/transfer shares are added on ex-date; fractional "
+        "shares are floored for the strategy and kept fractional for the gross benchmark."
+    )
+    notes.append(
+        "Equal-weight universe benchmark is gross of transaction costs and lot constraints "
+        "(fractional shares) over the same eligible universe, rebalance schedule, corporate "
+        "actions, dividend pay-date handling and delisting policy; enters at the first window open."
+    )
+    if index_available:
+        notes.append(
+            f"Broad index benchmark {config.benchmark_index} is a gross price index (no dividend "
+            "component) entering at the first window open; missing days carry the last close. "
+            "It is NOT a total-return index."
+        )
+    if rejected_df.height:
+        notes.append(
+            f"Rejected/partially-filled orders: {rejected_df.height} rejected "
+            f"({', '.join(f'{k}={v}' for k, v in sorted(rejected_by_reason.items()))}); "
+            "missing bars and non-tradable bars block trading that day and are not retried."
+        )
+    if prep_stats["zero_volume_rows"]:
+        notes.append(
+            f"{prep_stats['zero_volume_rows']} valid-price bar(s) had zero volume and were marked "
+            "non-tradable (used for valuation only)."
+        )
+    notes.append(
+        f"Universe mode: {config.universe_mode} "
+        f"({'strict point-in-time' if config.universe_mode == 'strict' else 'research / approximate status coverage'}); "
+        f"markets={config.markets}; min_listing_days={config.min_listing_days}; "
+        f"exclude_suspended={config.exclude_suspended}; exclude_zero_volume={config.exclude_zero_volume}; "
+        f"min_price={config.min_price}; min_avg_amount_20={config.min_avg_amount_20}; "
+        f"T+1={config.t_plus_one}."
+    )
+
+    info: dict[str, Any] = {
+        "strategy": config.strategy,
+        "strategy_version": spec.version,
+        "strategy_description": spec.description,
+        "factor": config.factor or None,
+        "factor_version": factor_version,
+        "direction": spec.direction,
+        "lookback_days": config.lookback_days if spec.requires_factor else None,
+        "top_n": config.top_n if spec.requires_factor else "all_eligible",
+        "rebalance": config.rebalance,
+        "rebalance_every_n": config.rebalance_every_n,
+        "max_weight": config.max_weight,
+        "cash_buffer": config.cash_buffer,
+        "window_start": str(window[0]),
+        "window_end": str(window[-1]),
+        "window_trading_days": n_days,
+        "first_rebalance_date": str(plans[0].date) if plans else None,
+        "last_rebalance_date": str(plans[-1].date) if plans else None,
+        "rebalance_execution_dates_count": len(plans),
+        "rebalance_execution_dates": [str(p.date) for p in plans],
+        "strategy_rebalances": int(strategy_rebalances),
+        "equal_weight_rebalances": int(bench_rebalances),
+        "execution": "next_open_after_close_signal",
+        "signal_rule": (
+            "factor/signal computed at close of signal day t from data <= t; executed at open of "
+            "next trading day t+1; last-day signal not filled"
+        ),
+        "price_basis": "raw_prices_with_cash_dividends_and_bonus_shares",
+        "signal_price_basis": "total_return_adjusted_close",
+        "observation_window": "trailing valid-bar observations per symbol (missing bars not counted)",
+        "bars_loaded": int(prepared.height),
+        "symbols_with_bars": n_syms,
+        "bar_hygiene": prep_stats,
+        "warmup_calendar_days": config.effective_warmup_calendar_days,
+        "universe_mode": config.universe_mode,
+        "universe_filters": {
+            "markets": list(config.markets),
+            "custom_symbols_count": len(config.universe_symbols),
+            "min_listing_days": config.min_listing_days,
+            "exclude_st": config.exclude_st,
+            "st_covered_exchanges": list(config.st_covered_exchanges),
+            "exclude_suspended": config.exclude_suspended,
+            "exclude_zero_volume": config.exclude_zero_volume,
+            "min_price": config.min_price,
+            "min_avg_amount_20": config.min_avg_amount_20,
+        },
+        "universe": {
+            "total": int(universe.height),
+            "current": int(universe.filter(~pl.col("is_delisted")).height),
+            "delisted": int(len(delisted_symbols)),
+            "with_bars_in_window": n_syms,
+            "delisted_with_bars_in_window": int(len(delisted_symbols & bar_symbol_set)),
+            "delisted_without_bars_in_window": int(len(delisted_without_bars)),
+            "delisted_without_bars_in_window_sample": delisted_without_bars[:20],
+            "current_without_bars_in_window": int(len(current_without_bars)),
+            "by_exchange": dict(sorted(uni_exchange_counts.items())),
+            "symbols_with_null_list_date": int(
+                uni_meta.filter(pl.col("list_date").is_null()).height
+            ),
+        },
+        "selection": {
+            "candidates_total": int(selection_candidates_total),
+            "eligible_total": int(eligible_total),
+            "selected_total": int(selected_total),
+            "st_excluded_true_total": int(st_excluded_true_total),
+            "st_excluded_unknown_total": int(st_excluded_unknown_total),
+            "filter_reason_counts": dict(sorted(filter_reason_counts.items())),
+        },
+        "st_status": {
+            "exclude_st": bool(config.exclude_st),
+            "intervals_loaded_in_universe": int(st_rows),
+            "symbols_with_intervals": int(len(st_symbols_set)),
+            "symbols_by_exchange": dict(sorted(st_symbols_by_exchange.items())),
+            "covered_exchanges_false": sorted(st_covered_exchanges),
+            "st_excluded_true_candidates": int(st_excluded_true_total),
+            "st_excluded_unknown_candidates": int(st_excluded_unknown_total),
+        },
+        "limit_status": limit_info,
+        "corporate_actions": {
+            **ca_stats,
+            "log_rows": int(ca_df.height),
+            "log_rows_by_portfolio": dict(Counter(ca_df["portfolio"].to_list()))
+            if ca_df.height
+            else {},
+            "strategy_cash_dividends_gross": round(
+                float(ca_df.filter(pl.col("portfolio") == "strategy")["gross_cash"].sum())
+                if ca_df.height
+                else 0.0,
+                10,
+            ),
+            "strategy_dividend_tax": round(
+                float(ca_df.filter(pl.col("portfolio") == "strategy")["tax"].sum())
+                if ca_df.height
+                else 0.0,
+                10,
+            ),
+            "strategy_shares_added": round(
+                float(ca_df.filter(pl.col("portfolio") == "strategy")["shares_added"].sum())
+                if ca_df.height
+                else 0.0,
+                10,
+            ),
+        },
+        "delisted_policy": config.delisted_policy,
+        "delisted_haircut": delisted_haircut,
+        "t_plus_one": config.t_plus_one,
+        "benchmark_index": index_info,
+        "cost_model": cost_model.describe(),
+        "sample_splits": {
+            "in_sample": (
+                [str(config.in_sample_start), str(config.in_sample_end)]
+                if config.in_sample_start and config.in_sample_end
+                else None
+            ),
+            "out_of_sample": (
+                [str(config.out_of_sample_start), str(config.out_of_sample_end)]
+                if config.out_of_sample_start and config.out_of_sample_end
+                else None
+            ),
+        },
+        "timings": timings,
+    }
+    timings["metrics"] = round(time.perf_counter() - t0, 4)
+    total_elapsed = time.perf_counter() - t_start
+    timings["engine_total"] = round(total_elapsed, 4)
+
+    return PortfolioBacktestResult(
+        daily=daily,
+        trades=trades_df,
+        orders=orders_df,
+        rejected_orders=rejected_df,
+        signals=signals_df,
+        positions=positions_df,
+        corporate_actions=ca_df,
+        metrics=analyzer_metrics,
+        benchmark_metrics=benchmark_metrics,
+        comparison=comparison,
+        yearly_returns=yearly_returns,
+        monthly_returns=monthly_returns,
+        sample_metrics=sample_metrics,
+        info=info,
+        notes=notes,
+    )

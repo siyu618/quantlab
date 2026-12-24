@@ -1,0 +1,213 @@
+"""Strategy registry for portfolio selection.
+
+A strategy only defines *selection* (which factor to rank, direction, how many
+names, weighting rule). Execution, costs, constraints and accounting live in
+the shared engine / execution / accounting layers, so adding a strategy does not
+require touching the engine core.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from quantlab.factors.registry import FACTOR_SPECS, factor_spec, normalize_factor
+
+STRATEGY_IMPLEMENTATION_VERSION = "1"
+
+
+@dataclass(frozen=True)
+class StrategySpec:
+    name: str
+    description: str
+    factor: str | None  # canonical factor name, "*" = configurable, None = none
+    direction: str  # "top" | "bottom" | "equal"
+    selection_mode: str  # "factor_top_k" | "equal_weight_all"
+    default_top_n: int
+    default_window: int
+    version: str = STRATEGY_IMPLEMENTATION_VERSION
+
+    @property
+    def requires_factor(self) -> bool:
+        return self.factor is not None
+
+    @property
+    def factor_configurable(self) -> bool:
+        return self.factor == "*"
+
+
+STRATEGY_SPECS: dict[str, StrategySpec] = {
+    "reversal_20": StrategySpec(
+        name="reversal_20",
+        description=(
+            "Single-factor reversal strategy: rank eligible stocks by reversal_20 "
+            "(-20-observation return) descending, long the top-K equal weight, "
+            "rebalanced on the configured schedule at the next trading day's open."
+        ),
+        factor="reversal_20",
+        direction="top",
+        selection_mode="factor_top_k",
+        default_top_n=30,
+        default_window=20,
+    ),
+    "cross_sectional_momentum": StrategySpec(
+        name="cross_sectional_momentum",
+        description=(
+            "Cross-sectional momentum: rank eligible stocks by momentum_20 descending, "
+            "long top-K equal weight at the next open."
+        ),
+        factor="momentum_20",
+        direction="top",
+        selection_mode="factor_top_k",
+        default_top_n=20,
+        default_window=20,
+    ),
+    "cross_sectional_low_vol": StrategySpec(
+        name="cross_sectional_low_vol",
+        description=(
+            "Cross-sectional low volatility: rank eligible stocks by volatility_20 "
+            "ascending, long top-K equal weight at the next open."
+        ),
+        factor="volatility_20",
+        direction="bottom",
+        selection_mode="factor_top_k",
+        default_top_n=20,
+        default_window=20,
+    ),
+    "single_factor_top": StrategySpec(
+        name="single_factor_top",
+        description=(
+            "Generic single-factor top-K strategy; choose any registered factor via "
+            "config factor and lookback_days, long the highest factor values."
+        ),
+        factor="*",
+        direction="top",
+        selection_mode="factor_top_k",
+        default_top_n=20,
+        default_window=20,
+    ),
+    "single_factor_bottom": StrategySpec(
+        name="single_factor_bottom",
+        description=(
+            "Generic single-factor bottom-K strategy; choose any registered factor via "
+            "config factor and lookback_days, long the lowest factor values."
+        ),
+        factor="*",
+        direction="bottom",
+        selection_mode="factor_top_k",
+        default_top_n=20,
+        default_window=20,
+    ),
+    "equal_weight": StrategySpec(
+        name="equal_weight",
+        description=(
+            "Equal-weight every eligible stock in the point-in-time universe (no factor), "
+            "rebalanced on the configured schedule with the same costs, lots and dividend "
+            "mechanics as the factor strategies."
+        ),
+        factor=None,
+        direction="equal",
+        selection_mode="equal_weight_all",
+        default_top_n=0,
+        default_window=0,
+    ),
+}
+
+STRATEGY_ALIASES: dict[str, str] = {
+    "reversal": "reversal_20",
+    "reversal_20": "reversal_20",
+    "momentum": "cross_sectional_momentum",
+    "xs_momentum": "cross_sectional_momentum",
+    "cross_sectional_momentum": "cross_sectional_momentum",
+    "low_vol": "cross_sectional_low_vol",
+    "low_volatility": "cross_sectional_low_vol",
+    "xs_low_vol": "cross_sectional_low_vol",
+    "cross_sectional_low_vol": "cross_sectional_low_vol",
+    "cross_sectional_low_volatility": "cross_sectional_low_vol",
+    "equal_weight": "equal_weight",
+    "equalweight": "equal_weight",
+    "equal": "equal_weight",
+    "single_factor_top": "single_factor_top",
+    "factor_top": "single_factor_top",
+    "top_k": "single_factor_top",
+    "single_factor_bottom": "single_factor_bottom",
+    "factor_bottom": "single_factor_bottom",
+    "bottom_k": "single_factor_bottom",
+}
+
+
+def _norm(value: str) -> str:
+    return str(value).strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def normalize_strategy(value: str) -> str:
+    key = _norm(value)
+    if key in STRATEGY_ALIASES:
+        return STRATEGY_ALIASES[key]
+    raise ValueError(
+        f"unsupported strategy {value!r}; available: {', '.join(sorted(STRATEGY_SPECS))}"
+    )
+
+
+def strategy_spec(name: str) -> StrategySpec:
+    return STRATEGY_SPECS[normalize_strategy(name)]
+
+
+def validate_config_fields(config: Any) -> None:
+    """Validate/normalize strategy <-> factor <-> window fields on a config."""
+    spec = STRATEGY_SPECS[config.strategy]
+    factor = config.factor
+    if spec.factor is None:
+        if factor != "":
+            raise ValueError(f"strategy {spec.name!r} takes no factor; got {factor!r}")
+        return
+    if factor == "":
+        if spec.factor_configurable:
+            raise ValueError(f"strategy {spec.name!r} requires an explicit factor (see `quantlab factor list`)")
+        factor = spec.factor
+        object.__setattr__(config, "factor", factor)
+    elif spec.factor_configurable:
+        object.__setattr__(config, "factor", normalize_factor(factor))
+    elif factor != spec.factor:
+        raise ValueError(
+            f"strategy {spec.name!r} requires factor {spec.factor!r}; got {factor!r} "
+            "(use single_factor_top/bottom for an arbitrary factor)"
+        )
+    fspec = factor_spec(config.factor)
+    if config.lookback_days <= 0:
+        object.__setattr__(config, "lookback_days", fspec.window)
+    elif config.lookback_days != fspec.window and not spec.factor_configurable:
+        raise ValueError(
+            f"lookback_days {config.lookback_days} conflicts with factor {fspec.name} "
+            f"default window {fspec.window}; use the matching factor name, a generic "
+            "single_factor_top/bottom strategy, or omit lookback_days"
+        )
+
+
+def list_strategies() -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for name in sorted(STRATEGY_SPECS):
+        spec = STRATEGY_SPECS[name]
+        fspec = factor_spec(spec.factor) if spec.factor and spec.factor != "*" else None
+        out.append(
+            {
+                "name": spec.name,
+                "description": spec.description,
+                "factor": spec.factor,
+                "direction": spec.direction,
+                "selection_mode": spec.selection_mode,
+                "default_top_n": spec.default_top_n,
+                "default_lookback": spec.default_window,
+                "version": spec.version,
+                "factor_description": fspec.description if fspec else None,
+                "available_factors": sorted(FACTOR_SPECS) if spec.factor_configurable else None,
+                "parameters": {
+                    "rebalance": "daily | weekly | monthly | every_n",
+                    "top_n": spec.default_top_n,
+                    "max_weight": 0.10,
+                    "cash_buffer": 0.02,
+                    "min_listing_days": 0,
+                },
+            }
+        )
+    return out

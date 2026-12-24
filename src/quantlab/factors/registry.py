@@ -1,0 +1,145 @@
+"""Factor registry: names, formulas, default windows and implementation versions.
+
+Every factor is computed per symbol on trailing observations only
+(``shift`` / ``rolling_*`` with ``over("symbol")``). The factor ``version`` is
+part of the factor version id together with the window, data version and input
+hash so cached/exported factor results are traceable.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+FACTOR_IMPLEMENTATION_VERSION = "1"
+
+
+@dataclass(frozen=True)
+class FactorSpec:
+    name: str
+    kind: str  # reversal | momentum | volatility | amount_mean | volume_ratio
+    window: int
+    description: str
+    higher_is_better: bool
+    formula: str
+    version: str = FACTOR_IMPLEMENTATION_VERSION
+
+
+FACTOR_SPECS: dict[str, FactorSpec] = {
+    "reversal_5": FactorSpec(
+        name="reversal_5",
+        kind="reversal",
+        window=5,
+        description="Short-term reversal: -(adjusted_close_t / adjusted_close_{t-5} - 1). Higher = larger past decline.",
+        higher_is_better=True,
+        formula="-(adj_close_t / adj_close_{t-5} - 1)",
+    ),
+    "reversal_10": FactorSpec(
+        name="reversal_10",
+        kind="reversal",
+        window=10,
+        description="Short-term reversal: -(adjusted_close_t / adjusted_close_{t-10} - 1). Higher = larger past decline.",
+        higher_is_better=True,
+        formula="-(adj_close_t / adj_close_{t-10} - 1)",
+    ),
+    "reversal_20": FactorSpec(
+        name="reversal_20",
+        kind="reversal",
+        window=20,
+        description="Reversal: -(adjusted_close_t / adjusted_close_{t-20} - 1). Higher = larger past 20-observation decline.",
+        higher_is_better=True,
+        formula="-(adj_close_t / adj_close_{t-20} - 1)",
+    ),
+    "momentum_20": FactorSpec(
+        name="momentum_20",
+        kind="momentum",
+        window=20,
+        description="Momentum: adjusted_close_t / adjusted_close_{t-20} - 1. Higher = stronger past return.",
+        higher_is_better=True,
+        formula="adj_close_t / adj_close_{t-20} - 1",
+    ),
+    "momentum_60": FactorSpec(
+        name="momentum_60",
+        kind="momentum",
+        window=60,
+        description="Momentum: adjusted_close_t / adjusted_close_{t-60} - 1. Higher = stronger past return.",
+        higher_is_better=True,
+        formula="adj_close_t / adj_close_{t-60} - 1",
+    ),
+    "volatility_20": FactorSpec(
+        name="volatility_20",
+        kind="volatility",
+        window=20,
+        description="Realized volatility: sample std (ddof=1) of daily adjusted-close returns over 20 trailing observations. Lower is better for low-vol strategies.",
+        higher_is_better=False,
+        formula="rolling_std(adj_close_t / adj_close_{t-1} - 1, window=20, ddof=1)",
+    ),
+    "amount_mean_20": FactorSpec(
+        name="amount_mean_20",
+        kind="amount_mean",
+        window=20,
+        description="Liquidity/size proxy: trailing mean daily turnover amount (CNY) over 20 observations (unadjusted amount).",
+        higher_is_better=True,
+        formula="rolling_mean(amount, window=20)",
+    ),
+    "volume_ratio_20": FactorSpec(
+        name="volume_ratio_20",
+        kind="volume_ratio",
+        window=20,
+        description="Volume ratio: volume_t / mean(volume over the previous 20 observations, excluding today).",
+        higher_is_better=True,
+        formula="volume_t / rolling_mean(volume_{t-20..t-1}, window=20)",
+    ),
+}
+
+FACTOR_ALIASES: dict[str, str] = {
+    "momentum": "momentum_20",
+    "mom": "momentum_20",
+    "low_vol": "volatility_20",
+    "low_volatility": "volatility_20",
+    "volatility": "volatility_20",
+    "vol": "volatility_20",
+    "reversal": "reversal_20",
+    "amount_mean": "amount_mean_20",
+    "volume_ratio": "volume_ratio_20",
+}
+
+
+def _norm(value: str) -> str:
+    return str(value).strip().lower().replace("-", "_").replace(" ", "_")
+
+
+def normalize_factor(value: str | None) -> str:
+    if value is None:
+        return ""
+    key = _norm(value)
+    if not key or key in {"none", "null"}:
+        return ""
+    if key in FACTOR_SPECS:
+        return key
+    if key in FACTOR_ALIASES:
+        return FACTOR_ALIASES[key]
+    raise ValueError(
+        f"unsupported factor {value!r}; available: {', '.join(sorted(FACTOR_SPECS))}"
+    )
+
+
+def factor_spec(name: str) -> FactorSpec:
+    key = normalize_factor(name)
+    if not key:
+        raise ValueError("factor name is empty")
+    return FACTOR_SPECS[key]
+
+
+def list_factors() -> list[dict[str, object]]:
+    return [
+        {
+            "name": spec.name,
+            "kind": spec.kind,
+            "window": spec.window,
+            "description": spec.description,
+            "higher_is_better": spec.higher_is_better,
+            "formula": spec.formula,
+            "version": spec.version,
+        }
+        for spec in sorted(FACTOR_SPECS.values(), key=lambda s: s.name)
+    ]

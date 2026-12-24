@@ -141,6 +141,17 @@ CREATE TABLE IF NOT EXISTS jobs (
     run_id TEXT,
     error TEXT
 );
+CREATE TABLE IF NOT EXISTS portfolio_runs (
+    run_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    config_json TEXT NOT NULL,
+    config_hash TEXT NOT NULL,
+    input_hash TEXT NOT NULL,
+    data_version TEXT,
+    metrics_json TEXT NOT NULL,
+    artifacts_dir TEXT NOT NULL,
+    report_path TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_provenance_dataset ON provenance(dataset, partition_key);
 CREATE INDEX IF NOT EXISTS idx_provenance_run ON provenance(run_id);
 CREATE INDEX IF NOT EXISTS idx_revisions_dataset ON data_revisions(dataset, partition_key);
@@ -826,6 +837,59 @@ class MetadataDB:
         with self._connect() as con:
             con.execute(
                 "UPDATE backtest_runs SET report_path=? WHERE run_id=?", (report_path, run_id)
+            )
+
+    # --------------------------------------------------------- portfolio runs
+    def record_portfolio_run(
+        self,
+        *,
+        run_id: str,
+        created_at: str,
+        config_json: str,
+        config_hash: str,
+        input_hash: str,
+        data_version: str | None,
+        metrics_json: str,
+        artifacts_dir: str,
+        report_path: str | None,
+    ) -> None:
+        with self._connect() as con:
+            con.execute(
+                """
+                INSERT OR REPLACE INTO portfolio_runs(run_id, created_at, config_json,
+                    config_hash, input_hash, data_version, metrics_json, artifacts_dir, report_path)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    created_at,
+                    config_json,
+                    config_hash,
+                    input_hash,
+                    data_version,
+                    metrics_json,
+                    artifacts_dir,
+                    report_path,
+                ),
+            )
+
+    def get_portfolio_run(self, run_id: str) -> dict[str, Any] | None:
+        with self._connect() as con:
+            row = con.execute("SELECT * FROM portfolio_runs WHERE run_id=?", (run_id,)).fetchone()
+        return _row(row) if row else None
+
+    def list_portfolio_runs(self, limit: int = 20) -> list[dict[str, Any]]:
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT * FROM portfolio_runs ORDER BY created_at DESC, run_id DESC LIMIT ?",
+                (limit,),
+            ).fetchall()
+        return [_row(r) for r in rows]
+
+    def update_portfolio_report_path(self, run_id: str, report_path: str) -> None:
+        with self._connect() as con:
+            con.execute(
+                "UPDATE portfolio_runs SET report_path=? WHERE run_id=?", (report_path, run_id)
             )
 
 

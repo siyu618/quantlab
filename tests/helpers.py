@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 from typing import Any
 
+import numpy as np
 import polars as pl
 
 from quantlab import schemas
@@ -639,4 +640,380 @@ def seed_synthetic_store(store: Any, *, today: dt.date = dt.date(2024, 3, 28)) -
         limit_days=2,
     )
     summary = run_sync(store, provider, opts, today_fn=lambda: today)
+    return {"provider": provider, "summary": summary, "options": opts}
+
+
+def stock_bars_from_closes(
+    symbol: str,
+    dates: list[dt.date],
+    closes: list[float],
+    *,
+    opens: list[float] | None = None,
+    volumes: list[float] | None = None,
+    amounts: list[float] | None = None,
+    source: str = "synthetic_test:stock_bars",
+) -> pl.DataFrame:
+    """Canonical synthetic stock_bars frame (TEST DATA)."""
+    rows = []
+    for i, (d, c) in enumerate(zip(dates, closes, strict=True)):
+        o = opens[i] if opens is not None else c
+        v = volumes[i] if volumes is not None else 1_000_000.0
+        amt = amounts[i] if amounts is not None else v * c
+        rows.append(
+            {
+                "symbol": symbol,
+                "date": d,
+                "open": o,
+                "high": max(o, c) + 0.02,
+                "low": min(o, c) - 0.02,
+                "close": c,
+                "volume": v,
+                "amount": amt,
+                "pct_chg_pct": None,
+                "turnover_rate_pct": None,
+                "source": source,
+            }
+        )
+    frame = pl.DataFrame(rows, schema=schemas.SPECS["stock_bars"].schema)
+    return schemas.normalize_frame(frame, schemas.SPECS["stock_bars"])
+
+
+class PortfolioSyntheticProvider(FakeProvider):
+    """Multi-stock synthetic provider for portfolio integration tests (TEST DATA).
+
+    6 symbols with bars (SH/SZ/ChiNext), 2 delisted symbols (one with no bars),
+    cash dividend + bonus/transfer event (with known pay date and unknown pay
+    date), ST interval, suspension record, limit-status recent dates, and index
+    000300 bars.
+    """
+
+    name = "synthetic_test"
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.start = dt.date(2024, 1, 2)
+        self.dates = n_business_days(self.start, 140)
+        self.end_date = self.dates[-1]
+        self.today = self.end_date
+        self.symbols = ["000001", "000002", "300001", "600000", "600001", "000999"]
+        self.no_bar_symbol = "000003"
+        self.index_symbol = "000300"
+        self.closes: dict[str, list[float]] = {}
+        self.opens: dict[str, list[float]] = {}
+        for si, sym in enumerate(self.symbols):
+            p = 10.0 + 3.0 * si
+            cs: list[float] = []
+            os_: list[float] = []
+            for i in range(len(self.dates)):
+                # Deterministic waves with different phases so rankings rotate.
+                step = 0.18 * np.sin((i + 7 * si) / 9.0) + 0.015 * ((si % 3) - 1)
+                p = round(max(2.0, p * (1.0 + step * 0.05) + step * 0.15), 3)
+                cs.append(p)
+                os_.append(round(p * (1.0 + 0.002 * np.sin(i + si)), 4))
+            self.closes[sym] = cs
+            self.opens[sym] = os_
+        # Delisted 000999: bars stop before delist_date (2024-06-28).
+        self.delist_date = dt.date(2024, 6, 28)
+        keep_idx = [i for i, d in enumerate(self.dates) if d <= dt.date(2024, 6, 20)]
+        self.dates_for = {
+            s: (keep_idx if s == "000999" else list(range(len(self.dates)))) for s in self.symbols
+        }
+        # Corporate action events: 000001 (cash + transfer, known pay date)
+        # and 600000 (cash only, unknown pay date).
+        self.ex_000001 = self.dates[60]
+        self.pay_000001 = self.dates[64]
+        self.cash_000001 = 0.5
+        self.transfer_000001 = 0.2
+        self.ex_600000 = self.dates[70]
+        self.cash_600000 = 0.3
+        self.factor_events: dict[str, list[tuple[dt.date, float]]] = {}
+        for sym in self.symbols:
+            evs = [(dt.date(1900, 1, 1), 1.0)]
+            if sym == "000001":
+                idx = self.dates.index(self.ex_000001)
+                prev = self.closes[sym][idx - 1]
+                ratio = prev * (1.0 + self.transfer_000001) / (prev - self.cash_000001)
+                evs.append((self.ex_000001, round(ratio, 10)))
+            if sym == "600000":
+                idx = self.dates.index(self.ex_600000)
+                prev = self.closes[sym][idx - 1]
+                ratio = prev / (prev - self.cash_600000)
+                evs.append((self.ex_600000, round(ratio, 10)))
+            self.factor_events[sym] = evs
+        self.st_start = self.dates[80]
+        self.st_end = self.dates[100]
+        self.susp_date = self.dates[30]
+
+    def _call(self, dataset: str, function: str, params: dict[str, Any], rows: int, status: str = "ok") -> SourceCall:
+        return SourceCall(
+            dataset=dataset,
+            function=function,
+            params=params,
+            fetched_at="2026-01-01T00:00:00+00:00",
+            status=status,
+            rows=rows,
+            latency_s=0.001,
+        )
+
+    def get_trade_calendar(self) -> FetchResult:
+        df = pl.DataFrame({"trade_date": self.dates}, schema={"trade_date": pl.Date})
+        return FetchResult(
+            dataset="trade_calendar",
+            standard=schemas.normalize_frame(df, schemas.SPECS["trade_calendar"]),
+            calls=[self._call("trade_calendar", "synthetic_calendar", {}, len(self.dates))],
+        )
+
+    def get_stock_list(self) -> FetchResult:
+        as_of = self.end_date
+        rows = [
+            {
+                "symbol": s,
+                "name": f"Synthetic {s}",
+                "exchange": "SZ" if s.startswith(("0", "3")) else "SH",
+                "board": "chinext" if s.startswith("3") else "main",
+                "list_date": dt.date(2010, 1, 4) if s != "300001" else dt.date(2018, 1, 2),
+                "as_of_date": as_of,
+                "source": "synthetic_test:stock_list",
+            }
+            for s in ["000001", "000002", "300001", "600000", "600001"]
+        ]
+        df = pl.DataFrame(rows, schema=schemas.SPECS["stock_list"].schema)
+        return FetchResult(
+            dataset="stock_list",
+            standard=schemas.normalize_frame(df, schemas.SPECS["stock_list"]),
+            calls=[self._call("stock_list", "synthetic_stock_list", {}, len(rows))],
+        )
+
+    def get_delistings(self) -> FetchResult:
+        rows = [
+            {
+                "symbol": "000999",
+                "name": "Synthetic Delisted",
+                "exchange": "SZ",
+                "list_date": dt.date(2015, 1, 5),
+                "delist_date": self.delist_date,
+                "source": "synthetic_test:delistings",
+            },
+            {
+                "symbol": "000003",
+                "name": "Synthetic Old Delisted",
+                "exchange": "SZ",
+                "list_date": dt.date(2000, 1, 4),
+                "delist_date": dt.date(2014, 6, 30),
+                "source": "synthetic_test:delistings",
+            },
+        ]
+        df = pl.DataFrame(rows, schema=schemas.SPECS["delistings"].schema)
+        return FetchResult(
+            dataset="delistings",
+            standard=schemas.normalize_frame(df, schemas.SPECS["delistings"]),
+            calls=[self._call("delistings", "synthetic_delistings", {}, len(rows))],
+        )
+
+    def get_stock_bars(self, symbol: str, start_date: dt.date, end_date: dt.date) -> FetchResult:
+        self.calls.append(("get_stock_bars", {"symbol": symbol, "start": str(start_date), "end": str(end_date)}))
+        if symbol not in self.symbols:
+            return FetchResult(
+                dataset="stock_bars",
+                standard=schemas.empty_frame("stock_bars"),
+                calls=[self._call("stock_bars", "synthetic_stock_bars", {"symbol": symbol}, 0, status="empty")],
+            )
+        idxs = self.dates_for[symbol]
+        dates = [self.dates[i] for i in idxs if start_date <= self.dates[i] <= end_date]
+        if not dates:
+            return FetchResult(
+                dataset="stock_bars",
+                standard=schemas.empty_frame("stock_bars"),
+                calls=[self._call("stock_bars", "synthetic_stock_bars", {"symbol": symbol}, 0, status="empty")],
+            )
+        closes = [self.closes[symbol][self.dates.index(d)] for d in dates]
+        opens = [self.opens[symbol][self.dates.index(d)] for d in dates]
+        df = stock_bars_from_closes(symbol, dates, closes, opens=opens, source="synthetic_test:stock_bars")
+        return FetchResult(
+            dataset="stock_bars",
+            standard=df,
+            calls=[self._call("stock_bars", "synthetic_stock_bars", {"symbol": symbol}, df.height)],
+        )
+
+    def get_adj_factors(self, symbol: str) -> FetchResult:
+        if symbol not in self.symbols:
+            return FetchResult(
+                dataset="adj_factors",
+                standard=schemas.empty_frame("adj_factors"),
+                calls=[self._call("adj_factors", "synthetic_adj_factors", {"symbol": symbol}, 0, status="empty")],
+            )
+        rows = [
+            {"symbol": symbol, "effective_date": d, "hfq_factor": f, "source": "synthetic_test:adj_factors"}
+            for d, f in self.factor_events[symbol]
+        ]
+        df = pl.DataFrame(rows, schema=schemas.SPECS["adj_factors"].schema)
+        return FetchResult(
+            dataset="adj_factors",
+            standard=schemas.normalize_frame(df, schemas.SPECS["adj_factors"]),
+            calls=[self._call("adj_factors", "synthetic_adj_factors", {"symbol": symbol}, len(rows))],
+        )
+
+    def get_stock_dividends(self, symbol: str) -> FetchResult:
+        rows = []
+        if symbol == "000001":
+            rows.append(
+                {
+                    "symbol": symbol,
+                    "ex_date": self.ex_000001,
+                    "cash_dividend_per_share": self.cash_000001,
+                    "bonus_shares_per_share": 0.0,
+                    "transfer_shares_per_share": self.transfer_000001,
+                    "record_date": self.ex_000001 - dt.timedelta(days=1),
+                    "pay_date": self.pay_000001,
+                    "plan_progress": "实施",
+                    "source": "synthetic_test:stock_dividends",
+                }
+            )
+        if symbol == "600000":
+            rows.append(
+                {
+                    "symbol": symbol,
+                    "ex_date": self.ex_600000,
+                    "cash_dividend_per_share": self.cash_600000,
+                    "bonus_shares_per_share": 0.0,
+                    "transfer_shares_per_share": 0.0,
+                    "record_date": self.ex_600000 - dt.timedelta(days=1),
+                    "pay_date": None,
+                    "plan_progress": "实施",
+                    "source": "synthetic_test:stock_dividends",
+                }
+            )
+        if not rows:
+            return FetchResult(
+                dataset="stock_dividends",
+                standard=schemas.empty_frame("stock_dividends"),
+                calls=[self._call("stock_dividends", "synthetic_stock_dividends", {"symbol": symbol}, 0, status="empty")],
+            )
+        df = pl.DataFrame(rows, schema=schemas.SPECS["stock_dividends"].schema)
+        return FetchResult(
+            dataset="stock_dividends",
+            standard=schemas.normalize_frame(df, schemas.SPECS["stock_dividends"]),
+            calls=[self._call("stock_dividends", "synthetic_stock_dividends", {"symbol": symbol}, len(rows))],
+        )
+
+    def get_index_bars(self, symbol: str, start_date: dt.date, end_date: dt.date) -> FetchResult:
+        self.calls.append(("get_index_bars", {"symbol": symbol}))
+        dates = [d for d in self.dates if start_date <= d <= end_date]
+        if not dates or symbol != self.index_symbol:
+            return FetchResult(
+                dataset="index_bars",
+                standard=schemas.empty_frame("index_bars"),
+                calls=[self._call("index_bars", "synthetic_index_bars", {"symbol": symbol}, 0, status="empty")],
+            )
+        closes = [3000.0 + 3.0 * i for i in range(len(dates))]
+        df = stock_bars_from_closes(symbol, dates, closes, source="synthetic_test:index_bars")
+        df = schemas.normalize_frame(df, schemas.SPECS["index_bars"])
+        return FetchResult(
+            dataset="index_bars",
+            standard=df,
+            calls=[self._call("index_bars", "synthetic_index_bars", {"symbol": symbol}, df.height)],
+        )
+
+    def get_st_status(self, symbols: list[str] | None = None) -> FetchResult:
+        df = pl.DataFrame(
+            {
+                "symbol": ["000002"],
+                "start_date": [self.st_start],
+                "end_date": [self.st_end],
+                "st_name": ["ST Synthetic"],
+                "source": ["synthetic_test:st_status"],
+            },
+            schema=schemas.SPECS["st_status"].schema,
+        )
+        return FetchResult(
+            dataset="st_status",
+            standard=schemas.normalize_frame(df, schemas.SPECS["st_status"]),
+            calls=[self._call("st_status", "synthetic_st_status", {}, 1)],
+        )
+
+    def get_suspensions(self, symbols: list[str] | None = None, dates: list[str] | None = None) -> FetchResult:
+        df = pl.DataFrame(
+            {
+                "symbol": ["600001"],
+                "name": ["Synthetic 600001"],
+                "exchange": ["SH"],
+                "market": ["sse_main"],
+                "suspend_start": [self.susp_date],
+                "suspend_end": [self.susp_date],
+                "resume_date": [self.susp_date + dt.timedelta(days=1)],
+                "duration_label": ["1 day"],
+                "reason": ["synthetic"],
+                "source": ["synthetic_test:suspensions"],
+                "coverage_note": ["synthetic_test"],
+            },
+            schema=schemas.SPECS["suspensions"].schema,
+        )
+        return FetchResult(
+            dataset="suspensions",
+            standard=schemas.normalize_frame(df, schemas.SPECS["suspensions"]),
+            calls=[self._call("suspensions", "synthetic_suspensions", {}, 1)],
+        )
+
+    def get_limit_status(self, dates: list[dt.date], symbols: list[str] | None = None) -> FetchResult:
+        self.calls.append(("get_limit_status", {"dates": [str(d) for d in dates]}))
+        rows = []
+        if dates:
+            rows.append(
+                {
+                    "symbol": "600000",
+                    "name": "Synthetic 600000",
+                    "trade_date": dates[-1],
+                    "limit_type": "up",
+                    "close": 10.0,
+                    "pct_chg_pct": 10.0,
+                    "turnover_rate_pct": 1.0,
+                    "amount": 1e8,
+                    "streak": 1.0,
+                    "source": "synthetic_test:limit_status",
+                }
+            )
+            if len(dates) > 1:
+                rows.append(
+                    {
+                        "symbol": "000001",
+                        "name": "Synthetic 000001",
+                        "trade_date": dates[0],
+                        "limit_type": "down",
+                        "close": 9.0,
+                        "pct_chg_pct": -10.0,
+                        "turnover_rate_pct": 1.0,
+                        "amount": 1e8,
+                        "streak": 1.0,
+                        "source": "synthetic_test:limit_status",
+                    }
+                )
+        if not rows:
+            return FetchResult(
+                dataset="limit_status",
+                standard=schemas.empty_frame("limit_status"),
+                calls=[self._call("limit_status", "synthetic_limit_status", {"dates": [str(d) for d in dates]}, 0, status="empty")],
+            )
+        df = pl.DataFrame(rows, schema=schemas.SPECS["limit_status"].schema)
+        return FetchResult(
+            dataset="limit_status",
+            standard=schemas.normalize_frame(df, schemas.SPECS["limit_status"]),
+            calls=[self._call("limit_status", "synthetic_limit_status", {"dates": [str(d) for d in dates]}, len(rows))],
+        )
+
+
+def seed_portfolio_synthetic_store(store: Any) -> dict[str, Any]:
+    """Populate a DataStore via the real sync pipeline using PortfolioSyntheticProvider."""
+    from quantlab.data.sync import SyncOptions, run_sync
+
+    provider = PortfolioSyntheticProvider()
+    opts = SyncOptions(
+        datasets=["all"],
+        stock_symbols=[*provider.symbols, provider.no_bar_symbol],
+        etf_symbols=[],
+        index_symbols=[provider.index_symbol],
+        start=provider.start,
+        end=provider.end_date,
+        limit_days=2,
+    )
+    summary = run_sync(store, provider, opts, today_fn=lambda: provider.today)
     return {"provider": provider, "summary": summary, "options": opts}

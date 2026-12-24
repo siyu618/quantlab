@@ -1,0 +1,379 @@
+"""Portfolio backtest and factor analysis configuration + deterministic hashing."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+from dataclasses import asdict, dataclass, replace
+from typing import Any
+
+from quantlab.factors.registry import normalize_factor
+from quantlab.strategies.registry import (
+    normalize_strategy,
+    strategy_spec,
+    validate_config_fields,
+)
+from quantlab.symbols import normalize_symbol
+from quantlab.timeutil import parse_date, to_iso
+
+_MARKETS = ("SH", "SZ", "BJ")
+
+
+def _norm_tuple_str(value: Any, name: str, *, upper: bool = True) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        items = [x.strip() for x in value.split(",") if x.strip()]
+    else:
+        items = [str(x).strip() for x in value if str(x).strip()]
+    out = [x.upper() if upper else x for x in items]
+    return tuple(sorted(set(out)))
+
+
+@dataclass(frozen=True)
+class PortfolioConfig:
+    start_date: dt.date = dt.date(2016, 1, 1)
+    end_date: dt.date = dt.date(2026, 12, 23)
+    strategy: str = "cross_sectional_momentum"
+    factor: str = ""
+    lookback_days: int = 0  # 0 => factor's default window
+    top_n: int = 20
+    rebalance: str = "monthly"  # daily | weekly | monthly | every_n
+    rebalance_every_n: int = 5
+    max_weight: float = 0.10
+    cash_buffer: float = 0.02
+    initial_capital: float = 1_000_000.0
+    commission_rate: float = 0.0003
+    min_commission: float = 5.0
+    stamp_duty_mode: str = "historical"  # historical | fixed | off
+    stamp_duty_rate: float = 0.0005  # used when stamp_duty_mode=fixed
+    transfer_fee_mode: str = "historical"  # historical | fixed | off
+    transfer_fee_rate: float = 0.0  # used when transfer_fee_mode=fixed
+    slippage_mode: str = "bps"  # bps | fixed | off
+    slippage_bps: float = 2.0
+    slippage_fixed: float = 0.0
+    cost_multiplier: float = 1.0
+    lot_size: int = 100
+    dividend_tax_rate: float = 0.0
+    risk_free_rate: float = 0.0
+    warmup_calendar_days: int = 0  # 0 => auto (max(120, 3 * window))
+    benchmark_index: str = "000300"
+    enforce_limit_status: bool = True
+    limit_price_model: str = "recorded"  # recorded | theoretical | off
+    exclude_st: bool = True
+    st_covered_exchanges: tuple[str, ...] = ("SZ",)
+    universe_mode: str = "research"  # research | strict
+    markets: tuple[str, ...] = ("BJ", "SH", "SZ")
+    universe_symbols: tuple[str, ...] = ()  # optional custom universe subset
+    min_listing_days: int = 0
+    exclude_suspended: bool = True
+    exclude_zero_volume: bool = True
+    min_price: float = 0.0
+    min_avg_amount_20: float = 0.0
+    delisted_policy: str = "frozen_last_close"  # frozen_last_close | haircut | zero_write_off
+    delisted_haircut: float = 0.0  # used when delisted_policy=haircut
+    t_plus_one: bool = True
+    store_daily_positions: bool = True
+    in_sample_start: dt.date | None = None
+    in_sample_end: dt.date | None = None
+    out_of_sample_start: dt.date | None = None
+    out_of_sample_end: dt.date | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "strategy", normalize_strategy(self.strategy))
+        object.__setattr__(self, "factor", normalize_factor(self.factor))
+        if isinstance(self.start_date, str):
+            object.__setattr__(self, "start_date", parse_date(self.start_date))
+        if isinstance(self.end_date, str):
+            object.__setattr__(self, "end_date", parse_date(self.end_date))
+        validate_config_fields(self)
+        spec = strategy_spec(self.strategy)
+        if self.start_date > self.end_date:
+            raise ValueError("start_date must be <= end_date")
+        if self.rebalance not in ("daily", "weekly", "monthly", "every_n"):
+            raise ValueError("rebalance must be daily|weekly|monthly|every_n")
+        if self.rebalance_every_n < 1:
+            raise ValueError("rebalance_every_n must be >= 1")
+        if self.initial_capital <= 0:
+            raise ValueError("initial_capital must be > 0")
+        if self.lot_size < 1:
+            raise ValueError("lot_size must be >= 1")
+        if self.top_n < 0:
+            raise ValueError("top_n must be >= 0")
+        if spec.requires_factor and self.top_n < 1:
+            raise ValueError(f"strategy {self.strategy} requires top_n >= 1")
+        if self.lookback_days < 0:
+            raise ValueError("lookback_days must be >= 0")
+        if not (0 < self.max_weight <= 1):
+            raise ValueError("max_weight must be in (0, 1]")
+        if not (0 <= self.cash_buffer < 1):
+            raise ValueError("cash_buffer must be in [0, 1)")
+        for name in (
+            "commission_rate",
+            "min_commission",
+            "stamp_duty_rate",
+            "transfer_fee_rate",
+            "slippage_bps",
+            "slippage_fixed",
+            "dividend_tax_rate",
+            "risk_free_rate",
+        ):
+            if getattr(self, name) < 0:
+                raise ValueError(f"{name} must be >= 0")
+        if self.cost_multiplier < 0:
+            raise ValueError("cost_multiplier must be >= 0")
+        if self.stamp_duty_mode not in ("historical", "fixed", "off"):
+            raise ValueError("stamp_duty_mode must be historical|fixed|off")
+        if self.transfer_fee_mode not in ("historical", "fixed", "off"):
+            raise ValueError("transfer_fee_mode must be historical|fixed|off")
+        if self.slippage_mode not in ("bps", "fixed", "off"):
+            raise ValueError("slippage_mode must be bps|fixed|off")
+        if self.warmup_calendar_days < 0:
+            raise ValueError("warmup_calendar_days must be >= 0")
+        if self.limit_price_model not in ("recorded", "theoretical", "off"):
+            raise ValueError("limit_price_model must be recorded|theoretical|off")
+        if not self.enforce_limit_status:
+            object.__setattr__(self, "limit_price_model", "off")
+        elif self.limit_price_model == "off":
+            object.__setattr__(self, "enforce_limit_status", False)
+        if self.universe_mode not in ("research", "strict"):
+            raise ValueError("universe_mode must be research|strict")
+        if self.delisted_policy not in ("frozen_last_close", "haircut", "zero_write_off"):
+            raise ValueError(
+                "delisted_policy must be frozen_last_close|haircut|zero_write_off"
+            )
+        if not (0 <= self.delisted_haircut <= 1):
+            raise ValueError("delisted_haircut must be in [0, 1]")
+        if self.min_listing_days < 0:
+            raise ValueError("min_listing_days must be >= 0")
+        if self.min_price < 0 or self.min_avg_amount_20 < 0:
+            raise ValueError("min_price and min_avg_amount_20 must be >= 0")
+        object.__setattr__(self, "markets", _norm_tuple_str(self.markets, "markets"))
+        if not self.markets:
+            object.__setattr__(self, "markets", _MARKETS)
+        bad = set(self.markets) - set(_MARKETS)
+        if bad:
+            raise ValueError(f"unsupported markets {sorted(bad)}; allowed {list(_MARKETS)}")
+        syms = _norm_tuple_str(self.universe_symbols, "universe_symbols", upper=False)
+        if syms:
+            syms = tuple(sorted({normalize_symbol(s) for s in syms}))
+        object.__setattr__(self, "universe_symbols", syms)
+        object.__setattr__(
+            self, "st_covered_exchanges", _norm_tuple_str(self.st_covered_exchanges, "st_covered_exchanges")
+        )
+        for key in (
+            "in_sample_start",
+            "in_sample_end",
+            "out_of_sample_start",
+            "out_of_sample_end",
+        ):
+            val = getattr(self, key)
+            if isinstance(val, str) and val.strip():
+                object.__setattr__(self, key, parse_date(val))
+            elif isinstance(val, str):
+                object.__setattr__(self, key, None)
+        for a, b, label in (
+            (self.in_sample_start, self.in_sample_end, "in_sample"),
+            (self.out_of_sample_start, self.out_of_sample_end, "out_of_sample"),
+        ):
+            if (a is None) != (b is None):
+                raise ValueError(f"{label}_start and {label}_end must both be set or both null")
+            if a is not None and b is not None and a > b:
+                raise ValueError(f"{label}_start must be <= {label}_end")
+        idx = str(self.benchmark_index or "").strip()
+        if idx.lower() in {"", "none", "null"}:
+            object.__setattr__(self, "benchmark_index", "")
+        else:
+            object.__setattr__(self, "benchmark_index", normalize_symbol(idx))
+        self._validate_market_subset()
+
+    def _validate_market_subset(self) -> None:  # pragma: no cover - normalisation safety
+        if "SH" in self.markets and "SZ" in self.markets and len(self.markets) == 2:
+            return
+
+    @property
+    def effective_warmup_calendar_days(self) -> int:
+        if self.warmup_calendar_days > 0:
+            return self.warmup_calendar_days
+        return max(120, 3 * max(self.lookback_days, 20))
+
+    @property
+    def effective_delisted_haircut(self) -> float:
+        if self.delisted_policy == "zero_write_off":
+            return 1.0
+        if self.delisted_policy == "haircut":
+            return float(self.delisted_haircut)
+        return 0.0
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        for key in (
+            "start_date",
+            "end_date",
+            "in_sample_start",
+            "in_sample_end",
+            "out_of_sample_start",
+            "out_of_sample_end",
+        ):
+            if d.get(key) is not None:
+                d[key] = to_iso(d[key])[:10]
+        for key in ("markets", "universe_symbols", "st_covered_exchanges"):
+            d[key] = list(d[key])
+        return d
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> PortfolioConfig:
+        data = dict(data)
+        for key in (
+            "start_date",
+            "end_date",
+            "in_sample_start",
+            "in_sample_end",
+            "out_of_sample_start",
+            "out_of_sample_end",
+        ):
+            if key in data and isinstance(data[key], str):
+                data[key] = parse_date(data[key]) if data[key].strip() else None
+        return cls(**data)
+
+    def with_updates(self, **kwargs: Any) -> PortfolioConfig:
+        return replace(self, **kwargs)
+
+    def config_hash(self) -> str:
+        canonical = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class FactorComputeConfig:
+    start_date: dt.date = dt.date(2016, 1, 1)
+    end_date: dt.date = dt.date(2026, 12, 23)
+    factor: str = "reversal_20"
+    lookback_days: int = 0
+    min_observations: int | None = None
+    warmup_calendar_days: int = 0
+    use_cache: bool = True
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "factor", normalize_factor(self.factor))
+        if not self.factor:
+            raise ValueError("factor is required")
+        from quantlab.factors.registry import factor_spec
+
+        fspec = factor_spec(self.factor)
+        if isinstance(self.start_date, str):
+            object.__setattr__(self, "start_date", parse_date(self.start_date))
+        if isinstance(self.end_date, str):
+            object.__setattr__(self, "end_date", parse_date(self.end_date))
+        if self.lookback_days <= 0:
+            object.__setattr__(self, "lookback_days", fspec.window)
+        elif self.lookback_days != fspec.window:
+            raise ValueError(
+                f"lookback_days {self.lookback_days} conflicts with factor {self.factor} "
+                f"default window {fspec.window}"
+            )
+        if self.start_date > self.end_date:
+            raise ValueError("start_date must be <= end_date")
+        if self.warmup_calendar_days < 0:
+            raise ValueError("warmup_calendar_days must be >= 0")
+        if self.min_observations is not None and not (
+            1 <= self.min_observations <= self.lookback_days
+        ):
+            raise ValueError("min_observations must be in [1, lookback_days]")
+
+    @property
+    def effective_warmup_calendar_days(self) -> int:
+        if self.warmup_calendar_days > 0:
+            return self.warmup_calendar_days
+        return max(120, 3 * max(self.lookback_days, 20))
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["start_date"] = to_iso(self.start_date)[:10]
+        d["end_date"] = to_iso(self.end_date)[:10]
+        return d
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> FactorComputeConfig:
+        data = dict(data)
+        for key in ("start_date", "end_date"):
+            if key in data and isinstance(data[key], str):
+                data[key] = parse_date(data[key])
+        return cls(**data)
+
+    def config_hash(self) -> str:
+        canonical = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class FactorAnalysisConfig:
+    start_date: dt.date = dt.date(2016, 1, 1)
+    end_date: dt.date = dt.date(2026, 12, 23)
+    factor: str = "momentum_20"
+    lookback_days: int = 0  # 0 => factor default window
+    horizon_days: int = 5
+    sample: str = "monthly"
+    quantiles: int = 5
+    warmup_calendar_days: int = 0
+    min_observations: int | None = None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "factor", normalize_factor(self.factor))
+        if not self.factor:
+            raise ValueError("factor is required for factor analysis")
+        from quantlab.factors.registry import factor_spec
+
+        fspec = factor_spec(self.factor)
+        if isinstance(self.start_date, str):
+            object.__setattr__(self, "start_date", parse_date(self.start_date))
+        if isinstance(self.end_date, str):
+            object.__setattr__(self, "end_date", parse_date(self.end_date))
+        if self.lookback_days <= 0:
+            object.__setattr__(self, "lookback_days", fspec.window)
+        elif self.lookback_days != fspec.window:
+            raise ValueError(
+                f"lookback_days {self.lookback_days} conflicts with factor {self.factor} "
+                f"default window {fspec.window}"
+            )
+        if self.start_date > self.end_date:
+            raise ValueError("start_date must be <= end_date")
+        if self.lookback_days < 1:
+            raise ValueError("lookback_days must be >= 1")
+        if self.horizon_days < 1:
+            raise ValueError("horizon_days must be >= 1")
+        if self.sample not in ("weekly", "monthly"):
+            raise ValueError("sample must be weekly|monthly")
+        if self.quantiles < 2:
+            raise ValueError("quantiles must be >= 2")
+        if self.warmup_calendar_days < 0:
+            raise ValueError("warmup_calendar_days must be >= 0")
+        if self.min_observations is not None and not (
+            1 <= self.min_observations <= self.lookback_days
+        ):
+            raise ValueError("min_observations must be in [1, lookback_days]")
+
+    @property
+    def effective_warmup_calendar_days(self) -> int:
+        if self.warmup_calendar_days > 0:
+            return self.warmup_calendar_days
+        return max(120, 3 * max(self.lookback_days, 20))
+
+    def to_dict(self) -> dict[str, Any]:
+        d = asdict(self)
+        d["start_date"] = to_iso(self.start_date)[:10]
+        d["end_date"] = to_iso(self.end_date)[:10]
+        return d
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> FactorAnalysisConfig:
+        data = dict(data)
+        for key in ("start_date", "end_date"):
+            if key in data and isinstance(data[key], str):
+                data[key] = parse_date(data[key])
+        return cls(**data)
+
+    def config_hash(self) -> str:
+        canonical = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(canonical.encode("utf-8")).hexdigest()[:16]

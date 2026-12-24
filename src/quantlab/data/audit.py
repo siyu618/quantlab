@@ -28,6 +28,8 @@ from quantlab.timeutil import now_iso, utc_now
 
 EXTREME_RETURN_THRESHOLD = 0.25
 ANALYSIS_START = dt.date(2015, 1, 1)
+LONG_SUSPENSION_TRADING_DAYS = 20
+MISSING_RUN_BUCKETS = ((1, 1), (2, 5), (6, 20), (21, 60), (61, 10**9))
 
 
 def _dir_size(path: Path) -> int:
@@ -87,6 +89,8 @@ def _scan_bar_dataset(
     list_dates: dict[str, dt.date | None] | None = None,
     delist_dates: dict[str, dt.date | None] | None = None,
     susp_map: dict[str, list[tuple[dt.date, dt.date]]] | None = None,
+    symbol_meta: dict[str, tuple[str, str, bool]] | None = None,
+    reference_symbols: dict[str, tuple[dt.date | None, dt.date | None]] | None = None,
 ) -> dict[str, Any]:
     """Stream per-symbol bar files: coverage, completeness, anomalies, duplicates."""
     files = store.dataset_files(dataset)
@@ -118,17 +122,55 @@ def _scan_bar_dataset(
         "bar_days_in_listed_window": 0,
         "missing_days": 0,
         "suspension_recorded_days": 0,
+        "normal_suspension_days": 0,
+        "long_suspension_days": 0,
         "missing_unclassified_days": 0,
+        "unknown_days": 0,
+        "code_change_days": 0,
+        "source_missing_days": 0,
         "not_yet_listed_days": 0,
         "already_delisted_days": 0,
         "symbols_with_bars": 0,
         "symbols_complete": 0,
         "symbols_with_missing": 0,
+        "symbols_partial_missing": 0,
         "symbols_no_bars": 0,
         "first_date": None,
         "last_date": None,
         "pre_listing_bar_rows": 0,
     }
+    symbol_meta = symbol_meta or {}
+    reference_symbols = reference_symbols or {}
+    dims_by_year: dict[int, dict[str, int]] = {}
+    dims_by_exchange: dict[str, dict[str, int]] = {}
+    dims_by_board: dict[str, dict[str, int]] = {}
+    dims_by_status: dict[str, dict[str, int]] = {}
+    missing_run_buckets: dict[str, int] = {f"{lo}-{hi if hi < 10**9 else '+'}": 0 for lo, hi in MISSING_RUN_BUCKETS}
+    max_missing_run_global = 0
+
+    def _dim_add(bucket: dict[str, int], key: Any) -> None:
+        entry = bucket.setdefault(key, {"expected": 0, "have": 0, "missing": 0, "symbols": 0, "symbols_missing": 0, "symbols_no_bars": 0})
+        entry["symbols"] += 1
+
+    def _bucket_label(run_len: int) -> str:
+        for lo, hi in MISSING_RUN_BUCKETS:
+            if lo <= run_len <= hi:
+                return f"{lo}-{hi if hi < 10**9 else '+'}"
+        return ">"
+
+    def _run_lengths(missing_dates_sorted: list[dt.date]) -> list[int]:
+        if not missing_dates_sorted:
+            return []
+        runs: list[int] = []
+        cur = 1
+        for a, b in zip(missing_dates_sorted, missing_dates_sorted[1:], strict=False):
+            if (b - a).days <= 4:  # adjacent trading days (weekends/holidays)
+                cur += 1
+            else:
+                runs.append(cur)
+                cur = 1
+        runs.append(cur)
+        return runs
     extreme_samples: list[dict[str, Any]] = []
 
     for path in files:
@@ -212,8 +254,9 @@ def _scan_bar_dataset(
                         }
                     )
 
-        # Completeness (stock_bars uses listing/delisting dates; ETF/index use
-        # first..last observed bar with no listing metadata).
+        # Completeness: for stock_bars the denominator is the reference master
+        # (stock_list + delistings) listing window, not just downloaded files;
+        # symbols with no bars are added after the file loop.
         expected_start = max(analysis_start, first_d)
         expected_end = min(analysis_end, last_d)
         if dataset == "stock_bars":
@@ -234,30 +277,84 @@ def _scan_bar_dataset(
                 )
             agg["pre_listing_bar_rows"] += sum(1 for d in uniq_dates if d < list_d)
         if expected_start <= expected_end:
-            expected_days = _cal_count(cal, expected_start, expected_end)
-            have = sum(1 for d in uniq_dates if expected_start <= d <= expected_end)
-            missing_days = max(0, expected_days - have)
-            missing_set = {
-                d for d in cal[bisect.bisect_left(cal, expected_start) : bisect.bisect_right(cal, expected_end)]
-                if d not in date_set
-            }
-            susp_days = 0
+            cal_lo = bisect.bisect_left(cal, expected_start)
+            cal_hi = bisect.bisect_right(cal, expected_end)
+            expected_dates = cal[cal_lo:cal_hi]
+            expected_days = len(expected_dates)
+            have = sum(1 for d in expected_dates if d in date_set)
+            missing_dates = [d for d in expected_dates if d not in date_set]
+            missing_days = len(missing_dates)
+            missing_set = set(missing_dates)
+            normal_susp = 0
+            long_susp = 0
             if susp_map.get(sym):
-                interval_list = []
                 for a, b in susp_map[sym]:
                     a2 = max(a, expected_start)
                     b2 = min(b, expected_end)
-                    if a2 <= b2:
-                        interval_list.append((a2, b2))
-                susp_days = _calendar_days_in_intervals(cal, interval_list, missing_set)
-            unclassified = max(0, missing_days - susp_days)
+                    if a2 > b2:
+                        continue
+                    matched = _calendar_days_in_intervals(cal, [(a2, b2)], missing_set)
+                    if matched <= 0:
+                        continue
+                    if _cal_count(cal, a2, b2) > LONG_SUSPENSION_TRADING_DAYS:
+                        long_susp += matched
+                    else:
+                        normal_susp += matched
+            susp_days = normal_susp + long_susp
+            unknown = max(0, missing_days - susp_days)
             agg["expected_listed_days"] += expected_days
             agg["bar_days_in_listed_window"] += have
             agg["missing_days"] += missing_days
             agg["suspension_recorded_days"] += susp_days
-            agg["missing_unclassified_days"] += unclassified
+            agg["normal_suspension_days"] += normal_susp
+            agg["long_suspension_days"] += long_susp
+            agg["unknown_days"] += unknown
+            agg["missing_unclassified_days"] += unknown
+            runs = _run_lengths(missing_dates)
+            for run_len in runs:
+                missing_run_buckets[_bucket_label(run_len)] += 1
+            max_run = max(runs) if runs else 0
+            max_missing_run_global = max(max_missing_run_global, max_run)
+            # Dimension breakdowns
+            if expected_dates:
+                for y in sorted({d.year for d in expected_dates}):
+                    ye = dims_by_year.setdefault(
+                        y,
+                        {"expected": 0, "have": 0, "missing": 0, "symbols": 0, "symbols_missing": 0},
+                    )
+                    ye["symbols"] += 1
+                    for d in expected_dates:
+                        if d.year != y:
+                            continue
+                        ye["expected"] += 1
+                        if d in date_set:
+                            ye["have"] += 1
+                        else:
+                            ye["missing"] += 1
+                    if any(d not in date_set for d in expected_dates if d.year == y):
+                        ye["symbols_missing"] += 1
+            ex, board, is_del = symbol_meta.get(sym, ("unknown", "unknown", False))
+            if dataset != "stock_bars":
+                ex, board, is_del = dataset.replace("_bars", "").upper(), dataset.replace("_bars", "").upper(), False
+            status_key = "delisted" if is_del else "current"
+            for bucket, key in (
+                (dims_by_exchange, ex),
+                (dims_by_board, board),
+                (dims_by_status, status_key),
+            ):
+                entry = bucket.setdefault(
+                    key,
+                    {"expected": 0, "have": 0, "missing": 0, "symbols": 0, "symbols_missing": 0, "symbols_no_bars": 0},
+                )
+                entry["symbols"] += 1
+                entry["expected"] += expected_days
+                entry["have"] += have
+                entry["missing"] += missing_days
+                if missing_days > 0:
+                    entry["symbols_missing"] += 1
             if missing_days > 0:
                 agg["symbols_with_missing"] += 1
+                agg["symbols_partial_missing"] += 1
                 per_symbol_missing.append(
                     {
                         "symbol": sym,
@@ -265,7 +362,10 @@ def _scan_bar_dataset(
                         "have_days": have,
                         "missing_days": missing_days,
                         "suspension_recorded_days": susp_days,
-                        "unclassified_days": unclassified,
+                        "normal_suspension_days": normal_susp,
+                        "long_suspension_days": long_susp,
+                        "unclassified_days": unknown,
+                        "longest_missing_run": max_run,
                         "first_date": str(first_d),
                         "last_date": str(last_d),
                         "list_date": str(list_dates.get(sym)) if dataset == "stock_bars" and list_dates.get(sym) else None,
@@ -275,6 +375,91 @@ def _scan_bar_dataset(
             else:
                 agg["symbols_complete"] += 1
         agg["symbols_with_bars"] += 1
+
+    # Reference symbols with no bar file at all: include their listed window in
+    # the completeness denominator (they contribute 0 present days).
+    if dataset == "stock_bars" and reference_symbols:
+        for sym, (list_d, delist_d) in reference_symbols.items():
+            if sym in symbol_rows:
+                continue
+            agg["symbols_no_bars"] += 1
+            ex, board, is_del = symbol_meta.get(sym, ("unknown", "unknown", False))
+            status_key = "delisted" if is_del else "current"
+            for bucket, key in (
+                (dims_by_exchange, ex),
+                (dims_by_board, board),
+                (dims_by_status, status_key),
+            ):
+                entry = bucket.setdefault(
+                    key,
+                    {"expected": 0, "have": 0, "missing": 0, "symbols": 0, "symbols_missing": 0, "symbols_no_bars": 0},
+                )
+                entry["symbols"] += 1
+                entry["symbols_no_bars"] += 1
+            if list_d is not None and list_d > analysis_start:
+                agg["not_yet_listed_days"] += _cal_count(
+                    cal, analysis_start, min(list_d, analysis_end) - dt.timedelta(days=1)
+                )
+            if delist_d is not None and delist_d < analysis_end:
+                agg["already_delisted_days"] += _cal_count(
+                    cal, delist_d + dt.timedelta(days=1), analysis_end
+                )
+            exp_start = max(analysis_start, list_d or analysis_start)
+            exp_end = min(analysis_end, delist_d or analysis_end)
+            expected_dates = (
+                cal[bisect.bisect_left(cal, exp_start) : bisect.bisect_right(cal, exp_end)]
+                if exp_start <= exp_end
+                else []
+            )
+            expected_days = len(expected_dates)
+            if expected_days <= 0:
+                continue
+            agg["expected_listed_days"] += expected_days
+            agg["missing_days"] += expected_days
+            agg["unknown_days"] += expected_days
+            agg["missing_unclassified_days"] += expected_days
+            agg["symbols_with_missing"] += 1
+            agg["symbols_partial_missing"] += 1
+            runs = _run_lengths(expected_dates)
+            for run_len in runs:
+                missing_run_buckets[_bucket_label(run_len)] += 1
+            max_missing_run_global = max(max_missing_run_global, max(runs) if runs else 0)
+            for bucket, key in (
+                (dims_by_exchange, ex),
+                (dims_by_board, board),
+                (dims_by_status, status_key),
+            ):
+                entry = bucket[key]
+                entry["expected"] += expected_days
+                entry["missing"] += expected_days
+                entry["symbols_missing"] += 1
+            for y in sorted({d.year for d in expected_dates}):
+                ye = dims_by_year.setdefault(
+                    y,
+                    {"expected": 0, "have": 0, "missing": 0, "symbols": 0, "symbols_missing": 0},
+                )
+                ye["symbols"] += 1
+                n_y = sum(1 for d in expected_dates if d.year == y)
+                ye["expected"] += n_y
+                ye["missing"] += n_y
+                ye["symbols_missing"] += 1
+            per_symbol_missing.append(
+                {
+                    "symbol": sym,
+                    "expected_days": expected_days,
+                    "have_days": 0,
+                    "missing_days": expected_days,
+                    "suspension_recorded_days": 0,
+                    "normal_suspension_days": 0,
+                    "long_suspension_days": 0,
+                    "unclassified_days": expected_days,
+                    "longest_missing_run": max(runs) if runs else 0,
+                    "first_date": None,
+                    "last_date": None,
+                    "list_date": str(list_d) if list_d else None,
+                    "delist_date": str(delist_d) if delist_d else None,
+                }
+            )
 
     quality["extreme_samples"] = sorted(
         extreme_samples, key=lambda x: abs(x["return"]), reverse=True
@@ -291,6 +476,14 @@ def _scan_bar_dataset(
         "symbol_rows": symbol_rows,
         "symbol_ranges": symbol_ranges,
         "completeness": agg,
+        "dimensions": {
+            "by_year": {str(k): v for k, v in sorted(dims_by_year.items())},
+            "by_exchange": dict(sorted(dims_by_exchange.items())),
+            "by_board": dict(sorted(dims_by_board.items())),
+            "by_status": dict(sorted(dims_by_status.items())),
+            "continuous_missing_run_distribution": dict(missing_run_buckets),
+            "max_continuous_missing_run_trading_days": int(max_missing_run_global),
+        },
         "top_missing_symbols": per_symbol_missing[:30],
     }
 
@@ -415,10 +608,50 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
             a = r.get("suspend_start")
             if a is None:
                 continue
-            b = r.get("suspend_end") or r.get("resume_date") or analysis_end
-            susp_map.setdefault(sym, []).append((a, max(a, b)))
+            resume = r.get("resume_date")
+            suspend_end = r.get("suspend_end")
+            # Boundary rule: the resume date is NOT a suspended day.
+            if isinstance(resume, dt.date):
+                end_excl = resume
+            elif isinstance(suspend_end, dt.date):
+                end_excl = suspend_end + dt.timedelta(days=1)
+            else:
+                end_excl = analysis_end + dt.timedelta(days=1)
+            b = end_excl - dt.timedelta(days=1)
+            if b < a:
+                continue
+            susp_map.setdefault(sym, []).append((a, min(b, analysis_end)))
 
     # ------------------------------------------------------------ bar scans
+    def _infer_board(sym: str) -> str:
+        if sym.startswith(("688", "689")):
+            return "star"
+        if sym.startswith(("300", "301")):
+            return "chinext"
+        if sym.startswith(("4", "8", "92")):
+            return "bse"
+        return "main"
+
+    symbol_meta: dict[str, tuple[str, str, bool]] = {}
+    for r in stock_list_rows:
+        sym = str(r["symbol"])
+        symbol_meta[sym] = (
+            str(r.get("exchange") or "unknown"),
+            str(r.get("board") or _infer_board(sym)),
+            False,
+        )
+    for r in delist_rows:
+        sym = str(r["symbol"])
+        if sym not in symbol_meta:
+            symbol_meta[sym] = (
+                str(r.get("exchange") or "unknown"),
+                _infer_board(sym),
+                True,
+            )
+    reference_symbols = {
+        sym: (list_dates.get(sym), delist_dates.get(sym))
+        for sym in sorted(current_syms | delisted_syms)
+    }
     stock_scan = _scan_bar_dataset(
         store,
         "stock_bars",
@@ -429,6 +662,8 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
         list_dates=list_dates,
         delist_dates=delist_dates,
         susp_map=susp_map,
+        symbol_meta=symbol_meta,
+        reference_symbols=reference_symbols,
     )
     etf_scan = _scan_bar_dataset(
         store, "etf_bars", cal, cal_set, analysis_start=analysis_start, analysis_end=analysis_end
@@ -440,6 +675,7 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
     stock_scan["completeness"]["symbols_without_bars"] = len(
         (current_syms | delisted_syms) - set(stock_scan["symbol_rows"])
     )
+    stock_scan["completeness"]["symbols_no_bars"] = stock_scan["completeness"]["symbols_without_bars"]
 
     # --------------------------------------------------- other dataset stats
     duplicates_small: dict[str, int] = {}
@@ -690,6 +926,66 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
                     }
                 )
 
+    comp_stock = stock_scan["completeness"]
+    completeness_dimensions = {
+        "stock_bars": {
+            **stock_scan.get("dimensions", {}),
+            "symbols_with_bars": comp_stock["symbols_with_bars"],
+            "symbols_no_bars": comp_stock["symbols_no_bars"],
+            "symbols_partial_missing": comp_stock["symbols_partial_missing"],
+        },
+        "etf_bars": etf_scan.get("dimensions", {}),
+        "index_bars": index_scan.get("dimensions", {}),
+    }
+    missing_day_classification = {
+        "basis": "reference master (stock_list + delistings) listing windows; symbols without bars contribute missing listed-window days",
+        "normal_suspension_days": int(comp_stock["normal_suspension_days"]),
+        "long_suspension_days": int(comp_stock["long_suspension_days"]),
+        "long_suspension_threshold_trading_days": LONG_SUSPENSION_TRADING_DAYS,
+        "pre_listing_days": int(comp_stock["not_yet_listed_days"]),
+        "post_delisting_days": int(comp_stock["already_delisted_days"]),
+        "code_change_days": 0,
+        "source_missing_days": 0,
+        "unknown_days": int(comp_stock["unknown_days"]),
+        "suspension_boundary_rule": "resume_date is excluded from the suspension interval (suspended through resume_date - 1 day)",
+        "notes": [
+            "Normal vs long suspension splits recorded suspension-matched missing days by interval length (>20 trading days = long).",
+            "Pre-listing and post-delisting days are excluded from the completeness denominator and reported separately.",
+            "Code-change history is unavailable and provider source gaps cannot be separated from unknown suspensions; those days remain UNKNOWN (never assumed clean).",
+        ],
+    }
+    anomaly_policy = {
+        "zero_ohl_placeholder_rows": "preserved raw (flagged zero_price_rows); excluded from backtest bars and treated as missing bars (no trading, last close carried)",
+        "non_calendar_bar_dates": "preserved raw (flagged non_calendar_dates); excluded from backtest panels and factor windows",
+        "nonpositive_prices": "validation error if not a zero-OHL placeholder; excluded from backtest panels",
+        "zero_volume_rows": "kept for valuation but marked non-tradable (no fill); selection can exclude via exclude_zero_volume/exclude_suspended",
+        "pre_listing_bars": "preserved raw; excluded from backtest panels by list_date filter",
+        "extreme_returns_and_non_monotonic_factors": "preserved raw; signals use hfq_factor adjusted closes, accounting uses raw prices + stock_dividends; NEEQ/BJ legacy and non-monotonic factors remain caveated",
+        "etf_price_discontinuities": "unresolved (510500 2015-04-15, 512100 2022-09-05); stock portfolio layer does not include ETFs",
+        "limit_pool_sign_anomaly": "preserved raw and flagged limit_sign; limit rows are not corrected in place",
+        "suspension_boundary": "resume_date is not counted as a suspended day",
+    }
+    status_tri_state = {
+        "tri_state": "TRUE | FALSE | UNKNOWN",
+        "rule": "missing rows mean UNKNOWN, never FALSE/clean; current snapshots are never backfilled",
+        "st_status": {
+            "symbols_with_intervals": st_info["symbols"],
+            "covered_exchanges_false": ["SZ"],
+            "unknown_exchanges": ["SH", "BJ"],
+            "note": st_info["coverage_note"],
+        },
+        "limit_status": {
+            "covered_dates": limit_info["dates"],
+            "min_date": limit_info["min_date"],
+            "max_date": limit_info["max_date"],
+            "note": limit_info["coverage_note"],
+        },
+        "suspensions": {
+            "records": susp.height,
+            "boundary_rule": "suspend_start <= date < resume_date (resume day not suspended)",
+            "note": "historical suspension history incomplete; absence is UNKNOWN",
+        },
+    }
     return {
         "report_kind": "data_audit",
         "generated_at": generated_at,
@@ -722,6 +1018,10 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
             "completeness": missing_classification,
             "top_missing_symbols": stock_scan["top_missing_symbols"],
         },
+        "completeness_dimensions": completeness_dimensions,
+        "missing_day_classification": missing_day_classification,
+        "anomaly_policy": anomaly_policy,
+        "status_tri_state": status_tri_state,
         "quality": quality_by_dataset,
         "adjustments": {
             "adj_factors": {
