@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Local data and generated artifacts (reproducible via `quantlab data init/sync`)
+/data/
+/artifacts/
+/reports/
+*.duckdb
+*.duckdb.wal
+*.sqlite
+*.sqlite3
+
+# OS
+.DS_Store
