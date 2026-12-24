@@ -54,7 +54,7 @@ def _expected_dates(store: DataStore, n: int = 21) -> list[str]:
             "ORDER BY trade_date DESC LIMIT ?",
             [last, n],
         ).fetchall()
-        dates = [r[0] for r in rows]
+        dates = sorted(r[0] for r in rows)
         return [d.isoformat() if hasattr(d, "isoformat") else str(d) for d in dates]
     finally:
         con.close()
@@ -81,13 +81,14 @@ def build_case(store: DataStore, case: str) -> tuple[str, str, dict[str, Any]]:
     dates21 = _expected_dates(store, 21)
     if len(dates21) < 21:
         raise RuntimeError(f"need 21 trading dates, found {len(dates21)}")
-    d_end, d_start = dates21[0], dates21[-1]
+    d_start, d_end = dates21[0], dates21[-1]
     if case == "full_market_last_20d":
+        start_20 = dates21[-20]
         return (
-            f"Full market last 20 trading days ({dates21[-20]}..{d_end})",
+            f"Full market last 20 trading days ({start_20}..{d_end})",
             f"SELECT symbol, date, close, volume, amount FROM stock_bars "
-            f"WHERE date BETWEEN DATE '{dates21[-20]}' AND DATE '{d_end}'",
-            {"start": dates21[-20], "end": d_end},
+            f"WHERE date BETWEEN DATE '{start_20}' AND DATE '{d_end}'",
+            {"start": start_20, "end": d_end},
         )
     if case == "full_market_20d_return":
         return (
@@ -99,7 +100,7 @@ def build_case(store: DataStore, case: str) -> tuple[str, str, dict[str, Any]]:
             FROM stock_bars
             WHERE date BETWEEN DATE '{d_start}' AND DATE '{d_end}'
             GROUP BY symbol
-            HAVING arg_min(date) = DATE '{d_start}' AND arg_max(date) = DATE '{d_end}'
+            HAVING min(date) = DATE '{d_start}' AND max(date) = DATE '{d_end}'
             """,
             {"start": d_start, "end": d_end},
         )

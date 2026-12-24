@@ -542,6 +542,13 @@ def _execute_task(
         if status == "done":
             # A later successful fetch supersedes earlier transient failure gaps
             # for *this partition only* (other symbols keep their own gaps).
+            # Keep fallback gaps recorded by this successful result itself;
+            # only clear earlier transient failure/fallback gaps for this partition.
+            current_scoped = {
+                f"{g.code}@{task.partition_key}"
+                for g in result.gaps
+                if g.code in ("fetch_incomplete", "incomplete_fetch", "task_exception", "all_sources_failed", "source_fallback")
+            }
             scoped = [
                 f"{code}@{task.partition_key}"
                 for code in (
@@ -551,6 +558,7 @@ def _execute_task(
                     "all_sources_failed",
                     "source_fallback",
                 )
+                if f"{code}@{task.partition_key}" not in current_scoped
             ]
             store.db.delete_gaps(task.dataset, scoped)
         errors = [
