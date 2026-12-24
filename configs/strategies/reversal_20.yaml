@@ -54,3 +54,11 @@ sample:
   out_of_sample:
     start: "2023-01-01"
     end: "2025-12-31"
+
+# Operational policies for delisted / long-suspended holdings (documented, configurable).
+# Default: settle delisted holdings at the last available close on/after delist_date
+# (0% haircut) so capital is recyclable; stress tests use delisted_haircut 0.5 / 1.0.
+delisted_policy: settle_last_close
+delisted_haircut: 0.0
+stale_valuation_days: 0     # 0 = off (hold long-suspended names at last close)
+stale_haircut: 0.0

@@ -1,0 +1,62 @@
+# Staged real-data test: 10 long-listed stocks, 2024 (top_k=5).
+name: reversal_20
+initial_cash: 1000000
+universe:
+  markets:
+  - SH
+  - SZ
+  exclude_st: true
+  exclude_suspended: true
+  exclude_zero_volume: true
+  min_listing_days: 250
+  mode: research
+  symbols:
+  - '000001'
+  - '000002'
+  - '000006'
+  - '000007'
+  - 000008
+  - 000009
+  - '000010'
+  - '000011'
+  - '000012'
+  - '000014'
+factor:
+  name: reversal
+  window: 20
+portfolio:
+  top_k: 5
+  weighting: equal
+  cash_reserve: 0.01
+  max_weight: 0.25
+rebalance:
+  frequency: weekly
+  every_n: 5
+execution:
+  signal: close
+  trade: next_open
+  enforce_t_plus_one: true
+  enforce_price_limit: true
+  limit_price_model: theoretical
+cost:
+  commission_rate: 0.0003
+  min_commission: 5
+  slippage_bps: 5
+  stamp_duty: historical
+  transfer_fee: historical
+  cost_multiplier: 1.0
+backtest:
+  start: '2024-01-01'
+  end: '2024-12-31'
+  benchmark: 000905
+sample:
+  in_sample:
+    start: '2024-01-01'
+    end: '2024-06-30'
+  out_of_sample:
+    start: '2024-07-01'
+    end: '2024-12-31'
+delisted_policy: settle_last_close
+delisted_haircut: 0.0
+stale_valuation_days: 0
+stale_haircut: 0.0

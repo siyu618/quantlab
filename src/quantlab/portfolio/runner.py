@@ -500,35 +500,8 @@ def run_portfolio_from_store(
     )
     report_path: Path | None = None
     report_seconds = 0.0
-    if generate_report:
-        from quantlab.report.portfolio_html import generate_portfolio_report
-
-        t_rep = time.perf_counter()
-        report_path = generate_portfolio_report(store, run_id)
-        report_seconds = round(time.perf_counter() - t_rep, 4)
-        info["timings"]["report_generation"] = report_seconds
-        metrics_payload["info"] = info
-        _write_json(metrics_path, metrics_payload)
-    elapsed = time.perf_counter() - wall_t0
-    info["timings"]["total"] = round(elapsed, 4)
-    metrics_payload["info"] = info
-    _write_json(metrics_path, metrics_payload)
-    finished_at = now_iso()
-    metadata = collect_runtime_metadata(
-        run_id=run_id,
-        run_kind="portfolio",
-        started_at=started_at,
-        finished_at=finished_at,
-        elapsed_seconds=elapsed,
-        config_hash=config_hash,
-        input_hash=input_hash,
-        data_version=data_version,
-        strategy_version=strategy_version,
-        factor_version=factor_version,
-        factor_name=config.factor or None,
-        timings=info["timings"],
-    )
-    metadata["artifacts"] = {
+    metadata_path = artifacts_dir / "metadata.json"
+    artifacts_map = {
         "config.yaml": str(artifacts_dir / "config.yaml"),
         "metrics.json": str(metrics_path),
         "nav.parquet": str(nav_path),
@@ -539,12 +512,63 @@ def run_portfolio_from_store(
         "rejected_orders.parquet": str(rejected_path),
         "corporate_actions.parquet": str(ca_path),
         "data_quality.json": str(data_quality_path),
-        "report.html": str(report_path) if report_path else None,
+        "report.html": str(artifacts_dir / "report.html") if generate_report else None,
         "summary.md": str(summary_path),
     }
-    metadata["report_generation_seconds"] = report_seconds
-    metadata_path = artifacts_dir / "metadata.json"
+    # Write frozen metrics + metadata BEFORE the saved report is generated, then
+    # regenerate the report once more after finalising timings: the report file
+    # then equals a byte-identical regeneration from the saved artifacts.
+    info["timings"]["report_generation"] = 0.0
+    info["timings"]["total"] = round(time.perf_counter() - wall_t0, 4)
+    metrics_payload["info"] = info
+    _write_json(metrics_path, metrics_payload)
+    metadata = collect_runtime_metadata(
+        run_id=run_id,
+        run_kind="portfolio",
+        started_at=started_at,
+        finished_at=now_iso(),
+        elapsed_seconds=info["timings"]["total"],
+        config_hash=config_hash,
+        input_hash=input_hash,
+        data_version=data_version,
+        strategy_version=strategy_version,
+        factor_version=factor_version,
+        factor_name=config.factor or None,
+        timings=info["timings"],
+    )
+    metadata["artifacts"] = artifacts_map
+    metadata["report_generation_seconds"] = 0.0
     _write_json(metadata_path, metadata)
+    if generate_report:
+        from quantlab.report.portfolio_html import generate_portfolio_report
+
+        t_rep = time.perf_counter()
+        generate_portfolio_report(store, run_id)  # pass 1: measures generation time
+        report_seconds = round(time.perf_counter() - t_rep, 4)
+        report_path = artifacts_dir / "report.html"
+        elapsed = time.perf_counter() - wall_t0
+        info["timings"]["report_generation"] = report_seconds
+        info["timings"]["total"] = round(elapsed, 4)
+        metrics_payload["info"] = info
+        _write_json(metrics_path, metrics_payload)
+        metadata = collect_runtime_metadata(
+            run_id=run_id,
+            run_kind="portfolio",
+            started_at=started_at,
+            finished_at=now_iso(),
+            elapsed_seconds=round(elapsed, 4),
+            config_hash=config_hash,
+            input_hash=input_hash,
+            data_version=data_version,
+            strategy_version=strategy_version,
+            factor_version=factor_version,
+            factor_name=config.factor or None,
+            timings=info["timings"],
+        )
+        metadata["artifacts"] = artifacts_map
+        metadata["report_generation_seconds"] = report_seconds
+        _write_json(metadata_path, metadata)
+        generate_portfolio_report(store, run_id)  # pass 2: reads frozen artifacts
     return PortfolioRunResult(
         run_id=run_id,
         artifacts_dir=artifacts_dir,

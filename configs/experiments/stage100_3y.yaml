@@ -1,0 +1,152 @@
+# Staged real-data test: 100 long-listed stocks, 2021-2023.
+name: reversal_20
+initial_cash: 1000000
+universe:
+  markets:
+  - SH
+  - SZ
+  exclude_st: true
+  exclude_suspended: true
+  exclude_zero_volume: true
+  min_listing_days: 250
+  mode: research
+  symbols:
+  - '000001'
+  - '000002'
+  - '000006'
+  - '000007'
+  - 000008
+  - 000009
+  - '000010'
+  - '000011'
+  - '000012'
+  - '000014'
+  - '000017'
+  - 000019
+  - '000020'
+  - '000021'
+  - '000025'
+  - '000026'
+  - '000027'
+  - 000028
+  - 000029
+  - '000030'
+  - '000031'
+  - '000032'
+  - '000034'
+  - '000035'
+  - '000036'
+  - '000037'
+  - 000039
+  - '000042'
+  - '000045'
+  - 000048
+  - 000049
+  - '000050'
+  - '000055'
+  - '000056'
+  - 000058
+  - 000059
+  - '000060'
+  - '000061'
+  - '000062'
+  - '000063'
+  - '000065'
+  - '000066'
+  - 000068
+  - 000069
+  - '000070'
+  - 000078
+  - 000088
+  - 000089
+  - 000090
+  - 000096
+  - 000099
+  - '000100'
+  - '000151'
+  - '000153'
+  - '000155'
+  - '000156'
+  - '000157'
+  - 000158
+  - 000159
+  - '000301'
+  - '000333'
+  - 000338
+  - '000400'
+  - '000401'
+  - '000402'
+  - '000403'
+  - '000404'
+  - '000407'
+  - 000408
+  - 000409
+  - '000410'
+  - '000411'
+  - '000415'
+  - '000417'
+  - 000419
+  - '000420'
+  - '000421'
+  - '000422'
+  - '000423'
+  - '000425'
+  - '000426'
+  - 000428
+  - 000429
+  - '000430'
+  - 000488
+  - 000498
+  - '000501'
+  - '000503'
+  - '000504'
+  - '000505'
+  - '000506'
+  - '000507'
+  - 000509
+  - '000510'
+  - '000513'
+  - '000514'
+  - '000516'
+  - '000517'
+  - 000518
+  - 000519
+factor:
+  name: reversal
+  window: 20
+portfolio:
+  top_k: 30
+  weighting: equal
+  cash_reserve: 0.01
+  max_weight: 0.1
+rebalance:
+  frequency: weekly
+  every_n: 5
+execution:
+  signal: close
+  trade: next_open
+  enforce_t_plus_one: true
+  enforce_price_limit: true
+  limit_price_model: theoretical
+cost:
+  commission_rate: 0.0003
+  min_commission: 5
+  slippage_bps: 5
+  stamp_duty: historical
+  transfer_fee: historical
+  cost_multiplier: 1.0
+backtest:
+  start: '2021-01-01'
+  end: '2023-12-31'
+  benchmark: 000905
+sample:
+  in_sample:
+    start: '2021-01-01'
+    end: '2022-12-31'
+  out_of_sample:
+    start: '2023-01-01'
+    end: '2023-12-31'
+delisted_policy: settle_last_close
+delisted_haircut: 0.0
+stale_valuation_days: 0
+stale_haircut: 0.0

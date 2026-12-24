@@ -77,6 +77,7 @@ DAILY_SCHEMA: dict[str, pl.DataType] = {
     "total_assets": pl.Float64,
     "drawdown": pl.Float64,
     "cash": pl.Float64,
+    "frozen_cash": pl.Float64,
     "dividends_receivable": pl.Float64,
     "position_value": pl.Float64,
     "position_weight": pl.Float64,
@@ -92,6 +93,7 @@ DAILY_SCHEMA: dict[str, pl.DataType] = {
     "transfer_fee": pl.Float64,
     "slippage_cost": pl.Float64,
     "realized_pnl": pl.Float64,
+    "realized_pnl_daily": pl.Float64,
     "unrealized_pnl": pl.Float64,
     "cost_basis": pl.Float64,
     "benchmark_ew_nav": pl.Float64,
@@ -178,6 +180,7 @@ POSITION_SCHEMA: dict[str, pl.DataType] = {
     "weight": pl.Float64,
     "target_weight": pl.Float64,
     "delisted_frozen": pl.Boolean,
+    "stale_days": pl.Int64,
 }
 
 CORPORATE_ACTION_SCHEMA: dict[str, pl.DataType] = {
@@ -744,6 +747,9 @@ def run_portfolio_backtest(
         "pay_date_deferred": 0,
         "pay_date_immediate_known": 0,
         "pay_date_unknown_assumed_ex_date": 0,
+        "delisted_settlements": 0,
+        "delisted_settlement_proceeds": 0.0,
+        "delisted_settlement_realized_pnl": 0.0,
     }
     if (
         stock_dividends is not None
@@ -1219,7 +1225,14 @@ def run_portfolio_backtest(
     broker = Broker(cost_model=cost_model, lot_size=config.lot_size, t_plus_one=config.t_plus_one)
     div_tax = config.dividend_tax_rate
     limit_model = config.limit_price_model if config.enforce_limit_status else "off"
-    delisted_haircut = config.effective_delisted_haircut
+    settlement_haircut: float | None = None
+    if config.delisted_policy == "settle_last_close":
+        settlement_haircut = float(config.delisted_haircut)
+    elif config.delisted_policy == "zero_write_off":
+        settlement_haircut = 1.0
+    delisted_haircut = (
+        float(config.delisted_haircut) if config.delisted_policy == "haircut" else 0.0
+    )
 
     strategy_shares = np.zeros(n_syms, dtype=np.int64)
     strategy_sellable = np.zeros(n_syms, dtype=np.int64)
@@ -1237,6 +1250,7 @@ def run_portfolio_backtest(
     last_close = np.full(n_syms, np.nan, dtype=np.float64)
     last_volume = np.zeros(n_syms, dtype=np.float64)  # volume known BEFORE today's open
     target_weights_now = np.zeros(n_syms, dtype=np.float64)
+    missing_streak = np.zeros(n_syms, dtype=np.int64)
     # Seed the prior-close / prior-volume state from warm-up bars strictly before
     # the window (information available before the first window open).
     pre_window = (
@@ -2072,10 +2086,95 @@ def run_portfolio_backtest(
         # 5) Mark to market at today's close (last valid close carried forward).
         last_close[valid_row] = close_row[valid_row]
         last_volume[valid_row] = volume_row[valid_row]
+        missing_streak = np.where(valid_row, 0, missing_streak + 1)
         marks = np.where(np.isfinite(last_close), last_close, 0.0)
-        frozen_mask = (delist_ord <= d_ord) & (~valid_row)
+        frozen_mask = (delist_ord <= d_ord) & (~valid_row) & (settlement_haircut is None)
         if delisted_haircut > 0:
             marks = np.where(frozen_mask, marks * (1.0 - delisted_haircut), marks)
+        if config.stale_valuation_days > 0 and config.stale_haircut > 0:
+            stale_mask = (
+                (~valid_row)
+                & (missing_streak >= config.stale_valuation_days)
+                & (delist_ord > d_ord)
+            )
+            marks = np.where(stale_mask, marks * (1.0 - config.stale_haircut), marks)
+
+        # Delisting settlement: on/after delist_date (end of day, at the last valid
+        # close x (1 - haircut)) remove the position and credit the proceeds as cash.
+        # This keeps capital recyclable and audits the delisting exit explicitly;
+        # `frozen_last_close`/`haircut` remain available as legacy mark-only policies.
+        if settlement_haircut is not None:
+            settle_cols = np.nonzero((strategy_shares > 0) & (delist_ord <= d_ord))[0]
+            for col in sorted(int(c) for c in settle_cols):
+                sh = int(strategy_shares[col])
+                price = float(marks[col])
+                gross = sh * price
+                proceeds = gross * (1.0 - settlement_haircut)
+                basis = float(strategy_cost_basis[col])
+                realized = proceeds - basis
+                strategy_cash += proceeds
+                strategy_realized_cum += realized
+                realized_delta_day += realized
+                strategy_shares[col] = 0
+                strategy_sellable[col] = 0
+                strategy_cost_basis[col] = 0.0
+                ca_stats["delisted_settlements"] += 1
+                ca_stats["delisted_settlement_proceeds"] += proceeds
+                ca_stats["delisted_settlement_realized_pnl"] += realized
+                ca_log.append(
+                    {
+                        "date": d,
+                        "symbol": symbols[col],
+                        "portfolio": "strategy",
+                        "event_type": "delisted_settlement",
+                        "shares_before": float(sh),
+                        "cash_dividend_per_share": 0.0,
+                        "bonus_shares_per_share": 0.0,
+                        "transfer_shares_per_share": 0.0,
+                        "gross_cash": float(gross),
+                        "tax": float(gross - proceeds),
+                        "net_cash": float(proceeds),
+                        "cash_credited": float(proceeds),
+                        "receivable_added": 0.0,
+                        "receivable_released": 0.0,
+                        "shares_added": float(-sh),
+                        "shares_after": 0.0,
+                        "record_date": None,
+                        "pay_date": d,
+                        "pay_date_assumed": False,
+                    }
+                )
+            bench_settle = np.nonzero((bench_shares > 0) & (delist_ord <= d_ord))[0]
+            for col in sorted(int(c) for c in bench_settle):
+                sh_b = float(bench_shares[col])
+                price = float(marks[col])
+                gross = sh_b * price
+                proceeds = gross * (1.0 - settlement_haircut)
+                bench_cash += proceeds
+                bench_shares[col] = 0.0
+                ca_log.append(
+                    {
+                        "date": d,
+                        "symbol": symbols[col],
+                        "portfolio": "equal_weight_benchmark",
+                        "event_type": "delisted_settlement",
+                        "shares_before": sh_b,
+                        "cash_dividend_per_share": 0.0,
+                        "bonus_shares_per_share": 0.0,
+                        "transfer_shares_per_share": 0.0,
+                        "gross_cash": float(gross),
+                        "tax": float(gross - proceeds),
+                        "net_cash": float(proceeds),
+                        "cash_credited": float(proceeds),
+                        "receivable_added": 0.0,
+                        "receivable_released": 0.0,
+                        "shares_added": float(-sh_b),
+                        "shares_after": 0.0,
+                        "record_date": None,
+                        "pay_date": d,
+                        "pay_date_assumed": False,
+                    }
+                )
         strat_pv = float(np.dot(strategy_shares.astype(np.float64), marks))
         strat_nav = strategy_cash + strat_pv + strategy_receivable
         bench_pv = float(np.dot(bench_shares, marks))
@@ -2104,6 +2203,7 @@ def run_portfolio_backtest(
                 "total_assets": float(strat_nav),
                 "drawdown": float(strat_dd),
                 "cash": float(strategy_cash),
+                "frozen_cash": 0.0,
                 "dividends_receivable": float(strategy_receivable),
                 "position_value": float(strat_pv),
                 "position_weight": float(strat_pv / strat_nav) if strat_nav > 0 else 0.0,
@@ -2121,6 +2221,7 @@ def run_portfolio_backtest(
                 "transfer_fee": float(transfer_day),
                 "slippage_cost": float(slip_day),
                 "realized_pnl": float(strategy_realized_cum),
+                "realized_pnl_daily": float(realized_delta_day),
                 "unrealized_pnl": float(unrealized),
                 "cost_basis": float(cost_basis_total),
                 "benchmark_ew_nav": float(bench_nav),
@@ -2160,6 +2261,7 @@ def run_portfolio_backtest(
                         "weight": float(mv / strat_nav) if strat_nav > 0 else 0.0,
                         "target_weight": float(target_weights_now[col]),
                         "delisted_frozen": bool(frozen_mask[col]),
+                        "stale_days": int(missing_streak[col]),
                     }
                 )
 
@@ -2412,18 +2514,43 @@ def run_portfolio_backtest(
             else "ST exclusion is disabled; ST status is unknown/not checked for all symbols."
         )
     )
-    notes.append(
-        "Delisted holdings policy: "
-        f"{config.delisted_policy}"
-        + (
-            f" (valuation haircut {delisted_haircut * 100:.1f}% applied once a held symbol's "
-            "delist_date has passed and it has no valid bar that day)"
-            if delisted_haircut > 0
-            else " (holdings marked at last available close, never traded again; no haircut)"
+    if settlement_haircut is not None:
+        delist_note = (
+            f"Delisted holdings policy: {config.delisted_policy} — on/after a held symbol's "
+            "delist_date the position is settled at the last available close (today's close if "
+            f"a bar exists, else the carried last close) with a {settlement_haircut * 100:.1f}% "
+            "haircut, the net proceeds are credited to cash and the exit is logged as a "
+            "delisted_settlement corporate action; settled positions are removed so capital "
+            f"can be reinvested ({ca_stats['delisted_settlements']} settlement(s), proceeds "
+            f"{ca_stats['delisted_settlement_proceeds']:,.2f}, realized P&L "
+            f"{ca_stats['delisted_settlement_realized_pnl']:,.2f} CNY)."
         )
-        + "; no new purchases on or after a symbol's delist_date. Universe includes delisted "
-        "symbols from the reference delistings table."
+    else:
+        delist_note = (
+            "Delisted holdings policy: "
+            f"{config.delisted_policy}"
+            + (
+                f" (ongoing valuation haircut {delisted_haircut * 100:.1f}% applied once a held "
+                "symbol's delist_date has passed and it has no valid bar that day; position is "
+                "held forever and cannot be sold)"
+                if delisted_haircut > 0
+                else " (holdings marked at last available close forever, never traded again; "
+                "no haircut — legacy mark-only policy)"
+            )
+        )
+    notes.append(
+        delist_note
+        + " No new purchases on or after a symbol's delist_date. Universe includes delisted "
+        "symbols from the reference delistings table. Haircut sensitivity is reported in "
+        "docs/PHASE2_RESULTS.md."
     )
+    if config.stale_valuation_days > 0:
+        notes.append(
+            f"Long-suspension valuation: after {config.stale_valuation_days} consecutive missing "
+            f"trading days a held (non-delisted) symbol is marked at last_close x "
+            f"(1 - {config.stale_haircut * 100:.1f}%); the mark is restored when a valid bar "
+            "returns. This is a configurable, auditable approximation, not a settlement event."
+        )
     notes.append(
         "Corporate actions: cash dividends are credited from ex-date holdings at the previous "
         "close; when pay_date is known and later than ex-date the net dividend is held as "
@@ -2432,6 +2559,13 @@ def run_portfolio_backtest(
         f"({ca_stats['pay_date_unknown_assumed_ex_date']} event(s)) cash is credited on ex-date "
         "as a documented approximation. Bonus/transfer shares are added on ex-date; fractional "
         "shares are floored for the strategy and kept fractional for the gross benchmark."
+    )
+    notes.append(
+        "Daily account fields: cash = immediately available cash; frozen_cash = 0 because every "
+        "order is attempted/rejected/filled at the next open with no resting orders; "
+        "dividends_receivable = declared cash dividends not yet on their pay date; total_assets "
+        "= cash + position_value + dividends_receivable (no liabilities / no leverage); "
+        "realized_pnl is cumulative and realized_pnl_daily is the day's realized P&L."
     )
     notes.append(
         "Equal-weight universe benchmark is gross of transaction costs and lot constraints "
@@ -2602,7 +2736,10 @@ def run_portfolio_backtest(
             ),
         },
         "delisted_policy": config.delisted_policy,
-        "delisted_haircut": delisted_haircut,
+        "delisted_haircut": config.effective_delisted_haircut,
+        "delisted_settlement": settlement_haircut is not None,
+        "stale_valuation_days": config.stale_valuation_days,
+        "stale_haircut": config.stale_haircut,
         "t_plus_one": config.t_plus_one,
         "board_lot_rules": bool(config.board_lot_rules),
         "fill_model": config.fill_model,

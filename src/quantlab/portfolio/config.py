@@ -78,8 +78,10 @@ class PortfolioConfig:
     exclude_zero_volume: bool = True
     min_price: float = 0.0
     min_avg_amount_20: float = 0.0
-    delisted_policy: str = "frozen_last_close"  # frozen_last_close | haircut | zero_write_off
-    delisted_haircut: float = 0.0  # used when delisted_policy=haircut
+    delisted_policy: str = "settle_last_close"  # settle_last_close | haircut | frozen_last_close | zero_write_off
+    delisted_haircut: float = 0.0  # used when delisted_policy=settle_last_close or haircut
+    stale_valuation_days: int = 0  # 0 = off; after N consecutive missing days apply stale_haircut
+    stale_haircut: float = 0.0
     t_plus_one: bool = True
     store_daily_positions: bool = True
     in_sample_start: dt.date | None = None
@@ -192,12 +194,21 @@ class PortfolioConfig:
             object.__setattr__(self, "enforce_limit_status", False)
         if self.universe_mode not in ("research", "strict"):
             raise ValueError("universe_mode must be research|strict")
-        if self.delisted_policy not in ("frozen_last_close", "haircut", "zero_write_off"):
+        if self.delisted_policy not in (
+            "settle_last_close",
+            "frozen_last_close",
+            "haircut",
+            "zero_write_off",
+        ):
             raise ValueError(
-                "delisted_policy must be frozen_last_close|haircut|zero_write_off"
+                "delisted_policy must be settle_last_close|frozen_last_close|haircut|zero_write_off"
             )
         if not (0 <= self.delisted_haircut <= 1):
             raise ValueError("delisted_haircut must be in [0, 1]")
+        if self.stale_valuation_days < 0:
+            raise ValueError("stale_valuation_days must be >= 0")
+        if not (0 <= self.stale_haircut <= 1):
+            raise ValueError("stale_haircut must be in [0, 1]")
         if self.min_listing_days < 0:
             raise ValueError("min_listing_days must be >= 0")
         if self.min_price < 0 or self.min_avg_amount_20 < 0:
@@ -255,7 +266,7 @@ class PortfolioConfig:
     def effective_delisted_haircut(self) -> float:
         if self.delisted_policy == "zero_write_off":
             return 1.0
-        if self.delisted_policy == "haircut":
+        if self.delisted_policy in ("haircut", "settle_last_close"):
             return float(self.delisted_haircut)
         return 0.0
 

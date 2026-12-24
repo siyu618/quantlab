@@ -955,9 +955,11 @@ def build_portfolio_report_html(
         ["调仓频率", f"{config['rebalance']}"
          + (f"（每 {config.get('rebalance_every_n')} 个交易日）" if config["rebalance"] == "every_n" else "")],
         [
-            "因子参数",
+            "组合参数",
             f"window/lookback={config['lookback_days']} 个有效行情观测；top_n={config['top_n']}；"
-            f"max_weight={config['max_weight']}；cash_buffer={config['cash_buffer']}",
+            f"min_positions={config.get('min_positions', 0)}；max_positions={config.get('max_positions', 0)}；"
+            f"weighting={config.get('weighting', 'equal')}；max_weight={config['max_weight']}；"
+            f"cash_buffer={config['cash_buffer']}",
         ],
         ["区间", f"{config['start_date']}..{config['end_date']}（{info.get('window_trading_days', '-')} 个交易日）"],
         ["初始资金", f"CNY {_num(initial)}"],
@@ -971,13 +973,36 @@ def build_portfolio_report_html(
         ],
         ["T+1", "启用" if config.get("t_plus_one") else "关闭"],
         ["涨跌停模型", f"{config.get('limit_price_model')}（enforce={config.get('enforce_limit_status')}）"],
+        [
+            "成交模型",
+            f"{config.get('fill_model', 'open_full')}"
+            + (
+                f"（单笔不超过前一交易日成交量的 {config.get('max_participation', 0) * 100:.1f}%，超额部分部分成交/拒绝 liquidity）"
+                if config.get("fill_model") == "prev_volume_cap"
+                else "（通过规则检查的订单在次日开盘全额成交，含逆向滑点）"
+            ),
+        ],
         ["佣金", f"费率 {config['commission_rate'] * 10000:.2f} bps，最低 CNY {config['min_commission']}"],
         ["印花税", f"模式 {config.get('stamp_duty_mode')}；历史卖出侧 0.10%（2008-09-19..2023-08-27）/ 0.05%（2023-08-28 起）；固定值 {config.get('stamp_duty_rate')}"],
         ["过户费", f"模式 {config.get('transfer_fee_mode')}；历史双边 0.002%（2015-08-01 起）/0.001%（2022-04-29 起）"],
         ["滑点", f"模式 {config.get('slippage_mode')}；比例 {config.get('slippage_bps')} bps；固定 {config.get('slippage_fixed')} CNY/股；成本乘数 {config.get('cost_multiplier')}"],
-        ["最小交易单位", f"{config['lot_size']} 股（买入整手；卖出按手，清仓可含零股）"],
+        [
+            "交易单位规则",
+            f"board_lot_rules={config.get('board_lot_rules', True)}；默认 {config['lot_size']} 股整手；"
+            "主板/创业板 100 股整手（清仓可卖零股）；科创板 单笔≥200 股后 1 股递增；北交所 单笔≥100 股后 1 股递增",
+        ],
         ["股息税", f"{config['dividend_tax_rate'] * 100:.2f}%（送转股不计税）"],
-        ["退市持仓政策", f"{config.get('delisted_policy')}（haircut={info.get('delisted_haircut', 0)}）"],
+        [
+            "退市持仓政策",
+            f"{config.get('delisted_policy')}（haircut={info.get('delisted_haircut', 0)}；"
+            f"settlement={info.get('delisted_settlement', False)}；"
+            f"已结算 {info.get('corporate_actions', {}).get('delisted_settlements', 0)} 笔）",
+        ],
+        [
+            "长期停牌估值政策",
+            f"stale_valuation_days={config.get('stale_valuation_days', 0)}（0=关闭）；"
+            f"stale_haircut={config.get('stale_haircut', 0)}",
+        ],
         ["基准指数", config.get("benchmark_index") or "关闭"],
         ["预热", f"{info.get('warmup_calendar_days', '-')} 个自然日"],
         ["config_hash", payload.get("config_hash", "")],

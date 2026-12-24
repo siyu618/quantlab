@@ -1044,3 +1044,97 @@ def test_rebalance_schedule_holiday_and_last_day_signal_not_filled() -> None:
     )
     # Orders/trades never exceed the window.
     assert max(t["date"] for t in res.trades.to_dicts()) <= last_day
+
+
+def test_delisted_settlement_policy_recycles_capital_and_haircut_sensitivity() -> None:
+    bars = _frame(
+        ["000001", "000002"],
+        DATES,
+        {"000001": [10.0] * 30, "000002": [10.0] * 30},
+        skip={("000002", i) for i in range(15, 30)},
+    )
+    specs = [
+        {"symbol": "000001", "exchange": "SZ", "board": "main"},
+        {"symbol": "000002", "exchange": "SZ", "board": "main", "delist_date": DATES[15]},
+    ]
+    base = dict(
+        strategy="custom_weights",
+        weighting="custom",
+        custom_weights={"000001": 0.5, "000002": 0.5},
+        rebalance="every_n",
+        rebalance_every_n=10,
+    )
+    settle0 = _run(bars, specs, _base_cfg(**base, delisted_policy="settle_last_close", delisted_haircut=0.0))
+    settle50 = _run(bars, specs, _base_cfg(**base, delisted_policy="settle_last_close", delisted_haircut=0.5))
+    writeoff = _run(bars, specs, _base_cfg(**base, delisted_policy="zero_write_off"))
+
+    # Default settlement at last close with 0% haircut: position removed, cash credited,
+    # NAV continuous and capital is no longer trapped.
+    d15 = {str(r["date"]): r for r in settle0.daily.to_dicts()}[str(DATES[15])]
+    assert d15["nav"] == pytest.approx(100_000.0)
+    assert d15["cash"] == pytest.approx(50_000.0)
+    assert settle0.positions.filter(
+        (pl.col("date") == DATES[15]) & (pl.col("symbol") == "000002")
+    ).height == 0
+    ca = settle0.corporate_actions.filter(
+        (pl.col("event_type") == "delisted_settlement") & (pl.col("portfolio") == "strategy")
+    ).to_dicts()
+    assert len(ca) == 1
+    assert ca[0]["shares_before"] == pytest.approx(5000.0)
+    assert ca[0]["net_cash"] == pytest.approx(50_000.0)
+    assert ca[0]["tax"] == pytest.approx(0.0)
+    # At d20 the freed cash can be used only within the 50% weight of the surviving name;
+    # no delisted holding remains and no repeated delisted sell rejections accumulate.
+    assert settle0.positions.filter(pl.col("date") == DATES[29]).height == 1
+    assert settle0.rejected_orders.filter(pl.col("reason") == "delisted_no_bar").height == 0
+
+    # 50% haircut: NAV drops by 25% at settlement (5000 sh * 10 * 0.5 = 25000 lost).
+    nav50 = {str(r["date"]): r for r in settle50.daily.to_dicts()}
+    assert nav50[str(DATES[14])]["nav"] == pytest.approx(100_000.0)
+    assert nav50[str(DATES[15])]["nav"] == pytest.approx(75_000.0)
+    ca50 = settle50.corporate_actions.filter(
+        (pl.col("event_type") == "delisted_settlement") & (pl.col("portfolio") == "strategy")
+    ).to_dicts()
+    assert ca50[0]["tax"] == pytest.approx(25_000.0)
+    assert ca50[0]["net_cash"] == pytest.approx(25_000.0)
+
+    # 100% write-off: settlement proceeds 0, NAV = surviving 50000 position.
+    nav0 = {str(r["date"]): r for r in writeoff.daily.to_dicts()}
+    assert nav0[str(DATES[15])]["nav"] == pytest.approx(50_000.0)
+    assert writeoff.positions.filter(
+        (pl.col("date") == DATES[29]) & (pl.col("symbol") == "000002")
+    ).height == 0
+
+
+def test_stale_valuation_haircut_applies_after_configured_missing_days() -> None:
+    bars = _frame(
+        ["000001", "000002"],
+        DATES,
+        {"000001": [10.0] * 30, "000002": [10.0] * 30},
+        skip={("000002", i) for i in range(15, 25)},  # missing d15..d24, resumes d25
+    )
+    specs = [
+        {"symbol": "000001", "exchange": "SZ", "board": "main"},
+        {"symbol": "000002", "exchange": "SZ", "board": "main"},
+    ]
+    # No delist_date (long suspension): 10 consecutive missing days -> 50% mark haircut,
+    # restored when trading resumes (no position disappearance, no settlement).
+    cfg = _base_cfg(
+        strategy="custom_weights",
+        weighting="custom",
+        custom_weights={"000001": 0.5, "000002": 0.5},
+        rebalance="every_n",
+        rebalance_every_n=10,
+        stale_valuation_days=10,
+        stale_haircut=0.5,
+    )
+    res = _run(bars, specs, cfg)
+    daily = {str(r["date"]): r for r in res.daily.to_dicts()}
+    assert daily[str(DATES[14])]["nav"] == pytest.approx(100_000.0)
+    assert daily[str(DATES[23])]["nav"] == pytest.approx(100_000.0)  # 9 missing days
+    assert daily[str(DATES[24])]["nav"] == pytest.approx(75_000.0)  # 10th missing day
+    pos24 = res.positions.filter(
+        (pl.col("date") == DATES[24]) & (pl.col("symbol") == "000002")
+    ).to_dicts()
+    assert pos24 and pos24[0]["stale_days"] == 10 and pos24[0]["mark_price"] == pytest.approx(5.0)
+    assert daily[str(DATES[25])]["nav"] == pytest.approx(100_000.0)  # resumed
