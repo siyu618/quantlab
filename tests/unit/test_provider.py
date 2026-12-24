@@ -220,9 +220,56 @@ class FakeAK:
             }
         )
 
+    def index_zh_daily_tx(self, **kwargs: Any) -> pd.DataFrame:
+        self._log("index_zh_daily_tx", **kwargs)
+        return pd.DataFrame(
+            {
+                "date": [dt.date(2024, 1, 2), dt.date(2024, 1, 3)],
+                "open": [3431.0, 3395.0],
+                "close": [3431.09, 3394.5],
+                "high": [3440.0, 3400.0],
+                "low": [3420.0, 3380.0],
+                "volume": [1.0e10, 1.1e10],
+                "turnover": [0.01, 0.011],
+                "amount": [3.5e11, 3.6e11],
+            }
+        )
+
     def index_zh_hist_em(self, **kwargs: Any) -> pd.DataFrame:
         self._log("index_zh_hist_em", **kwargs)
         raise ConnectionError("eastmoney down")
+
+    def stock_history_dividend_detail(
+        self, symbol: str = "600519", indicator: str = "分红", date: str = ""
+    ) -> pd.DataFrame:
+        self._log("stock_history_dividend_detail", symbol=symbol, indicator=indicator)
+        return pd.DataFrame(
+            {
+                "公告日期": ["2024-06-20", "2024-01-01", "2024-04-01", "2024-03-01"],
+                "送股": [0, 0, 10, 0],
+                "转增": [2.0, 0, 0, 0],
+                "派息": [25.6, float("nan"), 0, 10.0],
+                "进度": ["实施", "不分配", "实施", "预案"],
+                "除权除息日": ["2024-06-26", pd.NaT, "2024-04-10", "2024-05-01"],
+                "股权登记日": ["2024-06-25", pd.NaT, "2024-04-09", "2024-04-30"],
+                "红股上市日": [pd.NaT, pd.NaT, "2024-04-12", pd.NaT],
+            }
+        )
+
+    def stock_fhps_detail_em(self, symbol: str = "300073") -> pd.DataFrame:
+        self._log("stock_fhps_detail_em", symbol=symbol)
+        return pd.DataFrame(
+            {
+                "报告期": ["2023-12-31"],
+                "送转股份-送转总比例": [3.0],
+                "送转股份-送股比例": [1.0],
+                "送转股份-转股比例": [2.0],
+                "现金分红-现金分红比例": [25.6],
+                "股权登记日": ["2024-06-25"],
+                "除权除息日": ["2024-06-26"],
+                "方案进度": ["实施分配"],
+            }
+        )
 
     def stock_info_sz_change_name(self, symbol: str = "简称变更") -> pd.DataFrame:
         self._log("stock_info_sz_change_name", symbol=symbol)
@@ -469,6 +516,79 @@ def test_etf_dividends_derives_per_event_amount(fake_ak: FakeAK) -> None:
     assert rows[1]["cumulative_dividend_per_share"] == pytest.approx(0.669)
     assert rows[0]["source"] == "akshare:fund_etf_dividend_sina"
     assert res.raws[0].frame.columns == ["日期", "累计分红"]
+
+
+def test_index_bars_tencent_fallback_preserves_amount(fake_ak: FakeAK) -> None:
+    def fail_sina(symbol: str = "sh000300") -> pd.DataFrame:
+        raise KeyError("date")
+
+    fake_ak.index_zh_daily_sina = fail_sina  # type: ignore[method-assign]
+    res = _provider(fake_ak, retry=RetryConfig(max_attempts=1, base_delay=0.0)).get_index_bars(
+        "000300", dt.date(2024, 1, 1), dt.date(2024, 1, 31)
+    )
+    assert res.complete
+    rows = res.standard.to_dicts()
+    assert rows[0]["source"] == "akshare:index_zh_daily_tx"
+    assert rows[0]["amount"] == pytest.approx(3.5e11)
+    assert rows[0]["turnover_rate_pct"] == pytest.approx(1.0)
+    assert any(g.code == "source_fallback" for g in res.gaps)
+    assert any(c.function == "index_zh_daily_sina" and c.status == "error" for c in res.calls)
+    tx_call = next(c for c in res.calls if c.function == "index_zh_daily_tx")
+    assert tx_call.params["symbol"] == "sh000300"
+
+
+def test_stock_dividends_sina_units_and_filters(fake_ak: FakeAK) -> None:
+    res = _provider(fake_ak).get_stock_dividends("600519")
+    assert res.complete
+    rows = res.standard.to_dicts()
+    # Only two implemented events with a valid ex-date and non-zero action.
+    assert [str(r["ex_date"]) for r in rows] == ["2024-04-10", "2024-06-26"]
+    by_date = {str(r["ex_date"]): r for r in rows}
+    apr = by_date["2024-04-10"]
+    assert apr["cash_dividend_per_share"] == 0.0
+    assert apr["bonus_shares_per_share"] == pytest.approx(1.0)  # 10送10 -> 1 share/share
+    assert apr["transfer_shares_per_share"] == 0.0
+    jun = by_date["2024-06-26"]
+    assert jun["cash_dividend_per_share"] == pytest.approx(2.56)  # 25.6 per 10 shares
+    assert jun["transfer_shares_per_share"] == pytest.approx(0.2)  # 2.0 per 10 shares
+    assert jun["bonus_shares_per_share"] == 0.0
+    assert str(jun["record_date"]) == "2024-06-25"
+    assert jun["plan_progress"] == "实施"
+    assert jun["source"] == "akshare:stock_history_dividend_detail"
+    assert res.calls[0].function == "stock_history_dividend_detail"
+    assert res.calls[0].params == {"symbol": "600519", "indicator": "分红"}
+
+
+def test_stock_dividends_falls_back_to_eastmoney(fake_ak: FakeAK) -> None:
+    def fail_sina(**kwargs: Any) -> pd.DataFrame:
+        raise ConnectionError("sina down")
+
+    fake_ak.stock_history_dividend_detail = fail_sina  # type: ignore[method-assign]
+    res = _provider(fake_ak, retry=RetryConfig(max_attempts=1, base_delay=0.0)).get_stock_dividends(
+        "300073"
+    )
+    assert res.complete
+    row = res.standard.row(0, named=True)
+    assert row["source"] == "akshare:stock_fhps_detail_em"
+    assert row["cash_dividend_per_share"] == pytest.approx(2.56)
+    assert row["bonus_shares_per_share"] == pytest.approx(0.1)
+    assert row["transfer_shares_per_share"] == pytest.approx(0.2)
+    assert str(row["ex_date"]) == "2024-06-26"
+    assert any(g.code == "source_fallback" for g in res.gaps)
+
+
+def test_stock_dividends_all_sources_fail_is_incomplete(fake_ak: FakeAK) -> None:
+    def boom(**kwargs: Any) -> pd.DataFrame:
+        raise ConnectionError("down")
+
+    fake_ak.stock_history_dividend_detail = boom  # type: ignore[method-assign]
+    fake_ak.stock_fhps_detail_em = boom  # type: ignore[method-assign]
+    res = _provider(fake_ak, retry=RetryConfig(max_attempts=1, base_delay=0.0)).get_stock_dividends(
+        "600519"
+    )
+    assert res.complete is False
+    assert res.standard.height == 0
+    assert any(g.code == "all_sources_failed" for g in res.gaps)
 
 
 def test_adj_factors_hfq_event_table(fake_ak: FakeAK) -> None:

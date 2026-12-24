@@ -20,9 +20,11 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import threading
 import time
 import uuid
 from collections.abc import Callable
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -57,6 +59,9 @@ class SyncOptions:
     refresh_days: int = 0
     suspension_dates: list[str] = field(default_factory=list)
     limit_days: int = 10
+    refresh_factors: bool = False
+    failed_only: bool = False
+    concurrency: int = 1
 
 
 @dataclass
@@ -109,6 +114,7 @@ def resolve_datasets(
     def add_factors() -> None:
         if stock_symbols:
             add("adj_factors")
+            add("stock_dividends")
         if etf_symbols:
             add("etf_dividends")
 
@@ -338,17 +344,22 @@ def plan_core_tasks(
                         params,
                         lambda f=fetch, s=sym, a=r_start, b=r_end: f(s, a, b),
                     )
-        elif dataset in ("adj_factors", "etf_dividends"):
-            symbols = stock_symbols if dataset == "adj_factors" else etf_symbols
-            if not symbols:
-                flag = "--stock-symbols" if dataset == "adj_factors" else "--etf-symbols"
-                raise QuantlabError(f"dataset {dataset} requires {flag}")
-            fetch = (
-                provider.get_adj_factors if dataset == "adj_factors" else provider.get_etf_dividends
+        elif dataset in ("adj_factors", "etf_dividends", "stock_dividends"):
+            symbols = (
+                etf_symbols if dataset == "etf_dividends" else stock_symbols
             )
+            if not symbols:
+                flag = "--etf-symbols" if dataset == "etf_dividends" else "--stock-symbols"
+                raise QuantlabError(f"dataset {dataset} requires {flag}")
+            fetch = {
+                "adj_factors": provider.get_adj_factors,
+                "etf_dividends": provider.get_etf_dividends,
+                "stock_dividends": provider.get_stock_dividends,
+            }[dataset]
+            force = options.full or options.refresh_factors
             for sym in symbols:
                 pkey = partition_key_for(dataset, symbol=sym)
-                if not options.full and store.db.get_dataset_file(dataset, pkey):
+                if not force and store.db.get_dataset_file(dataset, pkey):
                     sig = task_signature(
                         provider_id, dataset, pkey, {"symbol": sym, "up_to_date": True}
                     )
@@ -441,88 +452,100 @@ def _execute_task(
     run_id: str,
     provider_id: str,
     resume: bool,
+    lock: threading.RLock | None = None,
 ) -> dict[str, Any]:
     spec = SPECS[task.dataset]
-    cp = store.db.get_checkpoint(task.dataset, task.partition_key, task.signature)
-    if resume and cp and cp["status"] == "done":
-        return {
-            "dataset": task.dataset,
-            "partition_key": task.partition_key,
-            "status": "skipped_resume",
-            "detail": "checkpoint done",
-        }
-    if task.run is None:
-        store.db.set_checkpoint(
-            dataset=task.dataset,
-            partition_key=task.partition_key,
-            signature=task.signature,
-            status="done",
-            detail=task.skip_reason,
-            updated_at=now_iso(),
-            run_id=run_id,
-        )
-        return {
-            "dataset": task.dataset,
-            "partition_key": task.partition_key,
-            "status": "up_to_date",
-            "detail": task.skip_reason,
-        }
+    lock = lock or threading.RLock()
+    with lock:
+        cp = store.db.get_checkpoint(task.dataset, task.partition_key, task.signature)
+        if resume and cp and cp["status"] == "done":
+            return {
+                "dataset": task.dataset,
+                "partition_key": task.partition_key,
+                "status": "skipped_resume",
+                "detail": "checkpoint done",
+            }
+        if task.run is None:
+            store.db.set_checkpoint(
+                dataset=task.dataset,
+                partition_key=task.partition_key,
+                signature=task.signature,
+                status="done",
+                detail=task.skip_reason,
+                updated_at=now_iso(),
+                run_id=run_id,
+            )
+            return {
+                "dataset": task.dataset,
+                "partition_key": task.partition_key,
+                "status": "up_to_date",
+                "detail": task.skip_reason,
+            }
 
     t0 = time.monotonic()
     try:
         result = task.run()
     except Exception as exc:  # noqa: BLE001 - recorded as task failure
         detail = f"{type(exc).__name__}: {exc}"[:500]
-        store.db.set_checkpoint(
-            dataset=task.dataset,
-            partition_key=task.partition_key,
-            signature=task.signature,
-            status="failed",
-            detail=detail,
-            updated_at=now_iso(),
-            run_id=run_id,
-        )
-        store.db.upsert_gaps(
-            [GapRecord(task.dataset, "task_exception", f"{task.partition_key}: {detail}")],
-            run_id=run_id,
-            recorded_at=now_iso(),
-        )
+        with lock:
+            store.db.set_checkpoint(
+                dataset=task.dataset,
+                partition_key=task.partition_key,
+                signature=task.signature,
+                status="failed",
+                detail=detail,
+                updated_at=now_iso(),
+                run_id=run_id,
+            )
+            store.db.upsert_gaps(
+                [GapRecord(task.dataset, "task_exception", f"{task.partition_key}: {detail}")],
+                run_id=run_id,
+                recorded_at=now_iso(),
+            )
         return {
             "dataset": task.dataset,
             "partition_key": task.partition_key,
             "status": "failed",
             "error": detail,
+            "elapsed_s": round(time.monotonic() - t0, 3),
         }
 
-    # Snapshot datasets must not be overwritten by an incomplete fetch.
-    write_standard = True
-    if spec.snapshot and not result.complete:
-        write_standard = False
-    stats = store.save_fetch_result(
-        result,
-        run_id=run_id,
-        provider_id=provider_id,
-        partition_key=task.partition_key,
-        provider_name=provider.name,
-        write_standard=write_standard,
-    )
-    status = "done" if result.complete else "partial"
-    if status == "done":
-        # A later successful fetch supersedes earlier transient failure gaps.
-        store.db.delete_gaps(
-            task.dataset, ("fetch_incomplete", "task_exception", "all_sources_failed")
+    with lock:
+        # Snapshot datasets must not be overwritten by an incomplete fetch.
+        write_standard = True
+        if spec.snapshot and not result.complete:
+            write_standard = False
+        stats = store.save_fetch_result(
+            result,
+            run_id=run_id,
+            provider_id=provider_id,
+            partition_key=task.partition_key,
+            provider_name=provider.name,
+            write_standard=write_standard,
         )
-    errors = [f"{c.function}({c.params}): {c.error}" for c in result.calls if c.status == "error"]
-    detail = "; ".join(errors)[:500] if errors else ("empty result" if stats["rows_in"] == 0 else None)
-    store.db.set_checkpoint(
-        dataset=task.dataset,
-        partition_key=task.partition_key,
-        signature=task.signature,
-        status=status,
-        detail=detail,
-        updated_at=now_iso(),
-        run_id=run_id,
-    )
+        status = "done" if result.complete else "partial"
+        if status == "done":
+            # A later successful fetch supersedes earlier transient failure gaps.
+            store.db.delete_gaps(
+                task.dataset, ("fetch_incomplete", "task_exception", "all_sources_failed")
+            )
+        errors = [
+            f"{c.function}({c.params}): {c.error}" for c in result.calls if c.status == "error"
+        ]
+        detail = (
+            "; ".join(errors)[:500]
+            if errors
+            else ("empty result" if stats["rows_in"] == 0 else None)
+        )
+        store.db.set_checkpoint(
+            dataset=task.dataset,
+            partition_key=task.partition_key,
+            signature=task.signature,
+            status=status,
+            detail=detail,
+            updated_at=now_iso(),
+            run_id=run_id,
+        )
     call_counts: dict[str, int] = {}
     for c in result.calls:
         call_counts[c.status] = call_counts.get(c.status, 0) + 1
@@ -534,6 +557,9 @@ def _execute_task(
         "rows_before": stats["rows_before"],
         "rows_after": stats["rows_after"],
         "net_new": stats["net_new"],
+        "rows_changed": stats.get("rows_changed", 0),
+        "rows_removed": stats.get("rows_removed", 0),
+        "revisions_recorded": stats.get("revisions_recorded", 0),
         "written": stats["written"],
         "calls": call_counts,
         "elapsed_s": round(time.monotonic() - t0, 3),
@@ -544,12 +570,37 @@ def _execute_task(
     return out
 
 
+def _apply_failed_only_filter(
+    store: DataStore, tasks: list[SyncTask]
+) -> tuple[list[SyncTask], list[dict[str, Any]]]:
+    """Keep only tasks whose latest checkpoint for the partition failed/partial."""
+    latest = store.db.latest_checkpoint_statuses()
+    keep: list[SyncTask] = []
+    skipped: list[dict[str, Any]] = []
+    for task in tasks:
+        status = latest.get((task.dataset, task.partition_key))
+        if task.run is not None and status in ("failed", "partial"):
+            keep.append(task)
+        else:
+            skipped.append(
+                {
+                    "dataset": task.dataset,
+                    "partition_key": task.partition_key,
+                    "status": "skipped_failed_only",
+                    "detail": f"latest checkpoint status={status or 'none'}",
+                }
+            )
+    return keep, skipped
+
+
 def run_sync(
     store: DataStore,
     provider: DataProvider,
     options: SyncOptions,
     *,
     today_fn: Callable[[], dt.date] = dt.date.today,
+    progress_cb: Callable[[dict[str, Any]], None] | None = None,
+    phase_label: str = "sync",
 ) -> dict[str, Any]:
     started_at = now_iso()
     run_id = new_run_id("sync")
@@ -571,10 +622,16 @@ def run_sync(
         "refresh_days": options.refresh_days,
         "suspension_dates": options.suspension_dates,
         "limit_days": options.limit_days,
+        "refresh_factors": options.refresh_factors,
+        "failed_only": options.failed_only,
+        "concurrency": options.concurrency,
     }
     store.db.create_run(run_id, "data sync", started_at, params)
     provider_id = provider.provider_id
     task_results: list[dict[str, Any]] = []
+    t_start = time.monotonic()
+    lock = threading.RLock()
+    concurrency = max(1, int(options.concurrency or 1))
     try:
         core_tasks = plan_core_tasks(store, provider, options, datasets)
         limit_task_list: list[SyncTask] = []
@@ -588,17 +645,91 @@ def run_sync(
             cal_task = plan_core_tasks(store, provider, options, ["trade_calendar"])[0]
             core_tasks = [cal_task] + core_tasks
 
-        for task in core_tasks:
-            task_results.append(
-                _execute_task(
+        skipped_by_filter: list[dict[str, Any]] = []
+        if options.failed_only:
+            core_tasks, skipped_by_filter = _apply_failed_only_filter(store, core_tasks)
+
+        completed = 0
+
+        def _emit(_result: dict[str, Any], total: int) -> None:
+            nonlocal completed
+            completed += 1
+            if progress_cb is None:
+                return
+            counts_now: dict[str, int] = {}
+            for r in task_results:
+                counts_now[r["status"]] = counts_now.get(r["status"], 0) + 1
+            elapsed = time.monotonic() - t_start
+            eta = (
+                round(elapsed / completed * (total - completed), 1)
+                if completed and total > completed
+                else 0.0
+            )
+            progress_cb(
+                {
+                    "phase": phase_label,
+                    "run_id": run_id,
+                    "completed": completed,
+                    "total": total,
+                    "counts": counts_now,
+                    "failed": counts_now.get("failed", 0) + counts_now.get("partial", 0),
+                    "elapsed_s": round(elapsed, 1),
+                    "eta_s": eta,
+                }
+            )
+
+        def _run_sequential(tasks: list[SyncTask], total: int) -> None:
+            for task in tasks:
+                res = _execute_task(
                     store,
                     provider,
                     task,
                     run_id=run_id,
                     provider_id=provider_id,
                     resume=options.resume,
+                    lock=lock,
                 )
-            )
+                task_results.append(res)
+                _emit(res, total)
+
+        def _run_parallel(tasks: list[SyncTask], total: int) -> None:
+            with ThreadPoolExecutor(max_workers=concurrency) as ex:
+                futures = {
+                    ex.submit(
+                        _execute_task,
+                        store,
+                        provider,
+                        task,
+                        run_id=run_id,
+                        provider_id=provider_id,
+                        resume=options.resume,
+                        lock=lock,
+                    ): idx
+                    for idx, task in enumerate(tasks)
+                }
+                ordered: list[dict[str, Any] | None] = [None] * len(tasks)
+                for fut in as_completed(futures):
+                    idx = futures[fut]
+                    res = fut.result()
+                    ordered[idx] = res
+                    task_results.append(res)
+                    _emit(res, total)
+                # Keep summary task order deterministic.
+                task_results[-len(tasks):] = [r for r in ordered if r is not None]
+
+        if concurrency <= 1:
+            _run_sequential(core_tasks, max(len(core_tasks), 1))
+        else:
+            # Reference/status snapshot tasks first (sequential), then bars/factors
+            # concurrently; the global rate limiter still caps request starts.
+            pre_datasets = set(REFERENCE_DATASETS) | {"st_status", "suspensions"}
+            pre_tasks = [t for t in core_tasks if t.dataset in pre_datasets]
+            other_tasks = [t for t in core_tasks if t.dataset not in pre_datasets]
+            if pre_tasks:
+                _run_sequential(pre_tasks, max(len(core_tasks), 1))
+            if other_tasks:
+                _run_parallel(other_tasks, max(len(core_tasks), 1))
+
         if "limit_status" in datasets:
             if not store.has_rows("trade_calendar"):
                 raise QuantlabError(
@@ -607,29 +738,25 @@ def run_sync(
             limit_task_list, limit_note = plan_limit_tasks(
                 store, provider, options, today=today_fn(), run_id=run_id
             )
-            for task in limit_task_list:
-                task_results.append(
-                    _execute_task(
-                        store,
-                        provider,
-                        task,
-                        run_id=run_id,
-                        provider_id=provider_id,
-                        resume=options.resume,
-                    )
-                )
+            if options.failed_only:
+                limit_task_list, skipped_limit = _apply_failed_only_filter(store, limit_task_list)
+                skipped_by_filter.extend(skipped_limit)
+            total_all = len(core_tasks) + len(limit_task_list)
+            if concurrency > 1 and len(limit_task_list) > 1:
+                _run_parallel(limit_task_list, max(total_all, 1))
+            else:
+                _run_sequential(limit_task_list, max(total_all, 1))
 
+        task_results.extend(skipped_by_filter)
         counts: dict[str, int] = {}
         for r in task_results:
             counts[r["status"]] = counts.get(r["status"], 0) + 1
         failed = counts.get("failed", 0)
-        partial = counts.get("partial", 0) + counts.get("failed", 0)
-        attempted = sum(
-            v for k, v in counts.items() if k not in ("up_to_date", "skipped_resume")
-        )
+        non_attempted = ("up_to_date", "skipped_resume", "skipped_failed_only")
+        attempted = sum(v for k, v in counts.items() if k not in non_attempted)
         if failed and failed == attempted:
             run_status = "failed"
-        elif partial:
+        elif counts.get("partial", 0) or counts.get("failed", 0):
             run_status = "partial"
         else:
             run_status = "succeeded"

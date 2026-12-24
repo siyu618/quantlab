@@ -171,6 +171,30 @@ SPECS: dict[str, DatasetSpec] = {
         sort_keys=("symbol", "ex_date"),
         date_column="ex_date",
     ),
+    "stock_dividends": DatasetSpec(
+        name="stock_dividends",
+        description=(
+            "Stock cash dividends and bonus/transfer share events (分红送转) with ex-date: "
+            "cash dividend per share and bonus/transfer shares per share (converted from the "
+            "source's per-10-share units). Stored separately from raw prices; dates are ex-dates."
+        ),
+        columns=(
+            ("symbol", STR),
+            ("ex_date", DATE),
+            ("cash_dividend_per_share", F64),
+            ("bonus_shares_per_share", F64),
+            ("transfer_shares_per_share", F64),
+            ("record_date", DATE),
+            ("pay_date", DATE),
+            ("plan_progress", STR),
+            ("source", STR),
+        ),
+        primary_key=("symbol", "ex_date"),
+        partition_by="symbol",
+        snapshot=True,
+        sort_keys=("symbol", "ex_date"),
+        date_column="ex_date",
+    ),
     "st_status": DatasetSpec(
         name="st_status",
         description=(
@@ -246,7 +270,7 @@ SPECS: dict[str, DatasetSpec] = {
 REFERENCE_DATASETS = ("trade_calendar", "stock_list", "delistings")
 STATUS_DATASETS = ("st_status", "suspensions", "limit_status")
 BAR_DATASETS = ("stock_bars", "etf_bars", "index_bars")
-FACTOR_DATASETS = ("adj_factors", "etf_dividends")
+FACTOR_DATASETS = ("adj_factors", "etf_dividends", "stock_dividends")
 
 ALL_DATASETS = tuple(SPECS.keys())
 

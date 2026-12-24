@@ -45,6 +45,12 @@ def write_parquet_atomic(frame: pl.DataFrame, path: Path) -> str:
     return sha256_bytes(data)
 
 
+def write_bytes_atomic(data: bytes, path: Path) -> str:
+    """Write raw bytes atomically to ``path`` and return sha256 of the bytes."""
+    _atomic_write_bytes(data, path)
+    return sha256_bytes(data)
+
+
 def read_parquet(path: Path) -> pl.DataFrame:
     return pl.read_parquet(path)
 

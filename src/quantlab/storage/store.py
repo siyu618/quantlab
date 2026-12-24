@@ -12,6 +12,7 @@ import polars as pl
 
 from quantlab import schemas
 from quantlab.config import Settings
+from quantlab.errors import QuantlabError
 from quantlab.gaps import static_gaps_for
 from quantlab.providers.base import FetchResult
 from quantlab.schemas import SPECS, DatasetSpec
@@ -22,11 +23,116 @@ from quantlab.storage.parquet import (
     merge_frames,
     read_parquet,
     sha256_bytes,
+    write_bytes_atomic,
     write_parquet_atomic,
 )
 from quantlab.timeutil import now_iso, to_iso
 
-PARQUET_DIRS = ("raw", "standardized", "versions", "reports")
+PARQUET_DIRS = ("raw", "standardized", "versions", "reports", "objects")
+REVISION_POLICIES = {
+    True: "snapshot_replace_newest_wins",
+    False: "keyed_merge_newest_wins",
+}
+
+
+def _row_equals_expr(col: str) -> pl.Expr:
+    """Null-aware inequality between ``col`` (existing) and ``col__new``."""
+    new_col = pl.col(f"{col}__new")
+    old_col = pl.col(col)
+    return (old_col != new_col) & ~(old_col.is_null() & new_col.is_null())
+
+
+def detect_revisions(
+    existing: pl.DataFrame,
+    new: pl.DataFrame,
+    *,
+    primary_key: tuple[str, ...],
+    columns: tuple[str, ...],
+    snapshot: bool,
+) -> list[dict[str, Any]]:
+    """Detect value changes and removed rows between an existing partition and new data.
+
+    Returns revision dicts with ``change_type`` (``value_changed`` / ``removed``),
+    the primary key, changed field names and old/new row values. For keyed merge
+    datasets only keys present in both frames can change; for snapshot datasets
+    rows absent from the new frame are reported as removed.
+    """
+    if existing.height == 0 or new.height == 0 and not snapshot:
+        if new.height == 0 and snapshot and existing.height:
+            removed = existing
+            return [
+                {
+                    "change_type": "removed",
+                    "primary_key": {k: _jsonable(r[k]) for k in primary_key},
+                    "changed_fields": ["__removed__"],
+                    "old_values": {c: _jsonable(r[c]) for c in columns},
+                    "new_values": None,
+                }
+                for r in removed.to_dicts()
+            ]
+        return []
+    pk = list(primary_key)
+    value_cols = [c for c in columns if c not in pk]
+    revisions: list[dict[str, Any]] = []
+    if new.height > 0 and value_cols:
+        joined = existing.join(
+            new.select([*pk, *value_cols]),
+            on=pk,
+            how="inner",
+            suffix="__new",
+        )
+        if joined.height:
+            changed_mask = pl.any_horizontal([_row_equals_expr(c) for c in value_cols])
+            changed = joined.filter(changed_mask)
+            for r in changed.to_dicts():
+                fields = [
+                    c
+                    for c in value_cols
+                    if not _scalar_equal(r.get(c), r.get(f"{c}__new"))
+                ]
+                if not fields:
+                    continue
+                revisions.append(
+                    {
+                        "change_type": "value_changed",
+                        "primary_key": {k: _jsonable(r[k]) for k in pk},
+                        "changed_fields": fields,
+                        "old_values": {c: _jsonable(r.get(c)) for c in value_cols},
+                        "new_values": {c: _jsonable(r.get(f"{c}__new")) for c in value_cols},
+                    }
+                )
+    if snapshot and existing.height:
+        removed = existing.join(new.select(pk), on=pk, how="anti")
+        for r in removed.to_dicts():
+            revisions.append(
+                {
+                    "change_type": "removed",
+                    "primary_key": {k: _jsonable(r[k]) for k in pk},
+                    "changed_fields": ["__removed__"],
+                    "old_values": {c: _jsonable(r.get(c)) for c in columns},
+                    "new_values": None,
+                }
+            )
+    return revisions
+
+
+def _scalar_equal(a: Any, b: Any) -> bool:
+    if a is None and b is None:
+        return True
+    if isinstance(a, float) and isinstance(b, float) and a != a and b != b:  # NaN
+        return True
+    try:
+        return bool(a == b)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _jsonable(value: Any) -> Any:
+    if isinstance(value, (dt.date, dt.datetime)):
+        return value.isoformat()
+    if isinstance(value, float) and value != value:
+        return None
+    return value
 
 
 def _params_key(params: dict[str, Any]) -> str:
@@ -79,6 +185,15 @@ class DataStore:
     # ----------------------------------------------------------------- paths
     def standard_path(self, dataset: str, partition_key: str) -> Path:
         return self.standardized_dir / dataset / f"{partition_key}.parquet"
+
+    def object_path(self, sha256: str) -> Path:
+        """Content-addressed archive of a standardized partition (for version restore)."""
+        return self.data_dir / "objects" / sha256[:2] / f"{sha256}.parquet"
+
+    def _store_object(self, sha256: str, data: bytes) -> None:
+        path = self.object_path(sha256)
+        if not path.exists():
+            write_bytes_atomic(data, path)
 
     def raw_path(
         self, provider: str, dataset: str, partition_key: str, function: str, params: dict
@@ -174,6 +289,9 @@ class DataStore:
             "rows_before": 0,
             "rows_after": 0,
             "net_new": 0,
+            "rows_changed": 0,
+            "rows_removed": 0,
+            "revisions_recorded": 0,
             "written": False,
             "rel_path": None,
             "sha256": None,
@@ -183,9 +301,47 @@ class DataStore:
 
         path = self.standard_path(result.dataset, partition_key)
         existing: pl.DataFrame | None = None
+        old_meta = self.db.get_dataset_file(result.dataset, partition_key)
         if path.exists():
-            existing = read_parquet(path)
+            existing = schemas.normalize_frame(read_parquet(path), spec)
             stats["rows_before"] = existing.height
+
+        # Detect upstream revisions against existing rows before applying the
+        # documented newest-wins policy; revisions are recorded, not silently lost.
+        revision_rows: list[dict[str, Any]] = []
+        if existing is not None and existing.height:
+            raw_revisions = detect_revisions(
+                existing,
+                standard,
+                primary_key=spec.primary_key,
+                columns=spec.column_names,
+                snapshot=spec.snapshot,
+            )
+            for rev in raw_revisions:
+                revision_rows.append(
+                    {
+                        "dataset": result.dataset,
+                        "partition_key": partition_key,
+                        "primary_key_json": json.dumps(
+                            rev["primary_key"], ensure_ascii=False, sort_keys=True, default=str
+                        ),
+                        "change_type": rev["change_type"],
+                        "changed_fields_json": json.dumps(rev["changed_fields"], ensure_ascii=False),
+                        "old_values_json": json.dumps(
+                            rev["old_values"], ensure_ascii=False, sort_keys=True, default=str
+                        ),
+                        "new_values_json": json.dumps(
+                            rev["new_values"], ensure_ascii=False, sort_keys=True, default=str
+                        )
+                        if rev["new_values"] is not None
+                        else None,
+                        "old_sha256": old_meta.get("sha256") if old_meta else None,
+                        "new_sha256": None,
+                        "policy": REVISION_POLICIES[spec.snapshot],
+                        "detected_at": fetched_at,
+                        "run_id": run_id,
+                    }
+                )
 
         if spec.snapshot:
             final = standard
@@ -195,7 +351,21 @@ class DataStore:
             )
         # Snapshot datasets keep a deterministic sort order too.
         final = final.sort(list(spec.sort_keys))
-        sha = write_parquet_atomic(final, path)
+        data = frame_to_parquet_bytes(final)
+        sha = write_bytes_atomic(data, path)
+        self._store_object(sha, data)
+
+        if revision_rows:
+            for r in revision_rows:
+                r["new_sha256"] = sha
+            self.db.add_revisions(revision_rows)
+            stats["revisions_recorded"] = len(revision_rows)
+            stats["rows_changed"] = sum(
+                1 for r in revision_rows if r["change_type"] == "value_changed"
+            )
+            stats["rows_removed"] = sum(
+                1 for r in revision_rows if r["change_type"] == "removed"
+            )
 
         min_date = max_date = None
         if spec.date_column and spec.date_column in final.columns and final.height:
@@ -332,6 +502,120 @@ class DataStore:
                 encoding="utf-8",
             )
         return version_id
+
+    # -------------------------------------------------------------- restore
+    def restore_version(
+        self, version_id: str, *, run_id: str | None = None, note: str | None = None
+    ) -> dict[str, Any]:
+        """Materialise a previously recorded data version (rollback / roll-forward).
+
+        Standardized partition bytes for every version are archived in the
+        content-addressed ``data/objects/<sha[:2]>/<sha>.parquet`` store, so a
+        manifest is sufficient to restore exact file bytes. Partitions that did
+        not exist in the target manifest are removed. The method pre-validates
+        every archived object before mutating anything.
+        """
+        rec = self.db.get_data_version(version_id)
+        if rec is not None:
+            manifest = rec["manifest"]
+        else:
+            manifest_file = self.versions_dir / f"{version_id}.json"
+            if not manifest_file.exists():
+                raise QuantlabError(f"data version {version_id!r} not found in metadata or versions/")
+            manifest = json.loads(manifest_file.read_text(encoding="utf-8"))["manifest"]
+
+        missing: list[str] = []
+        corrupt: list[str] = []
+        for m in manifest:
+            obj = self.object_path(m["sha256"])
+            if not obj.exists():
+                missing.append(f"{m['dataset']}/{m['partition_key']} ({m['sha256'][:12]}…)")
+                continue
+            if sha256_bytes(obj.read_bytes()) != m["sha256"]:
+                corrupt.append(f"{m['dataset']}/{m['partition_key']}")
+        if missing or corrupt:
+            raise QuantlabError(
+                "cannot restore version: archived partition objects missing or corrupt: "
+                f"missing={missing[:10]} corrupt={corrupt[:10]}"
+            )
+
+        started_at = now_iso()
+        if run_id is None:
+            run_id = f"restore_{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%SZ')}_{hashlib.sha256(version_id.encode()).hexdigest()[:6]}"
+        self.db.create_run(
+            run_id,
+            "data restore",
+            started_at,
+            {"version_id": version_id, "note": note},
+        )
+        try:
+            target_keys: set[tuple[str, str]] = set()
+            restored = 0
+            for m in manifest:
+                dataset = m["dataset"]
+                pkey = m["partition_key"]
+                obj = self.object_path(m["sha256"])
+                data = obj.read_bytes()
+                path = self.standard_path(dataset, pkey)
+                sha = write_bytes_atomic(data, path)
+                if sha != m["sha256"]:
+                    raise QuantlabError(f"restored bytes for {dataset}/{pkey} hash mismatch")
+                old = self.db.get_dataset_file(dataset, pkey)
+                self.db.upsert_dataset_file(
+                    dataset=dataset,
+                    partition_key=pkey,
+                    rel_path=self._rel(path),
+                    sha256=sha,
+                    rows=int(m["rows"]),
+                    min_date=m.get("min_date"),
+                    max_date=m.get("max_date"),
+                    updated_at=now_iso(),
+                    run_id=run_id,
+                    provider=(old or {}).get("provider") or "restored",
+                    source_function=(old or {}).get("source_function") or "restored",
+                )
+                target_keys.add((dataset, pkey))
+                restored += 1
+
+            removed = 0
+            for row in self.db.list_dataset_files():
+                if (row["dataset"], row["partition_key"]) not in target_keys:
+                    p = self.data_dir / row["rel_path"]
+                    if p.exists():
+                        p.unlink()
+                    self.db.delete_dataset_file(row["dataset"], row["partition_key"])
+                    removed += 1
+            for dataset in SPECS:
+                ds_dir = self.standardized_dir / dataset
+                if not ds_dir.exists():
+                    continue
+                for f in ds_dir.glob("*.parquet"):
+                    if (dataset, f.stem) not in target_keys:
+                        f.unlink()
+                        removed += 1
+
+            views = self.refresh_views()
+            current = self.current_data_version()
+            if current != version_id:
+                raise QuantlabError(
+                    f"restore verification failed: expected {version_id}, got {current}"
+                )
+            summary = {
+                "run_id": run_id,
+                "version_id": version_id,
+                "restored_partitions": restored,
+                "removed_partitions": removed,
+                "data_version": current,
+                "views": views,
+                "note": note,
+            }
+            self.db.finish_run(
+                run_id, "succeeded", now_iso(), data_version=current, summary=summary
+            )
+            return summary
+        except Exception as exc:  # noqa: BLE001 - record failure then re-raise
+            self.db.finish_run(run_id, "failed", now_iso(), error=f"{type(exc).__name__}: {exc}")
+            raise
 
     # --------------------------------------------------------------- duckdb
     def refresh_views(self) -> list[str]:

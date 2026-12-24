@@ -631,6 +631,24 @@ class AKShareProvider(DataProvider):
             )
             return self._filter_bars(out, start, end, schemas.SPECS["index_bars"])
 
+        def standardize_index_tx(raw: pl.DataFrame) -> pl.DataFrame:
+            out = raw.select(
+                pl.lit(bare).alias("symbol"),
+                _date_col(raw, "date"),
+                _num_col(raw, "open"),
+                _num_col(raw, "high"),
+                _num_col(raw, "low"),
+                _num_col(raw, "close"),
+                _num_col(raw, "volume"),
+                _num_col(raw, "amount"),
+                pl.lit(None, dtype=pl.Float64).alias("pct_chg_pct"),
+                (_num_col(raw, "turnover") * 100.0).alias("turnover_rate_pct")
+                if "turnover" in raw.columns
+                else pl.lit(None, dtype=pl.Float64).alias("turnover_rate_pct"),
+                pl.lit("akshare:index_zh_daily_tx").alias("source"),
+            )
+            return self._filter_bars(out, start, end, schemas.SPECS["index_bars"])
+
         sources: list[tuple[str, dict[str, Any], Callable[[], Any], Callable[..., pl.DataFrame]]] = [
             (
                 "index_zh_daily_sina",
@@ -639,6 +657,14 @@ class AKShareProvider(DataProvider):
                 lambda raw, s, a, b, src: standardize_index_sina(raw)
                 if src == "akshare:index_zh_daily_sina"
                 else standardize_index_em(raw),
+            ),
+            (
+                "index_zh_daily_tx",
+                {"symbol": prefixed, "start_date": start_s, "end_date": end_s},
+                lambda: self.ak.index_zh_daily_tx(
+                    symbol=prefixed, start_date=start_s, end_date=end_s
+                ),
+                lambda raw, s, a, b, src: standardize_index_tx(raw),
             ),
             (
                 "index_zh_hist_em",
@@ -818,6 +844,169 @@ class AKShareProvider(DataProvider):
             raws=raws,
             calls=[res.call],
             complete=True,
+        )
+
+    # -------------------------------------------------------- stock dividends
+    def get_stock_dividends(self, symbol: str) -> FetchResult:
+        """Fetch announced/implemented cash dividends and bonus/transfer shares.
+
+        Primary source is Sina ``stock_history_dividend_detail(symbol, indicator="分红")``
+        whose ``送股`` / ``转增`` / ``派息`` columns are per 10 shares (pre-tax).
+        Fallback is Eastmoney ``stock_fhps_detail_em(symbol)`` (also per 10 shares).
+        Only implemented plans with a valid ex-date are kept.
+        """
+        sym = normalize_symbol(symbol)
+        params = {"symbol": sym, "indicator": "分红"}
+        res = self._call(
+            dataset="stock_dividends",
+            function="stock_history_dividend_detail",
+            params=params,
+            fn=lambda: self.ak.stock_history_dividend_detail(symbol=sym, indicator="分红"),
+            note="Sina per-symbol dividend/bonus history; amounts per 10 shares -> per share.",
+        )
+        calls: list[SourceCall] = [res.call]
+        raws: list[RawFrame] = [res.raw] if res.raw is not None else []
+        gaps: list[GapRecord] = []
+        if res.call.status == "ok" and res.raw is not None:
+            raw = res.raw.frame
+            out = raw.select(
+                pl.lit(sym).alias("symbol"),
+                _date_col(raw, "除权除息日", "ex_date"),
+                (
+                    pl.col("派息").cast(pl.Float64, strict=False).fill_null(0.0) / 10.0
+                ).alias("cash_dividend_per_share")
+                if "派息" in raw.columns
+                else pl.lit(0.0, dtype=pl.Float64).alias("cash_dividend_per_share"),
+                (
+                    pl.col("送股").cast(pl.Float64, strict=False).fill_null(0.0) / 10.0
+                ).alias("bonus_shares_per_share")
+                if "送股" in raw.columns
+                else pl.lit(0.0, dtype=pl.Float64).alias("bonus_shares_per_share"),
+                (
+                    pl.col("转增").cast(pl.Float64, strict=False).fill_null(0.0) / 10.0
+                ).alias("transfer_shares_per_share")
+                if "转增" in raw.columns
+                else pl.lit(0.0, dtype=pl.Float64).alias("transfer_shares_per_share"),
+                _date_col(raw, "股权登记日", "record_date"),
+                _date_col(raw, "红股上市日", "pay_date"),
+                _str_col(raw, "进度", "plan_progress"),
+                pl.lit("akshare:stock_history_dividend_detail").alias("source"),
+            )
+            out = out.filter(
+                pl.col("ex_date").is_not_null()
+                & pl.col("plan_progress").fill_null("").str.contains("实施")
+            )
+            # Keep only events with a non-zero corporate action.
+            out = out.filter(
+                (pl.col("cash_dividend_per_share") != 0)
+                | (pl.col("bonus_shares_per_share") != 0)
+                | (pl.col("transfer_shares_per_share") != 0)
+            )
+            standard = schemas.normalize_frame(
+                out.unique(subset=["symbol", "ex_date"], keep="last"),
+                schemas.SPECS["stock_dividends"],
+            )
+            return FetchResult(
+                dataset="stock_dividends",
+                standard=standard,
+                raws=raws,
+                calls=calls,
+                gaps=gaps,
+                complete=True,
+            )
+        if res.call.status == "empty":
+            return FetchResult(
+                dataset="stock_dividends",
+                standard=schemas.empty_frame("stock_dividends"),
+                raws=raws,
+                calls=calls,
+                complete=True,
+            )
+
+        # Sina failed -> Eastmoney fallback.
+        em_params = {"symbol": sym}
+        res_em = self._call(
+            dataset="stock_dividends",
+            function="stock_fhps_detail_em",
+            params=em_params,
+            fn=lambda: self.ak.stock_fhps_detail_em(symbol=sym),
+            note="Fallback: Eastmoney dividend/bonus detail; amounts per 10 shares -> per share.",
+        )
+        calls.append(res_em.call)
+        if res_em.raw is not None:
+            raws.append(res_em.raw)
+        if res_em.call.status == "ok" and res_em.raw is not None:
+            raw = res_em.raw.frame
+
+            def _col(name: str) -> pl.Expr:
+                if name in raw.columns:
+                    return pl.col(name).cast(pl.Float64, strict=False).fill_null(0.0) / 10.0
+                return pl.lit(0.0, dtype=pl.Float64)
+
+            out = raw.select(
+                pl.lit(sym).alias("symbol"),
+                _date_col(raw, "除权除息日", "ex_date"),
+                _col("现金分红-现金分红比例").alias("cash_dividend_per_share"),
+                _col("送转股份-送股比例").alias("bonus_shares_per_share"),
+                _col("送转股份-转股比例").alias("transfer_shares_per_share"),
+                _date_col(raw, "股权登记日", "record_date"),
+                pl.lit(None, dtype=pl.Date).alias("pay_date"),
+                _str_col(raw, "方案进度", "plan_progress"),
+                pl.lit("akshare:stock_fhps_detail_em").alias("source"),
+            )
+            out = out.filter(
+                pl.col("ex_date").is_not_null()
+                & pl.col("plan_progress").fill_null("").str.contains("实施")
+            ).filter(
+                (pl.col("cash_dividend_per_share") != 0)
+                | (pl.col("bonus_shares_per_share") != 0)
+                | (pl.col("transfer_shares_per_share") != 0)
+            )
+            standard = schemas.normalize_frame(
+                out.unique(subset=["symbol", "ex_date"], keep="last"),
+                schemas.SPECS["stock_dividends"],
+            )
+            failed_prior = [c.function for c in calls[:-1] if c.status == "error"]
+            gaps.append(
+                GapRecord(
+                    dataset="stock_dividends",
+                    code="source_fallback",
+                    message=(
+                        f"Primary source(s) {failed_prior or 'earlier'} did not return data; "
+                        f"stock_fhps_detail_em supplied dividend rows for {sym}."
+                    ),
+                )
+            )
+            return FetchResult(
+                dataset="stock_dividends",
+                standard=standard,
+                raws=raws,
+                calls=calls,
+                gaps=gaps,
+                complete=True,
+            )
+        if res_em.call.status == "empty":
+            return FetchResult(
+                dataset="stock_dividends",
+                standard=schemas.empty_frame("stock_dividends"),
+                raws=raws,
+                calls=calls,
+                complete=True,
+            )
+        gap = GapRecord(
+            dataset="stock_dividends",
+            code="all_sources_failed",
+            message="; ".join(f"{c.function}: {c.error}" for c in calls if c.status == "error")[
+                :500
+            ],
+        )
+        return FetchResult(
+            dataset="stock_dividends",
+            standard=schemas.empty_frame("stock_dividends"),
+            raws=raws,
+            calls=calls,
+            gaps=[gap],
+            complete=False,
         )
 
     # ------------------------------------------------------------- ST status

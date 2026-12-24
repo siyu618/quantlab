@@ -124,6 +124,21 @@ class DataProvider(ABC):
     def get_etf_dividends(self, symbol: str) -> FetchResult:
         """Return ETF cash dividend events."""
 
+    def get_stock_dividends(self, symbol: str) -> FetchResult:
+        """Return stock cash dividend and bonus/transfer share events.
+
+        Optional capability: the default implementation reports an empty,
+        complete result so providers without corporate-action support keep working.
+        """
+        from quantlab import schemas
+
+        return FetchResult(
+            dataset="stock_dividends",
+            standard=schemas.empty_frame("stock_dividends"),
+            calls=[],
+            complete=True,
+        )
+
     @abstractmethod
     def get_st_status(self, symbols: list[str] | None = None) -> FetchResult:
         """Return historical ST intervals (best effort; gaps must be recorded)."""

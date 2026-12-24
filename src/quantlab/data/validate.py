@@ -13,6 +13,7 @@ Errors make the validation fail (CLI exit code 1); warnings keep it passing.
 
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import json
 import uuid
@@ -130,8 +131,23 @@ def run_validation(store: DataStore, *, record: bool = True) -> ValidationReport
 
     # ------------------------------------------------- schema + primary key
     frames: dict[str, pl.DataFrame] = {}
+    bar_symbols: dict[str, set[str]] = {}
+    cal_dates: set[dt.date] = set()
+    if "trade_calendar" in present_datasets:
+        try:
+            cal_tmp = store.read_dataset("trade_calendar")
+            if cal_tmp.height:
+                cal_dates = set(cal_tmp["trade_date"].drop_nulls().to_list())
+        except Exception:  # noqa: BLE001 - reported in the main loop below
+            cal_dates = set()
     for ds in present_datasets:
         spec = SPECS[ds]
+        if ds in BAR_DATASETS:
+            # Bar datasets can hold millions of rows across thousands of symbol
+            # partitions: validate per partition file without loading everything.
+            symbols = _validate_bars_streaming(c, store, ds, cal_dates)
+            bar_symbols[ds] = symbols
+            continue
         try:
             frame = store.read_dataset(ds)
         except Exception as exc:  # noqa: BLE001
@@ -231,11 +247,7 @@ def run_validation(store: DataStore, *, record: bool = True) -> ValidationReport
         )
 
     # ----------------------------------------------------------------- bars
-    for ds in BAR_DATASETS:
-        frame = frames.get(ds)
-        if frame is None or frame.height == 0:
-            continue
-        _validate_bars(c, ds, frame, cal_dates)
+    # (validated streaming per partition above; no full frames held here)
 
     # --------------------------------------------------- factors & dividends
     factors = frames.get("adj_factors")
@@ -243,8 +255,13 @@ def run_validation(store: DataStore, *, record: bool = True) -> ValidationReport
         _validate_factors(c, factors)
     dividends = frames.get("etf_dividends")
     if dividends is not None and dividends.height:
-        _validate_dividends(c, dividends, frames.get("etf_bars"))
-    _cross_check_bars_and_adjustments(c, frames)
+        _validate_dividends(
+            c,
+            dividends,
+            store=store,
+            symbols=bar_symbols.get("etf_bars", set()),
+        )
+    _cross_check_bars_and_adjustments(c, frames, bar_symbols)
 
     # ------------------------------------------------------- status datasets
     st = frames.get("st_status")
@@ -292,83 +309,134 @@ def run_validation(store: DataStore, *, record: bool = True) -> ValidationReport
     return report
 
 
-def _validate_bars(
-    c: _Collector, dataset: str, frame: pl.DataFrame, cal_dates: set[dt.date]
-) -> None:
+def _validate_bars_streaming(
+    c: _Collector, store: DataStore, dataset: str, cal_dates: set[dt.date]
+) -> set[str]:
+    """Validate bar partitions file-by-file (memory-safe for full-market data)."""
+    spec = SPECS[dataset]
+    files = store.dataset_files(dataset)
     price_cols = ["open", "high", "low", "close"]
-    null_rows = frame.filter(pl.any_horizontal([pl.col(cn).is_null() for cn in price_cols]))
-    if null_rows.height:
-        c.error("ohlc_nulls", dataset, f"{null_rows.height} rows have null OHLC values.")
-    bad_high = frame.filter(pl.col("high") < pl.max_horizontal("open", "close", "low"))
-    if bad_high.height:
-        c.error(
-            "ohlc_invariant",
-            dataset,
-            f"{bad_high.height} rows violate high >= max(open, close, low).",
-            bad_high.head(5).to_dicts(),
+    symbols: set[str] = set()
+    total_rows = 0
+    extreme_symbols = 0
+    missing_symbols = 0
+    missing_days_total = 0
+    missing_warned = 0
+    zero_vol_total = 0
+    for path in files:
+        sym = path.stem.split("=", 1)[-1]
+        symbols.add(sym)
+        try:
+            frame = pl.read_parquet(path)
+        except Exception as exc:  # noqa: BLE001
+            c.error("read", dataset, f"{sym}: failed to read partition: {type(exc).__name__}: {exc}")
+            continue
+        if tuple(frame.columns) != spec.column_names:
+            c.error(
+                "schema",
+                dataset,
+                f"{sym}: columns differ from canonical schema: {frame.columns} != {spec.column_names}",
+            )
+        if frame.height == 0:
+            c.warning("rows", dataset, f"{sym}: partition contains 0 rows.")
+            continue
+        total_rows += frame.height
+        pk = list(spec.primary_key)
+        pk_nulls = int(
+            frame.select(pl.any_horizontal([pl.col(k).is_null() for k in pk])).to_series().sum()
         )
-    bad_low = frame.filter(pl.col("low") > pl.min_horizontal("open", "close", "high"))
-    if bad_low.height:
-        c.error(
-            "ohlc_invariant",
-            dataset,
-            f"{bad_low.height} rows violate low <= min(open, close, high).",
-            bad_low.head(5).to_dicts(),
+        if pk_nulls:
+            c.error("primary_key", dataset, f"{sym}: {pk_nulls} rows have null primary key values ({pk}).")
+        n_unique = frame.unique(subset=pk).height
+        if n_unique != frame.height:
+            c.error(
+                "primary_key",
+                dataset,
+                f"{sym}: duplicate primary keys on {pk}: {frame.height - n_unique} duplicate rows.",
+            )
+        null_rows = frame.filter(pl.any_horizontal([pl.col(cn).is_null() for cn in price_cols]))
+        if null_rows.height:
+            c.error("ohlc_nulls", dataset, f"{sym}: {null_rows.height} rows have null OHLC values.")
+        bad_high = frame.filter(pl.col("high") < pl.max_horizontal("open", "close", "low"))
+        bad_low = frame.filter(pl.col("low") > pl.min_horizontal("open", "close", "high"))
+        if bad_high.height or bad_low.height:
+            c.error(
+                "ohlc_invariant",
+                dataset,
+                f"{sym}: {bad_high.height + bad_low.height} rows violate OHLC high/low invariants.",
+                bad_high.head(3).to_dicts() + bad_low.head(3).to_dicts(),
+            )
+        nonpos = frame.filter(
+            (pl.col("open") <= 0)
+            | (pl.col("high") <= 0)
+            | (pl.col("low") <= 0)
+            | (pl.col("close") <= 0)
         )
-    nonpos = frame.filter(
-        (pl.col("open") <= 0) | (pl.col("high") <= 0) | (pl.col("low") <= 0) | (pl.col("close") <= 0)
-    )
-    if nonpos.height:
-        c.error("positive_prices", dataset, f"{nonpos.height} rows have non-positive prices.")
-    neg_vol = frame.filter((pl.col("volume") < 0) | (pl.col("amount") < 0))
-    if neg_vol.height:
-        c.error("non_negative", dataset, f"{neg_vol.height} rows have negative volume/amount.")
-    zero_vol = frame.filter(pl.col("volume") == 0).height
-    if zero_vol:
-        c.warning("zero_volume", dataset, f"{zero_vol} rows have zero volume.")
-    adjusted_src = frame.filter(pl.col("source").str.contains("hfq|qfq"))
-    if adjusted_src.height:
-        c.error(
-            "raw_not_adjusted",
-            dataset,
-            "Bar rows reference an adjusted source; raw and adjusted prices must stay separate.",
-        )
-
-    groups = _symbol_groups(frame)
-    for sym, sub in sorted(groups.items()):
-        sub = sub.sort("date")
-        ret = sub.select(
-            (pl.col("close") / pl.col("close").shift(1) - 1).alias("ret")
-        )
+        if nonpos.height:
+            c.error("positive_prices", dataset, f"{sym}: {nonpos.height} rows have non-positive prices.")
+        neg_vol = frame.filter((pl.col("volume") < 0) | (pl.col("amount") < 0))
+        if neg_vol.height:
+            c.error("non_negative", dataset, f"{sym}: {neg_vol.height} rows have negative volume/amount.")
+        zero_vol_total += frame.filter(pl.col("volume") == 0).height
+        adjusted_src = frame.filter(pl.col("source").str.contains("hfq|qfq"))
+        if adjusted_src.height:
+            c.error(
+                "raw_not_adjusted",
+                dataset,
+                f"{sym}: bar rows reference an adjusted source; raw and adjusted prices must stay separate.",
+            )
+        sub = frame.sort("date")
+        ret = sub.select((pl.col("close") / pl.col("close").shift(1) - 1).alias("ret"))
         extreme = ret.filter(pl.col("ret").abs() > EXTREME_RETURN_THRESHOLD)
         if extreme.height:
-            max_abs = float(extreme["ret"].abs().max())
-            c.warning(
-                "extreme_returns",
-                dataset,
-                f"{sym}: {extreme.height} daily close-to-close moves exceed "
-                f"{EXTREME_RETURN_THRESHOLD:.0%} (max {max_abs:.2%}); verify splits/adjustments.",
-            )
-        if cal_dates:
+            extreme_symbols += 1
+            if extreme_symbols <= 20:
+                max_abs = float(extreme["ret"].abs().max())
+                c.warning(
+                    "extreme_returns",
+                    dataset,
+                    f"{sym}: {extreme.height} daily close-to-close moves exceed "
+                    f"{EXTREME_RETURN_THRESHOLD:.0%} (max {max_abs:.2%}); verify splits/adjustments.",
+                )
+        if cal_dates and sub.height:
             dmin = sub["date"].min()
             dmax = sub["date"].max()
             have = set(sub["date"].to_list())
             expected = [d for d in cal_dates if dmin <= d <= dmax]
             missing = [d for d in expected if d not in have]
             if missing:
-                c.warning(
-                    "calendar_coverage",
-                    dataset,
-                    f"{sym}: {len(missing)} trading days in {dmin}..{dmax} have no bar "
-                    f"(suspension or source gap; first: {[str(d) for d in missing[:5]]}).",
-                    {"symbol": sym, "missing_count": len(missing), "first_missing": [str(d) for d in missing[:10]]},
-                )
-        c.info(
-            "symbol_coverage",
+                missing_symbols += 1
+                missing_days_total += len(missing)
+                if missing_warned < 20:
+                    c.warning(
+                        "calendar_coverage",
+                        dataset,
+                        f"{sym}: {len(missing)} trading days in {dmin}..{dmax} have no bar "
+                        f"(suspension or source gap; first: {[str(d) for d in missing[:5]]}).",
+                        {
+                            "symbol": sym,
+                            "missing_count": len(missing),
+                            "first_missing": [str(d) for d in missing[:10]],
+                        },
+                    )
+                    missing_warned += 1
+    if zero_vol_total:
+        c.warning("zero_volume", dataset, f"{zero_vol_total} rows have zero volume.")
+    if extreme_symbols > 20:
+        c.warning(
+            "extreme_returns",
             dataset,
-            f"{sym}: {sub.height} rows, {sub['date'].min()} .. {sub['date'].max()}",
+            f"{extreme_symbols} symbols have daily moves exceeding {EXTREME_RETURN_THRESHOLD:.0%}.",
         )
-    c.info("symbols", dataset, f"{len(groups)} symbols, {frame.height} rows total.")
+    if missing_symbols > missing_warned:
+        c.warning(
+            "calendar_coverage",
+            dataset,
+            f"{missing_symbols} symbols have missing trading days ({missing_days_total} symbol-days total); "
+            f"first {missing_warned} shown individually.",
+        )
+    c.info("symbols", dataset, f"{len(symbols)} symbols, {total_rows} rows total.")
+    return symbols
 
 
 def _validate_factors(c: _Collector, factors: pl.DataFrame) -> None:
@@ -394,7 +462,11 @@ def _validate_factors(c: _Collector, factors: pl.DataFrame) -> None:
 
 
 def _validate_dividends(
-    c: _Collector, dividends: pl.DataFrame, etf_bars: pl.DataFrame | None
+    c: _Collector,
+    dividends: pl.DataFrame,
+    *,
+    store: DataStore,
+    symbols: set[str],
 ) -> None:
     groups = _symbol_groups(dividends)
     for sym, sub in sorted(groups.items()):
@@ -423,20 +495,24 @@ def _validate_dividends(
         if nonpos.height:
             c.error("dividend_positive", "etf_dividends", f"{sym}: {nonpos.height} non-positive dividends.")
 
-        if etf_bars is not None and etf_bars.height:
-            bars = etf_bars.filter(pl.col("symbol") == sym).sort("date")
+        if sym in symbols:
+            path = store.standard_path("etf_bars", f"symbol={sym}")
+            bars = pl.read_parquet(path, columns=["date", "close"]) if path.exists() else pl.DataFrame()
             if bars.height:
+                bars = bars.sort("date")
                 bmin, bmax = bars["date"].min(), bars["date"].max()
+                dates = bars["date"].to_list()
+                closes = bars["close"].to_list()
                 checked = 0
                 bad: list[str] = []
                 for row in sub.to_dicts():
                     ex = row["ex_date"]
                     if ex is None or ex < bmin or ex > bmax:
                         continue
-                    prev = bars.filter(pl.col("date") < ex)
-                    if prev.height == 0:
+                    idx = bisect.bisect_left(dates, ex) - 1
+                    if idx < 0:
                         continue
-                    prev_close = float(prev["close"][-1])
+                    prev_close = float(closes[idx])
                     checked += 1
                     if prev_close <= float(row["dividend_per_share"]):
                         bad.append(f"{ex}: prev_close={prev_close} <= dividend={row['dividend_per_share']}")
@@ -455,30 +531,31 @@ def _validate_dividends(
                 )
 
 
-def _cross_check_bars_and_adjustments(c: _Collector, frames: dict[str, pl.DataFrame]) -> None:
-    bars_by_ds = {
-        "stock_bars": frames.get("stock_bars"),
-        "etf_bars": frames.get("etf_bars"),
-    }
+def _cross_check_bars_and_adjustments(
+    c: _Collector,
+    frames: dict[str, pl.DataFrame],
+    bar_symbols: dict[str, set[str]] | None = None,
+) -> None:
+    bar_symbols = bar_symbols or {}
     factors = frames.get("adj_factors")
-    if factors is not None and factors.height and bars_by_ds["stock_bars"] is not None:
-        bar_syms = set(bars_by_ds["stock_bars"]["symbol"].unique().to_list())
+    stock_syms = bar_symbols.get("stock_bars", set())
+    if factors is not None and factors.height and stock_syms:
         fac_syms = set(factors["symbol"].unique().to_list())
-        missing = sorted(bar_syms - fac_syms)
+        missing = sorted(stock_syms - fac_syms)
         if missing:
             c.warning(
                 "factor_missing",
                 "adj_factors",
                 f"{len(missing)} stock_bars symbols have no adjustment-factor file: {missing[:10]}",
             )
-        extra = sorted(fac_syms - bar_syms)
+        extra = sorted(fac_syms - stock_syms)
         if extra:
             c.info("factor_extra", "adj_factors", f"Factor files without stock_bars: {extra[:10]}")
     dividends = frames.get("etf_dividends")
-    if dividends is not None and dividends.height and bars_by_ds["etf_bars"] is not None:
-        bar_syms = set(bars_by_ds["etf_bars"]["symbol"].unique().to_list())
+    etf_syms = bar_symbols.get("etf_bars", set())
+    if dividends is not None and dividends.height and etf_syms:
         div_syms = set(dividends["symbol"].unique().to_list())
-        missing = sorted(bar_syms - div_syms)
+        missing = sorted(etf_syms - div_syms)
         if missing:
             c.warning(
                 "dividend_missing",

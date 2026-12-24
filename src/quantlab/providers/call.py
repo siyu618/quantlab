@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import socket
 import ssl
+import threading
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -36,24 +37,31 @@ class RetryConfig:
 
 
 class RateLimiter:
-    """Simple serial minimum-interval limiter (one process, one thread)."""
+    """Global minimum-interval limiter shared by all worker threads.
+
+    ``wait`` holds a lock while sleeping so concurrent workers enforce a single
+    process-wide request-start rate (attempt starts are spaced by
+    ``min_interval_s`` across all threads).
+    """
 
     def __init__(self, min_interval_s: float = 0.0) -> None:
         self.min_interval_s = max(0.0, float(min_interval_s))
         self._last: float | None = None
         self._clock = time.monotonic
         self._sleep = time.sleep
+        self._lock = threading.Lock()
 
     def wait(self) -> None:
         if self.min_interval_s <= 0:
             return
-        now = self._clock()
-        if self._last is not None:
-            remaining = self.min_interval_s - (now - self._last)
-            if remaining > 0:
-                self._sleep(remaining)
-                now = self._clock()
-        self._last = now
+        with self._lock:
+            now = self._clock()
+            if self._last is not None:
+                remaining = self.min_interval_s - (now - self._last)
+                if remaining > 0:
+                    self._sleep(remaining)
+                    now = self._clock()
+            self._last = now
 
 
 def is_rate_limit_error(exc: BaseException) -> bool:

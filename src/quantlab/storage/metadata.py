@@ -2,12 +2,22 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import sqlite3
+import threading
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
+
+# Serializes in-process writes (sync workers) and retries are handled by WAL +
+# busy_timeout for cross-process access (e.g. status queries beside a job).
+_STORE_LOCK = threading.RLock()
+
+
+def store_lock() -> threading.RLock:
+    return _STORE_LOCK
 
 SCHEMA_SQL = """
 CREATE TABLE IF NOT EXISTS schema_meta (
@@ -102,8 +112,39 @@ CREATE TABLE IF NOT EXISTS backtest_runs (
     artifacts_dir TEXT NOT NULL,
     report_path TEXT
 );
+CREATE TABLE IF NOT EXISTS data_revisions (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dataset TEXT NOT NULL,
+    partition_key TEXT NOT NULL,
+    primary_key_json TEXT NOT NULL,
+    change_type TEXT NOT NULL,
+    changed_fields_json TEXT NOT NULL,
+    old_values_json TEXT,
+    new_values_json TEXT,
+    old_sha256 TEXT,
+    new_sha256 TEXT,
+    policy TEXT NOT NULL,
+    detected_at TEXT NOT NULL,
+    run_id TEXT
+);
+CREATE TABLE IF NOT EXISTS jobs (
+    job_id TEXT PRIMARY KEY,
+    command TEXT NOT NULL,
+    status TEXT NOT NULL,
+    pid INTEGER,
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    heartbeat_at TEXT,
+    params_json TEXT,
+    progress_json TEXT,
+    log_path TEXT,
+    run_id TEXT,
+    error TEXT
+);
 CREATE INDEX IF NOT EXISTS idx_provenance_dataset ON provenance(dataset, partition_key);
 CREATE INDEX IF NOT EXISTS idx_provenance_run ON provenance(run_id);
+CREATE INDEX IF NOT EXISTS idx_revisions_dataset ON data_revisions(dataset, partition_key);
+CREATE INDEX IF NOT EXISTS idx_revisions_run ON data_revisions(run_id);
 """
 
 
@@ -118,6 +159,7 @@ class MetadataDB:
     def init_schema(self) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as con:
+            con.execute("PRAGMA journal_mode=WAL")
             con.executescript(SCHEMA_SQL)
 
     @contextmanager
@@ -125,6 +167,7 @@ class MetadataDB:
         con = sqlite3.connect(str(self.path), timeout=30.0)
         con.row_factory = sqlite3.Row
         try:
+            con.execute("PRAGMA busy_timeout=30000")
             yield con
             con.commit()
         except BaseException:
@@ -200,7 +243,7 @@ class MetadataDB:
         provider: str | None,
         source_function: str | None,
     ) -> None:
-        with self._connect() as con:
+        with store_lock(), self._connect() as con:
             con.execute(
                 """
                 INSERT INTO dataset_files(dataset, partition_key, rel_path, sha256, rows,
@@ -248,11 +291,198 @@ class MetadataDB:
             ).fetchone()
         return _row(row) if row else None
 
+    def delete_dataset_file(self, dataset: str, partition_key: str) -> None:
+        with store_lock(), self._connect() as con:
+            con.execute(
+                "DELETE FROM dataset_files WHERE dataset=? AND partition_key=?",
+                (dataset, partition_key),
+            )
+
+    # ------------------------------------------------------- data revisions
+    def add_revisions(self, records: Iterable[dict[str, Any]]) -> int:
+        rows = list(records)
+        if not rows:
+            return 0
+        cols = (
+            "dataset",
+            "partition_key",
+            "primary_key_json",
+            "change_type",
+            "changed_fields_json",
+            "old_values_json",
+            "new_values_json",
+            "old_sha256",
+            "new_sha256",
+            "policy",
+            "detected_at",
+            "run_id",
+        )
+        with store_lock(), self._connect() as con:
+            con.executemany(
+                f"INSERT INTO data_revisions({', '.join(cols)}) "
+                f"VALUES ({', '.join('?' for _ in cols)})",
+                [tuple(r.get(c) for c in cols) for r in rows],
+            )
+        return len(rows)
+
+    def list_revisions(
+        self,
+        *,
+        dataset: str | None = None,
+        partition_key: str | None = None,
+        run_id: str | None = None,
+        limit: int = 200,
+    ) -> list[dict[str, Any]]:
+        clauses: list[str] = []
+        params: list[Any] = []
+        if dataset:
+            clauses.append("dataset=?")
+            params.append(dataset)
+        if partition_key:
+            clauses.append("partition_key=?")
+            params.append(partition_key)
+        if run_id:
+            clauses.append("run_id=?")
+            params.append(run_id)
+        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+        params.append(limit)
+        with self._connect() as con:
+            rows = con.execute(
+                f"SELECT * FROM data_revisions {where} ORDER BY id DESC LIMIT ?", params
+            ).fetchall()
+        return [_row(r) for r in rows]
+
+    def revision_summary(self) -> list[dict[str, Any]]:
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT dataset, change_type, COUNT(*) AS n FROM data_revisions "
+                "GROUP BY dataset, change_type ORDER BY dataset, change_type"
+            ).fetchall()
+        return [_row(r) for r in rows]
+
+    # ------------------------------------------------------------------ jobs
+    def create_job(
+        self,
+        *,
+        job_id: str,
+        command: str,
+        started_at: str,
+        params: dict[str, Any] | None = None,
+        pid: int | None = None,
+        log_path: str | None = None,
+        run_id: str | None = None,
+        status: str = "running",
+    ) -> None:
+        with store_lock(), self._connect() as con:
+            con.execute(
+                "INSERT OR REPLACE INTO jobs(job_id, command, status, pid, started_at, "
+                "heartbeat_at, params_json, progress_json, log_path, run_id) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    job_id,
+                    command,
+                    status,
+                    pid,
+                    started_at,
+                    started_at,
+                    _dumps(params or {}),
+                    _dumps({}),
+                    log_path,
+                    run_id,
+                ),
+            )
+
+    def update_job(
+        self,
+        job_id: str,
+        *,
+        status: str | None = None,
+        progress: dict[str, Any] | None = None,
+        heartbeat_at: str | None = None,
+        run_id: str | None = None,
+        error: str | None = None,
+        finished_at: str | None = None,
+        pid: int | None = None,
+    ) -> None:
+        sets: list[str] = []
+        params: list[Any] = []
+        if status is not None:
+            sets.append("status=?")
+            params.append(status)
+        if progress is not None:
+            sets.append("progress_json=?")
+            params.append(_dumps(progress))
+        if heartbeat_at is not None:
+            sets.append("heartbeat_at=?")
+            params.append(heartbeat_at)
+        if run_id is not None:
+            sets.append("run_id=?")
+            params.append(run_id)
+        if error is not None:
+            sets.append("error=?")
+            params.append(error)
+        if finished_at is not None:
+            sets.append("finished_at=?")
+            params.append(finished_at)
+        if pid is not None:
+            sets.append("pid=?")
+            params.append(pid)
+        if not sets:
+            return
+        params.append(job_id)
+        with store_lock(), self._connect() as con:
+            con.execute(f"UPDATE jobs SET {', '.join(sets)} WHERE job_id=?", params)
+
+    def get_job(self, job_id: str) -> dict[str, Any] | None:
+        with self._connect() as con:
+            row = con.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
+        if not row:
+            return None
+        out = _row(row)
+        out["params"] = json.loads(out["params_json"] or "{}")
+        out["progress"] = json.loads(out["progress_json"] or "{}")
+        return out
+
+    def latest_job(self, command_prefix: str | None = None) -> dict[str, Any] | None:
+        with self._connect() as con:
+            if command_prefix:
+                row = con.execute(
+                    "SELECT * FROM jobs WHERE command LIKE ? ORDER BY started_at DESC, job_id DESC LIMIT 1",
+                    (command_prefix + "%",),
+                ).fetchone()
+            else:
+                row = con.execute(
+                    "SELECT * FROM jobs ORDER BY started_at DESC, job_id DESC LIMIT 1"
+                ).fetchone()
+        if not row:
+            return None
+        out = _row(row)
+        out["params"] = json.loads(out["params_json"] or "{}")
+        out["progress"] = json.loads(out["progress_json"] or "{}")
+        return out
+
+    def list_jobs(self, limit: int = 20) -> list[dict[str, Any]]:
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT * FROM jobs ORDER BY started_at DESC, job_id DESC LIMIT ?", (limit,)
+            ).fetchall()
+        out = []
+        for row in rows:
+            item = _row(row)
+            item["params"] = json.loads(item["params_json"] or "{}")
+            item["progress"] = json.loads(item["progress_json"] or "{}")
+            out.append(item)
+        return out
+
     # ------------------------------------------------------------ provenance
     def add_provenance(self, records: Iterable[dict[str, Any]]) -> None:
         rows = list(records)
         if not rows:
             return
+        with store_lock():
+            self._add_provenance_unlocked(rows)
+
+    def _add_provenance_unlocked(self, rows: list[dict[str, Any]]) -> None:
         cols = (
             "run_id",
             "dataset",
@@ -303,6 +533,60 @@ class MetadataDB:
             ).fetchall()
         return [_row(r) for r in rows]
 
+    def provenance_summary(self) -> dict[str, Any]:
+        """Aggregate upstream call stats by dataset/function/status."""
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT dataset, source_function, status, COUNT(*) AS calls, "
+                "COALESCE(SUM(rows), 0) AS rows, COALESCE(SUM(latency_s), 0.0) AS latency_s "
+                "FROM provenance GROUP BY dataset, source_function, status "
+                "ORDER BY dataset, source_function, status"
+            ).fetchall()
+            totals = con.execute(
+                "SELECT COUNT(*) AS calls, COALESCE(SUM(latency_s), 0.0) AS latency_s, "
+                "SUM(CASE WHEN status='error' THEN 1 ELSE 0 END) AS errors, "
+                "SUM(CASE WHEN status='empty' THEN 1 ELSE 0 END) AS empty, "
+                "SUM(CASE WHEN status='skipped' THEN 1 ELSE 0 END) AS skipped "
+                "FROM provenance"
+            ).fetchone()
+        return {
+            "by_function": [_row(r) for r in rows],
+            "totals": _row(totals) if totals else {},
+        }
+
+    def attempted_partitions(self, dataset: str) -> list[str]:
+        """Partition keys for which at least one provider call was recorded."""
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT DISTINCT partition_key FROM provenance WHERE dataset=? "
+                "AND partition_key IS NOT NULL AND status IN ('ok','empty')",
+                (dataset,),
+            ).fetchall()
+        return sorted(str(r["partition_key"]) for r in rows)
+
+    def run_durations(self) -> dict[str, Any]:
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT command, status, started_at, finished_at FROM runs "
+                "WHERE finished_at IS NOT NULL"
+            ).fetchall()
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            cmd = r["command"]
+            entry = out.setdefault(
+                cmd, {"runs": 0, "succeeded": 0, "partial": 0, "failed": 0, "wall_seconds": 0.0}
+            )
+            entry["runs"] += 1
+            if r["status"] in entry:
+                entry[r["status"]] += 1
+            try:
+                t0 = datetime_from_iso(r["started_at"])
+                t1 = datetime_from_iso(r["finished_at"])
+                entry["wall_seconds"] += max(0.0, (t1 - t0).total_seconds())
+            except Exception:  # noqa: BLE001
+                pass
+        return {k: {**v, "wall_seconds": round(v["wall_seconds"], 2)} for k, v in out.items()}
+
     # ----------------------------------------------------------- checkpoints
     def set_checkpoint(
         self,
@@ -315,7 +599,7 @@ class MetadataDB:
         updated_at: str,
         run_id: str,
     ) -> None:
-        with self._connect() as con:
+        with store_lock(), self._connect() as con:
             con.execute(
                 """
                 INSERT INTO task_checkpoints(dataset, partition_key, signature, status, detail,
@@ -351,11 +635,22 @@ class MetadataDB:
                 ).fetchall()
         return [_row(r) for r in rows]
 
+    def latest_checkpoint_statuses(self) -> dict[tuple[str, str], str]:
+        """Most recent checkpoint status per (dataset, partition_key) by insert order."""
+        out: dict[tuple[str, str], str] = {}
+        with self._connect() as con:
+            rows = con.execute(
+                "SELECT dataset, partition_key, status FROM task_checkpoints ORDER BY rowid"
+            ).fetchall()
+        for r in rows:
+            out[(r["dataset"], r["partition_key"])] = r["status"]
+        return out
+
     # ------------------------------------------------------------------ gaps
     def upsert_gaps(
         self, gaps: Iterable[Any], *, run_id: str | None, recorded_at: str
     ) -> None:
-        with self._connect() as con:
+        with store_lock(), self._connect() as con:
             for g in gaps:
                 dataset = g.dataset if hasattr(g, "dataset") else g["dataset"]
                 code = g.code if hasattr(g, "code") else g["code"]
@@ -536,3 +831,10 @@ class MetadataDB:
 
 def _row(row: sqlite3.Row) -> dict[str, Any]:
     return {k: row[k] for k in row.keys()}  # noqa: SIM118 - sqlite3.Row iterates values
+
+
+def datetime_from_iso(value: str) -> dt.datetime:
+    text = str(value)
+    if text.endswith("Z"):
+        text = text[:-1] + "+00:00"
+    return dt.datetime.fromisoformat(text)
