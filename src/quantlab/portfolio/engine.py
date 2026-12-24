@@ -58,8 +58,10 @@ from quantlab.errors import BacktestError
 from quantlab.execution.costs import Broker, CostModel
 from quantlab.execution.models import Order, OrderStatus, RejectionReason
 from quantlab.execution.rules import (
+    LotRule,
     board_of,
     ex_rights_reference_price,
+    lot_rule_for,
     theoretical_limit_reason,
 )
 from quantlab.factors.compute import compute_factor_panel
@@ -230,6 +232,8 @@ class _RebalancePlan:
     selection_info: dict[int, tuple[float, float | None, int]] = field(default_factory=dict)
     bench_candidates: np.ndarray = field(default_factory=lambda: np.array([], dtype=np.int64))
     selection_stats: dict[str, int] = field(default_factory=dict)
+    skipped: bool = False
+    skip_reason: str | None = None
 
 
 def _empty(schema: dict[str, pl.DataType]) -> pl.DataFrame:
@@ -457,10 +461,12 @@ def _check_order(
     limit_counters: dict[str, int],
 ) -> str | None:
     """Return a rejection reason for an order attempt, or None if executable."""
-    if not valid_bar or not np.isfinite(open_price) or open_price <= 0:
-        if delist_ord_col <= exec_ord:
-            return RejectionReason.DELISTED
+    if delist_ord_col <= exec_ord and not valid_bar:
+        return RejectionReason.DELISTED
+    if not valid_bar:
         return RejectionReason.MISSING_BAR
+    if not np.isfinite(open_price) or open_price <= 0:
+        return RejectionReason.INVALID_PRICE
     if not tradable:
         return RejectionReason.SUSPENDED
     if limit_model == "off":
@@ -603,6 +609,16 @@ def run_portfolio_backtest(
     ]
     boards = [str(b) if b is not None else "" for b in uni_meta["board"].to_list()]
     board_kinds = [board_of(s, b) for s, b in zip(symbols, boards, strict=True)]
+    default_lot_rule = lot_rule_for("main", default_lot=config.lot_size)
+    lot_rules: list[LotRule] = [
+        lot_rule_for(bk, default_lot=config.lot_size) if config.board_lot_rules else default_lot_rule
+        for bk in board_kinds
+    ]
+    custom_weight_by_col: dict[int, float] = {}
+    for sym, w in config.custom_weights:
+        c = sym_to_idx.get(sym)
+        if c is not None and w > 0:
+            custom_weight_by_col[c] = float(w)
     uni_exchange_counts = Counter(
         str(x).upper() if x is not None else "UNKNOWN"
         for x in universe["exchange"].to_list()
@@ -893,6 +909,7 @@ def run_portfolio_backtest(
     selected_total = 0
     st_excluded_true_total = 0
     st_excluded_unknown_total = 0
+    rebalances_skipped = 0
     for plan in plans:
         sig_ord = plan.signal_date.toordinal()
         exec_ord = plan.date.toordinal()
@@ -908,6 +925,7 @@ def run_portfolio_backtest(
         sel_cols = np.array([], dtype=np.int64)
         sel_weights = np.array([], dtype=np.float64)
         selection_info: dict[int, tuple[float, float | None, int]] = {}
+        sel_signal_rows: list[dict[str, Any]] = []
         candidates_plan = 0
         eligible_plan = 0
         st_excluded_true_plan = 0
@@ -948,7 +966,10 @@ def run_portfolio_backtest(
                             order = np.lexsort((cand_cols, -cand_vals))
                         else:
                             order = np.lexsort((cand_cols, cand_vals))
-                        k = min(config.top_n, len(order))
+                        cap_k = config.top_n
+                        if config.max_positions > 0:
+                            cap_k = min(cap_k, config.max_positions)
+                        k = min(cap_k, len(order))
                         ranked = order[:k]
                         sel_cols = cand_cols[ranked]
                         n_sel = len(sel_cols)
@@ -962,7 +983,7 @@ def run_portfolio_backtest(
                                     float(cand_vals[idx]),
                                     rank_i,
                                 )
-                                signal_rows.append(
+                                sel_signal_rows.append(
                                     {
                                         "date": plan.signal_date,
                                         "execution_date": plan.date,
@@ -977,7 +998,7 @@ def run_portfolio_backtest(
                                         "selected_count": n_sel,
                                     }
                                 )
-        else:  # equal_weight_all
+        elif spec.selection_mode == "equal_weight_all":
             if snap is not None and len(snap.get("cols", [])):
                 cols = snap["cols"]
                 candidates_plan = len(cols)
@@ -1008,14 +1029,14 @@ def run_portfolio_backtest(
                 st_excluded_unknown_plan = int(reasons.get("st_unknown_strict", 0))
                 cand_cols = np.sort(cols[keep])
                 eligible_plan = len(cand_cols)
-                sel_cols = cand_cols
+                sel_cols = cand_cols[: config.max_positions] if config.max_positions > 0 else cand_cols
                 n_sel = len(sel_cols)
                 if n_sel:
                     w = min(config.max_weight, (1.0 - config.cash_buffer) / n_sel)
                     sel_weights = np.full(n_sel, w, dtype=np.float64)
                     for rank_i, c in enumerate(sel_cols, start=1):
                         selection_info[int(c)] = (float(w), None, rank_i)
-                        signal_rows.append(
+                        sel_signal_rows.append(
                             {
                                 "date": plan.signal_date,
                                 "execution_date": plan.date,
@@ -1030,6 +1051,81 @@ def run_portfolio_backtest(
                                 "selected_count": n_sel,
                             }
                         )
+        else:  # custom_weights
+            if snap is not None and len(snap.get("cols", [])):
+                cols = snap["cols"]
+                candidates_plan = int(sum(1 for c in cols if int(c) in custom_weight_by_col))
+                snap_self = {
+                    "has": np.ones(len(cols), dtype=bool),
+                    "close": snap["close"],
+                    "tradable": snap["tradable"],
+                    "volume": snap["volume"],
+                    "avg_amount_20": snap["avg_amount_20"],
+                }
+                keep, reasons = _filter_candidates(
+                    cols,
+                    snap_self,
+                    list_ord=list_ord,
+                    delist_ord=delist_ord,
+                    list_pos=list_pos,
+                    sig_ord=sig_ord,
+                    sig_list_pos=sig_list_pos,
+                    exec_ord=exec_ord,
+                    market_ok=market_ok,
+                    custom_ok=custom_ok,
+                    st_true_mask=st_true_mask,
+                    st_unknown_mask=st_unknown_mask,
+                    config=config,
+                )
+                filter_reason_counts.update(reasons)
+                st_excluded_true_plan = int(reasons.get("st", 0))
+                st_excluded_unknown_plan = int(reasons.get("st_unknown_strict", 0))
+                cand_cols = np.array(
+                    sorted(int(c) for c in cols[keep] if int(c) in custom_weight_by_col),
+                    dtype=np.int64,
+                )
+                eligible_plan = len(cand_cols)
+                cand_order = sorted(
+                    range(len(cand_cols)),
+                    key=lambda i: (-custom_weight_by_col[int(cand_cols[i])], int(cand_cols[i])),
+                )
+                if config.max_positions > 0:
+                    cand_order = cand_order[: config.max_positions]
+                if cand_order:
+                    sel_cols = cand_cols[cand_order]
+                    sel_weights = np.array(
+                        [custom_weight_by_col[int(c)] for c in sel_cols], dtype=np.float64
+                    )
+                n_sel = len(sel_cols)
+                for rank_i, c in enumerate(sel_cols, start=1):
+                    c_int = int(c)
+                    w = float(custom_weight_by_col[c_int])
+                    selection_info[c_int] = (w, None, rank_i)
+                    sel_signal_rows.append(
+                        {
+                            "date": plan.signal_date,
+                            "execution_date": plan.date,
+                            "symbol": symbols[c_int],
+                            "factor": None,
+                            "factor_value": None,
+                            "rank": rank_i,
+                            "selected": True,
+                            "target_weight": w,
+                            "candidates": candidates_plan,
+                            "eligible": eligible_plan,
+                            "selected_count": n_sel,
+                        }
+                    )
+        # Minimum-holdings guard: skip the rebalance (keep current positions) when
+        # fewer eligible/selected names exist than the configured minimum.
+        if config.min_positions > 0 and len(sel_cols) < config.min_positions:
+            plan.skipped = True
+            plan.skip_reason = "min_positions_not_met"
+            sel_cols = np.array([], dtype=np.int64)
+            sel_weights = np.array([], dtype=np.float64)
+            selection_info = {}
+        else:
+            signal_rows.extend(sel_signal_rows)
         # Benchmark candidates: same eligible universe (all snapshot symbols)
         if snap is not None and len(snap.get("cols", [])):
             bcols = snap["cols"]
@@ -1069,12 +1165,15 @@ def run_portfolio_backtest(
             "st_excluded_true": int(st_excluded_true_plan),
             "st_excluded_unknown": int(st_excluded_unknown_plan),
             "benchmark_eligible": int(len(bench_candidates)),
+            "skipped_min_positions": 1 if plan.skipped else 0,
         }
         selection_candidates_total += candidates_plan
         eligible_total += eligible_plan
         selected_total += len(sel_cols)
         st_excluded_true_total += st_excluded_true_plan
         st_excluded_unknown_total += st_excluded_unknown_plan
+        if plan.skipped:
+            rebalances_skipped += 1
     plans_by_row = {p.row: p for p in plans}
     timings["selection"] = round(time.perf_counter() - t0, 4)
 
@@ -1090,10 +1189,12 @@ def run_portfolio_backtest(
     cols_idx = win_df["col"].to_numpy().astype(np.int64)
     close_mat = np.full((n_days, n_syms), np.nan, dtype=np.float64)
     open_mat = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+    volume_mat = np.zeros((n_days, n_syms), dtype=np.float64)
     valid_mat = np.zeros((n_days, n_syms), dtype=bool)
     tradable_mat = np.zeros((n_days, n_syms), dtype=bool)
     close_mat[rows_idx, cols_idx] = win_df["close"].to_numpy().astype(np.float64)
     open_mat[rows_idx, cols_idx] = win_df["open"].to_numpy().astype(np.float64)
+    volume_mat[rows_idx, cols_idx] = win_df["volume"].to_numpy().astype(np.float64)
     valid_mat[rows_idx, cols_idx] = True
     tradable_mat[rows_idx, cols_idx] = win_df["tradable"].to_numpy().astype(bool)
     timings["matrices"] = round(time.perf_counter() - t0, 4)
@@ -1116,7 +1217,6 @@ def run_portfolio_backtest(
         cost_multiplier=config.cost_multiplier,
     )
     broker = Broker(cost_model=cost_model, lot_size=config.lot_size, t_plus_one=config.t_plus_one)
-    lot = config.lot_size
     div_tax = config.dividend_tax_rate
     limit_model = config.limit_price_model if config.enforce_limit_status else "off"
     delisted_haircut = config.effective_delisted_haircut
@@ -1135,7 +1235,20 @@ def run_portfolio_backtest(
     bench_peak = float(initial)
     pending_bench: list[tuple[dt.date, int, str, str, float]] = []
     last_close = np.full(n_syms, np.nan, dtype=np.float64)
+    last_volume = np.zeros(n_syms, dtype=np.float64)  # volume known BEFORE today's open
     target_weights_now = np.zeros(n_syms, dtype=np.float64)
+    # Seed the prior-close / prior-volume state from warm-up bars strictly before
+    # the window (information available before the first window open).
+    pre_window = (
+        prepared.filter(pl.col("date") < pl.lit(window[0], dtype=pl.Date))
+        .sort("symbol", "date")
+        .unique(subset=["symbol"], keep="last")
+        .join(sym_map, on="symbol", how="inner")
+    )
+    if pre_window.height:
+        pre_cols = pre_window["col"].to_numpy().astype(np.int64)
+        last_close[pre_cols] = pre_window["close"].to_numpy().astype(np.float64)
+        last_volume[pre_cols] = pre_window["volume"].to_numpy().astype(np.float64)
 
     trades: list[dict[str, Any]] = []
     orders: list[dict[str, Any]] = []
@@ -1259,6 +1372,7 @@ def run_portfolio_backtest(
     for row, d in enumerate(window):
         open_row = open_mat[row]
         close_row = close_mat[row]
+        volume_row = volume_mat[row]
         valid_row = valid_mat[row]
         tradable_row = tradable_mat[row]
         d_ord = d.toordinal()
@@ -1481,398 +1595,452 @@ def run_portfolio_backtest(
                         transfer_shares_per_share=vals_ca[2],
                     )
 
-            val_prices = np.where(np.isfinite(open_row), open_row, last_close)
-            val_prices = np.nan_to_num(val_prices, nan=0.0)
-            equity_open = strategy_cash + float(
-                np.dot(strategy_shares.astype(np.float64), val_prices)
-            )
-            sel_cols = plan.target_cols
-            sel_weights = plan.target_weights
-            selected_weight_map: dict[int, float] = {
-                int(c): float(w) for c, w in zip(sel_cols, sel_weights, strict=True)
-            }
-            target_shares_map: dict[int, int] = {}
-
-            for col_raw, w_raw in zip(sel_cols, sel_weights, strict=True):
-                col = int(col_raw)
-                w = float(w_raw)
-                info_tuple = plan.selection_info.get(col)
-                op = float(open_row[col]) if np.isfinite(open_row[col]) else float("nan")
-                if not np.isfinite(op) or op <= 0:
-                    if int(strategy_shares[col]) == 0:
-                        order_count_day += 1
-                        reason = _check_order(
-                            col,
-                            "BUY",
-                            row=row,
-                            exec_ord=exec_ord,
-                            d=d,
-                            open_price=op,
-                            valid_bar=bool(valid_row[col]),
-                            tradable=bool(tradable_row[col]),
-                            delist_ord_col=int(delist_ord[col]),
-                            limit_model=limit_model,
-                            universe_mode=config.universe_mode,
-                            covered_rows=covered_rows,
-                            limit_up_by_row=limit_up_by_row,
-                            limit_down_by_row=limit_down_by_row,
-                            ref_price=float(ref_prices[col]),
-                            symbol=symbols[col],
-                            board=board_kinds[col],
-                            st_known_true=bool(st_true_mask[col]),
-                            st_unknown=bool(st_unknown_mask[col]),
-                            listing_days_exec=int(exec_list_pos - list_pos[col]),
-                            limit_counters=limit_counters,
-                        )
-                        reject_order(
-                            col=col,
-                            side="BUY",
-                            requested=0,
-                            reason=str(reason or RejectionReason.MISSING_BAR),
-                            date=d,
-                            signal_date=plan.signal_date,
-                            symbol=symbols[col],
-                            info_tuple=info_tuple,
-                            selected_weight_map=selected_weight_map,
-                            open_price=None,
-                            factor=config.factor or None,
-                            counters=rejection_counters,
-                        )
-                    continue
-                target_value = w * equity_open
-                lots = int(math.floor(target_value / (op * lot) + 1e-9))
-                target_shares_map[col] = max(0, lots * lot)
-
-            # ---- sells first (symbol order)
-            held_cols = np.nonzero(strategy_shares > 0)[0]
-            for col in sorted(int(c) for c in held_cols):
-                current = int(strategy_shares[col])
-                if col in selected_weight_map:
-                    if col not in target_shares_map:
-                        continue  # selected but no usable price today: hold
-                    target = target_shares_map[col]
-                else:
-                    target = 0
-                if current <= target:
-                    continue
-                sell_qty = current if target == 0 else min(current, ((current - target) // lot) * lot)
-                if sell_qty <= 0:
-                    continue
-                info_tuple = plan.selection_info.get(col)
-                requested = sell_qty
-                reason = _check_order(
-                    col,
-                    "SELL",
-                    row=row,
-                    exec_ord=exec_ord,
-                    d=d,
-                    open_price=float(open_row[col]) if np.isfinite(open_row[col]) else float("nan"),
-                    valid_bar=bool(valid_row[col]),
-                    tradable=bool(tradable_row[col]),
-                    delist_ord_col=int(delist_ord[col]),
-                    limit_model=limit_model,
-                    universe_mode=config.universe_mode,
-                    covered_rows=covered_rows,
-                    limit_up_by_row=limit_up_by_row,
-                    limit_down_by_row=limit_down_by_row,
-                    ref_price=float(ref_prices[col]),
-                    symbol=symbols[col],
-                    board=board_kinds[col],
-                    st_known_true=bool(st_true_mask[col]),
-                    st_unknown=bool(st_unknown_mask[col]),
-                    listing_days_exec=int(exec_list_pos - list_pos[col]),
-                    limit_counters=limit_counters,
+            if not plan.skipped:
+                val_prices = np.where(np.isfinite(open_row), open_row, last_close)
+                val_prices = np.nan_to_num(val_prices, nan=0.0)
+                equity_open = strategy_cash + float(
+                    np.dot(strategy_shares.astype(np.float64), val_prices)
                 )
-                order_count_day += 1
-                if reason is not None:
-                    reject_order(
-                        col=col,
-                        side="SELL",
-                        requested=requested,
-                        reason=str(reason),
-                        date=d,
-                        signal_date=plan.signal_date,
-                        symbol=symbols[col],
-                        info_tuple=info_tuple,
-                        selected_weight_map=selected_weight_map,
-                        open_price=float(open_row[col]) if np.isfinite(open_row[col]) else None,
-                        factor=config.factor or None,
-                        counters=rejection_counters,
+                sel_cols = plan.target_cols
+                sel_weights = plan.target_weights
+                selected_weight_map: dict[int, float] = {
+                    int(c): float(w) for c, w in zip(sel_cols, sel_weights, strict=True)
+                }
+                target_shares_map: dict[int, int] = {}
+
+                for col_raw, w_raw in zip(sel_cols, sel_weights, strict=True):
+                    col = int(col_raw)
+                    w = float(w_raw)
+                    info_tuple = plan.selection_info.get(col)
+                    op = float(open_row[col]) if np.isfinite(open_row[col]) else float("nan")
+                    if not np.isfinite(op) or op <= 0:
+                        if int(strategy_shares[col]) == 0:
+                            order_count_day += 1
+                            reason = _check_order(
+                                col,
+                                "BUY",
+                                row=row,
+                                exec_ord=exec_ord,
+                                d=d,
+                                open_price=op,
+                                valid_bar=bool(valid_row[col]),
+                                tradable=bool(tradable_row[col]),
+                                delist_ord_col=int(delist_ord[col]),
+                                limit_model=limit_model,
+                                universe_mode=config.universe_mode,
+                                covered_rows=covered_rows,
+                                limit_up_by_row=limit_up_by_row,
+                                limit_down_by_row=limit_down_by_row,
+                                ref_price=float(ref_prices[col]),
+                                symbol=symbols[col],
+                                board=board_kinds[col],
+                                st_known_true=bool(st_true_mask[col]),
+                                st_unknown=bool(st_unknown_mask[col]),
+                                listing_days_exec=int(exec_list_pos - list_pos[col]),
+                                limit_counters=limit_counters,
+                            )
+                            reject_order(
+                                col=col,
+                                side="BUY",
+                                requested=0,
+                                reason=str(reason or RejectionReason.MISSING_BAR),
+                                date=d,
+                                signal_date=plan.signal_date,
+                                symbol=symbols[col],
+                                info_tuple=info_tuple,
+                                selected_weight_map=selected_weight_map,
+                                open_price=None,
+                                factor=config.factor or None,
+                                counters=rejection_counters,
+                            )
+                        continue
+                    target_value = w * equity_open
+                    rule = lot_rules[col]
+                    max_shares = int(math.floor(target_value / op + 1e-9))
+                    target_shares_map[col] = max(0, rule.align_buy(max_shares))
+
+                # ---- sells first (symbol order)
+                held_cols = np.nonzero(strategy_shares > 0)[0]
+                for col in sorted(int(c) for c in held_cols):
+                    current = int(strategy_shares[col])
+                    if col in selected_weight_map:
+                        if col not in target_shares_map:
+                            continue  # selected but no usable price today: hold
+                        target = target_shares_map[col]
+                    else:
+                        target = 0
+                    if current <= target:
+                        continue
+                    sell_qty = (
+                        current
+                        if target == 0
+                        else min(current, lot_rules[col].align_sell_reduce(current - target))
                     )
-                    continue
-                if config.t_plus_one and sell_qty > int(strategy_sellable[col]):
-                    sell_qty = int(strategy_sellable[col])
                     if sell_qty <= 0:
+                        continue
+                    info_tuple = plan.selection_info.get(col)
+                    requested = sell_qty
+                    reason = _check_order(
+                        col,
+                        "SELL",
+                        row=row,
+                        exec_ord=exec_ord,
+                        d=d,
+                        open_price=float(open_row[col]) if np.isfinite(open_row[col]) else float("nan"),
+                        valid_bar=bool(valid_row[col]),
+                        tradable=bool(tradable_row[col]),
+                        delist_ord_col=int(delist_ord[col]),
+                        limit_model=limit_model,
+                        universe_mode=config.universe_mode,
+                        covered_rows=covered_rows,
+                        limit_up_by_row=limit_up_by_row,
+                        limit_down_by_row=limit_down_by_row,
+                        ref_price=float(ref_prices[col]),
+                        symbol=symbols[col],
+                        board=board_kinds[col],
+                        st_known_true=bool(st_true_mask[col]),
+                        st_unknown=bool(st_unknown_mask[col]),
+                        listing_days_exec=int(exec_list_pos - list_pos[col]),
+                        limit_counters=limit_counters,
+                    )
+                    order_count_day += 1
+                    if reason is not None:
                         reject_order(
                             col=col,
                             side="SELL",
                             requested=requested,
-                            reason=str(RejectionReason.T_PLUS_ONE),
+                            reason=str(reason),
                             date=d,
                             signal_date=plan.signal_date,
                             symbol=symbols[col],
                             info_tuple=info_tuple,
                             selected_weight_map=selected_weight_map,
-                            open_price=float(open_row[col]),
+                            open_price=float(open_row[col]) if np.isfinite(open_row[col]) else None,
                             factor=config.factor or None,
                             counters=rejection_counters,
                         )
                         continue
-                op = float(open_row[col])
-                fees = broker.fees(date=d, side="SELL", open_price=op, shares=sell_qty)
-                commission = fees["commission"]
-                stamp = fees["stamp_duty"]
-                transfer = fees["transfer_fee"]
-                notional = fees["notional"]
-                proceeds = notional - commission - stamp - transfer
-                shares_before = current
-                basis_before = float(strategy_cost_basis[col])
-                remaining_basis, sold_basis, realized = realized_pnl_on_sell(
-                    basis_before, shares_before, sell_qty, proceeds
-                )
-                strategy_cost_basis[col] = remaining_basis
-                strategy_realized_cum += realized
-                realized_delta_day += realized
-                strategy_cash += proceeds
-                strategy_shares[col] = current - sell_qty
-                strategy_sellable[col] = max(0, int(strategy_sellable[col]) - sell_qty)
-                traded_notional_day += notional
-                commission_day += commission
-                stamp_day += stamp
-                transfer_day += transfer
-                slip_day += fees["slippage_cost"]
-                status = (
-                    OrderStatus.FILLED
-                    if sell_qty == requested
-                    else OrderStatus.PARTIALLY_FILLED
-                )
-                partial_reason = (
-                    str(RejectionReason.T_PLUS_ONE) if sell_qty < requested else None
-                )
-                add_order(
-                    date=d,
-                    signal_date=plan.signal_date,
-                    symbol=symbols[col],
-                    side="SELL",
-                    requested=requested,
-                    filled=sell_qty,
-                    status=status,
-                    reason=partial_reason,
-                    target_weight=info_tuple[0] if info_tuple else 0.0,
-                    signal_value=info_tuple[1] if info_tuple else None,
-                    rank=info_tuple[2] if info_tuple else None,
-                    factor=config.factor or None,
-                    open_price=op,
-                    exec_price=fees["exec_price"],
-                    notional=notional,
-                    commission=commission,
-                    stamp_duty=stamp,
-                    transfer_fee=transfer,
-                    slippage_cost=fees["slippage_cost"],
-                    cash_after=strategy_cash,
-                    shares_after=int(strategy_shares[col]),
-                )
-                trade_today.append(
-                    {
-                        "date": d,
-                        "signal_date": plan.signal_date,
-                        "symbol": symbols[col],
-                        "side": "SELL",
-                        "shares": int(sell_qty),
-                        "open_price": float(op),
-                        "exec_price": float(fees["exec_price"]),
-                        "notional": float(notional),
-                        "commission": float(commission),
-                        "stamp_duty": float(stamp),
-                        "transfer_fee": float(transfer),
-                        "slippage_cost": float(fees["slippage_cost"]),
-                        "cash_after": float(strategy_cash),
-                        "shares_after": int(strategy_shares[col]),
-                        "realized_pnl": float(realized),
-                        "cost_basis_after": float(remaining_basis),
-                        "reason": "rebalance_exit" if target == 0 else "rebalance_reduce",
-                    }
-                )
-
-            # ---- buys (weight desc, symbol asc; cash constrained)
-            buy_candidates: list[tuple[int, float, int]] = []
-            for col_raw, w_raw in zip(sel_cols, sel_weights, strict=True):
-                col = int(col_raw)
-                w = float(w_raw)
-                if col not in target_shares_map:
-                    continue
-                current = int(strategy_shares[col])
-                desired = target_shares_map[col] - current
-                if desired <= 0:
-                    continue
-                buy_qty = (desired // lot) * lot
-                if buy_qty <= 0:
-                    continue
-                buy_candidates.append((col, w, int(buy_qty)))
-            buy_candidates.sort(key=lambda x: (-x[1], x[0]))
-            for col, _w, buy_qty_requested in buy_candidates:
-                buy_qty = buy_qty_requested
-                info_tuple = plan.selection_info.get(col)
-                op = float(open_row[col]) if np.isfinite(open_row[col]) else float("nan")
-                order_count_day += 1
-                reason = _check_order(
-                    col,
-                    "BUY",
-                    row=row,
-                    exec_ord=exec_ord,
-                    d=d,
-                    open_price=op,
-                    valid_bar=bool(valid_row[col]),
-                    tradable=bool(tradable_row[col]),
-                    delist_ord_col=int(delist_ord[col]),
-                    limit_model=limit_model,
-                    universe_mode=config.universe_mode,
-                    covered_rows=covered_rows,
-                    limit_up_by_row=limit_up_by_row,
-                    limit_down_by_row=limit_down_by_row,
-                    ref_price=float(ref_prices[col]),
-                    symbol=symbols[col],
-                    board=board_kinds[col],
-                    st_known_true=bool(st_true_mask[col]),
-                    st_unknown=bool(st_unknown_mask[col]),
-                    listing_days_exec=int(exec_list_pos - list_pos[col]),
-                    limit_counters=limit_counters,
-                )
-                if reason is not None:
-                    reject_order(
-                        col=col,
-                        side="BUY",
-                        requested=buy_qty,
-                        reason=str(reason),
+                    t1_reduced = False
+                    if config.t_plus_one and sell_qty > int(strategy_sellable[col]):
+                        t1_reduced = True
+                        sell_qty = int(strategy_sellable[col])
+                        if sell_qty <= 0:
+                            reject_order(
+                                col=col,
+                                side="SELL",
+                                requested=requested,
+                                reason=str(RejectionReason.T_PLUS_ONE),
+                                date=d,
+                                signal_date=plan.signal_date,
+                                symbol=symbols[col],
+                                info_tuple=info_tuple,
+                                selected_weight_map=selected_weight_map,
+                                open_price=float(open_row[col]),
+                                factor=config.factor or None,
+                                counters=rejection_counters,
+                            )
+                            continue
+                    liquidity_reduced = False
+                    if config.fill_model == "prev_volume_cap":
+                        vol_cap = int(
+                            math.floor(float(last_volume[col]) * config.max_participation + 1e-9)
+                        )
+                        if vol_cap < sell_qty:
+                            allowed = (
+                                lot_rules[col].align_sell_reduce(vol_cap) if vol_cap > 0 else 0
+                            )
+                            if allowed <= 0:
+                                reject_order(
+                                    col=col,
+                                    side="SELL",
+                                    requested=requested,
+                                    reason=str(RejectionReason.LIQUIDITY),
+                                    date=d,
+                                    signal_date=plan.signal_date,
+                                    symbol=symbols[col],
+                                    info_tuple=info_tuple,
+                                    selected_weight_map=selected_weight_map,
+                                    open_price=float(open_row[col]),
+                                    factor=config.factor or None,
+                                    counters=rejection_counters,
+                                )
+                                continue
+                            sell_qty = allowed
+                            liquidity_reduced = True
+                    op = float(open_row[col])
+                    fees = broker.fees(date=d, side="SELL", open_price=op, shares=sell_qty)
+                    commission = fees["commission"]
+                    stamp = fees["stamp_duty"]
+                    transfer = fees["transfer_fee"]
+                    notional = fees["notional"]
+                    proceeds = notional - commission - stamp - transfer
+                    shares_before = current
+                    basis_before = float(strategy_cost_basis[col])
+                    remaining_basis, sold_basis, realized = realized_pnl_on_sell(
+                        basis_before, shares_before, sell_qty, proceeds
+                    )
+                    strategy_cost_basis[col] = remaining_basis
+                    strategy_realized_cum += realized
+                    realized_delta_day += realized
+                    strategy_cash += proceeds
+                    strategy_shares[col] = current - sell_qty
+                    strategy_sellable[col] = max(0, int(strategy_sellable[col]) - sell_qty)
+                    traded_notional_day += notional
+                    commission_day += commission
+                    stamp_day += stamp
+                    transfer_day += transfer
+                    slip_day += fees["slippage_cost"]
+                    status = (
+                        OrderStatus.FILLED
+                        if sell_qty == requested
+                        else OrderStatus.PARTIALLY_FILLED
+                    )
+                    partial_reason = (
+                        str(RejectionReason.T_PLUS_ONE)
+                        if t1_reduced
+                        else (str(RejectionReason.LIQUIDITY) if liquidity_reduced else None)
+                    )
+                    add_order(
                         date=d,
                         signal_date=plan.signal_date,
                         symbol=symbols[col],
-                        info_tuple=info_tuple,
-                        selected_weight_map=selected_weight_map,
-                        open_price=op if np.isfinite(op) else None,
+                        side="SELL",
+                        requested=requested,
+                        filled=sell_qty,
+                        status=status,
+                        reason=partial_reason,
+                        target_weight=info_tuple[0] if info_tuple else 0.0,
+                        signal_value=info_tuple[1] if info_tuple else None,
+                        rank=info_tuple[2] if info_tuple else None,
                         factor=config.factor or None,
-                        counters=rejection_counters,
+                        open_price=op,
+                        exec_price=fees["exec_price"],
+                        notional=notional,
+                        commission=commission,
+                        stamp_duty=stamp,
+                        transfer_fee=transfer,
+                        slippage_cost=fees["slippage_cost"],
+                        cash_after=strategy_cash,
+                        shares_after=int(strategy_shares[col]),
                     )
-                    continue
-                exec_price = broker.execution_price(op, "BUY")
-                max_lots = broker.max_affordable_lots(strategy_cash, exec_price)
-                affordable = max_lots * lot
-                if affordable < buy_qty:
-                    if affordable > 0:
-                        cash_constrained_orders += 1
-                    buy_qty = affordable
-                while buy_qty > 0:
-                    fees_try = broker.fees(
-                        date=d, side="BUY", open_price=op, shares=buy_qty
+                    trade_today.append(
+                        {
+                            "date": d,
+                            "signal_date": plan.signal_date,
+                            "symbol": symbols[col],
+                            "side": "SELL",
+                            "shares": int(sell_qty),
+                            "open_price": float(op),
+                            "exec_price": float(fees["exec_price"]),
+                            "notional": float(notional),
+                            "commission": float(commission),
+                            "stamp_duty": float(stamp),
+                            "transfer_fee": float(transfer),
+                            "slippage_cost": float(fees["slippage_cost"]),
+                            "cash_after": float(strategy_cash),
+                            "shares_after": int(strategy_shares[col]),
+                            "realized_pnl": float(realized),
+                            "cost_basis_after": float(remaining_basis),
+                            "reason": "rebalance_exit" if target == 0 else "rebalance_reduce",
+                        }
                     )
-                    cost_try = (
-                        fees_try["notional"]
-                        + fees_try["commission"]
-                        + fees_try["transfer_fee"]
+
+                # ---- buys (weight desc, symbol asc; cash constrained)
+                buy_candidates: list[tuple[int, float, int]] = []
+                for col_raw, w_raw in zip(sel_cols, sel_weights, strict=True):
+                    col = int(col_raw)
+                    w = float(w_raw)
+                    if col not in target_shares_map:
+                        continue
+                    current = int(strategy_shares[col])
+                    desired = target_shares_map[col] - current
+                    if desired <= 0:
+                        continue
+                    buy_qty = lot_rules[col].align_buy(desired)
+                    if buy_qty <= 0:
+                        continue
+                    buy_candidates.append((col, w, int(buy_qty)))
+                buy_candidates.sort(key=lambda x: (-x[1], x[0]))
+                for col, _w, buy_qty_requested in buy_candidates:
+                    buy_qty = buy_qty_requested
+                    info_tuple = plan.selection_info.get(col)
+                    op = float(open_row[col]) if np.isfinite(open_row[col]) else float("nan")
+                    order_count_day += 1
+                    reason = _check_order(
+                        col,
+                        "BUY",
+                        row=row,
+                        exec_ord=exec_ord,
+                        d=d,
+                        open_price=op,
+                        valid_bar=bool(valid_row[col]),
+                        tradable=bool(tradable_row[col]),
+                        delist_ord_col=int(delist_ord[col]),
+                        limit_model=limit_model,
+                        universe_mode=config.universe_mode,
+                        covered_rows=covered_rows,
+                        limit_up_by_row=limit_up_by_row,
+                        limit_down_by_row=limit_down_by_row,
+                        ref_price=float(ref_prices[col]),
+                        symbol=symbols[col],
+                        board=board_kinds[col],
+                        st_known_true=bool(st_true_mask[col]),
+                        st_unknown=bool(st_unknown_mask[col]),
+                        listing_days_exec=int(exec_list_pos - list_pos[col]),
+                        limit_counters=limit_counters,
                     )
-                    if cost_try <= strategy_cash + 1e-9:
-                        break
-                    buy_qty -= lot
-                if buy_qty <= 0:
-                    reject_order(
-                        col=col,
+                    if reason is not None:
+                        reject_order(
+                            col=col,
+                            side="BUY",
+                            requested=buy_qty,
+                            reason=str(reason),
+                            date=d,
+                            signal_date=plan.signal_date,
+                            symbol=symbols[col],
+                            info_tuple=info_tuple,
+                            selected_weight_map=selected_weight_map,
+                            open_price=op if np.isfinite(op) else None,
+                            factor=config.factor or None,
+                            counters=rejection_counters,
+                        )
+                        continue
+                    liquidity_reduced = False
+                    buy_rule = lot_rules[col]
+                    if config.fill_model == "prev_volume_cap":
+                        vol_cap = int(
+                            math.floor(float(last_volume[col]) * config.max_participation + 1e-9)
+                        )
+                        cap_qty = buy_rule.align_buy(vol_cap)
+                        if cap_qty < buy_qty:
+                            if cap_qty <= 0:
+                                reject_order(
+                                    col=col,
+                                    side="BUY",
+                                    requested=buy_qty_requested,
+                                    reason=str(RejectionReason.LIQUIDITY),
+                                    date=d,
+                                    signal_date=plan.signal_date,
+                                    symbol=symbols[col],
+                                    info_tuple=info_tuple,
+                                    selected_weight_map=selected_weight_map,
+                                    open_price=op,
+                                    factor=config.factor or None,
+                                    counters=rejection_counters,
+                                )
+                                continue
+                            buy_qty = cap_qty
+                            liquidity_reduced = True
+                    exec_price = broker.execution_price(op, "BUY")
+                    affordable = broker.max_affordable_shares(
+                        cash=strategy_cash, exec_price=exec_price, rule=buy_rule, date=d
+                    )
+                    cash_reduced = False
+                    if affordable < buy_qty:
+                        if affordable > 0:
+                            cash_constrained_orders += 1
+                        buy_qty = affordable
+                        cash_reduced = True
+                    if buy_qty <= 0:
+                        reject_order(
+                            col=col,
+                            side="BUY",
+                            requested=buy_qty_requested,
+                            reason=str(RejectionReason.INSUFFICIENT_CASH),
+                            date=d,
+                            signal_date=plan.signal_date,
+                            symbol=symbols[col],
+                            info_tuple=info_tuple,
+                            selected_weight_map=selected_weight_map,
+                            open_price=op,
+                            factor=config.factor or None,
+                            counters=rejection_counters,
+                        )
+                        continue
+                    fees = broker.fees(date=d, side="BUY", open_price=op, shares=buy_qty)
+                    commission = fees["commission"]
+                    transfer = fees["transfer_fee"]
+                    notional = fees["notional"]
+                    cost = notional + commission + transfer
+                    if cost > strategy_cash + 1e-6:
+                        raise BacktestError(
+                            f"cash constraint violated on {d} for {symbols[col]}: "
+                            f"cost {cost} > cash {strategy_cash}"
+                        )
+                    was_flat = int(strategy_shares[col]) == 0
+                    strategy_cash -= cost
+                    strategy_cost_basis[col] = cost_basis_after_buy(
+                        float(strategy_cost_basis[col]), notional, commission, transfer
+                    )
+                    strategy_shares[col] += buy_qty
+                    if not config.t_plus_one:
+                        strategy_sellable[col] += buy_qty
+                    traded_notional_day += notional
+                    commission_day += commission
+                    transfer_day += transfer
+                    slip_day += fees["slippage_cost"]
+                    status = (
+                        OrderStatus.FILLED
+                        if buy_qty == buy_qty_requested
+                        else OrderStatus.PARTIALLY_FILLED
+                    )
+                    partial_reason = (
+                        str(RejectionReason.INSUFFICIENT_CASH_REDUCED)
+                        if cash_reduced
+                        else (str(RejectionReason.LIQUIDITY) if liquidity_reduced else None)
+                    )
+                    add_order(
+                        date=d,
+                        signal_date=plan.signal_date,
+                        symbol=symbols[col],
                         side="BUY",
                         requested=buy_qty_requested,
-                        reason=str(RejectionReason.INSUFFICIENT_CASH),
-                        date=d,
-                        signal_date=plan.signal_date,
-                        symbol=symbols[col],
-                        info_tuple=info_tuple,
-                        selected_weight_map=selected_weight_map,
-                        open_price=op,
+                        filled=buy_qty,
+                        status=status,
+                        reason=partial_reason,
+                        target_weight=info_tuple[0] if info_tuple else None,
+                        signal_value=info_tuple[1] if info_tuple else None,
+                        rank=info_tuple[2] if info_tuple else None,
                         factor=config.factor or None,
-                        counters=rejection_counters,
+                        open_price=op,
+                        exec_price=fees["exec_price"],
+                        notional=notional,
+                        commission=commission,
+                        stamp_duty=0.0,
+                        transfer_fee=transfer,
+                        slippage_cost=fees["slippage_cost"],
+                        cash_after=strategy_cash,
+                        shares_after=int(strategy_shares[col]),
                     )
-                    continue
-                fees = broker.fees(date=d, side="BUY", open_price=op, shares=buy_qty)
-                commission = fees["commission"]
-                transfer = fees["transfer_fee"]
-                notional = fees["notional"]
-                cost = notional + commission + transfer
-                if cost > strategy_cash + 1e-6:
-                    raise BacktestError(
-                        f"cash constraint violated on {d} for {symbols[col]}: "
-                        f"cost {cost} > cash {strategy_cash}"
+                    trade_today.append(
+                        {
+                            "date": d,
+                            "signal_date": plan.signal_date,
+                            "symbol": symbols[col],
+                            "side": "BUY",
+                            "shares": int(buy_qty),
+                            "open_price": float(op),
+                            "exec_price": float(fees["exec_price"]),
+                            "notional": float(notional),
+                            "commission": float(commission),
+                            "stamp_duty": 0.0,
+                            "transfer_fee": float(transfer),
+                            "slippage_cost": float(fees["slippage_cost"]),
+                            "cash_after": float(strategy_cash),
+                            "shares_after": int(strategy_shares[col]),
+                            "realized_pnl": 0.0,
+                            "cost_basis_after": float(strategy_cost_basis[col]),
+                            "reason": "rebalance_entry" if was_flat else "rebalance_add",
+                        }
                     )
-                was_flat = int(strategy_shares[col]) == 0
-                strategy_cash -= cost
-                strategy_cost_basis[col] = cost_basis_after_buy(
-                    float(strategy_cost_basis[col]), notional, commission, transfer
-                )
-                strategy_shares[col] += buy_qty
-                if not config.t_plus_one:
-                    strategy_sellable[col] += buy_qty
-                traded_notional_day += notional
-                commission_day += commission
-                transfer_day += transfer
-                slip_day += fees["slippage_cost"]
-                status = (
-                    OrderStatus.FILLED
-                    if buy_qty == buy_qty_requested
-                    else OrderStatus.PARTIALLY_FILLED
-                )
-                partial_reason = (
-                    str(RejectionReason.INSUFFICIENT_CASH_REDUCED)
-                    if buy_qty < buy_qty_requested
-                    else None
-                )
-                add_order(
-                    date=d,
-                    signal_date=plan.signal_date,
-                    symbol=symbols[col],
-                    side="BUY",
-                    requested=buy_qty_requested,
-                    filled=buy_qty,
-                    status=status,
-                    reason=partial_reason,
-                    target_weight=info_tuple[0] if info_tuple else None,
-                    signal_value=info_tuple[1] if info_tuple else None,
-                    rank=info_tuple[2] if info_tuple else None,
-                    factor=config.factor or None,
-                    open_price=op,
-                    exec_price=fees["exec_price"],
-                    notional=notional,
-                    commission=commission,
-                    stamp_duty=0.0,
-                    transfer_fee=transfer,
-                    slippage_cost=fees["slippage_cost"],
-                    cash_after=strategy_cash,
-                    shares_after=int(strategy_shares[col]),
-                )
-                trade_today.append(
-                    {
-                        "date": d,
-                        "signal_date": plan.signal_date,
-                        "symbol": symbols[col],
-                        "side": "BUY",
-                        "shares": int(buy_qty),
-                        "open_price": float(op),
-                        "exec_price": float(fees["exec_price"]),
-                        "notional": float(notional),
-                        "commission": float(commission),
-                        "stamp_duty": 0.0,
-                        "transfer_fee": float(transfer),
-                        "slippage_cost": float(fees["slippage_cost"]),
-                        "cash_after": float(strategy_cash),
-                        "shares_after": int(strategy_shares[col]),
-                        "realized_pnl": 0.0,
-                        "cost_basis_after": float(strategy_cost_basis[col]),
-                        "reason": "rebalance_entry" if was_flat else "rebalance_add",
-                    }
-                )
-            if strategy_cash < -1e-6:
-                raise BacktestError(f"cash constraint violated on {d}: cash {strategy_cash}")
-            if strategy_cash < 0:
-                strategy_cash = 0.0
-            target_weights_now[:] = 0.0
-            for c, w in zip(sel_cols, sel_weights, strict=True):
-                target_weights_now[int(c)] = float(w)
-            strategy_rebalances += 1
+                if strategy_cash < -1e-6:
+                    raise BacktestError(f"cash constraint violated on {d}: cash {strategy_cash}")
+                if strategy_cash < 0:
+                    strategy_cash = 0.0
+                target_weights_now[:] = 0.0
+                for c, w in zip(sel_cols, sel_weights, strict=True):
+                    target_weights_now[int(c)] = float(w)
+                strategy_rebalances += 1
 
             # ---- equal-weight universe benchmark (gross, fractional shares)
             cand = plan.bench_candidates
@@ -1903,6 +2071,7 @@ def run_portfolio_backtest(
 
         # 5) Mark to market at today's close (last valid close carried forward).
         last_close[valid_row] = close_row[valid_row]
+        last_volume[valid_row] = volume_row[valid_row]
         marks = np.where(np.isfinite(last_close), last_close, 0.0)
         frozen_mask = (delist_ord <= d_ord) & (~valid_row)
         if delisted_haircut > 0:
@@ -2286,6 +2455,31 @@ def run_portfolio_backtest(
             f"{prep_stats['zero_volume_rows']} valid-price bar(s) had zero volume and were marked "
             "non-tradable (used for valuation only)."
         )
+    if config.fill_model == "prev_volume_cap":
+        notes.append(
+            "Conservative fill model: prev_volume_cap — each order is capped at "
+            f"{config.max_participation * 100:.1f}% of the symbol's PRIOR trading day volume "
+            "(data available before today's open); excess quantity is partially filled and "
+            "reported with reason liquidity, zero prior volume is rejected as liquidity. "
+            "Same-day volume is never used to size or block the open order."
+        )
+    else:
+        notes.append(
+            "Fill model: open_full — orders that pass the trading-rule checks fill in full at "
+            "the next open (plus adverse slippage); partial fills only arise from cash "
+            "constraints or T+1 sellable quantity."
+        )
+    if config.board_lot_rules:
+        notes.append(
+            "Board lot rules: main board/ChiNext buy/sell in 100-share lots (odd-lot remainder "
+            "sold in one order when closing); STAR market single order >= 200 shares then "
+            "1-share increments; BSE single order >= 100 shares then 1-share increments."
+        )
+    if rebalances_skipped:
+        notes.append(
+            f"min_positions={config.min_positions}: skipped {rebalances_skipped} rebalance(s) "
+            "where fewer eligible/selected symbols were available; existing holdings were held."
+        )
     notes.append(
         f"Universe mode: {config.universe_mode} "
         f"({'strict point-in-time' if config.universe_mode == 'strict' else 'research / approximate status coverage'}); "
@@ -2303,7 +2497,15 @@ def run_portfolio_backtest(
         "factor_version": factor_version,
         "direction": spec.direction,
         "lookback_days": config.lookback_days if spec.requires_factor else None,
-        "top_n": config.top_n if spec.requires_factor else "all_eligible",
+        "top_n": (
+            config.top_n
+            if spec.requires_factor
+            else ("custom_weights" if spec.selection_mode == "custom_weights" else "all_eligible")
+        ),
+        "min_positions": config.min_positions,
+        "max_positions": config.max_positions,
+        "weighting": config.weighting,
+        "custom_weights_count": len(config.custom_weights),
         "rebalance": config.rebalance,
         "rebalance_every_n": config.rebalance_every_n,
         "max_weight": config.max_weight,
@@ -2361,6 +2563,7 @@ def run_portfolio_backtest(
             "selected_total": int(selected_total),
             "st_excluded_true_total": int(st_excluded_true_total),
             "st_excluded_unknown_total": int(st_excluded_unknown_total),
+            "rebalances_skipped_min_positions": int(rebalances_skipped),
             "filter_reason_counts": dict(sorted(filter_reason_counts.items())),
         },
         "st_status": {
@@ -2401,6 +2604,9 @@ def run_portfolio_backtest(
         "delisted_policy": config.delisted_policy,
         "delisted_haircut": delisted_haircut,
         "t_plus_one": config.t_plus_one,
+        "board_lot_rules": bool(config.board_lot_rules),
+        "fill_model": config.fill_model,
+        "max_participation": config.max_participation if config.fill_model == "prev_volume_cap" else None,
         "benchmark_index": index_info,
         "cost_model": cost_model.describe(),
         "sample_splits": {

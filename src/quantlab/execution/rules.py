@@ -16,6 +16,7 @@ data:
 from __future__ import annotations
 
 import datetime as dt
+from dataclasses import dataclass
 
 from quantlab.symbols import stock_exchange
 
@@ -103,3 +104,48 @@ def theoretical_limit_reason(
     if side == "SELL" and open_price <= down + 1e-6:
         return "limit_down"
     return None
+
+
+@dataclass(frozen=True)
+class LotRule:
+    """Board-specific order quantity rule (A-share lot / minimum-increment rules).
+
+    * main board / ChiNext: buy in multiples of 100 shares; sell in multiples of
+      100 shares except that an odd-lot remainder may be sold in one order when
+      closing the whole position.  (``sell_odd_lot_closing_only=True``.)
+    * STAR market (科创板): single order >= 200 shares, then increments of 1
+      share (buy and sell).
+    * Beijing Stock Exchange: single order >= 100 shares, then increments of 1
+      share (``sell_odd_lot_closing_only=False`` because sells may be any size
+      after the minimum-increment rule; odd lots < 100 are sold in one order).
+    """
+
+    min_qty: int
+    step: int
+    sell_step: int
+    sell_odd_lot_closing_only: bool = True
+
+    def align_buy(self, desired: int) -> int:
+        if desired < self.min_qty:
+            return 0
+        return self.min_qty + ((desired - self.min_qty) // self.step) * self.step
+
+    def align_sell_reduce(self, desired: int) -> int:
+        if desired <= 0:
+            return 0
+        if self.sell_odd_lot_closing_only:
+            return (desired // self.sell_step) * self.sell_step
+        if desired < self.min_qty:
+            return desired  # remainder below minimum is closed out
+        return self.min_qty + ((desired - self.min_qty) // self.sell_step) * self.sell_step
+
+
+def lot_rule_for(board: str, *, default_lot: int = 100) -> LotRule:
+    """Return the board lot rule; ``default_lot`` applies to main/ChiNext."""
+    b = str(board or "").strip().lower()
+    if b in ("star", "kcb", "科创板"):
+        return LotRule(min_qty=200, step=1, sell_step=1, sell_odd_lot_closing_only=False)
+    if b in ("bse", "bj", "北交所"):
+        return LotRule(min_qty=100, step=1, sell_step=1, sell_odd_lot_closing_only=False)
+    lot = max(1, int(default_lot))
+    return LotRule(min_qty=lot, step=lot, sell_step=lot, sell_odd_lot_closing_only=True)

@@ -24,7 +24,10 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:  # pragma: no cover
+    from quantlab.execution.rules import LotRule
 
 # Effective date -> (sell_rate, both_sides_rate)
 _STAMP_SCHEDULE: tuple[tuple[dt.date, float, float], ...] = (
@@ -216,3 +219,39 @@ class Broker:
                 break
             lots -= 1
         return lots
+
+    def max_affordable_shares(
+        self,
+        *,
+        cash: float,
+        exec_price: float,
+        rule: LotRule,
+        date: dt.date,
+    ) -> int:
+        """Largest board-lot-aligned buy quantity whose all-in cost fits ``cash``.
+
+        Binary search over aligned quantities; exact commission (including the
+        minimum) and historical transfer fee are evaluated at each step.
+        """
+        if cash <= 0 or exec_price <= 0 or rule.min_qty < 1 or rule.step < 1:
+            return 0
+        max_qty = rule.align_buy(int(cash // exec_price))
+        if max_qty <= 0:
+            return 0
+        max_k = (max_qty - rule.min_qty) // rule.step
+        lo, hi, best = 0, max_k, -1
+        while lo <= hi:
+            mid = (lo + hi) // 2
+            qty = rule.min_qty + mid * rule.step
+            notional = qty * exec_price
+            cost = (
+                notional
+                + self.cost_model.commission(notional)
+                + self.cost_model.transfer_fee(date, notional)
+            )
+            if cost <= cash + 1e-9:
+                best = mid
+                lo = mid + 1
+            else:
+                hi = mid - 1
+        return 0 if best < 0 else rule.min_qty + best * rule.step

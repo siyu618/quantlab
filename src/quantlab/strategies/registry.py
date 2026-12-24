@@ -111,6 +111,19 @@ STRATEGY_SPECS: dict[str, StrategySpec] = {
         default_top_n=0,
         default_window=0,
     ),
+    "custom_weights": StrategySpec(
+        name="custom_weights",
+        description=(
+            "Static custom target weights: the config lists symbol -> target weight; "
+            "only eligible symbols are bought and weights are applied as given (must leave "
+            "the configured cash reserve)."
+        ),
+        factor=None,
+        direction="equal",
+        selection_mode="custom_weights",
+        default_top_n=0,
+        default_window=0,
+    ),
 }
 
 STRATEGY_ALIASES: dict[str, str] = {
@@ -127,6 +140,9 @@ STRATEGY_ALIASES: dict[str, str] = {
     "equal_weight": "equal_weight",
     "equalweight": "equal_weight",
     "equal": "equal_weight",
+    "custom_weights": "custom_weights",
+    "custom": "custom_weights",
+    "fixed_weights": "custom_weights",
     "single_factor_top": "single_factor_top",
     "factor_top": "single_factor_top",
     "top_k": "single_factor_top",

@@ -39,6 +39,10 @@ class PortfolioConfig:
     factor: str = ""
     lookback_days: int = 0  # 0 => factor's default window
     top_n: int = 20
+    min_positions: int = 0  # 0 = no minimum; if fewer eligible names exist, skip the rebalance
+    max_positions: int = 0  # 0 = no extra cap (top_n applies)
+    weighting: str = "equal"  # equal | custom
+    custom_weights: tuple[tuple[str, float], ...] = ()
     rebalance: str = "monthly"  # daily | weekly | monthly | every_n
     rebalance_every_n: int = 5
     max_weight: float = 0.10
@@ -55,6 +59,9 @@ class PortfolioConfig:
     slippage_fixed: float = 0.0
     cost_multiplier: float = 1.0
     lot_size: int = 100
+    board_lot_rules: bool = True  # STAR 200+1, BSE 100+1, main/ChiNext 100-lot
+    fill_model: str = "open_full"  # open_full | prev_volume_cap
+    max_participation: float = 0.10  # share of PRIOR-day volume when fill_model=prev_volume_cap
     dividend_tax_rate: float = 0.0
     risk_free_rate: float = 0.0
     warmup_calendar_days: int = 0  # 0 => auto (max(120, 3 * window))
@@ -103,6 +110,52 @@ class PortfolioConfig:
             raise ValueError("top_n must be >= 0")
         if spec.requires_factor and self.top_n < 1:
             raise ValueError(f"strategy {self.strategy} requires top_n >= 1")
+        if self.min_positions < 0 or self.max_positions < 0:
+            raise ValueError("min_positions and max_positions must be >= 0")
+        if self.min_positions and self.max_positions and self.min_positions > self.max_positions:
+            raise ValueError("min_positions must be <= max_positions")
+        if self.max_positions and spec.requires_factor and self.top_n > self.max_positions:
+            object.__setattr__(self, "top_n", self.max_positions)
+        if self.weighting not in ("equal", "custom"):
+            raise ValueError("weighting must be equal|custom")
+        cw = self.custom_weights
+        if isinstance(cw, dict):
+            cw = tuple(cw.items())
+        norm_weights: dict[str, float] = {}
+        for sym_raw, w_raw in (cw or ()):
+            try:
+                sym = normalize_symbol(str(sym_raw))
+                w = float(w_raw)
+            except (ValueError, TypeError) as exc:
+                raise ValueError(f"invalid custom weight entry {sym_raw!r}: {w_raw!r}") from exc
+            if w < 0 or w != w:
+                raise ValueError(f"custom weight for {sym} must be a finite number >= 0")
+            norm_weights[sym] = w
+        object.__setattr__(
+            self, "custom_weights", tuple(sorted(norm_weights.items()))
+        )
+        if spec.selection_mode == "custom_weights":
+            if not norm_weights:
+                raise ValueError("strategy custom_weights requires non-empty portfolio.weights")
+            if sum(norm_weights.values()) <= 0:
+                raise ValueError("custom weights must sum to > 0")
+            if self.weighting != "custom":
+                object.__setattr__(self, "weighting", "custom")
+        elif self.weighting == "custom":
+            raise ValueError(
+                "weighting=custom requires strategy name 'custom_weights' (or omit; use top_k strategies for equal weight)"
+            )
+        elif norm_weights:
+            raise ValueError("portfolio.weights requires strategy custom_weights and weighting=custom")
+        if norm_weights and sum(norm_weights.values()) > 1.0 - self.cash_buffer + 1e-9:
+            raise ValueError(
+                "custom weights sum exceeds 1 - cash_buffer "
+                f"({sum(norm_weights.values()):.6f} > {1.0 - self.cash_buffer:.6f})"
+            )
+        if self.fill_model not in ("open_full", "prev_volume_cap"):
+            raise ValueError("fill_model must be open_full|prev_volume_cap")
+        if self.fill_model == "prev_volume_cap" and not (0 < self.max_participation <= 1):
+            raise ValueError("max_participation must be in (0, 1] when fill_model=prev_volume_cap")
         if self.lookback_days < 0:
             raise ValueError("lookback_days must be >= 0")
         if not (0 < self.max_weight <= 1):
@@ -220,6 +273,7 @@ class PortfolioConfig:
                 d[key] = to_iso(d[key])[:10]
         for key in ("markets", "universe_symbols", "st_covered_exchanges"):
             d[key] = list(d[key])
+        d["custom_weights"] = {k: v for k, v in d.get("custom_weights", ())}
         return d
 
     @classmethod
@@ -235,6 +289,11 @@ class PortfolioConfig:
         ):
             if key in data and isinstance(data[key], str):
                 data[key] = parse_date(data[key]) if data[key].strip() else None
+        cw = data.get("custom_weights")
+        if isinstance(cw, dict):
+            data["custom_weights"] = tuple(sorted(cw.items()))
+        elif isinstance(cw, list):
+            data["custom_weights"] = tuple((str(a), float(b)) for a, b in cw)
         return cls(**data)
 
     def with_updates(self, **kwargs: Any) -> PortfolioConfig:

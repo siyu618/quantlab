@@ -71,8 +71,12 @@ def portfolio_config_from_mapping(data: dict[str, Any]) -> PortfolioConfig:
     if factor_block:
         factor_name, window = _factor_name_for(factor_block)
     weighting = str(portfolio.get("weighting") or "equal").lower()
-    if weighting not in ("equal", "equal_weight"):
-        raise BacktestError(f"only equal weighting is supported, got {weighting!r}")
+    if weighting not in ("equal", "equal_weight", "custom", "custom_weights"):
+        raise BacktestError(f"unsupported weighting {weighting!r}; use equal or custom")
+    weighting = "custom" if weighting in ("custom", "custom_weights") else "equal"
+    weights_raw = portfolio.get("weights") or portfolio.get("target_weights") or {}
+    if weights_raw is not None and not isinstance(weights_raw, dict):
+        raise BacktestError("portfolio.weights must be a mapping of symbol -> weight")
     top_k = int(portfolio.get("top_k", portfolio.get("top_n", 20)))
     max_weight = float(portfolio.get("max_weight", 0.10))
     cash_reserve = float(portfolio.get("cash_reserve", portfolio.get("cash_buffer", 0.01)))
@@ -115,6 +119,10 @@ def portfolio_config_from_mapping(data: dict[str, Any]) -> PortfolioConfig:
         rebalance_every_n=every_n,
         max_weight=max_weight,
         cash_buffer=cash_reserve,
+        min_positions=int(portfolio.get("min_positions", 0)),
+        max_positions=int(portfolio.get("max_positions", 0)),
+        weighting=weighting,
+        custom_weights={str(k): float(v) for k, v in (weights_raw or {}).items()},
         initial_capital=float(data.get("initial_cash", data.get("initial_capital", 1_000_000.0))),
         commission_rate=float(cost.get("commission_rate", 0.0003)),
         min_commission=float(cost.get("min_commission", 5.0)),
@@ -129,6 +137,9 @@ def portfolio_config_from_mapping(data: dict[str, Any]) -> PortfolioConfig:
         slippage_fixed=slippage_fixed,
         cost_multiplier=float(cost.get("cost_multiplier", 1.0)),
         lot_size=int(cost.get("lot_size", 100)),
+        board_lot_rules=bool(execution.get("board_lot_rules", True)),
+        fill_model=str(execution.get("fill_model") or "open_full").lower(),
+        max_participation=float(execution.get("max_participation", 0.10)),
         dividend_tax_rate=float(cost.get("dividend_tax_rate", 0.0)),
         benchmark_index=str(backtest.get("benchmark", "000300")),
         enforce_limit_status=enforce_limit,
