@@ -160,18 +160,13 @@ def _scan_bar_dataset(
             | pl.col("close").is_null()
         )
         quality["null_ohlc_rows"] += int(df.select(null_mask.sum()).item() or 0)
-        bad_high = (pl.col("high") < pl.max_horizontal("open", "close", "low")).fill_null(False)
-        bad_low = (pl.col("low") > pl.min_horizontal("open", "close", "high")).fill_null(False)
-        quality["ohlc_violations"] += int(
-            df.select((bad_high | bad_low).sum()).item() or 0
-        )
-        all_zero = (
-            (pl.col("open") == 0)
-            & (pl.col("high") == 0)
-            & (pl.col("low") == 0)
-            & (pl.col("close") == 0)
+        zero_ohl = (
+            (pl.col("open") == 0) & (pl.col("high") == 0) & (pl.col("low") == 0)
         ).fill_null(False)
-        quality["zero_price_rows"] += int(df.select(all_zero.sum()).item() or 0)
+        quality["zero_price_rows"] += int(df.select(zero_ohl.sum()).item() or 0)
+        bad_high = ((pl.col("high") < pl.max_horizontal("open", "close", "low")).fill_null(False)) & ~zero_ohl
+        bad_low = ((pl.col("low") > pl.min_horizontal("open", "close", "high")).fill_null(False)) & ~zero_ohl
+        quality["ohlc_violations"] += int(df.select((bad_high | bad_low).sum()).item() or 0)
         nonpos = (
             (
                 (pl.col("open") <= 0)
@@ -179,7 +174,7 @@ def _scan_bar_dataset(
                 | (pl.col("low") <= 0)
                 | (pl.col("close") <= 0)
             )
-            & ~all_zero
+            & ~zero_ohl
         ).fill_null(False)
         quality["nonpositive_prices"] += int(df.select(nonpos.sum()).item() or 0)
         neg = ((pl.col("volume") < 0) | (pl.col("amount") < 0)).fill_null(False)

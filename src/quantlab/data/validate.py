@@ -360,8 +360,20 @@ def _validate_bars_streaming(
         null_rows = frame.filter(pl.any_horizontal([pl.col(cn).is_null() for cn in price_cols]))
         if null_rows.height:
             c.error("ohlc_nulls", dataset, f"{sym}: {null_rows.height} rows have null OHLC values.")
-        bad_high = frame.filter(pl.col("high") < pl.max_horizontal("open", "close", "low"))
-        bad_low = frame.filter(pl.col("low") > pl.min_horizontal("open", "close", "high"))
+        # Rows with open/high/low all 0.0 are source placeholders: either all
+        # OHLC zero (NEEQ/BJ legacy) or a suspended day carrying the previous
+        # close (observed STAR 688089/688143/688173 on 2024-11-06). Preserve
+        # raw, flag separately, and exclude from price invariant errors.
+        zero_ohl = (
+            (pl.col("open") == 0) & (pl.col("high") == 0) & (pl.col("low") == 0)
+        ).fill_null(False)
+        zero_price_rows += int(frame.select(zero_ohl.sum()).item() or 0)
+        bad_high = frame.filter(
+            (pl.col("high") < pl.max_horizontal("open", "close", "low")) & ~zero_ohl
+        )
+        bad_low = frame.filter(
+            (pl.col("low") > pl.min_horizontal("open", "close", "high")) & ~zero_ohl
+        )
         if bad_high.height or bad_low.height:
             c.error(
                 "ohlc_invariant",
@@ -369,13 +381,6 @@ def _validate_bars_streaming(
                 f"{sym}: {bad_high.height + bad_low.height} rows violate OHLC high/low invariants.",
                 bad_high.head(3).to_dicts() + bad_low.head(3).to_dicts(),
             )
-        all_zero = (
-            (pl.col("open") == 0)
-            & (pl.col("high") == 0)
-            & (pl.col("low") == 0)
-            & (pl.col("close") == 0)
-        )
-        zero_price_rows += int(frame.select(all_zero.sum()).item() or 0)
         nonpos = frame.filter(
             (
                 (pl.col("open") <= 0)
@@ -383,7 +388,7 @@ def _validate_bars_streaming(
                 | (pl.col("low") <= 0)
                 | (pl.col("close") <= 0)
             )
-            & ~all_zero
+            & ~zero_ohl
         )
         if nonpos.height:
             c.error("positive_prices", dataset, f"{sym}: {nonpos.height} rows have non-positive prices.")
@@ -443,8 +448,9 @@ def _validate_bars_streaming(
         c.warning(
             "zero_price_rows",
             dataset,
-            f"{zero_price_rows} rows have OHLC all 0.0 (source glitch observed on Beijing/NEEQ "
-            "legacy history; rows preserved raw and flagged, excluded from price-comparison signals).",
+            f"{zero_price_rows} rows have open/high/low all 0.0 (all-zero NEEQ/BJ legacy rows or "
+            "suspended carried-close rows, e.g. STAR 688089/688143/688173 on 2024-11-06; rows "
+            "preserved raw and flagged, excluded from price-invariant and return checks).",
         )
     if non_calendar_rows:
         c.warning(
