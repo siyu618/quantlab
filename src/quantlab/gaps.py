@@ -44,7 +44,9 @@ KNOWN_GAPS: tuple[GapRecord, ...] = (
             "returned 484; date=20240102 returned 977 (停牌时间 from 2023-12-21). The date parameter "
             "therefore acts as a loose trailing-window bound, not an as-of filter. "
             "stock_calendar_suspend_baidu(date) provides per-date suspension notices for an explicit "
-            "date (flaky, cookie-dependent). Missing dates/symbols mean 'unknown', not 'not suspended'."
+            "date (flaky, cookie-dependent; on 2026-12-24 the probe raised TypeError: 'NoneType' "
+            "object is not iterable for date=20240102). Missing dates/symbols mean 'unknown', "
+            "not 'not suspended'."
         ),
     ),
     GapRecord(
