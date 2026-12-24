@@ -837,3 +837,24 @@ def test_bars_empty_after_failed_primary_records_fallback_gap(fake_ak: FakeAK) -
     assert res.standard.height == 0
     assert any(g.code == "source_fallback" for g in res.gaps)
     assert not any(c[0] == "stock_zh_a_hist_em" for c in fake_ak.calls)
+
+
+def test_bars_no_history_from_primary_sources_is_valid_empty(fake_ak: FakeAK) -> None:
+    class APIError(Exception):
+        pass
+
+    def no_hist_sina(**kwargs: Any) -> pd.DataFrame:
+        raise ValueError("Sina has no history for sz000724")
+
+    def no_hist_tx(**kwargs: Any) -> pd.DataFrame:
+        raise APIError("腾讯证券未返回 sz000724 的日 K 线数据")
+
+    fake_ak.stock_zh_a_hist_sina = no_hist_sina  # type: ignore[method-assign]
+    fake_ak.stock_zh_a_hist_tx = no_hist_tx  # type: ignore[method-assign]
+    res = _provider(fake_ak, retry=RetryConfig(max_attempts=1, base_delay=0.0)).get_stock_bars(
+        "000724", dt.date(2015, 1, 1), dt.date(2026, 12, 23)
+    )
+    assert res.complete is True
+    assert res.standard.height == 0
+    assert any(g.code == "symbol_not_available" for g in res.gaps)
+    assert not any(c[0] == "stock_zh_a_hist_em" for c in fake_ak.calls)

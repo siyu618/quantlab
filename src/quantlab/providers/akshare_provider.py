@@ -809,11 +809,39 @@ class AKShareProvider(DataProvider):
     ) -> FetchResult:
         calls: list[SourceCall] = []
         raws: list[RawFrame] = []
+        not_found_markers = ("no history", "没有", "未返回", "InvalidParameterError", "APIError")
+        not_found_errors = 0
         for idx, (function, params, fn, standardizer) in enumerate(sources):
             res = self._call(dataset=dataset, function=function, params=params, fn=fn)
             calls.append(res.call)
             if res.raw is not None:
                 raws.append(res.raw)
+            if res.call.status == "error" and any(
+                marker in str(res.call.error or "") for marker in not_found_markers
+            ):
+                not_found_errors += 1
+                if not_found_errors >= 2:
+                    # Two independent sources explicitly report no history for
+                    # this symbol/range; stop before attempting rate-limited
+                    # Eastmoney fallback and record the gap.
+                    gap = GapRecord(
+                        dataset=dataset,
+                        code="symbol_not_available",
+                        message=(
+                            f"No source has bars for {symbol} {start}..{end}: "
+                            + "; ".join(
+                                f"{c.function}: {(c.error or '')[:80]}" for c in calls
+                            )
+                        )[:500],
+                    )
+                    return FetchResult(
+                        dataset=dataset,
+                        standard=schemas.empty_frame(dataset),
+                        raws=raws,
+                        calls=calls,
+                        gaps=[gap],
+                        complete=True,
+                    )
             if res.call.status == "ok":
                 src_tag = f"akshare:{function}"
                 standard = standardizer(res.raw.frame, symbol, start, end, src_tag)
@@ -874,7 +902,6 @@ class AKShareProvider(DataProvider):
         # a recorded gap instead of an unresolved failure (and skip rate-limited
         # Eastmoney retries). Genuine network/rate-limit errors stay failures.
         error_texts = [str(c.error or "") for c in calls]
-        not_found_markers = ("no history", "没有", "未返回", "InvalidParameterError", "APIError")
         all_not_found = bool(error_texts) and all(
             any(marker in text for marker in not_found_markers) for text in error_texts
         )

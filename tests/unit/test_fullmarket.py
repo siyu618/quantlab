@@ -186,3 +186,50 @@ def test_update_mode_uses_tail_refresh_and_factors(store: DataStore) -> None:
     assert any(c[0] == "get_etf_dividends" for c in new_calls)
     df = store.read_dataset("stock_bars")
     assert df.unique(subset=["symbol", "date"]).height == df.height
+
+
+def test_run_sync_all_explicit_dataset_tokens(store: DataStore) -> None:
+    provider = SyntheticProvider()
+    # Only stock_bars requested: factors/dividends/ETF/index must not be fetched.
+    s = run_sync_all(
+        store,
+        provider,
+        FullMarketOptions(
+            start=dt.date(2024, 1, 2),
+            end=dt.date(2024, 3, 28),
+            stock_symbols=["600519"],
+            etf_symbols=["510300"],
+            index_symbols=["000300"],
+            datasets=["stock_bars"],
+        ),
+        today_fn=lambda: dt.date(2024, 3, 28),
+        job_id="job_bars_only",
+    )
+    assert s["status"] == "succeeded"
+    assert "market_data" in [p["phase"] for p in s["phases"]]
+    assert store.read_dataset("stock_bars").height > 0
+    assert store.read_dataset("stock_bars")["symbol"].unique().to_list() == ["600519"]
+    assert not store.has_rows("etf_bars")
+    assert not store.has_rows("index_bars")
+    assert not store.has_rows("adj_factors")
+    assert not store.has_rows("stock_dividends")
+    # Explicit factor tokens only fetch those datasets.
+    s2 = run_sync_all(
+        store,
+        provider,
+        FullMarketOptions(
+            start=dt.date(2024, 1, 2),
+            end=dt.date(2024, 3, 28),
+            stock_symbols=["600519"],
+            etf_symbols=["510300"],
+            index_symbols=["000300"],
+            datasets=["adj_factors", "stock_dividends"],
+        ),
+        today_fn=lambda: dt.date(2024, 3, 28),
+        job_id="job_factors_only",
+    )
+    assert s2["status"] == "succeeded"
+    assert [p["phase"] for p in s2["phases"]] == ["market_data"]
+    assert store.has_rows("adj_factors")
+    assert not store.has_rows("etf_bars")
+    assert not store.has_rows("etf_dividends")
