@@ -37,10 +37,16 @@ FACTOR_PANEL_SCHEMA: dict[str, pl.DataType] = {
 
 
 def factor_version_id(
-    factor: str, window: int, data_version: str, input_hash: str
+    factor: str,
+    window: int,
+    data_version: str,
+    input_hash: str,
+    min_observations: int | None = None,
 ) -> str:
     spec = factor_spec(factor)
     blob = f"{spec.name}|w={window}|v={spec.version}|dv={data_version}|in={input_hash}"
+    if min_observations is not None:
+        blob += f"|min_obs={int(min_observations)}"
     return "fv_" + hashlib.sha256(blob.encode("utf-8")).hexdigest()[:12]
 
 

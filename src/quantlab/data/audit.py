@@ -568,11 +568,18 @@ def _corporate_action_coverage(
                 else pl.lit(0.0, dtype=pl.Float64)
             ).alias("transfer"),
         ).drop_nulls(["symbol", "effective_date"])
-        dv = dv.filter((pl.col("cash") > 0) | (pl.col("bonus") > 0) | (pl.col("transfer") > 0))
+        dv = dv.filter(
+            (pl.col("cash") > 0) | (pl.col("bonus") > 0) | (pl.col("transfer") > 0)
+        ).filter(
+            (pl.col("effective_date") >= pl.lit(analysis_start, dtype=pl.Date))
+            & (pl.col("effective_date") <= pl.lit(analysis_end, dtype=pl.Date))
+        )
+        varying_syms = set(a.filter((pl.col("hfq_factor") - 1.0).abs() > 1e-6)["symbol"].unique().to_list())
         div_keys = dv.select("symbol", "effective_date").unique()
-        share_keys = dv.filter((pl.col("bonus") > 0) | (pl.col("transfer") > 0)).select(
-            "symbol", "effective_date"
-        ).unique()
+        share_keys = dv.filter(
+            ((pl.col("bonus") > 0) | (pl.col("transfer") > 0))
+            & pl.col("symbol").is_in(sorted(varying_syms))
+        ).select("symbol", "effective_date").unique()
     joined = chg.select("symbol", "effective_date").join(
         div_keys.with_columns(pl.lit(True).alias("_m")), on=["symbol", "effective_date"], how="left"
     )
@@ -1178,8 +1185,8 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
                 "min_date": min((e["min_date"] for e in etf_div_files if e.get("min_date")), default=None),
                 "max_date": max((e["max_date"] for e in etf_div_files if e.get("max_date")), default=None),
             },
+            "corporate_action_coverage": corp_ca_cov,
         },
-        "corporate_action_coverage": corp_ca_cov,
         "delisted": {
             "total": len(delisted_syms),
             "with_bars": len(delisted_with_bars),

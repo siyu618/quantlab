@@ -137,6 +137,9 @@ def test_factor_version_id_and_cache_path() -> None:
     v4 = factor_version_id("reversal_20", 10, "dv_a", "in_a")
     assert v1 == v2 and v1 != v3 and v1 != v4
     assert v1.startswith("fv_")
+    v_min = factor_version_id("volatility_20", 20, "dv_a", "in_a", min_observations=10)
+    assert v_min != v1
+    assert factor_version_id("volatility_20", 20, "dv_a", "in_a", min_observations=10) == v_min
     p = factor_cache_path(__import__("pathlib").Path("/tmp/art"), "reversal_20", 20, v1)
     assert p.name == f"reversal_20_w20_{v1}.parquet"
 

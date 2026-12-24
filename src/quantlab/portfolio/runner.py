@@ -700,7 +700,13 @@ def run_factor_analysis_from_store(
     ic_series = diag.pop("ic_series")
     quantile_means = diag.pop("quantile_means")
     fspec = factor_spec(config.factor)
-    fversion = factor_version_id(config.factor, config.lookback_days, data_version, input_hash)
+    fversion = factor_version_id(
+        config.factor,
+        config.lookback_days,
+        data_version,
+        input_hash,
+        min_observations=config.min_observations,
+    )
     notes.append(
         f"Factor '{config.factor}' (window {config.lookback_days} valid-bar observations) is "
         f"computed at close t from data <= t only; higher_is_better={fspec.higher_is_better}; "
@@ -847,7 +853,13 @@ def run_factor_compute_from_store(
         raise ReproducibilityError(
             f"expected input hash {expected_input_hash} but computed {input_hash}"
         )
-    fversion = factor_version_id(config.factor, config.lookback_days, data_version, input_hash)
+    fversion = factor_version_id(
+        config.factor,
+        config.lookback_days,
+        data_version,
+        input_hash,
+        min_observations=config.min_observations,
+    )
     cache_path = factor_cache_path(
         store.settings.artifacts_dir, config.factor, config.lookback_days, fversion
     )
