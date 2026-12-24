@@ -121,6 +121,33 @@ sources error) remain incomplete with `all_sources_failed`. Tests:
 `test_bars_empty_from_primary_is_valid_empty_without_eastmoney_fallback`,
 `test_bars_empty_after_failed_primary_records_fallback_gap`.
 After the fix, the 5 failed tasks were completed by `--failed-only` in 9.6 s.
+A follow-up improvement stops trying further fallbacks once two independent
+sources explicitly report "no history" for a symbol/range (records a
+`symbol_not_available` gap), avoiding slow Eastmoney retries for very old
+delisted codes absent from Sina/Tencent. The same check uncovered two real
+non-monotonic historical `hfq_factor` observations (`000568` 2002-11-11,
+`000789` 1999-12-29; decreases <0.5%). These are preserved as-is and now flagged
+as `factor_monotonic` warnings (with the event rows in details) instead of
+validation errors.
+
+### 1.7 py_mini_racer (V8) is not thread-safe
+
+**Finding (live).** Concurrent sync workers calling AKShare's
+`stock_zh_a_hist_sina` construct `py_mini_racer.MiniRacer` per call; at
+concurrency 16 the background process aborted with a fatal
+`address_pool_manager.cc: Check failed: !pool->IsInitialized()`. At the same
+time 16 simultaneous connections through the local proxy caused Sina
+handshake/read timeouts.
+
+**Fix.** The provider decodes Sina's kline payload with one shared, lock-guarded
+`MiniRacer` instance while HTTP requests (history + share table) run
+concurrently; the decoded records are parsed into the same raw columns/units as
+AKShare (`date/open/high/low/close/volume/amount/outstanding_share/turnover`).
+ETF Sina calls run under the same lock. Concurrency was kept conservative
+(6-8 workers, global min interval 0.3 s) after a 16-connection throughput test
+produced ReadTimeouts. Verified live on SH/SZ/STAR/ChiNext/BJ and delisted
+symbols (e.g. 600519 2,910 rows, 000005 2,131 rows, 920000 1,464 rows) with the
+same values as the AKShare path.
 
 ## 2. Existing invariants verified
 
@@ -169,7 +196,7 @@ After the fix, the 5 failed tasks were completed by `--failed-only` in 9.6 s.
 
 ```text
 uv run ruff check .                         → All checks passed!
-uv run pytest -o addopts="" -q              → 88 passed, 1 skipped (offline)
+uv run pytest -o addopts="" -q              → 91 passed, 1 skipped (offline)
 ```
 
 The skipped test is the opt-in live AKShare test (`QUANTLAB_RUN_LIVE=1`).
