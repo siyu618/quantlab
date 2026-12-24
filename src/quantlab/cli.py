@@ -44,7 +44,13 @@ from quantlab.experiments import (
     list_experiments,
     show_experiment,
 )
-from quantlab.factors import list_factors
+from quantlab.factors import (
+    FactorStore,
+    PreprocessConfig,
+    get_default_registry,
+    list_all_factors,
+    list_factors,
+)
 from quantlab.portfolio.config import (
     FactorAnalysisConfig,
     FactorComputeConfig,
@@ -1651,39 +1657,53 @@ def portfolio_run(
 def factor_list(
     as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
 ) -> None:
-    """List registered factors (name, window, formula, version)."""
-    factors = list_factors()
+    """List registered factors (Phase 2 + Phase 3 library + custom)."""
+    raw = list_all_factors()
+    factors = []
+    for f in raw:
+        row = dict(f)
+        row.setdefault("name", f.get("factor_id"))
+        row["higher_is_better"] = f.get("direction") == "higher_is_better"
+        row.setdefault("kind", f.get("implementation_kind"))
+        row.setdefault("window", (f.get("parameters") or {}).get("window"))
+        factors.append(row)
     if as_json:
-        _print_json({"factors": factors})
+        _print_json({"count": len(factors), "factors": factors})
         return
     table = Table(show_header=True, header_style="bold")
     table.add_column("Factor")
-    table.add_column("Kind")
+    table.add_column("Category")
     table.add_column("Window")
-    table.add_column("Higher is better")
+    table.add_column("Direction")
     table.add_column("Version")
     table.add_column("Formula")
     for f in factors:
         table.add_row(
-            f["name"],
-            f["kind"],
-            str(f["window"]),
-            "yes" if f["higher_is_better"] else "no",
-            str(f["version"]),
-            f["formula"],
+            str(f["name"]),
+            str(f.get("category", "")),
+            str(f.get("window")),
+            str(f.get("direction")),
+            str(f.get("version")),
+            str(f.get("formula")),
         )
     console.print(table)
+    console.print(f"[dim]{len(factors)} factors registered[/dim]")
 
 
 @factor_app.command("compute")
 def factor_compute(
     ctx: typer.Context,
+    factor_arg: str | None = typer.Argument(None, help="Factor name (optional positional form)."),
     factor: str = typer.Option("reversal_20", "--factor", help="Factor name (see `quantlab factor list`)."),
     lookback_days: int = typer.Option(0, "--lookback-days", help="Factor window (0 = factor default)."),
     start: str = typer.Option("2016-01-01", "--start", help="Start date YYYY-MM-DD."),
     end: str = typer.Option("2026-12-23", "--end", help="End date YYYY-MM-DD."),
     min_observations: int | None = typer.Option(None, "--min-observations", help="Minimum valid observations for rolling factors."),
-    warmup_days: int = typer.Option(0, "--warmup-days", help="Warm-up calendar days before start (0 = auto)."),
+    warmup_days: int = typer.Option(0, "--warmup-days", help="Warm-up calendar days before start (0 = auto; research default 420)."),
+    window_mode: str = typer.Option("valid_observations", "--window-mode", help="valid_observations | trading_days."),
+    max_calendar_span: int | None = typer.Option(None, "--max-calendar-span", help="Cap window calendar span (days); -1 disables."),
+    max_staleness: int = typer.Option(0, "--max-staleness", help="trading_days carry staleness limit (trading days)."),
+    missing_policy: str = typer.Option("drop", "--missing-policy", help="drop | carry."),
     no_cache: bool = typer.Option(False, "--no-cache", help="Recompute even if a cached factor version exists."),
     run_id: str | None = typer.Option(None, "--run-id", help="Explicit run id (default: generated)."),
     expected_data_version: str | None = typer.Option(None, "--expected-data-version", help="Fail if warehouse version differs."),
@@ -1693,6 +1713,64 @@ def factor_compute(
     """Compute and export a factor panel (Parquet/CSV) with versioning and cache."""
     state = _state(ctx)
     store = state.store()
+    if factor_arg:
+        factor = factor_arg
+    try:
+        from quantlab.factors import factor_spec as _fspec
+
+        default_window = _fspec(factor).window
+    except (ValueError, QuantlabError) as exc:
+        err_console.print(f"[red]factor compute error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    use_v3_path = (
+        window_mode != "valid_observations"
+        or max_calendar_span is not None
+        or max_staleness != 0
+        or missing_policy != "drop"
+        or (lookback_days > 0 and lookback_days != default_window)
+        or warmup_days > 0
+    )
+    if use_v3_path:
+        from quantlab.research.quick import compute_all_factors
+
+        try:
+            rows, info = compute_all_factors(
+                store,
+                start=parse_date(start),
+                end=parse_date(end),
+                factors=[factor],
+                window_mode=window_mode,
+                warmup_calendar_days=warmup_days or 420,
+                use_cache=not no_cache,
+                window=lookback_days or None,
+                min_observations=min_observations,
+                max_calendar_span=(-1 if max_calendar_span == -1 else max_calendar_span),
+            )
+        except (QuantlabError, ValueError) as exc:
+            err_console.print(f"[red]factor compute error:[/red] {exc}")
+            raise typer.Exit(code=1) from exc
+        row = rows[0]
+        payload = {
+            "run_id": run_id or f"fc_{row['factor_id']}",
+            "artifacts_dir": str(Path(row["cache_path"]).parent) if row.get("cache_path") else None,
+            "factor_path": row.get("cache_path"),
+            "cache_path": row.get("cache_path"),
+            "cache_hit": row.get("cache_hit"),
+            "data_version": info.get("data_version"),
+            "factor_version": row.get("implementation_hash"),
+            "summary": {"rows": row["rows"], "symbols": row["symbols"], "min_date": row["min_date"], "max_date": row["max_date"]},
+            "info": {"window_mode": row.get("window_mode"), "stale_rows": row.get("stale_rows"), **info},
+            "notes": [
+                f"window_mode={row.get('window_mode')}; max_calendar_span={max_calendar_span}; max_staleness={max_staleness}; missing_policy={missing_policy}"
+            ],
+        }
+        if as_json:
+            _print_json(payload)
+            return
+        console.print(f"[bold]quantlab factor compute[/bold]  factor={row['factor_id']} window_mode={row.get('window_mode')}")
+        console.print(f"  rows={row['rows']:,} symbols={row['symbols']} dates={row['min_date']}..{row['max_date']} stale={row['stale_rows']}")
+        console.print(f"  cache={row.get('cache_path')} cache_hit={row.get('cache_hit')}")
+        return
     try:
         config = FactorComputeConfig(
             start_date=parse_date(start),
@@ -1755,23 +1833,104 @@ def factor_compute(
 @factor_app.command("analyze")
 def factor_analyze(
     ctx: typer.Context,
-    factor: str = typer.Option("momentum_20", "--factor", help="Factor name (see `quantlab factor list`)."),
+    factor_arg: str | None = typer.Argument(None, help="Factor name (positional => Phase 3 full analysis)."),
+    factor: str = typer.Option("momentum_20", "--factor", help="Legacy Phase 2 factor analysis option."),
     lookback_days: int = typer.Option(0, "--lookback-days", help="Factor window (0 = factor default)."),
     start: str = typer.Option("2016-01-01", "--start", help="Analysis start date YYYY-MM-DD."),
     end: str = typer.Option("2026-12-23", "--end", help="Analysis end date YYYY-MM-DD."),
     horizon: int = typer.Option(5, "--horizon", help="Forward-return horizon in trading days."),
-    sample: str = typer.Option("monthly", "--sample", help="weekly | monthly sample dates."),
-    quantiles: int = typer.Option(5, "--quantiles", help="Number of quantile buckets."),
+    sample: str = typer.Option("monthly", "--sample", help="Legacy sample: weekly | monthly sample dates."),
+    quantiles: int = typer.Option(5, "--quantiles", help="Legacy/Phase 3 number of quantile buckets."),
     min_observations: int | None = typer.Option(None, "--min-observations", help="Minimum valid observations."),
     warmup_days: int = typer.Option(0, "--warmup-days", help="Calendar days loaded before start (0 = auto)."),
-    run_id: str | None = typer.Option(None, "--run-id", help="Explicit run id (default: generated)."),
+    full: bool = typer.Option(False, "--full", help="Run the Phase 3 full factor research analysis."),
+    window_mode: str = typer.Option("valid_observations", "--window-mode", help="valid_observations | trading_days."),
+    max_calendar_span: int | None = typer.Option(None, "--max-calendar-span", help="Cap window calendar span (days); -1 disables."),
+    sample_mode: str = typer.Option("complete_case", "--sample-mode", help="complete_case | delisting_adjusted | execution_aware."),
+    return_mode: str = typer.Option("close_to_close", "--return-mode", help="close_to_close | next_open_to_open | next_open_to_close | excess_return | market_adjusted_return."),
+    groups: int = typer.Option(0, "--groups", help="Phase 3 quantile groups (0 = 10)."),
+    bootstrap: int = typer.Option(0, "--bootstrap", help="Block bootstrap draws (0 = off)."),
+    top_n: int = typer.Option(30, "--top-n", help="Top-N for turnover analysis."),
+    no_extreme: bool = typer.Option(False, "--no-extreme", help="Skip extreme-rank analysis."),
+    no_stability: bool = typer.Option(False, "--no-stability", help="Skip stability breakdowns."),
+    no_turnover: bool = typer.Option(False, "--no-turnover", help="Skip turnover analysis."),
+    output: Path | None = typer.Option(None, "--output", "-o", help="Write full Phase 3 summary JSON to this path."),
+    run_id: str | None = typer.Option(None, "--run-id", help="Explicit legacy run id (default: generated)."),
     expected_data_version: str | None = typer.Option(None, "--expected-data-version", help="Fail if warehouse version differs."),
     expected_input_hash: str | None = typer.Option(None, "--expected-input-hash", help="Fail if input data hash differs."),
     as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
 ) -> None:
-    """Compute forward-return IC / RankIC and quantile spread for a factor."""
+    """Analyze a factor.
+
+    With a positional factor name (or ``--full``) runs the Phase 3 full research
+    analysis: IC/RankIC across decay horizons, quantile groups, extreme ranks,
+    decay, turnover and stability.  Without either, the legacy Phase 2
+    weekly/monthly-sample diagnostic is preserved unchanged.
+    """
     state = _state(ctx)
     store = state.store()
+    if factor_arg is not None or full:
+        from quantlab.research.quick import quick_analysis
+
+        fid = factor_arg or factor
+        try:
+            cfg_full, res = quick_analysis(
+                store,
+                fid,
+                start=parse_date(start),
+                end=parse_date(end),
+                horizon=horizon,
+                window_mode=window_mode,
+                window=lookback_days or None,
+                min_observations=min_observations,
+                max_calendar_span=(-1 if max_calendar_span == -1 else max_calendar_span),
+                sample=sample_mode,
+                return_mode=return_mode,
+                quantiles=groups or 10,
+                quantile_group_sets=tuple(sorted({5, groups or 10})),
+                quantile_horizons=(horizon,),
+                extreme_horizons=(horizon,),
+                include_extreme=not no_extreme,
+                include_stability=not no_stability,
+                include_turnover=not no_turnover,
+                top_n=top_n,
+                min_obs=20,
+                bootstrap=bootstrap,
+                warmup_calendar_days=warmup_days or 420,
+            )
+        except (QuantlabError, ValueError) as exc:
+            err_console.print(f"[red]factor analysis error:[/red] {exc}")
+            raise typer.Exit(code=1) from exc
+        payload = {
+            "factor_id": res.factor_id,
+            "definition": res.definition,
+            "config": cfg_full.to_dict(),
+            "config_hash": res.config_hash,
+            "data_version": res.data_version,
+            "summary": res.summary,
+            "data_quality": res.data_quality,
+            "frames": {k: v.shape for k, v in res.frames.items()},
+        }
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, default=str), encoding="utf-8")
+        if as_json:
+            _print_json(payload)
+            return
+        s = res.summary
+        ic = s["ic"]
+        pic = ic["primary_ic"]
+        pric = ic["primary_rank_ic"]
+        console.print(f"[bold]quantlab factor analyze (Phase 3 full)[/bold]  factor={res.factor_id}")
+        console.print(f"  data_version={res.data_version} window={start}..{end} horizon={horizon} sample={sample_mode} return_mode={return_mode}")
+        console.print(f"  IC mean={pic.get('mean')} std={pic.get('std')} NW t={((pic.get('newey_west') or {}).get('t_stat'))}")
+        console.print(f"  RankIC mean={pric.get('mean')} std={pric.get('std')} NW t={((pric.get('newey_west') or {}).get('t_stat'))} p={((pric.get('newey_west') or {}).get('p_value'))}")
+        qk = f"h{horizon}_g{groups or 10}"
+        q = (s.get("quantile") or {}).get(qk) or {}
+        console.print(f"  groups={groups or 10} top-minus-bottom={((q.get('top_minus_bottom') or {}).get('mean_forward_return'))} monotonicity={((q.get('monotonicity') or {}).get('spearman_group_index_vs_mean_return'))}")
+        if output is not None:
+            console.print(f"  summary JSON: {output}")
+        return
     try:
         config = FactorAnalysisConfig(
             start_date=parse_date(start),
@@ -2112,6 +2271,777 @@ def report_generate(
         _print_json({"run_id": run_id, "run_kind": kind or "backtest", "report_path": str(path)})
     else:
         console.print(f"Report for {run_id} written to {path}")
+
+
+# ---------------------------------------------------------- Phase 3 factor commands
+@factor_app.command("show")
+def factor_show(
+    factor: str = typer.Argument(..., help="Factor name / alias."),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
+) -> None:
+    """Show full metadata for one factor definition."""
+    registry = get_default_registry()
+    try:
+        key = registry.resolve_id(factor)
+        defn = registry.get(key, allow_disabled=True)
+    except Exception as exc:  # noqa: BLE001
+        err_console.print(f"[red]factor show error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    payload = defn.to_dict()
+    payload["aliases"] = sorted(a for a, t in registry._aliases.items() if t == key)
+    payload["disabled"] = registry.is_disabled(key)
+    if as_json:
+        _print_json(payload)
+        return
+    table = Table(show_header=True, header_style="bold", title=f"{defn.factor_id} — {defn.display_name}")
+    table.add_column("Field")
+    table.add_column("Value")
+    for k in (
+        "factor_id", "name", "display_name", "category", "direction", "formula", "description",
+        "required_fields", "parameters", "lookback", "min_observations", "version", "author",
+        "created_at", "source", "hypothesis", "dependency", "implementation_kind",
+        "implementation_hash", "enabled", "notes", "aliases", "disabled",
+    ):
+        table.add_row(k, json.dumps(payload.get(k), ensure_ascii=False) if isinstance(payload.get(k), (dict, list)) else str(payload.get(k)))
+    console.print(table)
+
+
+@factor_app.command("compute-all")
+def factor_compute_all(
+    ctx: typer.Context,
+    factors: str | None = typer.Option(None, "--factors", help="Comma-separated factors (default: all built-in)."),
+    start: str = typer.Option("2016-01-01", "--start", help="Start date YYYY-MM-DD."),
+    end: str = typer.Option("2025-12-31", "--end", help="End date YYYY-MM-DD."),
+    window_mode: str = typer.Option("valid_observations", "--window-mode", help="valid_observations | trading_days."),
+    window: int | None = typer.Option(None, "--window", help="Override factor window."),
+    min_observations: int | None = typer.Option(None, "--min-observations", help="Override min observations."),
+    max_calendar_span: int | None = typer.Option(None, "--max-calendar-span", help="Window calendar span cap; -1 disables."),
+    warmup_days: int = typer.Option(420, "--warmup-days", help="Warm-up calendar days."),
+    markets: str = typer.Option("SH,SZ", "--markets", help="Comma-separated markets."),
+    boards: str | None = typer.Option(None, "--boards", help="Comma-separated boards."),
+    no_cache: bool = typer.Option(False, "--no-cache", help="Recompute all panels."),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
+) -> None:
+    """Batch-compute and cache raw factor panels for the built-in library."""
+    from quantlab.research.quick import compute_all_factors
+
+    state = _state(ctx)
+    store = state.store()
+    flist = [x.strip() for x in factors.split(",") if x.strip()] if factors else None
+    try:
+        rows, info = compute_all_factors(
+            store,
+            start=parse_date(start),
+            end=parse_date(end),
+            factors=flist,
+            window_mode=window_mode,
+            warmup_calendar_days=warmup_days,
+            markets=tuple(x.strip().upper() for x in markets.split(",") if x.strip()),
+            boards=tuple(x.strip() for x in (boards or "").split(",") if x.strip()),
+            use_cache=not no_cache,
+            window=window,
+            min_observations=min_observations,
+            max_calendar_span=(-1 if max_calendar_span == -1 else max_calendar_span),
+        )
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]factor compute-all error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    payload = {"info": info, "factors": rows}
+    if as_json:
+        _print_json(payload)
+        return
+    table = Table(show_header=True, header_style="bold", title="Factor compute-all")
+    for col in ("Factor", "Rows", "Symbols", "Dates", "Stale", "Cache hit", "Seconds"):
+        table.add_column(col)
+    for r in rows:
+        table.add_row(
+            r["factor_id"], f"{r['rows']:,}", str(r["symbols"]), f"{r['min_date']}..{r['max_date']}",
+            str(r["stale_rows"]), "yes" if r["cache_hit"] else "no", f"{r['elapsed_seconds']:.2f}",
+        )
+    console.print(table)
+    console.print(f"[dim]window_mode={window_mode} data_version={info['data_version']} total={info['total_elapsed_seconds']:.2f}s[/dim]")
+
+
+def _quick_research_config(
+    factors: list[str],
+    *,
+    start: str,
+    end: str,
+    horizon: int,
+    title: str,
+    hypothesis: str,
+    research_type: str,
+    research_id: str | None,
+    window_mode: str = "valid_observations",
+    include_correlation: bool = True,
+    quick: bool = True,
+    top_n: int = 30,
+    markets: str = "SH,SZ",
+    sample: str = "complete_case",
+    return_mode: str = "close_to_close",
+    bootstrap: int = 0,
+    research_stage: str = "exploratory",
+    quantiles: int = 10,
+):
+    from quantlab.research.engine import FactorSpecConfig, ResearchConfig
+
+    return ResearchConfig(
+        research_id=research_id or "",
+        title=title,
+        hypothesis=hypothesis,
+        research_type=research_type,
+        research_stage=research_stage,
+        factors=[FactorSpecConfig(f) for f in factors],
+        start_date=parse_date(start),
+        end_date=parse_date(end),
+        markets=tuple(x.strip().upper() for x in markets.split(",") if x.strip()),
+        window_mode=window_mode,
+        preprocess=PreprocessConfig(),
+        primary_horizon=horizon,
+        quantile_horizons=(horizon,) if quick else (1, 5, 20),
+        extreme_horizons=(horizon,) if quick else (1, 5, 10, 20),
+        quantiles=quantiles,
+        quantile_group_sets=(5, 10) if quick else (5, 10, 20),
+        sample=sample,
+        return_mode=return_mode,
+        top_n=top_n,
+        include_extreme=not quick,
+        include_stability=not quick,
+        include_turnover=True,
+        include_correlation=include_correlation,
+        include_quantile_median=not quick,
+        include_characteristics=not quick,
+        bootstrap=bootstrap,
+    )
+
+
+@factor_app.command("analyze-all")
+def factor_analyze_all(
+    ctx: typer.Context,
+    factors: str | None = typer.Option(None, "--factors", help="Comma-separated factors (default: all 39 built-in)."),
+    start: str = typer.Option("2016-01-01", "--start", help="Start date YYYY-MM-DD."),
+    end: str = typer.Option("2025-12-31", "--end", help="End date YYYY-MM-DD."),
+    horizon: int = typer.Option(5, "--horizon", help="Primary horizon (trading days)."),
+    window_mode: str = typer.Option("valid_observations", "--window-mode", help="valid_observations | trading_days."),
+    full: bool = typer.Option(False, "--full", help="Full extreme/stability analyses (slower)."),
+    top_n: int = typer.Option(30, "--top-n", help="Top-N for turnover."),
+    research_id: str | None = typer.Option(None, "--research-id", help="Explicit research id."),
+    force: bool = typer.Option(False, "--force", help="Rerun even if a completed run exists."),
+    bootstrap: int = typer.Option(0, "--bootstrap", help="Block bootstrap draws (0 = off)."),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
+) -> None:
+    """Batch-evaluate the factor library (IC/RankIC/quantiles/turnover/decay/correlation/FDR)."""
+    from quantlab.research.engine import run_research
+    from quantlab.research.quick import ALL_BUILTIN_FACTORS
+
+    state = _state(ctx)
+    store = state.store()
+    flist = [x.strip() for x in factors.split(",") if x.strip()] if factors else list(ALL_BUILTIN_FACTORS)
+    cfg = _quick_research_config(
+        flist,
+        start=start,
+        end=end,
+        horizon=horizon,
+        title=f"Factor library batch evaluation {start}..{end}",
+        hypothesis="批量评价内置量价因子库，识别信号、稳定性、换手与冗余；仅作研究记录。",
+        research_type="batch_evaluation",
+        research_id=research_id or f"res_factor_library_{start}_{end}_h{horizon}",
+        window_mode=window_mode,
+        include_correlation=True,
+        quick=not full,
+        top_n=top_n,
+        bootstrap=bootstrap,
+    )
+    try:
+        meta = run_research(store, cfg, force=force)
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]factor analyze-all error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    rd = Path(meta["artifacts_dir"])
+    summary = json.loads((rd / "factor_summary.json").read_text(encoding="utf-8")) if (rd / "factor_summary.json").exists() else {}
+    lib = summary.get("library_summary") or []
+    payload = {
+        "research_id": meta["run_id"],
+        "artifacts_dir": str(rd),
+        "status": meta.get("status"),
+        "data_version": meta.get("data_version"),
+        "elapsed_seconds": meta.get("elapsed_seconds"),
+        "n_factors": len(lib),
+        "library_summary": lib,
+        "report_path": str(rd / "report.html"),
+        "overview_path": str(rd / "factor_library_overview.html"),
+        "resumed": meta.get("resumed", False),
+    }
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]quantlab factor analyze-all[/bold]  research_id={meta['run_id']} status={meta.get('status')}")
+    console.print(f"  factors={len(lib)} data_version={meta.get('data_version')} elapsed={meta.get('elapsed_seconds')}s")
+    console.print(f"  summary: {rd / 'factor_summary.json'}")
+    console.print(f"  overview: {rd / 'factor_library_overview.html'}")
+    console.print(f"  report:   {rd / 'report.html'}")
+
+
+@factor_app.command("compare")
+def factor_compare(
+    ctx: typer.Context,
+    factor_a: str = typer.Argument(..., help="First factor."),
+    factor_b: str = typer.Argument(..., help="Second factor."),
+    start: str = typer.Option("2016-01-01", "--start"),
+    end: str = typer.Option("2025-12-31", "--end"),
+    horizon: int = typer.Option(5, "--horizon"),
+    window_mode: str = typer.Option("valid_observations", "--window-mode"),
+    force: bool = typer.Option(False, "--force"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Compare two factors on the same data version and window."""
+    from quantlab.research.engine import run_research
+
+    state = _state(ctx)
+    store = state.store()
+    cfg = _quick_research_config(
+        [factor_a, factor_b], start=start, end=end, horizon=horizon,
+        title=f"Compare {factor_a} vs {factor_b}",
+        hypothesis=f"比较 {factor_a} 与 {factor_b} 的预测能力、分组收益与相关性。",
+        research_type="factor_comparison",
+        research_id=f"res_compare_{factor_a}__{factor_b}_{start}_{end}_h{horizon}",
+        window_mode=window_mode, include_correlation=True, quick=True,
+    )
+    try:
+        meta = run_research(store, cfg, force=force)
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]factor compare error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    rd = Path(meta["artifacts_dir"])
+    summary = json.loads((rd / "factor_summary.json").read_text(encoding="utf-8"))
+    payload = {
+        "research_id": meta["run_id"],
+        "artifacts_dir": str(rd),
+        "data_version": meta.get("data_version"),
+        "library_summary": summary.get("library_summary"),
+        "correlation": summary.get("correlation"),
+        "report_path": str(rd / "report.html"),
+        "overview_path": str(rd / "factor_library_overview.html"),
+    }
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]quantlab factor compare[/bold]  {factor_a} vs {factor_b}  research_id={meta['run_id']}")
+    for r in summary.get("library_summary") or []:
+        console.print(
+            f"  {r['factor_id']}: IC={r.get('ic_mean')} RankIC={r.get('rank_ic_mean')} "
+            f"NW t={r.get('rank_ic_nw_t_stat')} 10组多空={r.get('group10_spread')} mono={r.get('group10_monotonicity')}"
+        )
+    pairs = (summary.get("correlation") or {}).get("high_corr_pairs") or []
+    console.print(f"  correlation artifacts: {rd / 'correlation.parquet'} (high_corr_pairs={len(pairs)})")
+
+
+@factor_app.command("correlation")
+def factor_correlation(
+    ctx: typer.Context,
+    factors: str | None = typer.Option(None, "--factors", help="Comma-separated factors (default: 8 legacy factors)."),
+    start: str = typer.Option("2016-01-01", "--start"),
+    end: str = typer.Option("2025-12-31", "--end"),
+    horizon: int = typer.Option(5, "--horizon"),
+    window_mode: str = typer.Option("valid_observations", "--window-mode"),
+    force: bool = typer.Option(False, "--force"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Correlation, redundancy, clustering and incremental prediction across factors."""
+    from quantlab.research.engine import run_research
+
+    state = _state(ctx)
+    store = state.store()
+    default_factors = ["reversal_5", "reversal_10", "reversal_20", "momentum_20", "momentum_60", "volatility_20", "amount_mean_20", "volume_ratio_20"]
+    flist = [x.strip() for x in factors.split(",") if x.strip()] if factors else default_factors
+    if len(flist) < 2:
+        raise typer.BadParameter("correlation requires at least two factors")
+    cfg = _quick_research_config(
+        flist, start=start, end=end, horizon=horizon,
+        title="Factor correlation analysis",
+        hypothesis="分析因子间截面相关性、因子收益相关性、聚类与正交化增量预测能力，识别冗余因子。",
+        research_type="correlation_analysis",
+        research_id=f"res_correlation_{len(flist)}f_{start}_{end}_h{horizon}",
+        window_mode=window_mode, include_correlation=True, quick=True,
+    )
+    try:
+        meta = run_research(store, cfg, force=force)
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]factor correlation error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    rd = Path(meta["artifacts_dir"])
+    corr = json.loads((rd / "correlation_summary.json").read_text(encoding="utf-8")) if (rd / "correlation_summary.json").exists() else {}
+    payload = {"research_id": meta["run_id"], "artifacts_dir": str(rd), "data_version": meta.get("data_version"), "correlation": corr, "correlation_path": str(rd / "correlation.parquet")}
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]quantlab factor correlation[/bold]  research_id={meta['run_id']}")
+    console.print(f"  high correlation pairs (>=0.7): {len(corr.get('high_corr_pairs') or [])}")
+    for p in (corr.get("high_corr_pairs") or [])[:20]:
+        console.print(f"    {p['factor_a']} vs {p['factor_b']}: {p['correlation']:.3f} ({p['classification']})")
+    console.print(f"  clusters: {json.dumps(corr.get('clusters', []), ensure_ascii=False)[:800]}")
+    console.print(f"  artifacts: {rd}")
+
+
+@factor_app.command("decay")
+def factor_decay_cmd(
+    ctx: typer.Context,
+    factor: str = typer.Argument(..., help="Factor name."),
+    start: str = typer.Option("2016-01-01", "--start"),
+    end: str = typer.Option("2025-12-31", "--end"),
+    window_mode: str = typer.Option("valid_observations", "--window-mode"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Factor IC decay, autocorrelation, half-life and turnover/cost vs horizon."""
+    from quantlab.research.quick import quick_analysis
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        cfg, res = quick_analysis(
+            store, factor, start=parse_date(start), end=parse_date(end), horizon=5,
+            window_mode=window_mode, include_extreme=False, include_stability=False,
+            include_turnover=False, include_quantile_median=False, quantile_horizons=(5,),
+        )
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]factor decay error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    payload = {"factor_id": res.factor_id, "data_version": res.data_version, "decay": res.summary["decay"], "rows": res.frames["factor_decay"].to_dicts()}
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]quantlab factor decay[/bold]  {res.factor_id}  data_version={res.data_version}")
+    for r in payload["rows"]:
+        console.print(
+            f"  h={r['horizon']:>2} IC={r.get('ic_mean')} RankIC={r.get('rank_ic_mean')} "
+            f"autocorr={r.get('factor_autocorrelation')} turnover={r.get('turnover_one_way')} "
+            f"ann_cost={r.get('annualized_cost_drag')}"
+        )
+    console.print(f"  half-life RankIC: {json.dumps(res.summary['decay'].get('half_life_rank_ic'), ensure_ascii=False)}")
+
+
+@factor_app.command("quantile")
+def factor_quantile_cmd(
+    ctx: typer.Context,
+    factor: str = typer.Argument(..., help="Factor name."),
+    groups: int = typer.Option(10, "--groups", help="Number of quantile groups (5/10/20/50/custom)."),
+    horizon: int = typer.Option(5, "--horizon", help="Forward-return horizon (trading days)."),
+    start: str = typer.Option("2016-01-01", "--start"),
+    end: str = typer.Option("2025-12-31", "--end"),
+    window_mode: str = typer.Option("valid_observations", "--window-mode"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Quantile group returns, risk, monotonicity and non-overlapping NAV."""
+    from quantlab.research.quick import quick_analysis
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        cfg, res = quick_analysis(
+            store, factor, start=parse_date(start), end=parse_date(end), horizon=horizon,
+            window_mode=window_mode, quantiles=groups, quantile_group_sets=(groups,),
+            quantile_horizons=(horizon,), include_extreme=False, include_stability=False,
+            include_turnover=False,
+        )
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]factor quantile error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    qkey = f"h{horizon}_g{groups}"
+    q = (res.summary.get("quantile") or {}).get(qkey) or {}
+    payload = {"factor_id": res.factor_id, "data_version": res.data_version, "horizon": horizon, "n_groups": groups, "quantile": q, "groups": res.frames["quantile_returns"].filter((pl.col("horizon") == horizon) & (pl.col("n_groups") == groups)).to_dicts()}
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]quantlab factor quantile[/bold]  {res.factor_id} groups={groups} horizon={horizon}")
+    for g in q.get("groups") or []:
+        console.print(
+            f"  Q{g['quantile']:>2}: mean={g.get('mean_forward_return')} median={g.get('median_forward_return')} "
+            f"ann={((g.get('nav') or {}).get('annualized_return'))} sharpe={((g.get('nav') or {}).get('sharpe'))} "
+            f"maxdd={((g.get('nav') or {}).get('max_drawdown'))} n={g.get('avg_stocks_per_date')}"
+        )
+    console.print(f"  top-minus-bottom={((q.get('top_minus_bottom') or {}).get('mean_forward_return'))} monotonicity={((q.get('monotonicity') or {}).get('spearman_group_index_vs_mean_return'))}")
+
+
+@factor_app.command("extreme")
+def factor_extreme_cmd(
+    ctx: typer.Context,
+    factor: str = typer.Argument(..., help="Factor name."),
+    horizon: int = typer.Option(5, "--horizon", help="Forward-return horizon (trading days)."),
+    start: str = typer.Option("2016-01-01", "--start"),
+    end: str = typer.Option("2025-12-31", "--end"),
+    window_mode: str = typer.Option("valid_observations", "--window-mode"),
+    window: int | None = typer.Option(None, "--window", help="Override factor window."),
+    sample: str = typer.Option("complete_case", "--sample"),
+    return_mode: str = typer.Option("close_to_close", "--return-mode"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Extreme rank bands (cumulative & exclusive) and nonlinearity diagnostics."""
+    from quantlab.research.quick import quick_analysis
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        cfg, res = quick_analysis(
+            store, factor, start=parse_date(start), end=parse_date(end), horizon=horizon,
+            window_mode=window_mode, window=window, sample=sample, return_mode=return_mode,
+            include_extreme=True, include_stability=False, include_turnover=False,
+            quantile_horizons=(horizon,), extreme_horizons=(horizon,),
+        )
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]factor extreme error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    payload = {
+        "factor_id": res.factor_id,
+        "data_version": res.data_version,
+        "horizon": horizon,
+        "extreme": res.summary.get("extreme"),
+        "groups": res.frames["extreme_groups"].to_dicts(),
+    }
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]quantlab factor extreme[/bold]  {res.factor_id} horizon={horizon} sample={sample}")
+    for r in res.frames["extreme_groups"].filter(pl.col("band_family").is_in(["cumulative_absolute_rank", "exclusive_absolute_rank"])).to_dicts():
+        console.print(
+            f"  [{r['band_family'][:10]}] {r['band']:<10} mean={r.get('mean_forward_return')} "
+            f"loss={r.get('prob_loss')} <-10%={r.get('prob_below_-10pct')} n={r.get('n_obs')} "
+            f"delist={r.get('future_delisted_ratio')} supercent={r.get('st_ratio')}"
+        )
+    nl = (res.summary.get("extreme") or {}).get("nonlinearity") or {}
+    console.print(f"  nonlinearity: {json.dumps(nl, ensure_ascii=False)}")
+
+
+@factor_app.command("cache")
+def factor_cache_cmd(
+    ctx: typer.Context,
+    action: str = typer.Argument("status", help="status | clear"),
+    factor: str | None = typer.Option(None, "--factor", help="Filter/clear one factor."),
+    layer: str | None = typer.Option(None, "--layer", help="raw | preprocessed."),
+    data_version: str | None = typer.Option(None, "--data-version", help="Filter/clear a data version."),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
+) -> None:
+    """Inspect or invalidate the local FactorStore cache."""
+    state = _state(ctx)
+    fstore = FactorStore(state.settings.artifacts_dir)
+    if action == "clear":
+        n = fstore.invalidate(factor_id=factor, layer=layer, data_version=data_version)
+        payload = {"action": "clear", "removed_entries": n, "status": fstore.status()}
+    elif action == "status":
+        payload = {"action": "status", "status": fstore.status(), "entries": fstore.entries(factor_id=factor, layer=layer, data_version=data_version)}
+    else:
+        raise typer.BadParameter("action must be status or clear")
+    if as_json:
+        _print_json(payload)
+        return
+    st = payload["status"]
+    console.print(f"[bold]FactorStore[/bold]  root={st['root']}")
+    console.print(f"  entries={st['entries']} by_layer={st['entries_by_layer']} missing_files={st['missing_files']} size={st['total_mb']} MB")
+    console.print(f"  data_versions={st['data_versions']}")
+    if action == "clear":
+        console.print(f"  removed={payload['removed_entries']} entries")
+
+
+# ---------------------------------------------------------- Phase 3 research commands
+research_app = typer.Typer(help="Factor research experiments (run/list/show/compare/replay/report/overview/search).", no_args_is_help=True)
+app.add_typer(research_app, name="research")
+
+
+@research_app.command("run")
+def research_run_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(..., "--config", "-c", help="Research YAML config path."),
+    research_id: str | None = typer.Option(None, "--research-id", help="Explicit research id."),
+    background: bool = typer.Option(False, "--background", help="Run detached and return immediately."),
+    force: bool = typer.Option(False, "--force", help="Rerun even if a completed run exists."),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
+) -> None:
+    """Run (or resume) a factor research experiment from YAML config."""
+    from quantlab.research.engine import default_research_id, load_research_config, run_research
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        cfg = load_research_config(config)
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]research config error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if research_id:
+        cfg.research_id = research_id
+    rid = default_research_id(cfg)
+    if background:
+        rd = state.settings.artifacts_dir / "research" / rid
+        rd.mkdir(parents=True, exist_ok=True)
+        log_path = rd / "job.log"
+        cmd = [
+            sys.executable, "-m", "quantlab",
+            "--data-dir", str(state.settings.data_dir),
+            "--artifacts-dir", str(state.settings.artifacts_dir),
+            "research", "run", "--config", str(config), "--research-id", rid,
+        ]
+        if force:
+            cmd.append("--force")
+        env = dict(os.environ)
+        env["QUANTLAB_DATA_DIR"] = str(state.settings.data_dir)
+        env["QUANTLAB_ARTIFACTS_DIR"] = str(state.settings.artifacts_dir)
+        with log_path.open("a", encoding="utf-8") as lf:
+            proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+        payload = {"research_id": rid, "status": "running", "pid": proc.pid, "log_path": str(log_path), "artifacts_dir": str(rd)}
+        if as_json:
+            _print_json(payload)
+        else:
+            console.print(f"[bold]research run (background)[/bold] research_id={rid} pid={proc.pid}")
+            console.print(f"  log: {log_path}")
+            console.print(f"  check: quantlab research show --id {rid}")
+        return
+    try:
+        meta = run_research(store, cfg, research_id=rid or None, force=force)
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]research run error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    rd = Path(meta['artifacts_dir'])
+    summary = json.loads((rd / "factor_summary.json").read_text(encoding="utf-8")) if (rd / "factor_summary.json").exists() else {}
+    payload = {
+        "research_id": meta.get("run_id"),
+        "status": meta.get("status"),
+        "data_version": meta.get("data_version"),
+        "config_hash": meta.get("config_hash"),
+        "input_hash": meta.get("input_hash"),
+        "elapsed_seconds": meta.get("elapsed_seconds"),
+        "peak_rss_bytes": meta.get("peak_rss_bytes"),
+        "artifacts_dir": str(rd),
+        "resumed": meta.get("resumed", False),
+        "library_summary": summary.get("library_summary"),
+        "report_path": str(rd / "report.html"),
+        "overview_path": str(rd / "factor_library_overview.html"),
+    }
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]quantlab research run[/bold]  research_id={meta.get('run_id')} status={meta.get('status')}")
+    console.print(f"  data_version={meta.get('data_version')} elapsed={meta.get('elapsed_seconds')}s resumed={meta.get('resumed', False)}")
+    console.print(f"  artifacts: {rd}")
+    console.print(f"  report:    {rd / 'report.html'}")
+    console.print(f"  overview:  {rd / 'factor_library_overview.html'}")
+    for r in summary.get("library_summary") or []:
+        console.print(f"  {r['factor_id']}: IC={r.get('ic_mean')} RankIC={r.get('rank_ic_mean')} NW t={r.get('rank_ic_nw_t_stat')} q={r.get('fdr_q_value_rank_ic')}")
+
+
+@research_app.command("list")
+def research_list_cmd(
+    ctx: typer.Context,
+    status: str | None = typer.Option(None, "--status"),
+    factor: str | None = typer.Option(None, "--factor"),
+    research_type: str | None = typer.Option(None, "--type"),
+    search: str | None = typer.Option(None, "--search"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """List research experiments under artifacts/research."""
+    from quantlab.research.manager import list_research
+
+    state = _state(ctx)
+    rows = list_research(state.settings.artifacts_dir, status=status, factor=factor, research_type=research_type, search=search)
+    if as_json:
+        _print_json({"research": rows, "count": len(rows)})
+        return
+    table = Table(show_header=True, header_style="bold")
+    for col in ("Research ID", "Status", "Type", "Stage", "Factors", "Best RankIC", "Elapsed s", "Data version"):
+        table.add_column(col)
+    for r in rows:
+        table.add_row(
+            str(r["research_id"]), str(r["status"]), str(r.get("research_type") or ""),
+            str(r.get("research_stage") or ""), ",".join(r.get("factors") or [])[:48],
+            f"{r.get('best_factor_rank_ic'):.4f}" if isinstance(r.get("best_factor_rank_ic"), (int, float)) else "-",
+            f"{r.get('elapsed_seconds'):.1f}" if isinstance(r.get("elapsed_seconds"), (int, float)) else "-",
+            str(r.get("data_version") or ""),
+        )
+    console.print(table)
+    console.print(f"[dim]{len(rows)} research experiment(s)[/dim]")
+
+
+@research_app.command("show")
+def research_show_cmd(
+    ctx: typer.Context,
+    research_id: str = typer.Option(..., "--id", help="Research id."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show one research experiment (metadata, config, library summary, artifacts)."""
+    from quantlab.research.manager import show_research
+
+    state = _state(ctx)
+    try:
+        payload = show_research(state.settings.artifacts_dir, research_id)
+    except QuantlabError as exc:
+        err_console.print(f"[red]research show error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(payload)
+        return
+    meta = payload.get("metadata") or {}
+    console.print(f"[bold]{research_id}[/bold]  status={meta.get('status')} type={meta.get('research_type')} stage={meta.get('research_stage')}")
+    console.print(f"  data_version={payload.get('data_version')} config_hash={meta.get('config_hash')} elapsed={meta.get('elapsed_seconds')}s")
+    if payload.get("hypothesis"):
+        console.print(f"  hypothesis: {str(payload['hypothesis']).splitlines()[0][:200]}")
+    table = Table(show_header=True, header_style="bold")
+    for col in ("Factor", "IC", "RankIC", "RankICIR", "NW t", "FDR q", "10组多空", "单调性", "Top年化", "换手", "年化成本"):
+        table.add_column(col)
+    for r in payload.get("library_summary") or []:
+        def f(v, d=4):
+            return f"{v:.{d}f}" if isinstance(v, (int, float)) else "-"
+        table.add_row(
+            str(r.get("factor_id")), f(r.get("ic_mean")), f(r.get("rank_ic_mean")), f(r.get("rank_icir"), 3),
+            f(r.get("rank_ic_nw_t_stat"), 2), f(r.get("fdr_q_value_rank_ic")), f(r.get("group10_spread")),
+            f(r.get("group10_monotonicity"), 3), f(r.get("long_only_top_annualized"), 3),
+            f(r.get("turnover_one_way"), 3), f(r.get("annualized_cost_drag"), 3),
+        )
+    console.print(table)
+    console.print(f"  artifacts: {payload.get('artifacts_dir')}")
+    if meta.get("error"):
+        console.print(f"  error: {meta['error']}", style="red")
+
+
+@research_app.command("compare")
+def research_compare_cmd(
+    ctx: typer.Context,
+    id_a: str = typer.Argument(..., help="First research id."),
+    id_b: str = typer.Argument(..., help="Second research id."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Compare library metrics of two research experiments."""
+    from quantlab.research.manager import compare_research
+
+    state = _state(ctx)
+    try:
+        payload = compare_research(state.settings.artifacts_dir, id_a, id_b)
+    except QuantlabError as exc:
+        err_console.print(f"[red]research compare error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]research compare[/bold]  {id_a} vs {id_b}")
+    console.print(f"  data_version: {payload.get('data_version_a')} vs {payload.get('data_version_b')}")
+    table = Table(show_header=True, header_style="bold")
+    for col in ("Factor", "Metric", "Run A", "Run B", "Delta"):
+        table.add_column(col)
+    for d in payload.get("metric_diffs") or []:
+        va = f"{d['run_a']:.5f}" if isinstance(d.get("run_a"), (int, float)) else str(d.get("run_a"))
+        vb = f"{d['run_b']:.5f}" if isinstance(d.get("run_b"), (int, float)) else str(d.get("run_b"))
+        vd = f"{d['delta']:+.5f}" if isinstance(d.get("delta"), (int, float)) else "-"
+        table.add_row(str(d["factor_id"]), str(d["metric"]), va, vb, vd)
+    console.print(table)
+
+
+@research_app.command("replay")
+def research_replay_cmd(
+    ctx: typer.Context,
+    research_id: str = typer.Option(..., "--id", help="Research id to replay."),
+    keep: bool = typer.Option(False, "--keep", help="Keep replay artifacts."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Re-run a saved experiment config and verify artifact reproducibility."""
+    from quantlab.research.manager import replay_research
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        payload = replay_research(store, research_id, keep=keep)
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]research replay error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]research replay[/bold]  {research_id} -> {payload['replay_research_id']}  identical={payload['identical']}")
+    for c in payload.get("checks") or []:
+        console.print(f"  {c['artifact']}: {'OK' if c['identical'] else 'DIFF'}")
+    if payload.get("mismatches"):
+        console.print(f"  mismatches: {payload['mismatches']}", style="red")
+
+
+@research_app.command("report")
+def research_report_cmd(
+    ctx: typer.Context,
+    research_id: str = typer.Option(..., "--id", help="Research id."),
+    output: Path | None = typer.Option(None, "--output", "-o", help="Output HTML path (default: artifacts/research/<id>/report.html)."),
+    overview: bool = typer.Option(False, "--overview", help="Generate the factor library overview instead."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Regenerate the HTML research report from saved artifacts."""
+    from quantlab.research.report_html import (
+        generate_factor_library_overview,
+        generate_factor_report,
+    )
+
+    state = _state(ctx)
+    rd = state.settings.artifacts_dir / "research" / research_id
+    if not (rd / "factor_summary.json").exists():
+        err_console.print(f"[red]research report error:[/red] research {research_id!r} artifacts not found in {rd}")
+        raise typer.Exit(code=1)
+    try:
+        path = generate_factor_library_overview(rd) if overview else generate_factor_report(rd)
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(path.read_bytes())
+            path = output
+    except Exception as exc:  # noqa: BLE001
+        err_console.print(f"[red]research report error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    payload = {"research_id": research_id, "report_path": str(path), "kind": "overview" if overview else "factor_report"}
+    if as_json:
+        _print_json(payload)
+    else:
+        console.print(f"Report for {research_id} written to {path}")
+
+
+@research_app.command("overview")
+def research_overview_cmd(
+    ctx: typer.Context,
+    research_id: str = typer.Option(..., "--id", help="Research id."),
+    output: Path | None = typer.Option(None, "--output", "-o", help="Output HTML path."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate the static interactive Factor Library Overview HTML."""
+    from quantlab.research.report_html import generate_factor_library_overview
+
+    state = _state(ctx)
+    rd = state.settings.artifacts_dir / "research" / research_id
+    if not (rd / "factor_summary.json").exists():
+        err_console.print(f"[red]research overview error:[/red] research {research_id!r} not found in {rd}")
+        raise typer.Exit(code=1)
+    try:
+        path = generate_factor_library_overview(rd)
+        if output is not None:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(path.read_bytes())
+            path = output
+    except Exception as exc:  # noqa: BLE001
+        err_console.print(f"[red]research overview error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    payload = {"research_id": research_id, "overview_path": str(path)}
+    if as_json:
+        _print_json(payload)
+    else:
+        console.print(f"Factor library overview for {research_id} written to {path}")
+
+
+@research_app.command("search")
+def research_search_cmd(
+    ctx: typer.Context,
+    query: str = typer.Option(..., "--query", "-q", help="Search text (hypothesis / title / factors)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Search prior research records to see whether a similar hypothesis was tested."""
+    from quantlab.research.manager import search_research
+
+    state = _state(ctx)
+    payload = search_research(state.settings.artifacts_dir, query)
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]research search[/bold]  query={query!r}  matches={payload['n_matches']}")
+    for m in payload.get("matches") or []:
+        console.print(f"  {m['research_id']} [{m.get('status')}] {m.get('title')} factors={m.get('factors')} score={m['match_score']}")
+
 
 
 __all__ = ["app"]

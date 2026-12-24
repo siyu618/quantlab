@@ -26,7 +26,7 @@ from typing import Any
 import polars as pl
 
 from quantlab.errors import BacktestError
-from quantlab.factors.registry import FactorSpec, factor_spec
+from quantlab.factors.registry import FACTOR_SPECS, FactorSpec, factor_spec, normalize_factor
 from quantlab.storage.parquet import write_parquet_atomic
 
 FACTOR_PANEL_SCHEMA: dict[str, pl.DataType] = {
@@ -62,13 +62,57 @@ def compute_factor_panel(
     window: int | None = None,
     *,
     min_observations: int | None = None,
+    window_mode: str = "valid_observations",
+    max_calendar_span: int | None = None,
+    max_staleness: int = 0,
+    missing_policy: str = "drop",
+    calendar: list | None = None,
+    parameters: dict | None = None,
+    return_diagnostics: bool = False,
 ) -> pl.DataFrame:
     """Compute a trailing factor per (symbol, date).
 
     ``bars`` must contain ``symbol, date, adj_close`` (and ``amount`` /
-    ``volume`` for those factors) sorted by symbol, date.
-    Returns ``symbol, date, factor_value`` with null/non-finite rows removed.
+    ``volume`` / OHLC for the factors that need them) sorted by symbol, date.
+    Returns ``symbol, date, factor_value`` with null/non-finite rows removed
+    (or the full diagnostic panel when ``return_diagnostics=True``).
+
+    The eight Phase 2 factors keep their exact Phase 2 computation when called
+    with default arguments.  Passing a Phase 3 factor name, a non-default
+    window mode/policy, parameter overrides or ``return_diagnostics=True``
+    routes to :func:`quantlab.factors.compute_engine.compute_factor_panel_ex`.
     """
+    key = normalize_factor(factor)
+    from quantlab.factors.base import FactorWindowConfig
+
+    use_v2 = (
+        key not in FACTOR_SPECS
+        or window_mode != "valid_observations"
+        or max_calendar_span is not None
+        or max_staleness != 0
+        or missing_policy != "drop"
+        or parameters is not None
+        or return_diagnostics
+    )
+    if use_v2:
+        from quantlab.factors.compute_engine import compute_factor_panel_ex
+        from quantlab.factors.registry import factor_definition
+
+        defn = factor_definition(key)
+        cfg = FactorWindowConfig(
+            window_mode=window_mode,
+            window=window,
+            min_observations=min_observations,
+            max_calendar_span=max_calendar_span,
+            max_staleness=max_staleness,
+            missing_policy=missing_policy,
+        )
+        out = compute_factor_panel_ex(
+            bars, defn, window_config=cfg, calendar=calendar, parameters=parameters
+        )
+        if return_diagnostics:
+            return out
+        return out.select("symbol", "date", "factor_value")
     spec = factor_spec(factor)
     w = int(window) if window is not None else spec.window
     if w < 1:

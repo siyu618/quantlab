@@ -109,6 +109,11 @@ def _norm(value: str) -> str:
 
 
 def normalize_factor(value: str | None) -> str:
+    """Normalize a factor name / alias to its canonical factor_id.
+
+    Accepts the eight legacy Phase 2 factors, all Phase 3 built-in factors and
+    registered custom factors (see ``FactorRegistry``).
+    """
     if value is None:
         return ""
     key = _norm(value)
@@ -118,19 +123,57 @@ def normalize_factor(value: str | None) -> str:
         return key
     if key in FACTOR_ALIASES:
         return FACTOR_ALIASES[key]
-    raise ValueError(
-        f"unsupported factor {value!r}; available: {', '.join(sorted(FACTOR_SPECS))}"
-    )
+    from quantlab.factors.base import FactorError, get_default_registry
+
+    try:
+        return get_default_registry().resolve_id(key)
+    except FactorError as exc:
+        raise ValueError(
+            f"unsupported factor {value!r}; available: "
+            f"{', '.join(sorted(get_default_registry()._definitions))}"
+        ) from exc
 
 
-def factor_spec(name: str) -> FactorSpec:
+def factor_definition(name: str, **overrides: object):
+    """Return the full Phase 3 FactorDefinition (with optional overrides)."""
+    from quantlab.factors.base import get_default_registry, resolve_definition
+
+    registry = get_default_registry()
     key = normalize_factor(name)
     if not key:
         raise ValueError("factor name is empty")
-    return FACTOR_SPECS[key]
+    defn = registry.get(key)
+    if overrides:
+        params = overrides.pop("parameters", None)
+        return resolve_definition(defn, parameters=params, **overrides)
+    return defn
+
+
+def factor_spec(name: str) -> FactorSpec:
+    """Legacy FactorSpec view (works for both legacy and Phase 3 factors)."""
+    key = normalize_factor(name)
+    if not key:
+        raise ValueError("factor name is empty")
+    if key in FACTOR_SPECS:
+        return FACTOR_SPECS[key]
+    defn = factor_definition(key)
+    return FactorSpec(
+        name=defn.factor_id,
+        kind=defn.implementation_kind,
+        window=defn.window,
+        description=defn.description,
+        higher_is_better=defn.direction == "higher_is_better",
+        formula=defn.formula,
+        version=defn.version,
+    )
 
 
 def list_factors() -> list[dict[str, object]]:
+    """Legacy Phase 2 registry view (the 8 original factors).
+
+    Kept unchanged for backward compatibility; use :func:`list_all_factors` or
+    ``FactorRegistry.list`` for the complete Phase 3 library.
+    """
     return [
         {
             "name": spec.name,
@@ -143,3 +186,14 @@ def list_factors() -> list[dict[str, object]]:
         }
         for spec in sorted(FACTOR_SPECS.values(), key=lambda s: s.name)
     ]
+
+
+def list_all_factors(
+    *, include_disabled: bool = False, category: str | None = None
+) -> list[dict[str, object]]:
+    """Complete registered factor library (Phase 2 + Phase 3 + custom)."""
+    from quantlab.factors.base import get_default_registry
+
+    return get_default_registry().list(
+        include_disabled=include_disabled, category=category
+    )
