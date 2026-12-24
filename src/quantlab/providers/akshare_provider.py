@@ -21,8 +21,11 @@ Notable facts observed on 2026-12-24 with AKShare 1.20.94:
 
 from __future__ import annotations
 
+import bisect
 import datetime as dt
+import json
 import re
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -68,6 +71,111 @@ __all__ = [
     "sina_index_symbol",
     "is_st_name",
 ]
+
+
+# py_mini_racer (V8) is not thread-safe: constructing MiniRacer instances
+# concurrently from sync worker threads can crash the process with a fatal
+# address_pool_manager check. Stock/ETF Sina endpoints decode a JS payload with
+# MiniRacer; we keep one shared decoder instance behind this lock and perform
+# the HTTP requests concurrently, then parse the decoded records ourselves.
+_MINI_RACER_LOCK = threading.Lock()
+_SINA_DECODER: Any = None
+
+
+def _decode_sina_payload(text: str) -> list[dict[str, Any]]:
+    """Decode Sina's ``var ...=(...)`` kline payload using one shared V8."""
+    global _SINA_DECODER
+    from akshare.stock.quote import stock_zh_a_sina as sina_mod
+
+    try:
+        payload = text.split("=")[1].split(";")[0].replace('"', "")
+    except IndexError as exc:  # pragma: no cover - upstream response shape change
+        raise ValueError("unexpected Sina kline payload format") from exc
+    with _MINI_RACER_LOCK:
+        if _SINA_DECODER is None:
+            import py_mini_racer
+
+            decoder = py_mini_racer.MiniRacer()
+            decoder.eval(sina_mod.hk_js_decode)
+            _SINA_DECODER = decoder
+        decoded = _SINA_DECODER.call("d", payload)
+    return list(decoded or [])
+
+
+def fetch_sina_stock_bars_threadsafe(
+    symbol: str, start_s: str, end_s: str
+) -> pl.DataFrame:
+    """Thread-safe equivalent of ``stock_zh_a_hist_sina(adjust="")``.
+
+    Same endpoints/columns as AKShare 1.20.94's unadjusted daily path, but HTTP
+    calls run concurrently and only the V8 decode/JS call is serialized.
+    Dates are filtered to ``[start_s, end_s]`` (YYYYMMDD), OHLC rounded to 2dp,
+    volume in shares, amount in CNY, turnover = volume / outstanding_share.
+    """
+    from akshare.stock.quote import stock_zh_a_sina as sina_mod
+
+    response = sina_mod.http.get(sina_mod.zh_sina_a_stock_hist_url.format(symbol))
+    if getattr(response, "status_code", 200) == 404:
+        raise ValueError(f"Sina has no history for {symbol}")
+    records = _decode_sina_payload(response.text)
+    if not records:
+        return pl.DataFrame()
+    df = pl.DataFrame(records, infer_schema_length=None)
+    if "date" not in df.columns:
+        return pl.DataFrame()
+    df = df.with_columns(pl.col("date").cast(pl.String).str.slice(0, 10).alias("date"))
+    compact = pl.col("date").str.replace_all("-", "")
+    df = df.filter((compact >= start_s) & (compact <= end_s))
+    if df.height == 0:
+        return pl.DataFrame()
+    keep = [c for c in ("date", "open", "high", "low", "close", "volume", "amount") if c in df.columns]
+    df = df.select(
+        [
+            pl.col(c).cast(pl.Float64, strict=False).alias(c) if c != "date" else pl.col(c)
+            for c in keep
+        ]
+    )
+    if "volume" not in df.columns:
+        df = df.with_columns(pl.lit(None, dtype=pl.Float64).alias("volume"))
+    if "amount" not in df.columns:
+        df = df.with_columns(pl.lit(None, dtype=pl.Float64).alias("amount"))
+    df = df.unique(subset=["date"], keep="first").sort("date")
+    # Outstanding shares are updated on a few dates (unit: 10k shares); forward-fill.
+    share_rows: list[tuple[str, float]] = []
+    try:
+        r2 = sina_mod.http.get(sina_mod.zh_sina_a_stock_amount_url.format(symbol, symbol))
+        text = getattr(r2, "text", "") or ""
+        if "[" in text:
+            arr = json.loads(text[text.find("[") : text.rfind("]") + 1])
+            for item in arr:
+                d = str(item.get("date", ""))[:10]
+                amt = item.get("amount")
+                if d and amt is not None:
+                    share_rows.append((d, float(amt) * 10000.0))
+    except Exception:  # noqa: BLE001 - share table is optional (delisted -> null)
+        share_rows = []
+    if share_rows:
+        share_rows.sort()
+        sdates = [d for d, _ in share_rows]
+        svals = [v for _, v in share_rows]
+        dates = df["date"].to_list()
+        filled: list[float | None] = []
+        for d in dates:
+            pos = bisect.bisect_right(sdates, d) - 1
+            filled.append(svals[pos] if pos >= 0 else None)
+        df = df.with_columns(pl.Series("outstanding_share", filled, dtype=pl.Float64))
+    else:
+        df = df.with_columns(pl.lit(None, dtype=pl.Float64).alias("outstanding_share"))
+    df = df.with_columns(
+        (pl.col("volume") / pl.col("outstanding_share")).alias("turnover")
+    )
+    df = df.with_columns(
+        [pl.col(c).round(2) for c in ("open", "high", "low", "close") if c in df.columns]
+    )
+    price_cols = [c for c in ("open", "high", "low", "close") if c in df.columns]
+    if price_cols:
+        df = df.drop_nulls(price_cols)
+    return df
 
 
 def is_st_name(name: str | None) -> bool:
@@ -516,12 +624,16 @@ class AKShareProvider(DataProvider):
                     "end_date": end_s,
                     "adjust": "",
                 },
-                lambda: self.ak.stock_zh_a_hist_sina(
-                    symbol=sina_sym,
-                    period="daily",
-                    start_date=start_s,
-                    end_date=end_s,
-                    adjust="",
+                lambda: (
+                    self.ak.stock_zh_a_hist_sina(
+                        symbol=sina_sym,
+                        period="daily",
+                        start_date=start_s,
+                        end_date=end_s,
+                        adjust="",
+                    )
+                    if self._ak_module is not None
+                    else fetch_sina_stock_bars_threadsafe(sina_sym, start_s, end_s)
                 ),
                 self._standardize_sina_bars,
             ),
@@ -559,6 +671,11 @@ class AKShareProvider(DataProvider):
         ]
         return self._first_successful_bars("stock_bars", sym, start, end, sources)
 
+    def _etf_sina_bars(self, prefixed: str) -> Any:
+        """Call fund_etf_hist_sina under the MiniRacer lock (only 7 ETFs)."""
+        with _MINI_RACER_LOCK:
+            return self.ak.fund_etf_hist_sina(symbol=prefixed)
+
     def get_etf_bars(self, symbol: str, start_date: dt.date, end_date: dt.date) -> FetchResult:
         sym = normalize_symbol(symbol)
         start, end = _ordered(start_date, end_date)
@@ -568,7 +685,7 @@ class AKShareProvider(DataProvider):
             (
                 "fund_etf_hist_sina",
                 {"symbol": prefixed},
-                lambda: self.ak.fund_etf_hist_sina(symbol=prefixed),
+                lambda: self._etf_sina_bars(prefixed),
                 self._standardize_sina_bars,
             ),
             (
