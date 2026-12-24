@@ -504,8 +504,6 @@ def _corporate_action_coverage(
     store: DataStore, analysis_start: dt.date, analysis_end: dt.date
 ) -> dict[str, Any]:
     """Compare adj-factor changes with stock_dividends ex-date records (2015+)."""
-    adj = store.read_dataset("adj_factors")
-    divs = store.read_dataset("stock_dividends")
     out: dict[str, Any] = {
         "basis": "adj_factors hfq_factor changes vs stock_dividends rows with non-zero cash/bonus/transfer",
         "adj_factor_change_events": 0,
@@ -521,6 +519,10 @@ def _corporate_action_coverage(
             "factor change (non-adjusting restructuring issuances)."
         ),
     }
+    if not (store.has_rows("adj_factors") and store.has_rows("stock_dividends")):
+        return out
+    adj = store.read_dataset("adj_factors")
+    divs = store.read_dataset("stock_dividends")
     if adj is None or adj.height == 0 or not {"symbol", "effective_date", "hfq_factor"} <= set(adj.columns):
         return out
     a = (
@@ -544,9 +546,7 @@ def _corporate_action_coverage(
     out["adj_factor_change_events"] = int(chg.height)
     if chg.height == 0:
         return out
-    div_keys = pl.DataFrame(
-        schema={"symbol": pl.String, "effective_date": pl.Date}
-    )
+    div_keys = pl.DataFrame(schema={"symbol": pl.String, "effective_date": pl.Date})
     share_keys = pl.DataFrame(schema={"symbol": pl.String, "effective_date": pl.Date})
     if divs is not None and divs.height and {"symbol", "ex_date"} <= set(divs.columns):
         dv = divs.select(
@@ -574,7 +574,9 @@ def _corporate_action_coverage(
             (pl.col("effective_date") >= pl.lit(analysis_start, dtype=pl.Date))
             & (pl.col("effective_date") <= pl.lit(analysis_end, dtype=pl.Date))
         )
-        varying_syms = set(a.filter((pl.col("hfq_factor") - 1.0).abs() > 1e-6)["symbol"].unique().to_list())
+        varying_syms = set(
+            a.filter((pl.col("hfq_factor") - 1.0).abs() > 1e-6)["symbol"].unique().to_list()
+        )
         div_keys = dv.select("symbol", "effective_date").unique()
         share_keys = dv.filter(
             ((pl.col("bonus") > 0) | (pl.col("transfer") > 0))
@@ -583,7 +585,7 @@ def _corporate_action_coverage(
     joined = chg.select("symbol", "effective_date").join(
         div_keys.with_columns(pl.lit(True).alias("_m")), on=["symbol", "effective_date"], how="left"
     )
-    missing = joined.filter(pl.col("_m").is_null())
+    missing = joined.filter(pl.col("_m").is_null()).sort("effective_date", "symbol")
     out["matched_dividend_rows"] = int(joined.height - missing.height)
     out["missing_dividend_rows"] = int(missing.height)
     out["samples_missing"] = [
@@ -594,7 +596,7 @@ def _corporate_action_coverage(
             chg.select("symbol", "effective_date").with_columns(pl.lit(True).alias("_m")),
             on=["symbol", "effective_date"],
             how="left",
-        ).filter(pl.col("_m").is_null())
+        ).filter(pl.col("_m").is_null()).sort("effective_date", "symbol")
         out["share_rows_without_factor_change"] = int(sh.height)
         out["samples_share_without_change"] = [
             f"{r['symbol']}@{r['effective_date']}" for r in sh.head(20).to_dicts()

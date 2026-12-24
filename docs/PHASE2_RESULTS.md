@@ -407,7 +407,9 @@ Headline run `pf_rev20_10y` (`metadata.json` / `config.json`):
   corporate-action coverage fix (does not change default strategy results:
   default `min_observations=None` keeps the same factor version, and the audit
   change only affects `quantlab data audit` output)
-- Docs/skills/review commit on top of `5f3ff22`.
+- `ea979ab` Phase 2 docs, results, review and skills
+- Audit follow-up commit: Polars-based corporate-action coverage (audit only;
+  does not change backtest results).
 
 ## 12. Phase 3 recommendations
 
