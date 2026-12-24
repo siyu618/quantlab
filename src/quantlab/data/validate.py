@@ -324,6 +324,7 @@ def _validate_bars_streaming(
     missing_warned = 0
     zero_vol_total = 0
     zero_price_rows = 0
+    non_calendar_rows = 0
     for path in files:
         sym = path.stem.split("=", 1)[-1]
         symbols.add(sym)
@@ -410,6 +411,8 @@ def _validate_bars_streaming(
                     f"{EXTREME_RETURN_THRESHOLD:.0%} (max {max_abs:.2%}); verify splits/adjustments.",
                 )
         if cal_dates and sub.height:
+            non_cal = sub.filter(~pl.col("date").is_in(list(cal_dates)))
+            non_calendar_rows += non_cal.height
             dmin = sub["date"].min()
             dmax = sub["date"].max()
             have = set(sub["date"].to_list())
@@ -439,6 +442,13 @@ def _validate_bars_streaming(
             dataset,
             f"{zero_price_rows} rows have OHLC all 0.0 (source glitch observed on Beijing/NEEQ "
             "legacy history; rows preserved raw and flagged, excluded from price-comparison signals).",
+        )
+    if non_calendar_rows:
+        c.warning(
+            "non_calendar_dates",
+            dataset,
+            f"{non_calendar_rows} bar rows fall on dates absent from trade_calendar "
+            "(source glitch; preserved raw and flagged).",
         )
     if extreme_symbols > 20:
         c.warning(

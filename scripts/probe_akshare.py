@@ -205,7 +205,12 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
         )
 
     probes: list[dict[str, Any]] = []
-    probes.append(
+
+    def _add_probe(entry: dict[str, Any]) -> None:
+        probes.append(entry)
+        print(f"[probe] {entry['name']} rows={entry['standard']['rows']}", flush=True)
+
+    _add_probe(
         _record_from_fetch(
             "trade_calendar",
             "Trading calendar via provider",
@@ -213,7 +218,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "stock_list",
             "Current A-share list from SSE main/STAR + SZSE A + BSE",
@@ -221,7 +226,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "delistings",
             "Delisted companies from SSE + SZSE",
@@ -229,7 +234,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "stock_bars:600519",
             "Unadjusted daily bars for stock 600519",
@@ -237,7 +242,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {"symbol": "600519", "start": "2024-01-02", "end": "2024-02-01"},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "adj_factors:600519",
             "Multiplicative hfq factor events for stock 600519",
@@ -245,7 +250,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {"symbol": "600519"},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "etf_bars:510300",
             "Unadjusted daily bars for ETF 510300",
@@ -253,7 +258,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {"symbol": "510300", "start": "2024-01-02", "end": "2024-01-10"},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "etf_dividends:510300",
             "Cumulative cash dividends for ETF 510300",
@@ -261,7 +266,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {"symbol": "510300"},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "stock_dividends:600519",
             "Stock cash dividends and bonus/transfer shares (Sina detail, per-10-share -> per-share)",
@@ -269,7 +274,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {"symbol": "600519"},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "stock_bars:000005_delisted",
             "Unadjusted daily bars for a delisted stock (000005, delisted 2024-04-26) — Sina serves it",
@@ -277,7 +282,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {"symbol": "000005", "start": "2015-01-01", "end": "2026-12-23"},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "stock_bars:920000_bj",
             "Unadjusted daily bars for a Beijing Stock Exchange symbol (920000)",
@@ -292,7 +297,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
         ("000852", "CSI 1000 (中证1000)"),
         ("399006", "ChiNext Index (创业板指, sz399006)"),
     ]:
-        probes.append(
+        _add_probe(
             _record_from_fetch(
                 f"index_bars:{idx_sym}",
                 f"Index daily bars for {idx_desc}",
@@ -300,7 +305,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
                 {"symbol": idx_sym, "start": "2024-01-02", "end": "2024-01-10"},
             )
         )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "etf_bars:510500",
             "Unadjusted daily bars for CSI 500 ETF (510500)",
@@ -308,7 +313,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {"symbol": "510500", "start": "2024-01-02", "end": "2024-01-10"},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "etf_dividends:510500",
             "Cumulative cash dividends for 510500 (zero-cumulative placeholder rows filtered)",
@@ -316,7 +321,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {"symbol": "510500"},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "st_status",
             "Historical ST intervals from SZSE short-name changes (SZ only)",
@@ -324,7 +329,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "suspensions",
             "Eastmoney suspension table (date filter checked)",
@@ -332,7 +337,7 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             {},
         )
     )
-    probes.append(
+    _add_probe(
         _record_from_fetch(
             "limit_status:recent+old",
             "Limit-up/down pools for a recent date and an old date",

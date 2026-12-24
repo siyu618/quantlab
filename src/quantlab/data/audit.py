@@ -191,12 +191,14 @@ def _scan_bar_dataset(
 
         # Extreme close-to-close moves within the symbol (sorted by date).
         rets = (
-            df.sort("date")
+            df.filter((pl.col("close") > 0) & (pl.col("open") > 0))
+            .sort("date")
             .select(
                 pl.col("date"),
                 (pl.col("close") / pl.col("close").shift(1) - 1.0).alias("ret"),
             )
             .drop_nulls("ret")
+            .filter(pl.col("ret").is_finite())
             .with_columns(pl.col("ret").abs().alias("absret"))
         )
         if rets.height:
@@ -573,7 +575,9 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
                 "and 'already_delisted' days are excluded from the denominator. Missing listed-window "
                 "days matched to recorded suspension intervals are 'suspension_recorded'; the rest "
                 "are 'missing_unclassified' (historical suspension history is unavailable, so a "
-                "missing bar is most often a suspension or a source gap and cannot be split reliably)."
+                "missing bar is most often a suspension or a source gap and cannot be split reliably). "
+                "For delisted symbols bars often stop before delist_date (delisting/termination "
+                "period), which appears as missing_unclassified unless covered by a suspension record."
             ),
         },
         "etf_bars": {
