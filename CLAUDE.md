@@ -3,7 +3,10 @@
 `quantlab` is an AI-native quantitative research workspace. Phase 1 = data
 infrastructure (AKShare → raw/standardized Parquet, DuckDB, SQLite metadata,
 versioning, gaps) + one minimal daily backtest (ETF 510300 MA20 timing vs
-buy-and-hold) + Plotly HTML report. Full conventions live in
+buy-and-hold) + Plotly HTML report. Phase 2 = generic multi-stock daily
+portfolio backtest engine (PIT universe, factors, strategies, execution,
+accounting, analytics, experiments, Chinese Plotly report) and the first
+full-market cross-sectional strategy `reversal_20`. Full conventions live in
 [`AGENTS.md`](AGENTS.md); this file is the quick operational guide.
 
 ## Hard rules (never violate)
@@ -20,7 +23,9 @@ buy-and-hold) + Plotly HTML report. Full conventions live in
 * **Data gap honesty**: verify the installed AKShare version live
   (`scripts/probe_akshare.py` → `docs/AKSHARE_PROBE.md`); never invent endpoint
   names/columns. Record gaps in `src/quantlab/gaps.py` / `GapRecord`. Never write
-  current ST/suspension/limit status as historical state — missing means unknown.
+  current ST/suspension/limit status as historical state — missing means unknown
+  (tri-state TRUE/FALSE/UNKNOWN in `universe/statuses.py`; research vs strict
+  universe mode labelled in every artifact).
 * **No fabrication**: never invent data, metrics, coverage or passing tests.
   Synthetic fixtures are TEST DATA (`synthetic_test:*`) and must be labelled as
   such; report real failures with exact error text. Real results go in `docs/`
@@ -29,9 +34,14 @@ buy-and-hold) + Plotly HTML report. Full conventions live in
   `data_version`; idempotent writes (dedupe + deterministic Parquet bytes);
   same code + config + data version → identical metrics/NAV/trades; report
   regeneration from artifacts is byte-identical.
-* **Costs & constraints**: commission (min), sell stamp duty (0 for ETF), adverse
-  slippage, 100-unit lots, long-only, no leverage, cash ≥ 0; benchmark uses the
-  same costs/lots/dividends over the same period.
+* **Costs & constraints**: commission (min), historical sell stamp duty & transfer
+  fee (0 stamp duty for ETF), adverse slippage, board lot rules (main/ChiNext
+  100, STAR 200+1, BSE 100+1), T+1, long-only, no leverage, cash ≥ 0; portfolio
+  benchmark is gross equal-weight universe + gross price index (000905 excludes
+  dividends). Corporate actions are reconciled against adj-factor ratio and
+  delisted holdings are settled at last close (configurable haircut), never
+  trapped forever at last price. Portfolio strategy results (including losses)
+  are reported as observed; never tune parameters on out-of-sample data.
 
 ## Commands
 
@@ -54,7 +64,12 @@ uv run quantlab data validate
 uv run quantlab data status [--json]
 uv run quantlab data query "SELECT ... " --format csv
 uv run quantlab backtest run --symbol 510300 --asset-type etf --start 2024-01-01 --end 2024-12-31 --ma-window 20
-uv run quantlab report generate [--run-id ID]
+uv run quantlab backtest run --config configs/strategies/reversal_20.yaml [--no-report] [--json]
+uv run quantlab backtest list|show --run-id ID|compare ID_A ID_B|replay --run-id ID [--json]
+uv run quantlab universe list|show --date 2020-01-02|stats|audit [--json]
+uv run quantlab factor list|compute --factor reversal_20|analyze --factor reversal_20 [--json]
+uv run quantlab strategy list [--json]
+uv run quantlab report generate [--run-id ID] [--output PATH] [--json]
 uv run ruff check .
 uv run pytest -q
 QUANTLAB_RUN_LIVE=1 uv run pytest tests/integration/test_live_akshare.py -q
@@ -68,7 +83,12 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
 
 ## Where to look
 
-* Architecture & data flow: `docs/ARCHITECTURE.md`
+* Architecture & data flow: `docs/ARCHITECTURE.md`; Phase 2 design: `docs/PHASE2_DESIGN.md`
+* Phase 2 engine reference: `docs/BACKTEST_ENGINE.md`; trading rules & cost schedules: `docs/TRADING_RULES.md`
+* Phase 2 results / review: `docs/PHASE2_RESULTS.md`, `docs/PHASE2_REVIEW.md`
+* Factor / strategy development: `docs/FACTOR_DEVELOPMENT.md`, `docs/STRATEGY_DEVELOPMENT.md`
+* Phase 2 modules: `universe/`, `factors/`, `strategies/`, `portfolio/`, `execution/`, `accounting/`, `analytics/`, `experiments/`, `data/portal.py`, `report/portfolio_html.py`
+* Skills: `skills/quant-data/`, `quant-backtest/`, `quant-factor/`, `quant-review/`, `quant-report/`
 * Observed AKShare 1.20.94 interfaces/errors: `docs/AKSHARE_PROBE.md`
 * Real coverage, gaps, adjustment policy: `docs/DATA_COVERAGE.md`
 * Phase 1 audit findings/fixes: `docs/AUDIT_PHASE1.md`
@@ -80,7 +100,6 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
 * Provider: `src/quantlab/providers/akshare_provider.py`; retries/limiter: `providers/call.py`
 * Sync/resume/incremental/concurrency: `src/quantlab/data/sync.py`; full-market orchestration: `data/fullmarket.py`; audit/coverage reports: `data/audit.py`; validation: `data/validate.py`
 * Storage revisions/objects/restore: `src/quantlab/storage/store.py`, `metadata.py`
-* Skills: `skills/quant-data/SKILL.md`, `skills/quant-backtest/SKILL.md`
 
 ## Conventions
 

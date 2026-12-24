@@ -1,0 +1,143 @@
+---
+name: quant-review
+description: Use when reviewing a quantlab backtest or engine change for look-ahead bias, survivorship bias, data leakage, time alignment, adjustment/dividend double counting, false fills, cash/accounting errors, OOS contamination, metric mistakes or reproducibility problems — or before reporting results.
+---
+
+# quant-review — adversarial review and acceptance checks
+
+Use this skill before trusting, reporting or merging any quantlab backtest
+result or engine change. It encodes the checks that caught real bugs in Phase 2
+(see `docs/PHASE2_REVIEW.md`).
+
+## When to use this skill
+
+- Reviewing a new/modified factor, strategy, execution rule, corporate-action
+  handling, portfolio rule, metric or report section.
+- Before quoting any result to a user/coordinator or committing a result doc.
+- When a result looks too good or too bad, or differs from expectation.
+- Reproducing/validating an experiment artifact set.
+
+Read `AGENTS.md`, `CLAUDE.md`, `docs/BACKTEST_ENGINE.md`,
+`docs/TRADING_RULES.md`, `docs/PHASE2_DESIGN.md` and the relevant skill
+(`quant-factor`, `quant-backtest`, `quant-report`, `quant-data`).
+
+## Commands
+
+```bash
+# 1) automated invariants
+uv run ruff check .
+uv run pytest -q                                   # all unit + synthetic integration tests
+# focused suites
+uv run pytest tests/unit/test_portfolio_engine.py -q       # look-ahead, rules, accounting, hand-calc
+uv run pytest tests/unit/test_factors.py -q                # formula + prefix invariance
+uv run pytest tests/unit/test_universe.py -q               # calendar, tri-state, PIT universe
+uv run pytest tests/unit/test_execution_accounting.py -q   # fees, lots, limits, identity
+uv run pytest tests/unit/test_analytics.py -q              # metric formulas
+uv run pytest tests/integration/test_portfolio_cli.py -q   # CLI + artifacts + byte-identical report
+
+# 2) real-data reproducibility / report checks
+uv run quantlab backtest replay --run-id <id> --json         # hashes/metrics/trades/NAV match
+uv run quantlab report generate --run-id <id> --json
+shasum -a 256 artifacts/backtests/<id>/report.html           # compare before/after
+
+# 3) data caveats
+uv run quantlab data validate
+uv run quantlab data audit --no-report --json > /tmp/audit.json   # completeness, status, CA coverage
+
+# 4) inspect artifacts for the review checklist
+#   trades/orders/signals/nav/positions/corporate_actions in artifacts/backtests/<id>/
+```
+
+## Review checklist (with failure examples to look for)
+
+### Look-ahead / leakage
+- [ ] Signals at close *t* use only data ≤ *t*; orders fill at next open; no
+      same-close fill; last-day signal not filled.
+- [ ] Factor/pipeline prefix invariance: truncate bars after cutoff → earlier
+      factor values, signals, trades and NAV unchanged. Future price changes,
+      future listing/delisting, future corporate actions must not alter past
+      decisions.
+- [ ] No negative shifts / centred windows / back-fill in factor code (`grep -rn
+      "shift(-" src/quantlab/` should find none in the engine/factor path).
+- [ ] Adjusted prices used only for signals; raw prices for execution/NAV.
+
+### Survivorship / universe
+- [ ] Universe from reference master (`stock_list` + `delistings` with
+      list/delist dates), not only symbols with downloaded bar files.
+- [ ] Delisted-later names selectable before `delist_date`; excluded on/after;
+      future listings not selected before `list_date`; no-bar delisted names
+      reported not invented.
+- [ ] `universe_mode` (research vs strict) labelled honestly; research is not
+      "strict point-in-time"; SH/BJ ST gap stated.
+
+### Execution realism / false fills
+- [ ] Missing/zero-volume bars block trading; last close carried; limit model
+      documented (theoretical open-only vs recorded covered dates); intraday
+      limit touch not treated as unfillable.
+- [ ] T+1 sellable; board lots/odd-lot rules; cash never negative; sells before
+      buys; volume cap (if enabled) uses prior-day volume only.
+- [ ] Order statuses/rejection reasons logged; partial fills explained; no
+      hidden fills at signal close or at a price not in the bar.
+
+### Accounting / corporate actions
+- [ ] Daily identity `nav = cash + position_value + dividends_receivable` on
+      every day; cash ≥ 0; shares ≥ 0.
+- [ ] No double counting: raw price drop + dividend cash/bonus shares; passing
+      `adj_factors` does not change NAV/trades.
+- [ ] Pay-date handling: deferred dividends in receivable, spendable only on/
+      after `pay_date`; unknown pay date flagged `pay_date_assumed`.
+- [ ] Corporate-action reconciliation counts inspected (`derived`, `reconciled`,
+      `ignored` in `info.corporate_actions.resolution`); derived events logged
+      with source/derived; audit `corporate_action_coverage` reviewed.
+- [ ] Delisting policy: settlement at last close (or haircut), no dead-capital
+      freeze; stress tests (0/50/100%) reported; legacy mark-only policies not
+      used silently for headline results.
+- [ ] Long suspension: carried at last close or configured stale haircut; not
+      silently disappearing.
+
+### Portfolio / metrics / OOS
+- [ ] Target weights respect max_weight, cash buffer, min/max positions,
+      custom weight validation; deterministic ranking ties; no-churn lot
+      alignment; unsellable holdings handled.
+- [ ] Metric formulas match `docs/BACKTEST_ENGINE.md` §5; hand-computed tests
+      pass; benchmark definitions clear (000905 price index excludes
+      dividends; equal-weight universe includes dividends).
+- [ ] In-sample / out-of-sample split frozen before OOS runs; no OOS tuning;
+      parameter changes documented; factor diagnostics not confused with
+      tradable returns (missing forward returns drop delistings).
+
+### Reproducibility / artifacts
+- [ ] `config_hash`, `input_hash`, `data_version`, strategy/factor versions
+      present; git commit/dirty fingerprint recorded; replay matches; report
+      regeneration byte-identical.
+- [ ] Raw data, large artifacts, `data/`, `artifacts/`, `.venv/` not committed.
+- [ ] Report/notes state assumptions, data gaps, limitations and disclaimer;
+      synthetic test data never presented as research results.
+
+## Report format
+
+Classify findings as **P0** (wrong results/capital freeze), **P1**
+(correctness/reproducibility/model completeness), **P2** (minor/audit UX).
+For each: evidence (file/line or observed artifact), impact, fix, regression
+test. Fix P0/P1 before quoting results; re-run affected backtests and update
+docs/artifacts. If a suspicion is unfounded, record the check and evidence so
+future reviews don't repeat it.
+
+## Error handling
+
+- Failing invariant test → fix code, not the test expectation; never relax
+  no-look-ahead/cost/accounting rules to improve returns.
+- Replay mismatch → code or data changed; re-run from a clean commit and
+  confirm data version.
+- Unexplained P&L → cross-check selected-name forward returns (adjusted) and
+  corporate-action log; inspect rejected orders / delisting settlements.
+- Data gap discovered → record in audit/docs; do not fill with guessed values.
+
+## Acceptance criteria
+
+- [ ] All automated tests + ruff pass.
+- [ ] P0/P1 findings resolved with regression tests and re-run results.
+- [ ] Independent cross-validation present (hand-computed reference scenario
+      and/or independent return check).
+- [ ] Results/report updated with exact commands, data version and observed
+      numbers; residual risks listed.

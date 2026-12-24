@@ -98,10 +98,24 @@ src/quantlab/
     metrics.py       NAV/trade metrics (252-day annualization, Sharpe ddof=1, drawdown, turnover)
     runner.py        load versioned inputs, hash, run, persist artifacts + SQLite record
   report/html.py     standalone Plotly HTML report from artifacts
+  # Phase 2 multi-stock portfolio layer (keeps Phase 1 CLI/engine unchanged)
+  data/portal.py     DataPortal batch loader + cache (calendar/reference/bars/factors/status/index)
+  universe/          TradingCalendar, tri-state StatusResolver, PIT universe filters, CLI services
+  factors/           FactorSpec registry, vectorised factor panel, IC/RankIC diagnostics, cache/version
+  strategies/        StrategySpec registry (single-factor top/bottom, equal weight, custom weights)
+  portfolio/         PortfolioConfig, prepare_bars, corporate-action reconciliation, engine, runner
+  execution/         OrderStatus/RejectionReason, CostModel (historical fees/slippage), Broker, lot/limit rules
+  accounting/        Position/Account, dividend/bonus helpers, cost basis, identity check, delisting marks
+  analytics/         PerformanceAnalyzer, metrics, benchmarks, period (in/out-of-sample) metrics
+  experiments/       YAML config mapping, runtime metadata (git/versions/RSS), experiment manager
+  report/portfolio_html.py  Chinese self-contained Plotly portfolio report from artifacts
+  configs/strategies/reversal_20.yaml + configs/experiments/*.yaml  frozen + sensitivity configs
 tests/               unit + integration (offline; live opt-in via QUANTLAB_RUN_LIVE=1)
 scripts/probe_akshare.py  live probe → docs/AKSHARE_PROBE.md
-docs/                AKSHARE_PROBE.md, DATA_COVERAGE.md, VALIDATION_RESULTS.md, ARCHITECTURE.md
-skills/              quant-data/SKILL.md, quant-backtest/SKILL.md
+docs/                PHASE2_DESIGN.md, BACKTEST_ENGINE.md, TRADING_RULES.md, FACTOR_DEVELOPMENT.md,
+                     STRATEGY_DEVELOPMENT.md, PHASE2_RESULTS.md, PHASE2_REVIEW.md, DATA_COVERAGE.md,
+                     PERFORMANCE.md, ARCHITECTURE.md, PHASE1_5_RESULTS.md, VALIDATION_RESULTS.md
+skills/              quant-data, quant-backtest, quant-factor, quant-review, quant-report
 ```
 
 Data layout: `data/raw/<provider>/<dataset>/<partition>/...parquet`,
@@ -143,7 +157,15 @@ uv run quantlab data status [--json]
 uv run quantlab data query "SELECT COUNT(*) FROM etf_bars" --format csv
 uv run quantlab data query --dataset etf_bars --symbol 510300 --limit 5 --format json
 
-# backtest & report
+# Phase 2 portfolio backtest / experiments / universe / factors
+uv run quantlab backtest run --config configs/strategies/reversal_20.yaml [--no-report] [--json]
+uv run quantlab backtest list|show --run-id ID|compare ID_A ID_B|replay --run-id ID [--json]
+uv run quantlab universe list|show --date 2020-01-02|stats|audit [--json]
+uv run quantlab factor list|compute --factor reversal_20|analyze --factor reversal_20 [--json]
+uv run quantlab strategy list [--json]
+uv run quantlab report generate [--run-id <run_id>] [--output PATH] [--json]
+
+# Phase 1 single-asset backtest & report
 uv run quantlab backtest run --symbol 510300 --asset-type etf --start 2024-01-01 --end 2024-12-31 --ma-window 20
 uv run quantlab report generate --run-id <run_id>
 
@@ -206,9 +228,18 @@ queries, reproducibility mismatches, missing runs.
 * Adding a provider: implement `DataProvider` in `providers/`, return canonical
   frames via `schemas.normalize_frame`, record gaps and calls honestly, register
   in `create_provider`. Never let provider-specific columns leak into storage.
-* Adding a strategy: keep the execution/accounting loop intact; add only the
-  signal construction (with the same no-look-ahead property and next-open fill),
-  put parameters in `BacktestConfig`, add synthetic tests for timing/costs/NAV.
+* Adding a strategy: Phase 2 — add a `StrategySpec` to
+  `strategies/registry.py` (and/or a selection branch in `portfolio/engine.py`
+  for a new selection mode), a YAML config under `configs/`, tests in
+  `tests/unit/test_portfolio_engine.py`, and docs (`STRATEGY_DEVELOPMENT.md`).
+  Phase 1 single-asset — add signal construction in `backtest/engine.py` with
+  parameters in `BacktestConfig` and synthetic tests. Never hard-code
+  factor/strategy logic in the engine core; never relax no-look-ahead, next-open,
+  raw-price/separate-corporate-action or reproducibility rules.
+* Adding a factor: `factors/registry.py` + `compute_factor_panel` trailing
+  expressions + hand-computed & prefix-invariance tests (`FACTOR_DEVELOPMENT.md`).
+* Adding portfolio universe/constraint/execution rules: update config +
+  YAML mapping + engine + info/notes + tests + `TRADING_RULES.md`.
 * Git: make small logical commits; run `ruff` and `pytest` before committing;
   do not commit `data/`, `artifacts/`, `.venv/`, caches or secrets. Keep the
   worktree clean. Update `docs/` when behavior, coverage or observed results change.
@@ -240,9 +271,13 @@ queries, reproducibility mismatches, missing runs.
   dates absent from `trade_calendar` (`non_calendar_dates` warning, e.g. 300104
   2021-06-27). Non-monotonic historical `hfq_factor` events (e.g. 000568
   2002-11-11) are preserved and flagged `factor_monotonic` warnings.
-* Stock dividends/bonus shares (`stock_dividends`) are stored, but stock cash
-  dividends and bonus/transfer share adjustments are not yet wired into the
-  backtest engine (ETF dividends are).
+* Stock dividends/bonus shares (`stock_dividends`): wired into the Phase 2
+  portfolio engine with adj-factor reconciliation (missing/inconsistent rows →
+  derived `transfer = ratio-1`; non-adjusting restructuring share rows ignored;
+  1,024 factor changes since 2015 missing a dividend row, 33 non-adjusting share
+  rows — see `docs/DATA_COVERAGE.md` and `portfolio/corporate_actions.py`).
+  Pay dates are mostly missing (ex-date cash credit approximation). Phase 1
+  single-asset stock backtests still use only `adj_factors` for signals.
 * Transient failure gaps are partition-scoped (`code@partition_key`); fallback
   and no-history outcomes are recorded (`symbol_not_available`,
   `adj_factor_unavailable`, `source_fallback`).
@@ -256,6 +291,14 @@ queries, reproducibility mismatches, missing runs.
 - [ ] `uv run ruff check .` clean, `uv run pytest -q` run and real counts reported.
 - [ ] Live runs: exact commands, data version, sync statuses, any partial/errors.
 - [ ] Backtest: window, config (costs/slippage/lots/dividends), `config_hash`,
-      `input_hash`, `data_version`; benchmark comparison included.
+      `input_hash`, `data_version`; benchmark comparison included; portfolio runs
+      state `universe_mode` (research vs strict), ST/gap caveats, limit model,
+      corporate-action reconciliation counts, delisting/stale policy, index
+      price-vs-total-return difference; in/out-of-sample splits when set.
+- [ ] Phase 2: replay matches (`backtest replay`), report regenerates
+      byte-identically (`report generate` + hash), cost (0x/1x/2x) and delisting
+      haircut sensitivities reported alongside headline; negative results kept.
 - [ ] Gaps that affect interpretation stated; synthetic vs real data clearly
       separated; no unverified numbers; no investment-advice framing.
+- [ ] For reviews: run `skills/quant-review/SKILL.md` checklist; classify
+      P0/P1/P2; fix P0/P1 with regression tests before quoting results.

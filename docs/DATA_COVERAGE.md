@@ -300,3 +300,116 @@ The Phase 1 validation snapshot (`dv_52627bede143`: 17 standardized files,
 sample stock/index data) is superseded by the full-market build above. Its
 backtest result (510300 MA20 2024: +6.49% vs buy-and-hold +16.76%) and hash
 checks remain in [`VALIDATION_RESULTS.md`](VALIDATION_RESULTS.md).
+
+---
+
+## Phase 2 data-quality follow-up (audit of 2026-12-24/25, data version `dv_aa0f5ec7e4e8`)
+
+This section records the Phase 1.5 data-quality items addressed while building
+the Phase 2 portfolio engine and the residual gaps that affect backtests. All
+numbers were produced by `uv run quantlab data audit` (`collect_report`) on the
+real warehouse; regenerate with `uv run quantlab data audit`.
+
+### Completeness (denominator = reference master, not downloaded files)
+
+Completeness is now computed against the historical reference master
+(`stock_list` + `delistings` listing windows) for every reference symbol,
+including the 83 symbols that have **no bar file at all**. Audit output:
+
+- Reference universe: **5,925** symbols (5,584 current + 341 delisted;
+  by exchange SH 2,468 / SZ 3,097 / BJ 360; by board main 3,487 / ChiNext 1,455 /
+  STAR 623 / BSE 360).
+- Expected listed-window trading days: **12,299,159**; bars present:
+  **12,014,885**; missing: **284,274**; completeness **97.69%**.
+- Missing-day classification:
+  - normal recorded suspension (≤20 trading days): **48** days
+  - long recorded suspension (>20 trading days): **0** days
+  - before listing: **4,464,068** (excluded from denominator)
+  - after delisting: **637,151** (excluded from denominator)
+  - code-change history / provider source-missing / unidentifiable:
+    **284,226 UNKNOWN** (kept UNKNOWN; never assumed clean; code-change history
+    is unavailable and provider gaps cannot be separated from unrecorded
+    suspensions).
+- Symbols: with bars **5,842**; complete **2,561**; partial missing **3,283**;
+  no bars **83** (all 83 are old delisted names: 43 SH, 40 SZ).
+- Continuous missing-run distribution: 1 day 3,418; 2–5 days 4,223; 6–20 days
+  5,259; 21–60 days 3,084; 61+ days 1,182; longest run **133 trading days**.
+- Dimensions are reported by year, exchange, board, current/delisted status.
+- Suspension bound: `suspend_start <= date < resume_date` (resume day is **not**
+  counted as suspended), both in `audit` and in `StatusResolver`.
+
+### Anomalies and explicit backtest handling (raw data preserved)
+
+| Anomaly (observed) | Raw kept | Backtest handling |
+|---|---|---|
+| 200 zero-OHL placeholder rows (`zero_price_rows=200`) | yes, flagged | excluded from prepared bars → treated as missing bars (no fill, last close carried) |
+| 7 rows on non-calendar dates (2021-06-27) | yes | excluded from prepared bars / factor windows |
+| 44 zero-volume rows with valid OHLC | yes | kept for valuation, `tradable=false`, no fills; selection excludes when enabled |
+| 22,404 pre-listing bar rows | yes | excluded by `list_date` filter |
+| 6,810 extreme return rows (max 99.0×, mostly NEEQ/BJ legacy/restructuring) and non-monotonic factors | yes | signals use adj-factor adjusted closes; accounting uses raw prices + reconciled corporate actions; caveated |
+| `limit_status` sign anomaly (603360 2026-12-22 `up` with −100%) | yes, flagged | not corrected in place; recorded pool coverage is only recent days |
+| ETF price discontinuities (510500 2015-04-15, 512100 2022-09-05) | yes | stock portfolio layer does not include ETFs; unfixed |
+
+### Corporate-action coverage gap found in Phase 2
+
+Comparing `adj_factors` (`hfq_factor` changes) with `stock_dividends` rows
+(2015-01-01..analysis end) shows the dividend table is not a complete or always
+accurate description of ex-date adjustments:
+
+- adj-factor change events: **40,513**; matched `stock_dividends` rows:
+  **39,489**; **1,024** change events have **no** matching dividend row
+  (e.g. pure 送转 events omitted: 000661@2016-04-27, 002699@2017-06-08,
+  601012@2019-04-17; 769 in 2016–2025).
+- 33 share bonus/transfer rows for factor-covered symbols have **no** adj-factor
+  change on their ex-date (e.g. 600136@2023-12-21, 600157@2020-12-29: bankruptcy
+  restructuring share issuances that do not adjust existing holders' prices;
+  plus a few rows with wrong ex-dates such as 000033@2016-04-15).
+- In 2016–2025 the engine reports: 32,463 rows used from the dividend table,
+  769 derived from the adj-factor ratio, 150 reconciled to the factor ratio
+  (row disagreed with the factor jump by >1%), 31 non-adjusting share rows
+  ignored, 11 cash-only rows applied without a factor change.
+
+Engine policy (`portfolio/corporate_actions.py`, documented in
+`TRADING_RULES.md`): the adj-factor ratio is authoritative for symbols with a
+varying factor table; missing/disagreeing rows become value-preserving derived
+events `transfer = ratio − 1` (`source=adj_factors_ratio`, `derived=true`);
+share rows without a factor change are ignored. This prevents both fake losses
+(missing bonus shares on raw-price ex-dates) and fake gains (applying
+non-adjusting restructuring ratios). Counts appear in `audit`
+(`adjustments.corporate_action_coverage`), `data_quality.json`, `info` and
+report notes. `stock_dividends` also had 138 provider call errors recorded as
+gaps/warnings during the Phase 1.5 full-market sync, which explains part of the
+missing rows.
+
+### Historical status coverage (unchanged gaps, now tri-state)
+
+- **ST**: 643 Shenzhen symbols with recorded ST intervals (short-name-change
+  proxy); SH/BJ historical ST unavailable → UNKNOWN, never clean. In the
+  10-year backtest 35,570 candidates were excluded by recorded ST (SZ only);
+  SH/BJ unknown-ST names remain in the research-mode universe with a caveat.
+- **Limit pools**: 971 rows / 566 symbols across 14 recent trading days
+  (2026-12-04..2026-12-23); outside these dates limit status is UNKNOWN. The
+  headline backtest therefore uses the theoretical price-limit model (not
+  historical pool membership).
+- **Suspensions**: 14 snapshot rows; absence is UNKNOWN; missing/zero-volume
+  bars block trading and carry last close.
+- **Delistings**: 341 entries (SH 150, SZ 191; no BSE endpoint). 258 delisted
+  symbols have bars; 83 (all delisted before 2015) have none.
+
+### Known limitations carried into Phase 2 results
+
+1. ST coverage only SZ; SH/BJ unknown ST materially affects a loser-picking
+   strategy (the `strict` sensitivity excludes all SH/BJ symbols and differs
+   substantially — see `PHASE2_RESULTS.md`).
+2. Limit-pool history is unavailable in 2016–2025; the theoretical limit model
+   is an approximation (unknown ST → board band; open-at-limit rule).
+3. Suspension history is unavailable; missing bars are non-tradable but cannot
+   be distinguished from data-source gaps.
+4. Dividend pay dates are missing for almost all events (ex-date cash credit
+   approximation, flagged `pay_date_assumed=true`).
+5. Dividend tax by holding period is not modelled (single configurable rate,
+   default 0).
+6. Corporate action cash/share split for derived events is approximate
+   (value-preserving total-return ratio; cash component treated as shares).
+7. ETF portfolio universe is not part of Phase 2 (single-asset ETF backtest
+   remains in Phase 1).

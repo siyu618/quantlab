@@ -5,9 +5,15 @@ infrastructure plus one minimal, reproducible daily backtest as end-to-end
 validation. **Phase 1.5** scales the warehouse to the full A-share market
 (2015-01-01 onward, all exchanges incl. Beijing, delisted names, major
 broad-based ETFs and benchmark indices), adds scalable/background sync, upstream
-revision tracking, version restore, and automated coverage/quality reports. The long-term goal is to automate
-idea → data prep → factor development → strategy backtest → independent review →
-research report with Claude Code, Codex and Skills.
+revision tracking, version restore, and automated coverage/quality reports.
+**Phase 2** adds a generic, reproducible, high-performance multi-stock daily
+portfolio backtest engine (point-in-time universe, factor framework, strategy
+registry, execution/broker rules, corporate-action accounting, analytics,
+experiments, Chinese interactive Plotly report) and runs the first full-market
+cross-sectional strategy `reversal_20` (2016–2025, benchmark CSI 500 / 000905).
+The long-term goal is to automate idea → data prep → factor development →
+strategy backtest → independent review → research report with Claude Code, Codex
+and Skills.
 
 Phase 1 scope: A-share data pipeline over AKShare, raw + standardized Parquet
 storage, DuckDB query layer, SQLite metadata/provenance/versioning, Typer CLI,
@@ -153,6 +159,53 @@ Details: [`docs/PHASE1_5_RESULTS.md`](docs/PHASE1_5_RESULTS.md),
 **Disclaimer:** single-ETF, single-year historical backtest with modeled costs —
 Phase 1 research validation only, not investment advice.
 
+## Phase 2 quickstart (full-market portfolio backtest)
+
+```bash
+# assumes the full warehouse at QUANTLAB_DATA_DIR (data version dv_aa0f5ec7e4e8)
+export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+
+# frozen formal strategy (reversal_20, 2016-2025, CSI 500 benchmark, in/out-of-sample)
+uv run quantlab backtest run --config configs/strategies/reversal_20.yaml --run-id pf_rev20_10y
+
+# staged real-data validation configs / sensitivities (see configs/experiments/)
+uv run quantlab backtest run --config configs/experiments/stage10_1y.yaml --json
+uv run quantlab backtest run --config configs/experiments/reversal_20_cost0.yaml --no-report --json
+uv run quantlab backtest run --config configs/experiments/reversal_20_cost2.yaml --no-report --json
+uv run quantlab backtest run --config configs/experiments/reversal_20_delist_haircut50.yaml --no-report --json
+uv run quantlab backtest run --config configs/experiments/reversal_20_strict.yaml --no-report --json
+
+# inspect / compare / replay / report
+uv run quantlab backtest list --json
+uv run quantlab backtest show --run-id pf_rev20_10y --json
+uv run quantlab backtest compare pf_rev_cost0 pf_rev_cost2 --json
+uv run quantlab backtest replay --run-id pf_rev20_10y --json     # verifies determinism
+uv run quantlab report generate --run-id pf_rev20_10y            # byte-identical HTML
+
+# universe / factors / strategies
+uv run quantlab universe stats --json
+uv run quantlab universe show --date 2020-01-02 --json
+uv run quantlab universe audit --json
+uv run quantlab factor list --json
+uv run quantlab factor compute --factor reversal_20 --start 2024-01-01 --end 2024-12-31 --json
+uv run quantlab factor analyze --factor reversal_20 --start 2016-01-01 --end 2025-12-31 --json
+uv run quantlab strategy list --json
+```
+
+**Recorded Phase 2 headline result (real data, 2016-01-04..2025-12-31, `pf_rev20_10y`):**
+the frozen `reversal_20` top-30 weekly strategy **lost 97.89%** (final NAV
+CNY 21,064.82, annualized −32.99%, Sharpe −1.512, max drawdown −98.00%,
+in-sample −94.02%, out-of-sample −64.77%) versus the equal-weight universe
+benchmark +55.85% (dividends included) and the CSI 500 price index −1.97%
+(excludes dividends). The extreme 20-day loser tail is dominated by distressed
+names; the factor's broad Q5 has positive RankIC (+0.053) but the extreme
+top-30 bucket and costs (53× turnover) are negative. The result is reported as
+observed and not tuned. Full details, sensitivities (cost 0x/1x/2x, delisting
+haircut 0/50/100%, strict universe), data gaps, tests and performance are in
+[`docs/PHASE2_RESULTS.md`](docs/PHASE2_RESULTS.md). Headline report:
+`artifacts/backtests/pf_rev20_10y/report.html` (5.6 MB, offline-capable, Chinese).
+
 ## CLI reference
 
 Global options (before subcommand): `--data-dir PATH`, `--artifacts-dir PATH`,
@@ -172,8 +225,16 @@ Global options (before subcommand): `--data-dir PATH`, `--artifacts-dir PATH`,
 | `quantlab data audit` | Full quality audit + Markdown+HTML+JSON report | `--json`, `--report/--no-report`, `--output-dir` |
 | `quantlab data versions` | List recorded data versions | `--limit`, `--json` |
 | `quantlab data restore` | Restore a recorded data version (rollback/roll-forward) | `--version`, `--note`, `--json` |
-| `quantlab backtest run` | Run MA timing backtest vs buy-and-hold | `--symbol`, `--asset-type etf\|stock\|index`, `--start`, `--end`, `--ma-window`, `--initial-capital`, `--commission-rate`, `--min-commission`, `--stamp-duty-rate`, `--slippage-bps`, `--lot-size`, `--invest-fraction`, `--dividend-tax-rate`, `--warmup-days`, `--run-id`, `--expected-data-version`, `--expected-input-hash`, `--no-report`, `--json` |
-| `quantlab report generate` | Rebuild Plotly HTML from saved artifacts | `--run-id` (default latest), `--output`, `--json` |
+| `quantlab backtest run` | Run MA timing backtest (`--symbol`) or config-driven Phase 2 portfolio strategy (`--config`) | single-asset: `--symbol`, `--asset-type etf\|stock\|index`, `--start`, `--end`, `--ma-window`, `--initial-capital`, `--commission-rate`, `--min-commission`, `--stamp-duty-rate`, `--slippage-bps`, `--lot-size`, `--invest-fraction`, `--dividend-tax-rate`, `--warmup-days`; common: `--run-id`, `--expected-data-version`, `--expected-input-hash`, `--no-report`, `--json` |
+| `quantlab backtest list` | List portfolio/backtest runs with key metrics | `--limit`, `--json` |
+| `quantlab backtest show` | Show one run (config, metrics, notes, artifacts) | `--run-id`, `--json` |
+| `quantlab backtest compare` | Compare two runs (deltas B−A, data-version check) | `ID_A ID_B`, `--json` |
+| `quantlab backtest replay` | Re-run saved config and verify hash/metric/trade/NAV match | `--run-id`, `--json` |
+| `quantlab portfolio run` / `portfolio strategies` | Legacy/alternate portfolio run entry and strategy listing | `--help` |
+| `quantlab universe list\|show\|stats\|audit` | Reference/PIT universe listing, date eligibility with reasons, coverage stats, audit | `--date`, `--markets`, `--boards`, `--mode research\|strict`, `--json` |
+| `quantlab factor list\|compute\|analyze` | Factor registry, panel export+cache+version, IC/RankIC/quantile diagnostics | `--factor`, `--start`, `--end`, `--lookback-days`, `--min-observations`, `--no-cache`, `--horizon`, `--sample`, `--quantiles`, `--json` |
+| `quantlab strategy list` | Registered strategies and parameters | `--json` |
+| `quantlab report generate` | Rebuild Plotly HTML from saved artifacts (portfolio or single-asset, byte-identical) | `--run-id` (default latest), `--output`, `--json` |
 
 Dataset names: `trade_calendar`, `stock_list`, `delistings`, `stock_bars`,
 `etf_bars`, `index_bars`, `adj_factors`, `etf_dividends`, `stock_dividends`,
@@ -182,6 +243,33 @@ Dataset names: `trade_calendar`, `stock_list`, `delistings`, `stock_bars`,
 `indices`, `status`, `limits`, `bars`, `factors`.
 
 ## Backtest semantics (summary)
+
+Phase 2 portfolio engine (details: `docs/BACKTEST_ENGINE.md`, `docs/TRADING_RULES.md`):
+
+* Point-in-time universe from `stock_list` + `delistings` (listing/delisting
+  dates, markets/boards/custom symbols, min listing days, ST tri-state,
+  suspended/zero-volume, price/liquidity minima); research vs strict mode.
+* Factors on trailing valid-bar observations of total-return adjusted closes;
+  signals at close *t*, execution at next open *t+1*; deterministic ranking and
+  tie-break; weekly/monthly/daily/every-N rebalance from the real calendar.
+* Execution: T+1, long-only, cash ≥ 0, board lot rules (main/ChiNext 100,
+  STAR 200+1, BSE 100+1, odd-lot close), theoretical/recorded/off price limits
+  (open-price conservative model), missing/zero-volume blocking,
+  `open_full`/`prev_volume_cap` (prior-day volume) fills, historical stamp duty
+  & transfer fee schedules, commission minimum, bps/fixed slippage, cost
+  multiplier.
+* Accounting: raw prices + cash dividends (deferred receivable when pay date
+  known), bonus/transfer shares reconciled against adj-factor ratio, delisting
+  settlement at last close (configurable haircut; legacy mark-only policies),
+  configurable stale-suspension haircut, daily
+  `total_assets = cash + position_value + dividends_receivable` check.
+* Benchmarks: gross equal-weight PIT universe (with dividends) and gross price
+  index (e.g. 000905, excludes dividends — explicitly labelled).
+* Reproducibility: `config_hash`, `input_hash`, `data_version`, strategy/factor
+  versions, git commit/dirty fingerprint, package versions, seed, timings, peak
+  RSS; `backtest replay` and byte-identical `report generate`.
+
+Phase 1 single-asset engine (unchanged):
 
 * Signal after close of day **t** (close > MA20 of total-return-adjusted close),
   executed at the open of the next trading day **t+1**; never at the same close.
@@ -203,15 +291,22 @@ Dataset names: `trade_calendar`, `stock_list`, `delistings`, `stock_bars`,
 ## Project structure
 
 ```text
-src/quantlab/            package (cli, config, schemas, symbols, gaps, providers/, storage/, data/, backtest/, report/)
+src/quantlab/            package: cli, config, schemas, symbols, gaps, providers/, storage/, data/ (incl. portal.py),
+                         backtest/ (Phase 1), report/ (html.py + portfolio_html.py), universe/, factors/, strategies/,
+                         portfolio/ (config, data, corporate_actions, engine, runner), execution/, accounting/,
+                         analytics/, experiments/
+configs/strategies/      frozen formal strategy configs (reversal_20.yaml)
+configs/experiments/     staged and sensitivity configs (cost0/cost2, delisting haircut, stale, strict, stage10/100, full 1y)
 scripts/benchmark_queries.py  query performance benchmarks -> artifacts/performance
-tests/unit/              engine, metrics, provider, storage/sync, validation tests (synthetic TEST DATA)
-tests/integration/       offline pipeline + CLI tests; opt-in live AKShare test (QUANTLAB_RUN_LIVE=1)
-tests/helpers.py         FakeProvider / SyntheticProvider (all data labelled synthetic_test:*)
+tests/unit/              engine, portfolio engine, metrics, analytics, factors, universe, execution/accounting,
+                         provider, storage/sync, validation, audit tests (synthetic TEST DATA)
+tests/integration/       offline pipeline + CLI + portfolio CLI tests; opt-in live AKShare test (QUANTLAB_RUN_LIVE=1)
+tests/helpers.py         FakeProvider / SyntheticProvider / PortfolioSyntheticProvider (all data labelled synthetic_test:*)
 scripts/probe_akshare.py live AKShare probe → docs/AKSHARE_PROBE.md
-docs/                    AKSHARE_PROBE.md, DATA_COVERAGE.md, VALIDATION_RESULTS.md, ARCHITECTURE.md
-skills/quant-data/       SKILL.md for data work
-skills/quant-backtest/   SKILL.md for backtest work
+docs/                    AKSHARE_PROBE.md, PHASE2_DESIGN.md, BACKTEST_ENGINE.md, TRADING_RULES.md,
+                         FACTOR_DEVELOPMENT.md, STRATEGY_DEVELOPMENT.md, PHASE2_RESULTS.md, PHASE2_REVIEW.md,
+                         DATA_COVERAGE.md, PERFORMANCE.md, VALIDATION_RESULTS.md, ARCHITECTURE.md, ...
+skills/                  quant-data, quant-backtest, quant-factor, quant-review, quant-report
 AGENTS.md, CLAUDE.md     agent instructions and research constraints
 ```
 
@@ -237,10 +332,10 @@ QUANTLAB_RUN_LIVE=1 uv run pytest tests/integration/test_live_akshare.py -q   # 
 uv run python scripts/probe_akshare.py                       # re-probe AKShare (network)
 ```
 
-Recorded results on 2026-12-24 (Phase 1.5):
+Recorded results on 2026-12-24/25 (Phase 2 final):
 
-* `uv run pytest -o addopts="" -q` → **93 passed, 1 skipped** (live test skipped by default)
-* `QUANTLAB_RUN_LIVE=1 uv run pytest tests/integration/test_live_akshare.py -q` → **1 passed**
+* `uv run pytest -q` → **135 passed, 1 skipped** (live test skipped by default; includes Phase 1/1.5 regression)
+* Phase 1.5 baseline was 93 passed, 1 skipped; live probe test remains opt-in
 * `uv run ruff check .` → **All checks passed!**
 
 The suite explicitly checks: no future data affects past signals; close signals
@@ -282,10 +377,19 @@ every report. Highlights (details in [`docs/DATA_COVERAGE.md`](docs/DATA_COVERAG
   recorded in provenance; py_mini_racer V8 is not thread-safe (handled with a
   shared locked decoder).
 * Index bars from Sina have no amount/pct fields (Tencent fallback has them).
-* Stock dividends/bonus shares are stored (`stock_dividends`) but not yet wired
-  into the backtest engine; real source anomalies (zero-OHL placeholder rows,
-  non-calendar dates, non-monotonic historical hfq factors) are preserved and
-  flagged as warnings.
+* Stock dividends/bonus shares are stored (`stock_dividends`) and wired into the
+  Phase 2 engine with adj-factor reconciliation: 1,024 factor-change events
+  since 2015 have no dividend row (769 in 2016–2025, derived `transfer=ratio−1`),
+  33 share rows for factor-covered symbols have no factor change (non-adjusting
+  restructuring issuances, ignored); pay dates are mostly missing (ex-date cash
+  approximation flagged); dividend tax by holding period not modelled. Real
+  source anomalies (zero-OHL placeholder rows, non-calendar dates, non-monotonic
+  historical hfq factors) are preserved and flagged.
+* Phase 2 impact gaps: SH/BJ ST unknown (strict mode excludes them, shifting the
+  10y result from −97.9% to −78.0%), limit pools only 14 recent days, suspension
+  history incomplete, 83 pre-2015 delisted symbols without bars, delisting
+  haircut assumption (0% default; 50%/100% stress tests), CSI 500 price index
+  excludes dividends, ETF portfolio universe not included.
 
 ## Documentation
 
@@ -299,6 +403,12 @@ every report. Highlights (details in [`docs/DATA_COVERAGE.md`](docs/DATA_COVERAG
   sync/versioning, engine rules, extension points (incl. Phase 1.5 additions).
 * [`docs/AUDIT_PHASE1.md`](docs/AUDIT_PHASE1.md) — independent audit: defects found/fixed with tests.
 * [`docs/PHASE1_5_RESULTS.md`](docs/PHASE1_5_RESULTS.md) — staged validation, full-market run, report summary.
-* [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) — measured query performance and storage decisions.
+* [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) — measured query performance, storage decisions, Phase 2 backtest timings/peak RSS.
+* [`docs/PHASE2_DESIGN.md`](docs/PHASE2_DESIGN.md) — Phase 2 architecture, module responsibilities, data flow, key decisions.
+* [`docs/BACKTEST_ENGINE.md`](docs/BACKTEST_ENGINE.md) — portfolio engine timeline, order lifecycle, accounting, metric formulas, artifacts.
+* [`docs/TRADING_RULES.md`](docs/TRADING_RULES.md) — A-share board/lot/limit/T+1 rules, historical cost schedules, corporate actions, tri-state status, delisting policies.
+* [`docs/FACTOR_DEVELOPMENT.md`](docs/FACTOR_DEVELOPMENT.md) / [`docs/STRATEGY_DEVELOPMENT.md`](docs/STRATEGY_DEVELOPMENT.md) — factor & strategy framework, config reference, extension guides.
+* [`docs/PHASE2_RESULTS.md`](docs/PHASE2_RESULTS.md) — real-data staged runs, frozen `reversal_20` 2016–2025 results, in/out-of-sample, benchmarks, cost & delisting sensitivities, performance, reproducibility, gaps, Phase 3 recommendations.
+* [`docs/PHASE2_REVIEW.md`](docs/PHASE2_REVIEW.md) — adversarial review findings (P0/P1/P2), fixes, regression tests and cross-validation.
 * [`AGENTS.md`](AGENTS.md) / [`CLAUDE.md`](CLAUDE.md) — agent conventions and
-  research constraints; `skills/quant-data/SKILL.md`, `skills/quant-backtest/SKILL.md`.
+  research constraints; skills: `skills/quant-data`, `quant-backtest`, `quant-factor`, `quant-review`, `quant-report`.

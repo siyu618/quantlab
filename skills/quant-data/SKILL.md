@@ -75,14 +75,21 @@ Sporadic 10 s ReadTimeouts leave tasks `partial`; rerun them with
 concurrent connections caused proxy/Sina timeouts; py_mini_racer V8 is not
 thread-safe and is guarded by a shared locked decoder in the provider).
 
-Data status snapshot (2026-12-24, AKShare 1.20.94, data version
+Data status snapshot (2026-12-24/25, AKShare 1.20.94, data version
 `dv_aa0f5ec7e4e8`): 5,925 universe symbols (5,584 current + 341 delisted);
 `stock_bars` 12,037,296 rows / 5,842 files; `etf_bars` 18,491 / 7; `index_bars`
 14,550 / 5 (932000 unavailable); `adj_factors` 72,693 / 5,924; `stock_dividends`
 57,694 / 5,606; `etf_dividends` 58 / 5; `st_status` 893 (SZ only);
 `suspensions` 14; `limit_status` 971 rows / 14 dates. Stock completeness
-97.6895%; validation 0 errors / 80 warnings. See docs/DATA_COVERAGE.md,
-docs/PHASE1_5_RESULTS.md, docs/AUDIT_PHASE1.md, docs/PERFORMANCE.md.
+**97.69%** against the reference master (12,299,159 expected listed-window
+days, 284,274 missing: 48 recorded suspension, 284,226 UNKNOWN); 83 reference
+symbols with no bar file, 3,283 with partial missing. Validation 0 errors / 80
+warnings. `data audit` now also reports completeness dimensions (year,
+exchange, board, current/delisted, continuous missing runs) and corporate-action
+coverage vs `adj_factors` (1,024 factor changes since 2015 with no dividend row;
+33 non-adjusting share rows — reconciled by the backtest engine, see
+docs/PHASE2_DESIGN.md §4.6). See docs/DATA_COVERAGE.md,
+docs/PHASE2_DESIGN.md, docs/PHASE2_RESULTS.md, docs/PERFORMANCE.md.
 
 ## Dataset map and storage
 
@@ -136,6 +143,12 @@ values and sha256 are kept. Dynamic failure gaps are partition-scoped as
    observed.
 6. **Query via DuckDB.** Use `data query "SQL"` or `--dataset` filters; views are
    named like datasets. `--format csv|json` for machine output.
+7. **Audit before backtests.** Run `uv run quantlab data audit` after data
+   changes; confirm the completeness denominator covers reference symbols with
+   no bars, read `missing_day_classification` (UNKNOWN stays UNKNOWN),
+   `anomaly_policy`, `status_tri_state` and `corporate_action_coverage`, and
+   carry the caveats into backtest reports. Backtests never fetch from AKShare
+   at run time — all inputs come from the versioned warehouse.
 
 ## Extending the warehouse
 
@@ -163,6 +176,22 @@ values and sha256 are kept. Dynamic failure gaps are partition-scoped as
 - **Real anomalies**: all-zero OHLC rows (BJ/NEEQ legacy) and non-calendar bar
   dates are preserved raw and flagged (`zero_price_rows`, `non_calendar_dates`
   warnings), never dropped silently.
+
+## Phase 2 data-quality additions (what changed)
+
+- Completeness uses the reference master (`stock_list` + `delistings` listing
+  windows); no-bar symbols contribute their listed-window missing days.
+- Dimension tables: by year / exchange / board / current-delisted status;
+  continuous missing-run histogram; max run; suspension boundary
+  `suspend_start <= date < resume_date` (resume day not suspended).
+- Explicit anomaly policy: raw data preserved, zero-OHL placeholders / non-calendar
+  dates / pre-listing bars / zero-volume rows handled in `prepare_bars` (missing
+  bar, non-tradable, carried last close); limit sign anomaly flagged not fixed.
+- Tri-state status interface (`universe/statuses.py`): TRUE / FALSE / UNKNOWN;
+  missing rows never clean; current snapshots never back-filled.
+- Corporate-action reconciliation: `adj_factors` ratio vs `stock_dividends`
+  coverage is reported by `data audit` and resolved in the engine
+  (`portfolio/corporate_actions.py`).
 
 ## Checklist
 
