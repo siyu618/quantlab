@@ -591,6 +591,31 @@ def test_stock_dividends_all_sources_fail_is_incomplete(fake_ak: FakeAK) -> None
     assert any(g.code == "all_sources_failed" for g in res.gaps)
 
 
+def test_etf_dividends_filters_zero_cumulative_placeholder_rows(fake_ak: FakeAK) -> None:
+    def rows(symbol: str = "sh510500") -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "日期": [
+                    dt.date(2015, 4, 15),
+                    dt.date(2022, 8, 26),
+                    dt.date(2022, 8, 29),
+                    dt.date(2024, 5, 17),
+                    dt.date(2025, 1, 16),
+                    dt.date(2026, 1, 16),
+                ],
+                "累计分红": [0.0, 0.0, 0.0, 0.087, 0.178, 0.24],
+            }
+        )
+
+    fake_ak.fund_etf_dividend_sina = rows  # type: ignore[method-assign]
+    res = _provider(fake_ak).get_etf_dividends("510500")
+    assert res.complete
+    out = res.standard.to_dicts()
+    assert [str(r["ex_date"]) for r in out] == ["2024-05-17", "2025-01-16", "2026-01-16"]
+    assert [round(r["dividend_per_share"], 6) for r in out] == [0.087, 0.091, 0.062]
+    assert all(r["dividend_per_share"] > 0 for r in out)
+
+
 def test_adj_factors_hfq_event_table(fake_ak: FakeAK) -> None:
     res = _provider(fake_ak).get_adj_factors("600519")
     assert res.complete

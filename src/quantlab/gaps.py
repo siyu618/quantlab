@@ -75,9 +75,24 @@ KNOWN_GAPS: tuple[GapRecord, ...] = (
         code="ex_date_convention",
         message=(
             "fund_etf_dividend_sina returns cumulative dividends per share (日期, 累计分红). "
-            "Per-event dividend_per_share is derived as the consecutive difference. The date is "
-            "treated as the ex-date and cash is credited to shares held at the previous close. "
-            "Dividend tax is not modeled for ETFs (configurable in the backtest)."
+            "Per-event dividend_per_share is derived as the consecutive difference; zero-cumulative "
+            "placeholder rows observed for 510500/512100 (e.g. 510500 2022-08-26 and 2022-08-29 "
+            "both 0.0) are dropped because they are not dividend events. The date is treated as the "
+            "ex-date and cash is credited to shares held at the previous close. Dividend tax is "
+            "not modeled for ETFs (configurable in the backtest)."
+        ),
+    ),
+    GapRecord(
+        dataset="index_bars",
+        code="csi2000_932000_unavailable",
+        message=(
+            "中证2000 (932000) daily bars could not be fetched live on 2026-12-24 with AKShare "
+            "1.20.94: index_zh_daily_sina('sh932000') raised KeyError('date'), "
+            "index_zh_daily_tx('sh932000') returned empty, and index_zh_hist_em('932000') / "
+            "index_zh_daily_em('csi932000') failed with Eastmoney SSLError/rate limiting. The "
+            "other five benchmark indices (000001, 000300, 000905, 000852, 399006) succeeded via "
+            "Sina. No synthetic substitute is stored; index_bars has no 932000 rows until an "
+            "upstream source is reachable."
         ),
     ),
     GapRecord(

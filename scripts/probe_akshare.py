@@ -51,12 +51,21 @@ USED_FUNCTIONS = [
     "fund_etf_hist_em",
     "fund_etf_dividend_sina",
     "fund_etf_spot_em",
+    "fund_etf_category_sina",
+    "fund_etf_dividend_sina",
+    "stock_history_dividend_detail",
+    "stock_fhps_detail_em",
+    "stock_dividend_cninfo",
     "index_zh_daily_sina",
+    "index_zh_daily_tx",
+    "index_zh_daily_em",
     "index_zh_hist_em",
     "stock_tfp_em",
     "stock_calendar_suspend_baidu",
     "stock_zt_pool_em",
     "stock_zt_pool_dtgc_em",
+    "stock_zh_a_st_em",
+    "stock_info_change_name",
 ]
 
 
@@ -254,10 +263,57 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
     )
     probes.append(
         _record_from_fetch(
-            "index_bars:000300",
-            "Index daily bars for CSI 300 (000300)",
-            provider.get_index_bars("000300", dt.date(2024, 1, 2), dt.date(2024, 1, 10)),
-            {"symbol": "000300", "start": "2024-01-02", "end": "2024-01-10"},
+            "stock_dividends:600519",
+            "Stock cash dividends and bonus/transfer shares (Sina detail, per-10-share -> per-share)",
+            provider.get_stock_dividends("600519"),
+            {"symbol": "600519"},
+        )
+    )
+    probes.append(
+        _record_from_fetch(
+            "stock_bars:000005_delisted",
+            "Unadjusted daily bars for a delisted stock (000005, delisted 2024-04-26) — Sina serves it",
+            provider.get_stock_bars("000005", dt.date(2015, 1, 1), dt.date(2026, 12, 23)),
+            {"symbol": "000005", "start": "2015-01-01", "end": "2026-12-23"},
+        )
+    )
+    probes.append(
+        _record_from_fetch(
+            "stock_bars:920000_bj",
+            "Unadjusted daily bars for a Beijing Stock Exchange symbol (920000)",
+            provider.get_stock_bars("920000", dt.date(2015, 1, 1), dt.date(2026, 12, 23)),
+            {"symbol": "920000", "start": "2015-01-01", "end": "2026-12-23"},
+        )
+    )
+    for idx_sym, idx_desc in [
+        ("000001", "SSE Composite (上证指数, sh000001)"),
+        ("000300", "CSI 300 (沪深300)"),
+        ("000905", "CSI 500 (中证500)"),
+        ("000852", "CSI 1000 (中证1000)"),
+        ("399006", "ChiNext Index (创业板指, sz399006)"),
+    ]:
+        probes.append(
+            _record_from_fetch(
+                f"index_bars:{idx_sym}",
+                f"Index daily bars for {idx_desc}",
+                provider.get_index_bars(idx_sym, dt.date(2024, 1, 2), dt.date(2024, 1, 10)),
+                {"symbol": idx_sym, "start": "2024-01-02", "end": "2024-01-10"},
+            )
+        )
+    probes.append(
+        _record_from_fetch(
+            "etf_bars:510500",
+            "Unadjusted daily bars for CSI 500 ETF (510500)",
+            provider.get_etf_bars("510500", dt.date(2024, 1, 2), dt.date(2024, 1, 10)),
+            {"symbol": "510500", "start": "2024-01-02", "end": "2024-01-10"},
+        )
+    )
+    probes.append(
+        _record_from_fetch(
+            "etf_dividends:510500",
+            "Cumulative cash dividends for 510500 (zero-cumulative placeholder rows filtered)",
+            provider.get_etf_dividends("510500"),
+            {"symbol": "510500"},
         )
     )
     probes.append(
@@ -377,6 +433,77 @@ def run_probes(*, include_slow: bool, min_interval: float) -> dict[str, Any]:
             description="Baidu per-date suspension calendar (A-share rows filterable)",
             function="stock_calendar_suspend_baidu",
             params={"date": "20240102"},
+            allow_retry=False,
+        )
+    )
+
+    direct.append(
+        _record_direct_call(
+            provider,
+            name="stock_history_dividend_detail:600519",
+            description="Sina per-symbol dividend/bonus history (input for stock_dividends)",
+            function="stock_history_dividend_detail",
+            params={"symbol": "600519", "indicator": "分红"},
+            allow_retry=False,
+        )
+    )
+    direct.append(
+        _record_direct_call(
+            provider,
+            name="stock_zh_a_st_em",
+            description="Current ST/*ST snapshot only (no dates -> cannot be used as historical ST state)",
+            function="stock_zh_a_st_em",
+            params={},
+            allow_retry=False,
+        )
+    )
+    direct.append(
+        _record_direct_call(
+            provider,
+            name="stock_info_change_name:600519",
+            description="Sina former names (undated list -> cannot reconstruct dated ST intervals for SH)",
+            function="stock_info_change_name",
+            params={"symbol": "600519"},
+            allow_retry=False,
+        )
+    )
+    direct.append(
+        _record_direct_call(
+            provider,
+            name="index_zh_daily_sina:sh932000",
+            description="CSI 2000 via Sina — observed KeyError('date')",
+            function="index_zh_daily_sina",
+            params={"symbol": "sh932000"},
+            allow_retry=False,
+        )
+    )
+    direct.append(
+        _record_direct_call(
+            provider,
+            name="index_zh_daily_tx:sh932000",
+            description="CSI 2000 via Tencent — observed empty response",
+            function="index_zh_daily_tx",
+            params={"symbol": "sh932000", "start_date": "20240101", "end_date": "20241231"},
+            allow_retry=False,
+        )
+    )
+    direct.append(
+        _record_direct_call(
+            provider,
+            name="index_zh_daily_em:csi932000",
+            description="CSI 2000 via Eastmoney — observed SSLError/rate limit in this environment",
+            function="index_zh_daily_em",
+            params={"symbol": "csi932000", "start_date": "20240101", "end_date": "20241231"},
+            allow_retry=False,
+        )
+    )
+    direct.append(
+        _record_direct_call(
+            provider,
+            name="fund_etf_category_sina",
+            description="Sina ETF list used to verify major broad-based ETF liquidity/names",
+            function="fund_etf_category_sina",
+            params={"symbol": "ETF基金"},
             allow_retry=False,
         )
     )
@@ -532,6 +659,32 @@ def render_markdown(data: dict[str, Any]) -> str:
     lines.append(
         "- Eastmoney push2his rate-limits aggressively (`Push2RateLimitError`); the provider "
         "uses Sina primary endpoints for bars/factors/dividends and records fallbacks."
+    )
+    lines.append(
+        "- `stock_zh_a_hist_sina` serves delisted stocks (verified 000005, 600290, 300104) and "
+        "Beijing Stock Exchange symbols (verified 920000, 430047) by symbol; some BJ/NEEQ legacy "
+        "rows have all-zero OHLC and are preserved + flagged by validation."
+    )
+    lines.append(
+        "- `stock_history_dividend_detail(symbol, indicator='分红')` returns implemented/planned "
+        "cash dividends and bonus/transfer shares in per-10-share units (`派息`, `送股`, `转增`); "
+        "`stock_fhps_detail_em(symbol)` is a per-symbol fallback. Both are converted to per-share."
+    )
+    lines.append(
+        "- 中证2000 (932000) is unavailable in this environment: Sina raises KeyError('date'), "
+        "Tencent returns empty, Eastmoney fails with SSLError/rate limit (`index_zh_daily_em` / "
+        "`index_zh_hist_em`). The other five benchmark indices work via Sina, and Tencent "
+        "`index_zh_daily_tx` is now a fallback with amount/turnover fields."
+    )
+    lines.append(
+        "- `fund_etf_dividend_sina` returns zero-cumulative placeholder rows for some ETFs "
+        "(510500: 2015-04-15, 2022-08-26, 2022-08-29 with 累计分红=0.0); rows with no positive "
+        "increment are dropped as non-events."
+    )
+    lines.append(
+        "- `stock_zh_a_st_em` is a current-only ST snapshot and `stock_info_change_name` is an "
+        "undated former-name list: neither can provide dated SH/BJ ST history, so the SH/BJ "
+        "historical ST gap remains (never substituted with current names)."
     )
     lines.append("")
     return "\n".join(lines) + "\n"

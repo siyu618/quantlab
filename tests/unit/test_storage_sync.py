@@ -364,3 +364,42 @@ def test_sync_validation_errors_are_recorded(store: DataStore) -> None:
         run_sync(store, provider, _opts(datasets=["not_a_dataset"]))
     runs = store.db.list_runs()
     assert runs and all(r["status"] == "failed" for r in runs)
+
+
+def test_partition_scoped_failure_gaps_survive_other_success_and_clear_on_retry(
+    store: DataStore,
+) -> None:
+    from quantlab.providers.base import FetchResult, GapRecord
+    from tests.helpers import FakeProvider
+
+    class GapProvider(FakeProvider):
+        def __init__(self) -> None:
+            super().__init__()
+            self.fail_gap = True
+
+        def get_stock_bars(self, symbol: str, start_date, end_date) -> FetchResult:
+            if symbol == "600519" and self.fail_gap:
+                base = super().get_stock_bars(symbol, start_date, end_date)
+                return FetchResult(
+                    dataset="stock_bars",
+                    standard=schemas.empty_frame("stock_bars"),
+                    calls=base.calls,
+                    gaps=[GapRecord("stock_bars", "all_sources_failed", "simulated failure")],
+                    complete=False,
+                )
+            return super().get_stock_bars(symbol, start_date, end_date)
+
+    provider = GapProvider()
+    opts = _opts(datasets=["stock_bars"], stock_symbols=["000001", "600519"], etf_symbols=[])
+    s1 = run_sync(store, provider, opts)
+    assert s1["status"] == "partial"
+    codes = {g["code"] for g in store.db.list_gaps(dataset="stock_bars")}
+    # The successful 000001 task must not clear 600519's failure gap.
+    assert "all_sources_failed@symbol=600519" in codes
+    assert "all_sources_failed@symbol=000001" not in codes
+
+    provider.fail_gap = False
+    s2 = run_sync(store, provider, _opts(datasets=["stock_bars"], stock_symbols=["000001", "600519"], etf_symbols=[], resume=True))
+    assert s2["status"] == "succeeded"
+    codes2 = {g["code"] for g in store.db.list_gaps(dataset="stock_bars")}
+    assert "all_sources_failed@symbol=600519" not in codes2

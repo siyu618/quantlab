@@ -837,6 +837,19 @@ class AKShareProvider(DataProvider):
             .alias("dividend_per_share"),
             pl.lit("akshare:fund_etf_dividend_sina").alias("source"),
         )
+        # Sina sometimes returns 0-cumulative placeholder rows (e.g. 510500 on
+        # 2015-04-15, 2022-08-26 and 2022-08-29 with cumulative 0.0). A row with
+        # no actual dividend increment is not a dividend event; drop it rather
+        # than storing a zero/negative event.
+        std = std.filter(pl.col("dividend_per_share") > 0)
+        if std.height == 0:
+            return FetchResult(
+                dataset="etf_dividends",
+                standard=schemas.empty_frame("etf_dividends"),
+                raws=raws,
+                calls=[res.call],
+                complete=True,
+            )
         std = schemas.normalize_frame(std, schemas.SPECS["etf_dividends"])
         return FetchResult(
             dataset="etf_dividends",

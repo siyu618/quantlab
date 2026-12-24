@@ -498,7 +498,13 @@ def _execute_task(
                 run_id=run_id,
             )
             store.db.upsert_gaps(
-                [GapRecord(task.dataset, "task_exception", f"{task.partition_key}: {detail}")],
+                [
+                    GapRecord(
+                        task.dataset,
+                        f"task_exception@{task.partition_key}",
+                        f"{task.partition_key}: {detail}",
+                    )
+                ],
                 run_id=run_id,
                 recorded_at=now_iso(),
             )
@@ -525,10 +531,19 @@ def _execute_task(
         )
         status = "done" if result.complete else "partial"
         if status == "done":
-            # A later successful fetch supersedes earlier transient failure gaps.
-            store.db.delete_gaps(
-                task.dataset, ("fetch_incomplete", "task_exception", "all_sources_failed")
-            )
+            # A later successful fetch supersedes earlier transient failure gaps
+            # for *this partition only* (other symbols keep their own gaps).
+            scoped = [
+                f"{code}@{task.partition_key}"
+                for code in (
+                    "fetch_incomplete",
+                    "incomplete_fetch",
+                    "task_exception",
+                    "all_sources_failed",
+                    "source_fallback",
+                )
+            ]
+            store.db.delete_gaps(task.dataset, scoped)
         errors = [
             f"{c.function}({c.params}): {c.error}" for c in result.calls if c.status == "error"
         ]

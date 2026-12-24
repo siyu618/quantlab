@@ -100,6 +100,7 @@ def _scan_bar_dataset(
         "null_ohlc_rows": 0,
         "ohlc_violations": 0,
         "nonpositive_prices": 0,
+        "zero_price_rows": 0,
         "negative_volume_or_amount": 0,
         "zero_volume_rows": 0,
         "adjusted_source_rows": 0,
@@ -125,6 +126,7 @@ def _scan_bar_dataset(
         "symbols_no_bars": 0,
         "first_date": None,
         "last_date": None,
+        "pre_listing_bar_rows": 0,
     }
     extreme_samples: list[dict[str, Any]] = []
 
@@ -163,11 +165,21 @@ def _scan_bar_dataset(
         quality["ohlc_violations"] += int(
             df.select((bad_high | bad_low).sum()).item() or 0
         )
+        all_zero = (
+            (pl.col("open") == 0)
+            & (pl.col("high") == 0)
+            & (pl.col("low") == 0)
+            & (pl.col("close") == 0)
+        ).fill_null(False)
+        quality["zero_price_rows"] += int(df.select(all_zero.sum()).item() or 0)
         nonpos = (
-            (pl.col("open") <= 0)
-            | (pl.col("high") <= 0)
-            | (pl.col("low") <= 0)
-            | (pl.col("close") <= 0)
+            (
+                (pl.col("open") <= 0)
+                | (pl.col("high") <= 0)
+                | (pl.col("low") <= 0)
+                | (pl.col("close") <= 0)
+            )
+            & ~all_zero
         ).fill_null(False)
         quality["nonpositive_prices"] += int(df.select(nonpos.sum()).item() or 0)
         neg = ((pl.col("volume") < 0) | (pl.col("amount") < 0)).fill_null(False)
@@ -222,6 +234,7 @@ def _scan_bar_dataset(
                 agg["not_yet_listed_days"] += _cal_count(
                     cal, analysis_start, min(list_d, analysis_end) - dt.timedelta(days=1)
                 )
+            agg["pre_listing_bar_rows"] += sum(1 for d in uniq_dates if d < list_d)
         if expected_start <= expected_end:
             expected_days = _cal_count(cal, expected_start, expected_end)
             have = sum(1 for d in uniq_dates if expected_start <= d <= expected_end)
@@ -587,6 +600,7 @@ def collect_report(store: DataStore, *, now: dt.datetime | None = None) -> dict[
             "null_ohlc_rows",
             "ohlc_violations",
             "nonpositive_prices",
+            "zero_price_rows",
             "negative_volume_or_amount",
             "adjusted_source_rows",
         ):
@@ -850,6 +864,12 @@ def render_markdown(report: dict[str, Any]) -> str:
         )
     L.append("")
     L.append("> " + report["bars"]["completeness"]["stock_bars"]["note"])
+    pre_listing = report["bars"]["completeness"]["stock_bars"].get("pre_listing_bar_rows", 0)
+    if pre_listing:
+        L.append(
+            f"> {pre_listing} stock bar rows precede the symbol's stock_list listing date "
+            "(e.g. Beijing/NEEQ legacy history migrated to BSE codes); they are preserved and reported."
+        )
     L.append("")
     top_missing = report["bars"]["top_missing_symbols"]
     if top_missing:
@@ -867,13 +887,14 @@ def render_markdown(report: dict[str, Any]) -> str:
     # Quality
     L.append("## 6. Data quality checks")
     L.append("")
-    L.append("| dataset | rows | duplicates | non-calendar dates | null OHLC | OHLC violations | non-positive prices | negative vol/amount | zero volume | adjusted-source rows | extreme returns (>25%) | max abs return |")
-    L.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
+    L.append("| dataset | rows | duplicates | non-calendar dates | null OHLC | OHLC violations | non-positive prices | all-zero OHLC rows | negative vol/amount | zero volume | adjusted-source rows | extreme returns (>25%) | max abs return |")
+    L.append("|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|")
     for ds, q in report["quality"].items():
         L.append(
             f"| `{ds}` | {q.get('rows', 0)} | {q.get('duplicate_rows', 0)} | "
             f"{q.get('non_calendar_dates', '-')} | {q.get('null_ohlc_rows', '-')} | "
             f"{q.get('ohlc_violations', '-')} | {q.get('nonpositive_prices', '-')} | "
+            f"{q.get('zero_price_rows', '-')} | "
             f"{q.get('negative_volume_or_amount', '-')} | {q.get('zero_volume_rows', '-')} | "
             f"{q.get('adjusted_source_rows', '-')} | {q.get('extreme_returns', '-')} | "
             f"{q.get('max_abs_return', '-')} |"

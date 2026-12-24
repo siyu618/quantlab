@@ -33,6 +33,18 @@ REVISION_POLICIES = {
     True: "snapshot_replace_newest_wins",
     False: "keyed_merge_newest_wins",
 }
+# Gap codes that describe a single partition's fetch outcome; stored with an
+# ``@<partition_key>`` suffix so multiple failing symbols do not overwrite each
+# other and one success does not clear another partition's gap.
+SCOPED_GAP_CODES = frozenset(
+    {
+        "all_sources_failed",
+        "fetch_incomplete",
+        "incomplete_fetch",
+        "source_fallback",
+        "task_exception",
+    }
+)
 
 
 def _row_equals_expr(col: str) -> pl.Expr:
@@ -278,7 +290,17 @@ class DataStore:
                 }
             )
         self.db.add_provenance(prov_rows)
-        self.db.upsert_gaps(result.gaps, run_id=run_id, recorded_at=fetched_at)
+        # Failure/fallback gaps are scoped per partition so a success in one
+        # partition cannot clear (or overwrite) another partition's failure.
+        scoped_gaps: list[Any] = []
+        for g in result.gaps:
+            if g.code in SCOPED_GAP_CODES:
+                scoped_gaps.append(
+                    type(g)(dataset=g.dataset, code=f"{g.code}@{partition_key}", message=g.message)
+                )
+            else:
+                scoped_gaps.append(g)
+        self.db.upsert_gaps(scoped_gaps, run_id=run_id, recorded_at=fetched_at)
 
         # 3. Standardized dataset partition.
         standard = schemas.normalize_frame(result.standard, spec)

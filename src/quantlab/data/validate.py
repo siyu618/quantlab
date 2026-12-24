@@ -323,6 +323,7 @@ def _validate_bars_streaming(
     missing_days_total = 0
     missing_warned = 0
     zero_vol_total = 0
+    zero_price_rows = 0
     for path in files:
         sym = path.stem.split("=", 1)[-1]
         symbols.add(sym)
@@ -366,11 +367,21 @@ def _validate_bars_streaming(
                 f"{sym}: {bad_high.height + bad_low.height} rows violate OHLC high/low invariants.",
                 bad_high.head(3).to_dicts() + bad_low.head(3).to_dicts(),
             )
+        all_zero = (
+            (pl.col("open") == 0)
+            & (pl.col("high") == 0)
+            & (pl.col("low") == 0)
+            & (pl.col("close") == 0)
+        )
+        zero_price_rows += int(frame.select(all_zero.sum()).item() or 0)
         nonpos = frame.filter(
-            (pl.col("open") <= 0)
-            | (pl.col("high") <= 0)
-            | (pl.col("low") <= 0)
-            | (pl.col("close") <= 0)
+            (
+                (pl.col("open") <= 0)
+                | (pl.col("high") <= 0)
+                | (pl.col("low") <= 0)
+                | (pl.col("close") <= 0)
+            )
+            & ~all_zero
         )
         if nonpos.height:
             c.error("positive_prices", dataset, f"{sym}: {nonpos.height} rows have non-positive prices.")
@@ -422,6 +433,13 @@ def _validate_bars_streaming(
                     missing_warned += 1
     if zero_vol_total:
         c.warning("zero_volume", dataset, f"{zero_vol_total} rows have zero volume.")
+    if zero_price_rows:
+        c.warning(
+            "zero_price_rows",
+            dataset,
+            f"{zero_price_rows} rows have OHLC all 0.0 (source glitch observed on Beijing/NEEQ "
+            "legacy history; rows preserved raw and flagged, excluded from price-comparison signals).",
+        )
     if extreme_symbols > 20:
         c.warning(
             "extreme_returns",

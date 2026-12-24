@@ -115,3 +115,21 @@ def test_bars_missing_trading_days_warn(store: DataStore) -> None:
     cov = [c for c in report.checks if c.check == "calendar_coverage"]
     assert cov and cov[0].severity == "warning"
     assert cov[0].details["missing_count"] == 1
+
+
+def test_all_zero_ohlc_rows_are_flagged_warning_not_error(store: DataStore) -> None:
+    seed_synthetic_store(store)
+    path = store.standard_path("etf_bars", "symbol=510300")
+    df = pl.read_parquet(path)
+    bad = df.head(1).with_columns(
+        pl.lit(0.0).alias("open"),
+        pl.lit(0.0).alias("high"),
+        pl.lit(0.0).alias("low"),
+        pl.lit(0.0).alias("close"),
+    )
+    pl.concat([df.filter(pl.col("date") != bad["date"][0]), bad]).sort("date").write_parquet(path)
+    report = run_validation(store)
+    assert report.errors == 0, [c for c in report.checks if c.severity == "error"]
+    zero = [c for c in report.checks if c.check == "zero_price_rows"]
+    assert zero and zero[0].severity == "warning"
+    assert not any(c.check == "positive_prices" and c.severity == "error" for c in report.checks)
