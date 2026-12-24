@@ -315,6 +315,7 @@ def _validate_bars_streaming(
     """Validate bar partitions file-by-file (memory-safe for full-market data)."""
     spec = SPECS[dataset]
     files = store.dataset_files(dataset)
+    cal_sorted = sorted(cal_dates)
     price_cols = ["open", "high", "low", "close"]
     symbols: set[str] = set()
     total_rows = 0
@@ -410,13 +411,15 @@ def _validate_bars_streaming(
                     f"{sym}: {extreme.height} daily close-to-close moves exceed "
                     f"{EXTREME_RETURN_THRESHOLD:.0%} (max {max_abs:.2%}); verify splits/adjustments.",
                 )
-        if cal_dates and sub.height:
-            non_cal = sub.filter(~pl.col("date").is_in(list(cal_dates)))
-            non_calendar_rows += non_cal.height
+        if cal_sorted and sub.height:
+            sub_dates = sub["date"].to_list()
+            non_calendar_rows += sum(1 for d in sub_dates if d not in cal_dates)
             dmin = sub["date"].min()
             dmax = sub["date"].max()
             have = set(sub["date"].to_list())
-            expected = [d for d in cal_dates if dmin <= d <= dmax]
+            lo = bisect.bisect_left(cal_sorted, dmin)
+            hi = bisect.bisect_right(cal_sorted, dmax)
+            expected = cal_sorted[lo:hi]
             missing = [d for d in expected if d not in have]
             if missing:
                 missing_symbols += 1

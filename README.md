@@ -2,7 +2,10 @@
 
 AI-native quantitative research project. **Phase 1** builds the data
 infrastructure plus one minimal, reproducible daily backtest as end-to-end
-validation. The long-term goal is to automate
+validation. **Phase 1.5** scales the warehouse to the full A-share market
+(2015-01-01 onward, all exchanges incl. Beijing, delisted names, major
+broad-based ETFs and benchmark indices), adds scalable/background sync, upstream
+revision tracking, version restore, and automated coverage/quality reports. The long-term goal is to automate
 idea → data prep → factor development → strategy backtest → independent review →
 research report with Claude Code, Codex and Skills.
 
@@ -55,17 +58,28 @@ uv run quantlab data sync --datasets limit_status --start 2026-12-10 --end 2026-
 uv run quantlab data sync --datasets limit_status --start 2026-12-10 --end 2026-12-23 \
   --limit-days 5 --resume
 
-# 5. Validate, inspect status, query
+# 5. Phase 1.5: full-market build (background job, resumable), reports
+uv run quantlab data sync-all --start 2015-01-01 --concurrency 8 --background
+uv run quantlab data sync-all --status --job-id <job_id>
+uv run quantlab data sync-all --resume
+uv run quantlab data sync-all --failed-only
+uv run quantlab data update                      # daily incremental to latest closed day
+uv run quantlab data coverage [--report]
+uv run quantlab data audit                       # Markdown + HTML + JSON under artifacts/data_reports
+uv run quantlab data versions
+uv run quantlab data restore --version dv_...
+
+# 6. Validate, inspect status, query
 uv run quantlab data validate
 uv run quantlab data status
 uv run quantlab data query "SELECT exchange, board, COUNT(*) AS n FROM stock_list GROUP BY 1,2 ORDER BY 1,2"
 uv run quantlab data query --dataset etf_bars --symbol 510300 --limit 5 --format csv
 
-# 6. Backtest MA20 timing vs buy-and-hold (next-open execution, costs, dividends)
+# 7. Backtest MA20 timing vs buy-and-hold (next-open execution, costs, dividends)
 uv run quantlab backtest run --symbol 510300 --asset-type etf \
   --start 2024-01-01 --end 2024-12-31 --ma-window 20
 
-# 7. Regenerate the HTML report from saved results (byte-identical)
+# 8. Regenerate the HTML report from saved results (byte-identical)
 uv run quantlab report generate --run-id <run_id>
 ```
 
@@ -110,12 +124,20 @@ Global options (before subcommand): `--data-dir PATH`, `--artifacts-dir PATH`,
 | `quantlab data validate` | Run structural/semantic/gap checks, save report | `--json`, `--strict`, `--show-info` |
 | `quantlab data status` | Show coverage, version, gaps, recent runs | `--json`, `--runs` |
 | `quantlab data query` | Query DuckDB views with SQL or dataset filters | `SQL` or `--dataset --symbol --start --end --limit --format table\|csv\|json`, `--list` |
+| `quantlab data sync-all` | Full-market sync (stocks + delisted + ETFs + indices, phases) | `--start`, `--end`, `--concurrency`, `--resume`, `--failed-only`, `--background`, `--status`, `--job-id`, `--stock-symbols`, `--stock-limit`, `--etf-symbols`, `--index-symbols`, `--delisted/--no-delisted`, `--datasets`, `--refresh-days`, `--refresh-factors`, `--limit-days`, `--full`, `--json` |
+| `quantlab data update` | Daily incremental update to latest closed trading day | same as `sync-all` (defaults: `refresh_days=5`, refresh factors/dividends) |
+| `quantlab data coverage` | Coverage summary / Markdown+HTML report | `--json`, `--report`, `--output-dir` |
+| `quantlab data audit` | Full quality audit + Markdown+HTML+JSON report | `--json`, `--report/--no-report`, `--output-dir` |
+| `quantlab data versions` | List recorded data versions | `--limit`, `--json` |
+| `quantlab data restore` | Restore a recorded data version (rollback/roll-forward) | `--version`, `--note`, `--json` |
 | `quantlab backtest run` | Run MA timing backtest vs buy-and-hold | `--symbol`, `--asset-type etf\|stock\|index`, `--start`, `--end`, `--ma-window`, `--initial-capital`, `--commission-rate`, `--min-commission`, `--stamp-duty-rate`, `--slippage-bps`, `--lot-size`, `--invest-fraction`, `--dividend-tax-rate`, `--warmup-days`, `--run-id`, `--expected-data-version`, `--expected-input-hash`, `--no-report`, `--json` |
 | `quantlab report generate` | Rebuild Plotly HTML from saved artifacts | `--run-id` (default latest), `--output`, `--json` |
 
 Dataset names: `trade_calendar`, `stock_list`, `delistings`, `stock_bars`,
-`etf_bars`, `index_bars`, `adj_factors`, `etf_dividends`, `st_status`,
-`suspensions`, `limit_status`. Groups: `reference`, `bars`, `factors`, `status`.
+`etf_bars`, `index_bars`, `adj_factors`, `etf_dividends`, `stock_dividends`,
+`st_status`, `suspensions`, `limit_status`. Groups: `reference`, `bars`,
+`factors`, `status`. Sync-all tokens: `all`, `reference`, `stocks`, `etfs`,
+`indices`, `status`, `limits`, `bars`, `factors`.
 
 ## Backtest semantics (summary)
 
@@ -140,6 +162,7 @@ Dataset names: `trade_calendar`, `stock_list`, `delistings`, `stock_bars`,
 
 ```text
 src/quantlab/            package (cli, config, schemas, symbols, gaps, providers/, storage/, data/, backtest/, report/)
+scripts/benchmark_queries.py  query performance benchmarks -> artifacts/performance
 tests/unit/              engine, metrics, provider, storage/sync, validation tests (synthetic TEST DATA)
 tests/integration/       offline pipeline + CLI tests; opt-in live AKShare test (QUANTLAB_RUN_LIVE=1)
 tests/helpers.py         FakeProvider / SyntheticProvider (all data labelled synthetic_test:*)
@@ -155,9 +178,11 @@ Data layout under `data/`:
 ```text
 raw/<provider>/<dataset>/<partition>/<function>__<params>.parquet   provider-native payloads
 standardized/<dataset>/<partition>.parquet                          canonical tables
-meta.sqlite        runs, provenance, dataset_files, task_checkpoints, gaps, data_versions, validation_reports, backtest_runs
+meta.sqlite        runs, provenance, dataset_files, task_checkpoints, gaps, data_revisions, jobs,
+                   data_versions, validation_reports, backtest_runs
 quantlab.duckdb    views named after datasets (etf_bars, stock_bars, ...)
 versions/<id>.json data-version manifests
+objects/<sha[:2]>/<sha>.parquet   content-addressed partition archive (version restore)
 reports/           sync/validation JSON reports
 ```
 
@@ -215,6 +240,9 @@ every report. Highlights (details in [`docs/DATA_COVERAGE.md`](docs/DATA_COVERAG
 * [`docs/VALIDATION_RESULTS.md`](docs/VALIDATION_RESULTS.md) — full live E2E log:
   syncs, partial→resume, validation, backtest metrics, report hashes, tests.
 * [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md) — module map, storage design,
-  sync/versioning, engine rules, extension points.
+  sync/versioning, engine rules, extension points (incl. Phase 1.5 additions).
+* [`docs/AUDIT_PHASE1.md`](docs/AUDIT_PHASE1.md) — independent audit: defects found/fixed with tests.
+* [`docs/PHASE1_5_RESULTS.md`](docs/PHASE1_5_RESULTS.md) — staged validation, full-market run, report summary.
+* [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md) — measured query performance and storage decisions.
 * [`AGENTS.md`](AGENTS.md) / [`CLAUDE.md`](CLAUDE.md) — agent conventions and
   research constraints; `skills/quant-data/SKILL.md`, `skills/quant-backtest/SKILL.md`.
