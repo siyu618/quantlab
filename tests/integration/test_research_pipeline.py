@@ -490,8 +490,8 @@ def test_research_cli_commands(synth_store: DataStore, tmp_path: Path) -> None:
     res = _cli(synth_store, "factor", "list", "--json")
     assert res.exit_code == 0, res.output
     factors = json.loads(res.output)["factors"]
-    assert len(factors) == 39
-    assert {"reversal_20", "rsi_14", "amihud_20"} <= {f["name"] for f in factors}
+    assert len(factors) == 61
+    assert {"reversal_20", "rsi_14", "amihud_20", "market_cap", "float_market_cap"} <= {f["name"] for f in factors}
     res = _cli(synth_store, "factor", "show", "reversal_20", "--json")
     assert res.exit_code == 0, res.output
     show = json.loads(res.output)

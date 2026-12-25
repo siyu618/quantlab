@@ -73,20 +73,22 @@ class CostModel:
     slippage_fixed: float = 0.0
     cost_multiplier: float = 1.0
 
-    def execution_price(self, open_price: float, side: str) -> float:
+    def execution_price(self, open_price: float, side: str, impact_frac: float = 0.0) -> float:
         mult = self.cost_multiplier
-        if self.slippage_mode == "off" or mult == 0 or open_price <= 0:
+        if open_price <= 0:
             return float(open_price)
-        if self.slippage_mode == "fixed":
+        if self.slippage_mode == "off" or mult == 0:
+            price = float(open_price)
+        elif self.slippage_mode == "fixed":
             adj = float(self.slippage_fixed) * mult
             # keep price strictly positive on sells
-            return (
-                open_price + adj
-                if side == "BUY"
-                else max(1e-6, open_price - adj)
-            )
-        slip = (self.slippage_bps / 10_000.0) * mult
-        price = open_price * (1.0 + slip) if side == "BUY" else open_price * (1.0 - slip)
+            price = open_price + adj if side == "BUY" else max(1e-6, open_price - adj)
+        else:
+            slip = (self.slippage_bps / 10_000.0) * mult
+            price = open_price * (1.0 + slip) if side == "BUY" else open_price * (1.0 - slip)
+        if impact_frac and impact_frac > 0:
+            # Explicit adverse market-impact stress adjustment (not scaled by cost_multiplier).
+            price = price * (1.0 + impact_frac) if side == "BUY" else price * (1.0 - impact_frac)
         return max(1e-6, price)
 
     def commission(self, notional: float) -> float:
@@ -180,8 +182,8 @@ class Broker:
     t_plus_one: bool = True
     slippage_bps: float = 0.0  # kept for backwards-compatible introspection
 
-    def execution_price(self, open_price: float, side: str) -> float:
-        return self.cost_model.execution_price(open_price, side)
+    def execution_price(self, open_price: float, side: str, impact_frac: float = 0.0) -> float:
+        return self.cost_model.execution_price(open_price, side, impact_frac)
 
     def fees(
         self,
@@ -190,13 +192,16 @@ class Broker:
         side: str,
         open_price: float,
         shares: int,
+        impact_frac: float = 0.0,
     ) -> dict[str, float]:
-        exec_price = self.cost_model.execution_price(open_price, side)
+        base_price = self.cost_model.execution_price(open_price, side)
+        exec_price = self.cost_model.execution_price(open_price, side, impact_frac)
         notional = shares * exec_price
         commission = self.cost_model.commission(notional)
         stamp = self.cost_model.stamp_duty(date, side, notional)
         transfer = self.cost_model.transfer_fee(date, notional)
         slip = self.cost_model.slippage_cost(shares, open_price, exec_price)
+        impact_cost = float(shares * abs(exec_price - base_price))
         return {
             "exec_price": exec_price,
             "notional": notional,
@@ -204,6 +209,7 @@ class Broker:
             "stamp_duty": stamp,
             "transfer_fee": transfer,
             "slippage_cost": slip,
+            "impact_cost": impact_cost,
         }
 
     def max_affordable_lots(self, cash: float, exec_price: float) -> int:
@@ -227,7 +233,7 @@ class Broker:
         exec_price: float,
         rule: LotRule,
         date: dt.date,
-    ) -> int:
+    ) -> int:  # exec_price already includes slippage/impact
         """Largest board-lot-aligned buy quantity whose all-in cost fits ``cash``.
 
         Binary search over aligned quantities; exact commission (including the

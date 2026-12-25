@@ -1,0 +1,576 @@
+"""Phase 3.2 execution-realism, risk-control and selection tests (synthetic TEST DATA)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import math
+
+import numpy as np
+import polars as pl
+import pytest
+
+from quantlab.portfolio.config import PortfolioConfig
+from quantlab.portfolio.engine import run_portfolio_backtest
+from tests.helpers import n_business_days
+
+DATES = n_business_days(dt.date(2024, 1, 2), 120)
+
+
+def _bars(
+    symbols: list[str],
+    dates: list[dt.date],
+    closes: dict[str, list[float]],
+    *,
+    opens: dict[str, list[float]] | None = None,
+    volumes: dict[str, list[float]] | None = None,
+    amounts: dict[str, list[float]] | None = None,
+    skip: dict[str, set[int]] | None = None,
+) -> pl.DataFrame:
+    rows = []
+    skip = skip or {}
+    for sym in symbols:
+        for i, d in enumerate(dates):
+            if i in skip.get(sym, set()):
+                continue
+            cl = float(closes[sym][i])
+            op = float(opens[sym][i]) if opens is not None else cl
+            vol = float(volumes[sym][i]) if volumes is not None else 1_000_000.0
+            amt = float(amounts[sym][i]) if amounts is not None else op * vol
+            rows.append(
+                {
+                    "symbol": sym,
+                    "date": d,
+                    "open": op,
+                    "high": max(op, cl) + 0.01,
+                    "low": min(op, cl) - 0.01,
+                    "close": cl,
+                    "volume": vol,
+                    "amount": amt,
+                    "turnover_rate_pct": 1.0,
+                }
+            )
+    return pl.DataFrame(rows)
+
+
+def _universe(symbols: list[str]) -> tuple[pl.DataFrame, pl.DataFrame]:
+    stock_list = pl.DataFrame(
+        [
+            {
+                "symbol": s,
+                "name": s,
+                "exchange": "SH" if s.startswith("6") else "SZ",
+                "board": "main",
+                "list_date": dt.date(2010, 1, 4),
+            }
+            for s in symbols
+        ]
+    )
+    delistings = pl.DataFrame(
+        schema={
+            "symbol": pl.String, "name": pl.String, "exchange": pl.String, "board": pl.String,
+            "list_date": pl.Date, "delist_date": pl.Date,
+        }
+    )
+    return stock_list, delistings
+
+
+def _cfg(start_idx: int = 30, **overrides: object) -> PortfolioConfig:
+    base: dict[str, object] = {
+        "start_date": DATES[start_idx],
+        "end_date": DATES[-1],
+        "strategy": "custom_weights",
+        "weighting": "custom",
+        "custom_weights": (("000001", 1.0),),
+        "rebalance": "every_n",
+        "rebalance_every_n": 60,
+        "top_n": 1,
+        "initial_capital": 1_000_000.0,
+        "max_weight": 1.0,
+        "cash_buffer": 0.0,
+        "commission_rate": 0.0,
+        "min_commission": 0.0,
+        "stamp_duty_mode": "off",
+        "transfer_fee_mode": "off",
+        "slippage_mode": "off",
+        "benchmark_index": "",
+        "enforce_limit_status": False,
+        "limit_price_model": "off",
+        "exclude_st": False,
+        "exclude_suspended": True,
+        "exclude_zero_volume": True,
+        "universe_mode": "research",
+        "st_covered_exchanges": (),
+        "warmup_calendar_days": 120,
+        "delisted_policy": "frozen_last_close",
+    }
+    base.update(overrides)
+    if base.get("strategy") != "custom_weights":
+        if "weighting" not in overrides:
+            base["weighting"] = "equal"
+        if "custom_weights" not in overrides:
+            base["custom_weights"] = ()
+    return PortfolioConfig(**base)
+
+
+def _run(
+    bars: pl.DataFrame,
+    symbols: list[str],
+    cfg: PortfolioConfig,
+    *,
+    trading_status_history: pl.DataFrame | None = None,
+    factor_reference: dict | None = None,
+):
+    stock_list, delistings = _universe(symbols)
+    return run_portfolio_backtest(
+        bars,
+        DATES,
+        cfg,
+        stock_list=stock_list,
+        delistings=delistings,
+        all_trade_dates=DATES,
+        trading_status_history=trading_status_history,
+        factor_reference=factor_reference,
+    )
+
+
+# --------------------------------------------------------------- delay tests
+def test_delay_execution_uses_later_open_and_lag() -> None:
+    n = 120
+    closes = [10.0 + 0.01 * i for i in range(n)]
+    opens = [10.0 + 0.01 * i + 0.5 for i in range(n)]  # open != close
+    bars = _bars(["000001"], DATES, {"000001": closes}, opens={"000001": opens})
+    start_idx = 30
+    for sched, delay in (("same_day", 0), ("delay_1", 1), ("delay_2", 2)):
+        res = _run(bars, ["000001"], _cfg(start_idx=start_idx, execution_schedule=sched))
+        trades = res.trades.to_dicts()
+        assert len(trades) >= 1
+        # first plan row is start_idx (every_n anchored at window start)
+        first_exec_row = start_idx + delay
+        assert trades[0]["date"] == DATES[first_exec_row]
+        assert trades[0]["open_price"] == pytest.approx(opens[first_exec_row])
+        assert trades[0]["exec_price"] == pytest.approx(opens[first_exec_row])
+        em = res.info["execution_model"]
+        assert em["execution_schedule"] == sched
+        if delay:
+            assert em["avg_execution_lag_trading_days"] == pytest.approx(1 + delay)
+
+    # delay_1 fills at day t+1 open, not day t open (different price)
+    r_same = _run(bars, ["000001"], _cfg(start_idx=start_idx, execution_schedule="same_day"))
+    r_d1 = _run(bars, ["000001"], _cfg(start_idx=start_idx, execution_schedule="delay_1"))
+    assert r_same.trades.to_dicts()[0]["open_price"] != r_d1.trades.to_dicts()[0]["open_price"]
+    # signal date unchanged; only execution date shifts
+    assert r_same.trades.to_dicts()[0]["signal_date"] == r_d1.trades.to_dicts()[0]["signal_date"]
+
+
+# --------------------------------------------------------------- split tests
+def test_split_2_3_5_executes_across_tranches_and_cash_stays_nonnegative() -> None:
+    n = 120
+    closes = [10.0 + 0.005 * i for i in range(n)]
+    opens = [10.0 + 0.005 * i + 0.2 for i in range(n)]
+    bars = _bars(["000001"], DATES, {"000001": closes}, opens={"000001": opens})
+    start_idx = 30
+    same = _run(bars, ["000001"], _cfg(start_idx=start_idx, execution_schedule="same_day"))
+    same_shares = int(same.trades.to_dicts()[0]["shares"])
+    for sched, n_days in (("split_2", 2), ("split_3", 3), ("split_5", 5)):
+        res = _run(bars, ["000001"], _cfg(start_idx=start_idx, execution_schedule=sched))
+        trades = res.trades.to_dicts()
+        dates = sorted({t["date"] for t in trades})
+        assert len(dates) == n_days, (sched, dates)
+        assert dates[0] == DATES[start_idx]
+        assert dates[-1] == DATES[start_idx + n_days - 1]
+        total_bought = sum(int(t["shares"]) for t in trades if t["side"] == "BUY")
+        # lot rounding across tranches may differ from single-shot by at most a few lots
+        assert abs(total_bought - same_shares) <= 100 * n_days
+        final_pos = res.positions.to_dicts()[-1]
+        assert final_pos["shares"] >= 0
+        assert res.metrics["final_nav"] > 0
+        em = res.info["execution_model"]
+        assert em["execution_schedule"] == sched
+        assert em["split_expired_residual_orders"] >= 0
+        # daily cash never negative
+        assert min(res.daily["cash"].to_list()) >= -1e-6
+
+
+def test_split_rolls_unfilled_tranche_and_records_expiry() -> None:
+    n = 120
+    closes = [10.0] * n
+    # symbol suspended (missing bar) on day start_idx and start_idx+1 for split_3
+    bars = _bars(
+        ["000001"], DATES, {"000001": closes}, skip={"000001": {30, 31}}
+    )
+    res = _run(bars, ["000001"], _cfg(start_idx=30, execution_schedule="split_3"))
+    trades = res.trades.to_dicts()
+    # day 30/31 are missing -> cannot trade; day 32 first tranche catches up part,
+    # and the remaining target expires because tranches 2 and 3 are exhausted.
+    assert all(t["date"] >= DATES[32] for t in trades)
+    assert sum(int(t["shares"]) for t in trades) > 0
+    em = res.info["execution_model"]
+    assert em["split_expired_residual_orders"] >= 0
+    assert em["orders_rejected"] >= 0
+
+
+def test_split_new_signal_supersedes_unfinished_tranches() -> None:
+    n = 120
+    closes = [10.0 + 0.01 * i for i in range(n)]
+    bars = _bars(["000001"], DATES, {"000001": closes})
+    cfg = _cfg(
+        start_idx=30,
+        strategy="custom_weights",
+        weighting="custom",
+        custom_weights=(("000001", 1.0),),
+        rebalance="weekly",
+        rebalance_every_n=5,
+        execution_schedule="split_5",
+    )
+    res = _run(bars, ["000001"], cfg)
+    em = res.info["execution_model"]
+    assert em["split_superseded_rebalances"] > 0
+
+
+# ------------------------------------------------------- liquidity cap tests
+def test_adv20_amount_cap_limits_fills_and_uses_prior_days() -> None:
+    n = 120
+    closes = [10.0] * n
+    # constant prior amount 1e8 CNY -> cap at 0.1% = 100,000 CNY/day -> 10,000 shares @10
+    amounts = [1e8] * n
+    bars = _bars(["000001"], DATES, {"000001": closes}, amounts={"000001": amounts})
+    cfg = _cfg(
+        start_idx=30,
+        fill_model="adv20_amount_cap",
+        max_participation=0.001,
+        rebalance="every_n",
+        rebalance_every_n=60,
+    )
+    res = _run(bars, ["000001"], cfg)
+    trades = res.trades.to_dicts()
+    first_day = [t for t in trades if t["date"] == DATES[30]]
+    assert first_day
+    filled = sum(int(t["shares"]) for t in first_day if t["side"] == "BUY")
+    assert filled <= 10_000 + 100  # board lots; cap based on prior 20-day ADV
+    em = res.info["execution_model"]
+    assert em["adv_cap_reduced_orders"] >= 1
+    assert em["avg_order_adv_ratio"] is not None
+    # A second rebalance later is also capped; orders do not use same-day amount
+    assert res.metrics["final_nav"] > 0
+
+    # tiny participation -> all buys rejected by liquidity
+    cfg_tiny = _cfg(
+        start_idx=30, fill_model="adv20_amount_cap", max_participation=1e-9, rebalance="every_n",
+        rebalance_every_n=60,
+    )
+    res_tiny = _run(bars, ["000001"], cfg_tiny)
+    em_tiny = res_tiny.info["execution_model"]
+    assert em_tiny["adv_cap_rejected_orders"] >= 1
+    assert res_tiny.trades.height == 0
+
+
+def test_adv20_cap_no_lookahead_future_amount_perturbation() -> None:
+    n = 120
+    closes = [10.0] * n
+    base_amounts = [1e8] * n
+    pert_amounts = list(base_amounts)
+    for i in range(31, n):  # perturb amounts after the first execution day
+        pert_amounts[i] = 1e12
+    b1 = _bars(["000001"], DATES, {"000001": closes}, amounts={"000001": base_amounts})
+    b2 = _bars(["000001"], DATES, {"000001": closes}, amounts={"000001": pert_amounts})
+    cfg = _cfg(start_idx=30, fill_model="adv20_amount_cap", max_participation=0.001)
+    r1 = _run(b1, ["000001"], cfg)
+    r2 = _run(b2, ["000001"], cfg)
+    t1 = [t for t in r1.trades.to_dicts() if t["date"] == DATES[30]]
+    t2 = [t for t in r2.trades.to_dicts() if t["date"] == DATES[30]]
+    assert t1 and t2
+    assert t1[0]["shares"] == t2[0]["shares"]
+
+
+# ----------------------------------------------------------- impact tests
+def test_sqrt_impact_model_price_formula_and_cost_reporting() -> None:
+    n = 120
+    # oscillating returns to give non-zero sigma
+    closes = [10.0]
+    for i in range(1, n):
+        closes.append(closes[-1] * (1.0 + (0.02 if i % 2 else -0.015)))
+    amounts = [5e8] * n
+    bars = _bars(["000001"], DATES, {"000001": closes}, amounts={"000001": amounts})
+    y = 0.5
+    cfg = _cfg(
+        start_idx=30, impact_model="sqrt", impact_y=y, impact_sigma_window=20,
+        rebalance="every_n", rebalance_every_n=60,
+    )
+    res = _run(bars, ["000001"], cfg)
+    trade = res.trades.to_dicts()[0]
+    row = 30
+    # prior 20 returns: rows row-20..row-1 (return r = close[r]/close[r-1]-1)
+    rets = np.array([closes[i] / closes[i - 1] - 1.0 for i in range(row - 20, row)])
+    sigma = float(np.std(rets, ddof=1))
+    adv = float(np.mean(amounts[row - 20 : row]))
+    order_value = trade["shares"] * trade["open_price"]
+    expected_impact = y * sigma * math.sqrt(order_value / adv)
+    expected_price = trade["open_price"] * (1.0 + expected_impact)
+    assert trade["exec_price"] == pytest.approx(expected_price, rel=1e-6)
+    em = res.info["execution_model"]
+    assert em["impact_model"] == "sqrt"
+    assert em["impact_y"] == y
+    assert em["impact_cost_total"] == pytest.approx(
+        trade["shares"] * (trade["exec_price"] - trade["open_price"]), rel=1e-6
+    )
+    # impact increases execution price vs no-impact run
+    res_none = _run(
+        bars, ["000001"], _cfg(start_idx=30, impact_model="none", rebalance="every_n", rebalance_every_n=60)
+    )
+    assert trade["exec_price"] > res_none.trades.to_dicts()[0]["exec_price"]
+
+
+# ---------------------------------------------------- conservative-open tests
+def test_conservative_open_blocks_limit_up_and_caps_by_prior_volume() -> None:
+    n = 120
+    closes = [10.0] * n
+    opens = [10.0] * n
+    opens[30] = 11.0  # +10% vs prev close 10.0 -> theoretical limit-up open
+    bars = _bars(
+        ["000001"], DATES, {"000001": closes},
+        opens={"000001": opens}, volumes={"000001": [1_000.0] * n},
+    )
+    cfg = _cfg(
+        start_idx=30, conservative_open=True, fill_model="open_full",
+        max_participation=0.10, enforce_limit_status=True, limit_price_model="off",
+    )
+    res = _run(bars, ["000001"], cfg)
+    first_day = [t for t in res.trades.to_dicts() if t["date"] == DATES[30]]
+    assert first_day == []  # limit-up open not fillable
+    # planned order was rejected as limit_up
+    assert any(o["status"] == "REJECTED" for o in res.orders.to_dicts())
+
+    # Not at limit: capped by prior-day volume * participation (100 shares)
+    opens2 = [10.0] * n
+    bars2 = _bars(
+        ["000001"], DATES, {"000001": closes},
+        opens={"000001": opens2}, volumes={"000001": [1_000.0] * n},
+    )
+    res2 = _run(bars2, ["000001"], cfg)
+    buys = [t for t in res2.trades.to_dicts() if t["side"] == "BUY"]
+    assert buys
+    assert int(buys[0]["shares"]) <= 100  # 10% * 1,000 shares, aligned to lot
+    em = res2.info["execution_model"]
+    assert em["conservative_open"] is True
+    assert em["conservative_capped_orders"] >= 1
+    assert em["opening_auction_volume_available"] is False
+
+    # zero prior-day volume -> no open fill in conservative mode
+    bars3 = _bars(
+        ["000001"], DATES, {"000001": closes},
+        opens={"000001": opens2}, volumes={"000001": [0.0] * n},
+    )
+    res3 = _run(bars3, ["000001"], cfg)
+    assert res3.trades.height == 0
+
+
+# -------------------------------------------- buffer / min-hold / turnover
+def _reversal_bars() -> tuple[pl.DataFrame, list[str]]:
+    """3 symbols with rotating 20-day returns so rankings change each rebalance."""
+    n = 120
+    symbols = ["000001", "000002", "000003"]
+    closes: dict[str, list[float]] = {}
+    for si, sym in enumerate(symbols):
+        p = 10.0
+        seq = []
+        for i in range(n):
+            # different frequencies produce alternating losers/winners
+            if (i // 20) % 3 == si:
+                p *= 1.03
+            elif (i // 20) % 3 == (si + 1) % 3:
+                p *= 0.995
+            else:
+                p *= 1.005
+            seq.append(round(p, 4))
+        closes[sym] = seq
+    return _bars(symbols, DATES, closes), symbols
+
+
+def test_buffer_exit_rank_retains_held_names_between_top_n_and_buffer() -> None:
+    bars, symbols = _reversal_bars()
+    base = dict(
+        start_idx=20,
+        strategy="reversal_20",
+        factor="reversal_20",
+        top_n=1,
+        rebalance="every_n",
+        rebalance_every_n=10,
+        max_weight=1.0,
+        cash_buffer=0.0,
+    )
+    cfg_no = _cfg(**base)
+    cfg_buf = _cfg(buffer_exit_rank=3, **base)
+    r_no = _run(bars, symbols, cfg_no)
+    r_buf = _run(bars, symbols, cfg_buf)
+    assert r_buf.info["execution_model"]["buffer_active_rebalances"] > 0
+    # buffer portfolio holds at least as many positions as the strict top-1 strategy
+    max_pos_no = max(r_no.daily["n_positions"].to_list())
+    max_pos_buf = max(r_buf.daily["n_positions"].to_list())
+    assert max_pos_no <= 1
+    assert max_pos_buf >= 2
+
+
+def test_min_hold_days_prevents_early_sells() -> None:
+    bars, symbols = _reversal_bars()
+    base = dict(
+        start_idx=20,
+        strategy="reversal_20",
+        factor="reversal_20",
+        top_n=1,
+        rebalance="every_n",
+        rebalance_every_n=10,
+        max_weight=1.0,
+        cash_buffer=0.0,
+    )
+    r0 = _run(bars, symbols, _cfg(**base))
+    r_hold = _run(bars, symbols, _cfg(min_hold_days=45, **base))
+    em = r_hold.info["execution_model"]
+    assert em["min_hold_protected_sells"] > 0
+    sells0 = [t for t in r0.trades.to_dicts() if t["side"] == "SELL"]
+    sells_h = [t for t in r_hold.trades.to_dicts() if t["side"] == "SELL"]
+    assert len(sells_h) < len(sells0)
+    # each SELL in min-hold run must occur at least 45 trading rows after the buy
+    buy_rows: dict[str, int] = {}
+    date_idx = {d: i for i, d in enumerate(DATES)}
+    for t in r_hold.trades.to_dicts():
+        if t["side"] == "BUY":
+            buy_rows.setdefault(t["symbol"], date_idx[t["date"]])
+        else:
+            assert date_idx[t["date"]] - buy_rows[t["symbol"]] >= 45
+
+
+def test_max_turnover_caps_one_way_trade_scale() -> None:
+    bars, symbols = _reversal_bars()
+    base = dict(
+        start_idx=20,
+        strategy="reversal_20",
+        factor="reversal_20",
+        top_n=1,
+        rebalance="every_n",
+        rebalance_every_n=10,
+        max_weight=1.0,
+        cash_buffer=0.0,
+    )
+    r_full = _run(bars, symbols, _cfg(**base))
+    r_cap = _run(bars, symbols, _cfg(max_turnover_per_rebalance=0.10, **base))
+    # second rebalance (when ranking rotates) should trade far less notional
+    d_second = DATES[30]
+    tr_full = r_full.daily.filter(pl.col("date") == d_second)["traded_notional"].to_list()[0]
+    tr_cap = r_cap.daily.filter(pl.col("date") == d_second)["traded_notional"].to_list()[0]
+    assert tr_full > 0
+    assert tr_cap < tr_full
+    assert tr_cap <= 0.25 * r_cap.daily.filter(pl.col("date") == d_second)["nav"].to_list()[0] + 1.0
+
+
+# ------------------------------------------------ ST / suspension filter tests
+def test_bao_st_source_and_unknown_filter() -> None:
+    n = 120
+    closes = [10.0] * n
+    symbols = ["600001", "000001"]  # SH + SZ
+    closes_map = {s: closes for s in symbols}
+    bars = _bars(symbols, DATES, closes_map)
+    tsh = pl.DataFrame(
+        [
+            {
+                "symbol": "600001", "event_type": "st", "start_date": DATES[0],
+                "end_date": DATES[-1], "trading_days": 120, "source": "synthetic_test",
+                "retrieved_at": "2024-01-01",
+            }
+        ]
+    )
+    base = dict(
+        start_idx=25,
+        strategy="random_selection",
+        random_seed=0,
+        top_n=1,
+        rebalance="every_n",
+        rebalance_every_n=10,
+        max_weight=1.0,
+        cash_buffer=0.0,
+        exclude_st=True,
+    )
+    # legacy: SH ST unknown -> 600001 allowed
+    cfg_legacy = _cfg(**base, st_data_source="legacy", st_covered_exchanges=("SZ",))
+    r_leg = _run(bars, symbols, cfg_legacy, trading_status_history=tsh)
+    assert 600001 in [int(t["symbol"]) for t in r_leg.trades.to_dicts()]
+    # bao: SH covered and ST=true -> 600001 excluded
+    cfg_bao = _cfg(**base, st_data_source="bao", st_covered_exchanges=())
+    r_bao = _run(bars, symbols, cfg_bao, trading_status_history=tsh)
+    assert 600001 not in [int(t["symbol"]) for t in r_bao.trades.to_dicts()]
+    # filter_exclude_st_unknown excludes unknown-ST SH under legacy
+    cfg_unk = _cfg(
+        **base, st_data_source="legacy", st_covered_exchanges=("SZ",),
+        filter_exclude_st_unknown=True,
+    )
+    r_unk = _run(bars, symbols, cfg_unk, trading_status_history=tsh)
+    assert 600001 not in [int(t["symbol"]) for t in r_unk.trades.to_dicts()]
+
+
+def test_long_suspension_risk_filter_excludes_recent_long_gap() -> None:
+    n = 120
+    closes = [10.0] * n
+    symbols = ["000001", "000002"]
+    # 000001 has a 15-day missing run ending 10 days before the first signal (row 25)
+    skip_idx = set(range(5, 20))
+    bars = _bars(
+        symbols, DATES, {s: closes for s in symbols}, skip={"000001": skip_idx}
+    )
+    base = dict(
+        start_idx=25,
+        strategy="random_selection",
+        random_seed=0,
+        top_n=2,
+        rebalance="every_n",
+        rebalance_every_n=10,
+        max_weight=0.5,
+        cash_buffer=0.0,
+    )
+    r_base = _run(bars, symbols, _cfg(**base))
+    assert 1 in [int(t["symbol"]) for t in r_base.trades.to_dicts()]
+    r_filt = _run(
+        bars, symbols,
+        _cfg(**base, filter_exclude_long_suspension_run=10, filter_exclude_long_suspension_lookback=25),
+    )
+    first_day_base = [int(t["symbol"]) for t in r_base.trades.to_dicts() if t["date"] == DATES[25]]
+    assert 1 in first_day_base
+    first_day_filt = [int(t["symbol"]) for t in r_filt.trades.to_dicts() if t["date"] == DATES[25]]
+    assert 1 not in first_day_filt
+    assert r_filt.info["selection"]["risk_filters"]["excluded_by_reason"].get(
+        "exclude_long_suspension", 0
+    ) >= 1
+
+
+def test_market_cap_factor_backtest_selects_smallest_cap_end_to_end() -> None:
+    n = 120
+    closes = [10.0] * n
+    symbols = ["000001", "000002"]
+    bars = _bars(symbols, DATES, {s: closes for s in symbols})
+    ref = {
+        "share_capital": pl.DataFrame(
+            [
+                {"symbol": "000001", "effective_date": DATES[0], "available_date": DATES[0],
+                 "total_shares": 1000.0, "float_shares": 500.0, "is_estimated": False},
+                {"symbol": "000002", "effective_date": DATES[0], "available_date": DATES[0],
+                 "total_shares": 100.0, "float_shares": 50.0, "is_estimated": False},
+            ]
+        ),
+        "float_shares_daily": pl.DataFrame(),
+        "list_dates": pl.DataFrame(
+            [{"symbol": s, "list_date": DATES[0]} for s in symbols]
+        ),
+        "calendar": DATES,
+    }
+    cfg = _cfg(
+        start_idx=25,
+        strategy="single_factor_bottom",
+        factor="market_cap",
+        top_n=1,
+        rebalance="every_n",
+        rebalance_every_n=20,
+        max_weight=1.0,
+        cash_buffer=0.0,
+    )
+    res = _run(bars, symbols, cfg, factor_reference=ref)
+    first_buy = [t for t in res.trades.to_dicts() if t["side"] == "BUY"]
+    assert first_buy
+    assert first_buy[0]["symbol"] == "000002"  # smaller total market cap

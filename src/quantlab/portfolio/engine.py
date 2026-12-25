@@ -249,6 +249,9 @@ class _RebalancePlan:
     hold_only: bool = False
     risk_excluded: int = 0
     risk_reasons: dict[str, int] = field(default_factory=dict)
+    ranked_cols: np.ndarray | None = None
+    ranked_allowed: np.ndarray | None = None
+    ranked_vals: np.ndarray | None = None
 
 
 def _empty(schema: dict[str, pl.DataType]) -> pl.DataFrame:
@@ -455,6 +458,52 @@ def _filter_candidates(
     return ok, reasons
 
 
+
+def _prev_rolling_mean(mat: np.ndarray, window: int) -> np.ndarray:
+    """Mean of rows [r-window, r-1] per column (NaN unless full window valid)."""
+    n_rows, n_cols = mat.shape
+    out = np.full((n_rows, n_cols), np.nan, dtype=np.float64)
+    if n_rows <= window:
+        return out
+    valid = np.isfinite(mat)
+    vals = np.where(valid, mat, 0.0)
+    csum = np.vstack([np.zeros((1, n_cols)), np.cumsum(vals, axis=0)])
+    ccnt = np.vstack([np.zeros((1, n_cols), dtype=np.int64), np.cumsum(valid.astype(np.int64), axis=0)])
+    rows = np.arange(n_rows)
+    lo = np.maximum(rows - window, 0)
+    s = csum[rows] - csum[lo]
+    c = ccnt[rows] - ccnt[lo]
+    ok = (rows[:, None] >= window) & (c == window)
+    out[ok] = s[ok] / float(window)
+    return out
+
+
+def _prev_rolling_std(mat: np.ndarray, window: int) -> np.ndarray:
+    """Std (ddof=1) of rows [r-window, r-1] per column (NaN unless full & >1 valid)."""
+    n_rows, n_cols = mat.shape
+    out = np.full((n_rows, n_cols), np.nan, dtype=np.float64)
+    if n_rows <= window:
+        return out
+    valid = np.isfinite(mat)
+    vals = np.where(valid, mat, 0.0)
+    csum = np.vstack([np.zeros((1, n_cols)), np.cumsum(vals, axis=0)])
+    csum2 = np.vstack([np.zeros((1, n_cols)), np.cumsum(vals * vals, axis=0)])
+    ccnt = np.vstack([np.zeros((1, n_cols), dtype=np.int64), np.cumsum(valid.astype(np.int64), axis=0)])
+    rows = np.arange(n_rows)
+    lo = np.maximum(rows - window, 0)
+    s = csum[rows] - csum[lo]
+    s2 = csum2[rows] - csum2[lo]
+    c = ccnt[rows] - ccnt[lo]
+    ok = (rows[:, None] >= window) & (c == window) & (window > 1)
+    if not ok.any():
+        return out
+    n = c.astype(np.float64)
+    mean = s / np.maximum(n, 1.0)
+    var = (s2 - n * mean * mean) / np.maximum(n - 1.0, 1.0)
+    out[ok] = np.sqrt(np.maximum(var[ok], 0.0))
+    return out
+
+
 def _check_order(
     col: int,
     side: str,
@@ -478,6 +527,7 @@ def _check_order(
     st_unknown: bool,
     listing_days_exec: int,
     limit_counters: dict[str, int],
+    conservative_open: bool = False,
 ) -> str | None:
     """Return a rejection reason for an order attempt, or None if executable."""
     if delist_ord_col <= exec_ord and not valid_bar:
@@ -488,6 +538,22 @@ def _check_order(
         return RejectionReason.INVALID_PRICE
     if not tradable:
         return RejectionReason.SUSPENDED
+    if conservative_open and limit_model != "theoretical":
+        # Conservative open model: always reject opening at the theoretical limit
+        # (buy at limit-up / sell at limit-down) even when the recorded pool is off.
+        limit_counters["checked"] += 1
+        reason_c = theoretical_limit_reason(
+            date=d,
+            symbol=symbol,
+            board=board,
+            is_st_known_true=st_known_true,
+            listing_days=listing_days_exec,
+            reference_price=ref_price,
+            open_price=float(open_price),
+            side=side,
+        )
+        if reason_c:
+            return RejectionReason(reason_c)
     if limit_model == "off":
         return None
     if limit_model == "recorded":
@@ -891,6 +957,7 @@ def run_portfolio_backtest(
         every_n=config.rebalance_every_n,
     )
     plans: list[_RebalancePlan] = []
+    delay_days = {"delay_1": 1, "delay_2": 2}.get(str(config.execution_schedule), 0)
     for exec_date, prev in exec_pairs:
         if prev is None:
             notes.append(
@@ -898,13 +965,36 @@ def run_portfolio_backtest(
                 "the first rebalance is deferred to the next period boundary."
             )
             continue
+        exec_row = window_date_to_row[exec_date]
+        if delay_days:
+            exec_row = exec_row + delay_days
+            if exec_row >= n_days:
+                notes.append(
+                    f"Delayed execution ({config.execution_schedule}) for signal {prev} would "
+                    "fall after the window end; skipped."
+                )
+                continue
+            exec_date = window[exec_row]
         plans.append(
             _RebalancePlan(
-                row=window_date_to_row[exec_date],
+                row=exec_row,
                 date=exec_date,
                 signal_date=prev,
             )
         )
+    if delay_days and plans:
+        # A later signal supersedes an earlier delayed signal landing on the same day.
+        _dedup: dict[int, _RebalancePlan] = {}
+        for _p in plans:
+            cur = _dedup.get(_p.row)
+            if cur is None or _p.signal_date > cur.signal_date:
+                _dedup[_p.row] = _p
+        if len(_dedup) < len(plans):
+            notes.append(
+                f"execution_schedule={config.execution_schedule}: later signals superseded "
+                f"{len(plans) - len(_dedup)} earlier delayed rebalance(s)."
+            )
+        plans = sorted(_dedup.values(), key=lambda x: x.row)
     if not plans:
         notes.append("No rebalance execution dates were scheduled in the window.")
     signal_dates = sorted({p.signal_date for p in plans})
@@ -1201,6 +1291,9 @@ def run_portfolio_backtest(
                     rcols = fcols[order]
                     rvals = fvals[order]
                     rallowed = fallowed[order]
+                    plan.ranked_cols = rcols
+                    plan.ranked_allowed = rallowed
+                    plan.ranked_vals = rvals
                     sel_fvals = np.array([], dtype=np.float64)
                     if spec.selection_mode == "factor_top_k":
                         cap_k = config.top_n
@@ -1454,6 +1547,10 @@ def run_portfolio_backtest(
             "exclude_recent_resume_lookback": config.filter_exclude_recent_resume_lookback,
             "exclude_decline_pct": config.filter_exclude_decline_pct,
             "exclude_price_below": config.filter_exclude_price_below,
+            "exclude_long_suspension_run": config.filter_exclude_long_suspension_run,
+            "exclude_long_suspension_lookback": config.filter_exclude_long_suspension_lookback,
+            "exclude_st_unknown": config.filter_exclude_st_unknown,
+            "st_data_source": config.st_data_source,
             "apply_to_benchmark": config.apply_risk_filters_to_benchmark,
         },
         "note": (
@@ -1483,6 +1580,23 @@ def run_portfolio_backtest(
         volume_mat = cached["volume"]
         valid_mat = cached["valid"]
         tradable_mat = cached["tradable"]
+        amount_mat = cached.get("amount")
+        adj_close_mat = cached.get("adj_close")
+        if amount_mat is None:
+            date_map = pl.DataFrame({"date": window, "row": np.arange(n_days, dtype=np.int64)})
+            wdf = (
+                prepared.filter(pl.col("date").is_in(window))
+                .join(date_map, on="date", how="inner")
+                .join(sym_map, on="symbol", how="inner")
+            )
+            ri = wdf["row"].to_numpy().astype(np.int64)
+            ci = wdf["col"].to_numpy().astype(np.int64)
+            amount_mat = np.zeros((n_days, n_syms), dtype=np.float64)
+            amount_mat[ri, ci] = wdf["amount"].to_numpy().astype(np.float64)
+            adj_close_mat = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+            adj_close_mat[ri, ci] = wdf["adj_close"].to_numpy().astype(np.float64)
+            cached["amount"] = amount_mat
+            cached["adj_close"] = adj_close_mat
     else:
         date_map = pl.DataFrame({"date": window, "row": np.arange(n_days, dtype=np.int64)})
         win_df = (
@@ -1500,6 +1614,10 @@ def run_portfolio_backtest(
         close_mat[rows_idx, cols_idx] = win_df["close"].to_numpy().astype(np.float64)
         open_mat[rows_idx, cols_idx] = win_df["open"].to_numpy().astype(np.float64)
         volume_mat[rows_idx, cols_idx] = win_df["volume"].to_numpy().astype(np.float64)
+        amount_mat = np.zeros((n_days, n_syms), dtype=np.float64)
+        amount_mat[rows_idx, cols_idx] = win_df["amount"].to_numpy().astype(np.float64)
+        adj_close_mat = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+        adj_close_mat[rows_idx, cols_idx] = win_df["adj_close"].to_numpy().astype(np.float64)
         valid_mat[rows_idx, cols_idx] = True
         tradable_mat[rows_idx, cols_idx] = win_df["tradable"].to_numpy().astype(bool)
         if dense_cache is not None:
@@ -1507,6 +1625,8 @@ def run_portfolio_backtest(
                 "close": close_mat,
                 "open": open_mat,
                 "volume": volume_mat,
+                "amount": amount_mat,
+                "adj_close": adj_close_mat,
                 "valid": valid_mat,
                 "tradable": tradable_mat,
             }
@@ -1598,6 +1718,140 @@ def run_portfolio_backtest(
     bench_rebalances = 0
     strategy_rebalances = 0
     order_counter = 0
+    # ---- Phase 3.2 execution-realism state ---------------------------------
+    split_n = int(str(config.execution_schedule).split("_")[1]) if str(config.execution_schedule).startswith("split_") else 0
+    pending_split: dict[str, Any] | None = None
+    min_hold_entry_row = np.full(n_syms, -10**9, dtype=np.int64)
+    min_hold_protected_orders = 0
+    buffer_active_rebalances = 0
+    split_superseded_count = 0
+    split_expired_residual_orders = 0
+    split_expired_residual_notional = 0.0
+    exec_stats: dict[str, float] = {
+        "impact_cost_total": 0.0,
+        "adv_ratio_sum": 0.0,
+        "adv_ratio_count": 0.0,
+        "adv_cap_reduced_orders": 0,
+        "adv_cap_rejected_orders": 0,
+        "conservative_capped_orders": 0,
+    }
+    need_adv = (
+        config.fill_model == "adv20_amount_cap"
+        or config.conservative_open
+        or (config.impact_model == "sqrt" and config.impact_y > 0)
+    )
+    adv20_mat: np.ndarray | None = None
+    sigma20_mat: np.ndarray | None = None
+    if need_adv:
+        # Include warm-up bars before the window so ADV20 / sigma are known from
+        # the very first window day (strictly prior trading days; no look-ahead).
+        _cal_map = pl.DataFrame(
+            {"date": cal_dates, "crow": np.arange(len(cal_dates), dtype=np.int64)}
+        )
+        _ext = (
+            prepared.filter(pl.col("date").is_in(cal_dates))
+            .join(_cal_map, on="date", how="inner")
+            .join(sym_map, on="symbol", how="inner")
+        )
+        _eri = _ext["crow"].to_numpy().astype(np.int64)
+        _eci = _ext["col"].to_numpy().astype(np.int64)
+        _n_ext = len(cal_dates)
+        _ext_amt = np.full((_n_ext, n_syms), np.nan, dtype=np.float64)
+        _ext_adj = np.full((_n_ext, n_syms), np.nan, dtype=np.float64)
+        _ext_ok = np.zeros((_n_ext, n_syms), dtype=bool)
+        _ext_amt[_eri, _eci] = _ext["amount"].to_numpy().astype(np.float64)
+        _ext_adj[_eri, _eci] = _ext["adj_close"].to_numpy().astype(np.float64)
+        _ext_ok[_eri, _eci] = True
+        _adv_full = _prev_rolling_mean(np.where(_ext_ok, _ext_amt, np.nan), 20)
+        _e_ret = np.full_like(_ext_adj, np.nan)
+        if _n_ext > 1:
+            with np.errstate(divide="ignore", invalid="ignore"):
+                _e_ret[1:] = _ext_adj[1:] / _ext_adj[:-1] - 1.0
+        _e_ret[~np.isfinite(_e_ret)] = np.nan
+        _sig_full = _prev_rolling_std(_e_ret, int(config.impact_sigma_window))
+        _cal_pos = {d: i for i, d in enumerate(cal_dates)}
+        _w_rows = np.asarray([_cal_pos.get(d, -1) for d in window], dtype=np.int64)
+        if (_w_rows >= 0).all():
+            adv20_mat = _adv_full[_w_rows]
+            sigma20_mat = _sig_full[_w_rows]
+        else:
+            adv20_mat = _adv_full[-n_days:]
+            sigma20_mat = _sig_full[-n_days:]
+
+    def _check_order_cfg(*args: Any, **kwargs: Any) -> str | None:
+        kwargs.setdefault("conservative_open", bool(config.conservative_open))
+        return _check_order(*args, **kwargs)
+
+    def _impact_frac(row_i: int, col: int, shares: int, open_price: float, side: str) -> float:
+        if config.impact_model != "sqrt" or config.impact_y <= 0 or shares <= 0:
+            return 0.0
+        if adv20_mat is None or sigma20_mat is None:
+            return 0.0
+        adv = float(adv20_mat[row_i, col])
+        sig = float(sigma20_mat[row_i, col])
+        if not (np.isfinite(adv) and adv > 0 and np.isfinite(sig) and sig >= 0):
+            return 0.0
+        if not (np.isfinite(open_price) and open_price > 0):
+            return 0.0
+        return float(config.impact_y * sig * math.sqrt((shares * open_price) / adv))
+
+    def _record_adv_ratio(row_i: int, col: int, shares: int, open_price: float) -> None:
+        if adv20_mat is None or shares <= 0 or not (np.isfinite(open_price) and open_price > 0):
+            return
+        adv = float(adv20_mat[row_i, col])
+        if np.isfinite(adv) and adv > 0:
+            exec_stats["adv_ratio_sum"] += (shares * open_price) / adv
+            exec_stats["adv_ratio_count"] += 1.0
+
+    def _liquidity_cap_qty(
+        col: int, side: str, requested_qty: int, open_price: float, row_i: int
+    ) -> tuple[int, str]:
+        """Return (allowed_qty, status) for the configured participation model."""
+        mode = config.fill_model
+        if config.conservative_open:
+            # No opening-auction volume data exists: never treat full-day volume /
+            # amount as open capacity; cap by prior-day volume only.
+            mode = "prev_volume_cap"
+        if mode == "open_full":
+            return requested_qty, "ok"
+        rule = lot_rules[col]
+        if mode == "prev_volume_cap":
+            cap = int(math.floor(float(last_volume[col]) * config.max_participation + 1e-9))
+            if cap >= requested_qty:
+                return requested_qty, "ok"
+            if side == "SELL":
+                allowed = rule.align_sell_reduce(cap) if cap > 0 else 0
+            else:
+                allowed = rule.align_buy(cap)
+            if config.conservative_open and allowed > 0 and allowed < requested_qty:
+                exec_stats["conservative_capped_orders"] += 1.0
+            return (allowed if allowed > 0 else 0), ("reduced" if allowed > 0 else "rejected")
+        # adv20_amount_cap: cap by trailing 20-trading-day average amount known
+        # strictly before today's open.
+        if adv20_mat is None:
+            return 0, "rejected"
+        adv = float(adv20_mat[row_i, col])
+        if (
+            not np.isfinite(adv)
+            or adv <= 0
+            or not np.isfinite(open_price)
+            or open_price <= 0
+        ):
+            return 0, "rejected"
+        cap_shares = int(
+            math.floor(float(config.max_participation) * adv / float(open_price) + 1e-9)
+        )
+        if cap_shares >= requested_qty:
+            return requested_qty, "ok"
+        if side == "SELL":
+            allowed = rule.align_sell_reduce(cap_shares) if cap_shares > 0 else 0
+        else:
+            allowed = rule.align_buy(cap_shares)
+        if allowed <= 0:
+            exec_stats["adv_cap_rejected_orders"] += 1.0
+        else:
+            exec_stats["adv_cap_reduced_orders"] += 1.0
+        return (allowed if allowed > 0 else 0), ("reduced" if allowed > 0 else "rejected")
 
     def add_order(
         *,
@@ -1907,6 +2161,353 @@ def run_portfolio_backtest(
 
         # 4) Rebalance execution at today's open.
         plan = plans_by_row.get(row)
+        # ---- Phase 3.2 split execution (split_2/3/5): start/replace a pending plan
+        if split_n > 0 and plan is not None and not plan.skipped:
+            if pending_split is not None:
+                split_superseded_count += 1
+            _val_p = np.where(np.isfinite(open_row), open_row, last_close)
+            _val_p = np.nan_to_num(_val_p, nan=0.0)
+            _eq_p = strategy_cash + float(
+                np.dot(strategy_shares.astype(np.float64), _val_p)
+            )
+            _targets: dict[int, int] = {}
+            for _c_raw, _w_raw in zip(plan.target_cols, plan.target_weights, strict=True):
+                _c = int(_c_raw)
+                _op = float(open_row[_c]) if np.isfinite(open_row[_c]) else float("nan")
+                if not np.isfinite(_op) or _op <= 0:
+                    continue
+                _rule = lot_rules[_c]
+                _max_sh = int(math.floor(float(_w_raw) * _eq_p / _op + 1e-9))
+                _targets[_c] = max(0, _rule.align_buy(_max_sh))
+            pending_split = {
+                "targets": _targets,
+                "selection_info": plan.selection_info,
+                "signal_date": plan.signal_date,
+                "tranches_total": int(split_n),
+                "tranches_done": 0,
+                "last_row": -1,
+                "selected_weight_map": {
+                    int(c): float(w)
+                    for c, w in zip(plan.target_cols, plan.target_weights, strict=True)
+                },
+            }
+            strategy_rebalances += 1
+            rebalance_equity_total += _eq_p
+
+        if pending_split is not None and int(pending_split["last_row"]) != row:
+            _ps = pending_split
+            _sig_date = _ps["signal_date"]
+            _targets = _ps["targets"]
+            _info_map = _ps["selection_info"]
+            _sel_w_map = _ps["selected_weight_map"]
+            _left = max(1, int(_ps["tranches_total"]) - int(_ps["tranches_done"]))
+            _exec_ord = d_ord
+            _exec_list_pos = bisect.bisect_right(listing_calendar, d)
+            _st_true = np.zeros(n_syms, dtype=bool)
+            if st_intervals_by_col:
+                for _ci, _intervals in st_intervals_by_col.items():
+                    for _a, _b in _intervals:
+                        if (_a <= _exec_ord <= _b) or (_a <= _sig_date.toordinal() <= _b):
+                            _st_true[_ci] = True
+                            break
+            _ref_prices = np.where(np.isfinite(last_close), last_close, 0.0).astype(np.float64)
+            for _ci, _vals_ca in ca_ref_by_row.get(row, {}).items():
+                _prev = _ref_prices[_ci]
+                if _prev > 0:
+                    _ref_prices[_ci] = ex_rights_reference_price(
+                        float(_prev),
+                        cash_dividend_per_share=_vals_ca[0],
+                        bonus_shares_per_share=_vals_ca[1],
+                        transfer_shares_per_share=_vals_ca[2],
+                    )
+            # ---- split sells first
+            _held = np.nonzero(strategy_shares > 0)[0]
+            for _col in sorted(int(c) for c in _held):
+                _current = int(strategy_shares[_col])
+                _tgt = int(_targets.get(_col, 0))
+                if _current <= _tgt:
+                    continue
+                _desired = _current - _tgt
+                _tranche = int(math.ceil(_desired / _left))
+                _rule = lot_rules[_col]
+                if _tgt == 0 and _tranche >= _current:
+                    _sell_qty = _current
+                elif _tranche >= _desired:
+                    _sell_qty = _desired if _tgt == 0 else min(_current, _rule.align_sell_reduce(_desired))
+                else:
+                    _sell_qty = min(_desired, _rule.align_sell_reduce(_tranche))
+                if _sell_qty <= 0:
+                    continue
+                if config.min_hold_days > 0 and (row - int(min_hold_entry_row[_col])) < config.min_hold_days:
+                    min_hold_protected_orders += 1
+                    continue
+                _info = _info_map.get(_col)
+                _op = float(open_row[_col]) if np.isfinite(open_row[_col]) else float("nan")
+                _requested = int(_sell_qty)
+                _reason = _check_order_cfg(
+                    _col, "SELL", row=row, exec_ord=_exec_ord, d=d, open_price=_op,
+                    valid_bar=bool(valid_row[_col]), tradable=bool(tradable_row[_col]),
+                    delist_ord_col=int(delist_ord[_col]), limit_model=limit_model,
+                    universe_mode=config.universe_mode, covered_rows=covered_rows,
+                    limit_up_by_row=limit_up_by_row, limit_down_by_row=limit_down_by_row,
+                    ref_price=float(_ref_prices[_col]), symbol=symbols[_col],
+                    board=board_kinds[_col], st_known_true=bool(_st_true[_col]),
+                    st_unknown=bool(st_unknown_mask[_col]),
+                    listing_days_exec=int(_exec_list_pos - list_pos[_col]),
+                    limit_counters=limit_counters,
+                )
+                order_count_day += 1
+                if _reason is not None:
+                    reject_order(
+                        col=_col, side="SELL", requested=_requested, reason=str(_reason),
+                        date=d, signal_date=_sig_date, symbol=symbols[_col], info_tuple=_info,
+                        selected_weight_map=_sel_w_map, open_price=_op if np.isfinite(_op) else None,
+                        factor=config.factor or None, counters=rejection_counters,
+                    )
+                    continue
+                _t1_reduced = False
+                if config.t_plus_one and _sell_qty > int(strategy_sellable[_col]):
+                    _t1_reduced = True
+                    _sell_qty = int(strategy_sellable[_col])
+                    if _sell_qty <= 0:
+                        reject_order(
+                            col=_col, side="SELL", requested=_requested,
+                            reason=str(RejectionReason.T_PLUS_ONE), date=d, signal_date=_sig_date,
+                            symbol=symbols[_col], info_tuple=_info, selected_weight_map=_sel_w_map,
+                            open_price=_op, factor=config.factor or None, counters=rejection_counters,
+                        )
+                        continue
+                _allowed, _cap_status = _liquidity_cap_qty(_col, "SELL", _sell_qty, _op, row)
+                if _cap_status == "rejected":
+                    reject_order(
+                        col=_col, side="SELL", requested=_requested,
+                        reason=str(RejectionReason.LIQUIDITY), date=d, signal_date=_sig_date,
+                        symbol=symbols[_col], info_tuple=_info, selected_weight_map=_sel_w_map,
+                        open_price=_op, factor=config.factor or None, counters=rejection_counters,
+                    )
+                    liquidity_rejected_orders += 1
+                    continue
+                _liq_reduced = _cap_status == "reduced"
+                _sell_qty = _allowed
+                _impact = _impact_frac(row, _col, _sell_qty, _op, "SELL") if np.isfinite(_op) else 0.0
+                _fees = broker.fees(
+                    date=d, side="SELL", open_price=_op, shares=_sell_qty, impact_frac=_impact
+                )
+                exec_stats["impact_cost_total"] += float(_fees.get("impact_cost", 0.0))
+                _record_adv_ratio(row, _col, _sell_qty, _op)
+                _commission = _fees["commission"]
+                _stamp = _fees["stamp_duty"]
+                _transfer = _fees["transfer_fee"]
+                _notional = _fees["notional"]
+                if _liq_reduced:
+                    liquidity_reduced_orders += 1
+                if config.min_commission > 0 and _notional * config.commission_rate < config.min_commission:
+                    min_commission_orders += 1
+                    min_commission_extra_cost += _commission - round(_notional * config.commission_rate, 2)
+                _proceeds = _notional - _commission - _stamp - _transfer
+                _basis_before = float(strategy_cost_basis[_col])
+                _remaining_basis, _sold_basis, _realized = realized_pnl_on_sell(
+                    _basis_before, _current, _sell_qty, _proceeds
+                )
+                strategy_cost_basis[_col] = _remaining_basis
+                strategy_realized_cum += _realized
+                realized_delta_day += _realized
+                strategy_cash += _proceeds
+                strategy_shares[_col] = _current - _sell_qty
+                if int(strategy_shares[_col]) == 0:
+                    min_hold_entry_row[_col] = -10**9
+                strategy_sellable[_col] = max(0, int(strategy_sellable[_col]) - _sell_qty)
+                traded_notional_day += _notional
+                commission_day += _commission
+                stamp_day += _stamp
+                transfer_day += _transfer
+                slip_day += _fees["slippage_cost"]
+                _status = OrderStatus.FILLED if _sell_qty == _requested else OrderStatus.PARTIALLY_FILLED
+                _partial_reason = (
+                    str(RejectionReason.T_PLUS_ONE) if _t1_reduced
+                    else (str(RejectionReason.LIQUIDITY) if _liq_reduced else None)
+                )
+                add_order(
+                    date=d, signal_date=_sig_date, symbol=symbols[_col], side="SELL",
+                    requested=_requested, filled=_sell_qty, status=_status, reason=_partial_reason,
+                    target_weight=_info[0] if _info else 0.0,
+                    signal_value=_info[1] if _info else None, rank=_info[2] if _info else None,
+                    factor=config.factor or None, open_price=_op, exec_price=_fees["exec_price"],
+                    notional=_notional, commission=_commission, stamp_duty=_stamp,
+                    transfer_fee=_transfer, slippage_cost=_fees["slippage_cost"],
+                    cash_after=strategy_cash, shares_after=int(strategy_shares[_col]),
+                )
+                trade_today.append(
+                    {
+                        "date": d, "signal_date": _sig_date, "symbol": symbols[_col], "side": "SELL",
+                        "shares": int(_sell_qty), "open_price": float(_op),
+                        "exec_price": float(_fees["exec_price"]), "notional": float(_notional),
+                        "commission": float(_commission), "stamp_duty": float(_stamp),
+                        "transfer_fee": float(_transfer), "slippage_cost": float(_fees["slippage_cost"]),
+                        "cash_after": float(strategy_cash), "shares_after": int(strategy_shares[_col]),
+                        "realized_pnl": float(_realized), "cost_basis_after": float(_remaining_basis),
+                        "reason": "rebalance_exit" if _tgt == 0 else "rebalance_reduce",
+                    }
+                )
+            # ---- split buys (weight desc, symbol asc)
+            for _col in sorted(
+                _targets.keys(), key=lambda c: (-float(_sel_w_map.get(int(c), 0.0)), int(c))
+            ):
+                _current = int(strategy_shares[_col])
+                _tgt = int(_targets[_col])
+                if _current >= _tgt:
+                    continue
+                _desired = _tgt - _current
+                _tranche = int(math.ceil(_desired / _left))
+                _rule = lot_rules[_col]
+                _want = _desired if _tranche >= _desired else _tranche
+                _buy_qty = _rule.align_buy(int(_want))
+                if _buy_qty <= 0 or _buy_qty > _desired:
+                    _buy_qty = _rule.align_buy(_desired)
+                if _buy_qty <= 0:
+                    continue
+                _info = _info_map.get(_col)
+                _op = float(open_row[_col]) if np.isfinite(open_row[_col]) else float("nan")
+                _order_count_snapshot = _buy_qty
+                _reason = _check_order_cfg(
+                    _col, "BUY", row=row, exec_ord=_exec_ord, d=d, open_price=_op,
+                    valid_bar=bool(valid_row[_col]), tradable=bool(tradable_row[_col]),
+                    delist_ord_col=int(delist_ord[_col]), limit_model=limit_model,
+                    universe_mode=config.universe_mode, covered_rows=covered_rows,
+                    limit_up_by_row=limit_up_by_row, limit_down_by_row=limit_down_by_row,
+                    ref_price=float(_ref_prices[_col]), symbol=symbols[_col],
+                    board=board_kinds[_col], st_known_true=bool(_st_true[_col]),
+                    st_unknown=bool(st_unknown_mask[_col]),
+                    listing_days_exec=int(_exec_list_pos - list_pos[_col]),
+                    limit_counters=limit_counters,
+                )
+                order_count_day += 1
+                if _reason is not None:
+                    reject_order(
+                        col=_col, side="BUY", requested=_order_count_snapshot, reason=str(_reason),
+                        date=d, signal_date=_sig_date, symbol=symbols[_col], info_tuple=_info,
+                        selected_weight_map=_sel_w_map, open_price=_op if np.isfinite(_op) else None,
+                        factor=config.factor or None, counters=rejection_counters,
+                    )
+                    continue
+                _allowed, _cap_status = _liquidity_cap_qty(_col, "BUY", _buy_qty, _op, row)
+                if _cap_status == "rejected":
+                    reject_order(
+                        col=_col, side="BUY", requested=_order_count_snapshot,
+                        reason=str(RejectionReason.LIQUIDITY), date=d, signal_date=_sig_date,
+                        symbol=symbols[_col], info_tuple=_info, selected_weight_map=_sel_w_map,
+                        open_price=_op, factor=config.factor or None, counters=rejection_counters,
+                    )
+                    liquidity_rejected_orders += 1
+                    continue
+                _liq_reduced = _cap_status == "reduced"
+                _buy_qty = _allowed
+                _impact = _impact_frac(row, _col, _buy_qty, _op, "BUY") if np.isfinite(_op) else 0.0
+                _exec_px = broker.execution_price(_op, "BUY", _impact)
+                _affordable = broker.max_affordable_shares(
+                    cash=strategy_cash, exec_price=_exec_px, rule=_rule, date=d
+                )
+                _cash_reduced = False
+                if _affordable < _buy_qty:
+                    if _affordable > 0:
+                        cash_constrained_orders += 1
+                    _buy_qty = _affordable
+                    _cash_reduced = True
+                    if _buy_qty > 0 and np.isfinite(_op):
+                        _impact = _impact_frac(row, _col, _buy_qty, _op, "BUY")
+                        _exec_px = broker.execution_price(_op, "BUY", _impact)
+                        _aff2 = broker.max_affordable_shares(
+                            cash=strategy_cash, exec_price=_exec_px, rule=_rule, date=d
+                        )
+                        if _aff2 < _buy_qty:
+                            _buy_qty = _aff2
+                if _buy_qty <= 0:
+                    reject_order(
+                        col=_col, side="BUY", requested=_order_count_snapshot,
+                        reason=str(RejectionReason.INSUFFICIENT_CASH), date=d,
+                        signal_date=_sig_date, symbol=symbols[_col], info_tuple=_info,
+                        selected_weight_map=_sel_w_map, open_price=_op,
+                        factor=config.factor or None, counters=rejection_counters,
+                    )
+                    continue
+                _impact = _impact_frac(row, _col, _buy_qty, _op, "BUY") if np.isfinite(_op) else 0.0
+                _fees = broker.fees(
+                    date=d, side="BUY", open_price=_op, shares=_buy_qty, impact_frac=_impact
+                )
+                exec_stats["impact_cost_total"] += float(_fees.get("impact_cost", 0.0))
+                _record_adv_ratio(row, _col, _buy_qty, _op)
+                _commission = _fees["commission"]
+                _transfer = _fees["transfer_fee"]
+                _notional = _fees["notional"]
+                if _liq_reduced:
+                    liquidity_reduced_orders += 1
+                if config.min_commission > 0 and _notional * config.commission_rate < config.min_commission:
+                    min_commission_orders += 1
+                    min_commission_extra_cost += _commission - round(_notional * config.commission_rate, 2)
+                _cost = _notional + _commission + _transfer
+                if _cost > strategy_cash + 1e-6:
+                    raise BacktestError(
+                        f"cash constraint violated on {d} for {symbols[_col]}: "
+                        f"cost {_cost} > cash {strategy_cash}"
+                    )
+                _was_flat = int(strategy_shares[_col]) == 0
+                strategy_cash -= _cost
+                strategy_cost_basis[_col] = cost_basis_after_buy(
+                    float(strategy_cost_basis[_col]), _notional, _commission, _transfer
+                )
+                strategy_shares[_col] += _buy_qty
+                if _was_flat:
+                    min_hold_entry_row[_col] = row
+                if not config.t_plus_one:
+                    strategy_sellable[_col] += _buy_qty
+                traded_notional_day += _notional
+                commission_day += _commission
+                transfer_day += _transfer
+                slip_day += _fees["slippage_cost"]
+                _status = OrderStatus.FILLED if _buy_qty == _order_count_snapshot else OrderStatus.PARTIALLY_FILLED
+                _partial_reason = (
+                    str(RejectionReason.INSUFFICIENT_CASH_REDUCED) if _cash_reduced
+                    else (str(RejectionReason.LIQUIDITY) if _liq_reduced else None)
+                )
+                add_order(
+                    date=d, signal_date=_sig_date, symbol=symbols[_col], side="BUY",
+                    requested=_order_count_snapshot, filled=_buy_qty, status=_status,
+                    reason=_partial_reason,
+                    target_weight=_info[0] if _info else None,
+                    signal_value=_info[1] if _info else None, rank=_info[2] if _info else None,
+                    factor=config.factor or None, open_price=_op, exec_price=_fees["exec_price"],
+                    notional=_notional, commission=_commission, stamp_duty=0.0,
+                    transfer_fee=_transfer, slippage_cost=_fees["slippage_cost"],
+                    cash_after=strategy_cash, shares_after=int(strategy_shares[_col]),
+                )
+                trade_today.append(
+                    {
+                        "date": d, "signal_date": _sig_date, "symbol": symbols[_col], "side": "BUY",
+                        "shares": int(_buy_qty), "open_price": float(_op),
+                        "exec_price": float(_fees["exec_price"]), "notional": float(_notional),
+                        "commission": float(_commission), "stamp_duty": 0.0,
+                        "transfer_fee": float(_transfer), "slippage_cost": float(_fees["slippage_cost"]),
+                        "cash_after": float(strategy_cash), "shares_after": int(strategy_shares[_col]),
+                        "realized_pnl": 0.0, "cost_basis_after": float(strategy_cost_basis[_col]),
+                        "reason": "rebalance_entry" if _was_flat else "rebalance_add",
+                    }
+                )
+            _ps["last_row"] = row
+            _ps["tranches_done"] = int(_ps["tranches_done"]) + 1
+            if int(_ps["tranches_done"]) >= int(_ps["tranches_total"]):
+                _all_cols = set(int(c) for c in _targets) | {
+                    int(c) for c in np.nonzero(strategy_shares > 0)[0]
+                }
+                for _c in _all_cols:
+                    _resid = int(_targets.get(_c, 0)) - int(strategy_shares[_c])
+                    if _resid != 0:
+                        _px = float(open_row[_c]) if np.isfinite(open_row[_c]) else float(last_close[_c])
+                        if not np.isfinite(_px):
+                            _px = 0.0
+                        split_expired_residual_orders += 1
+                        split_expired_residual_notional += abs(_resid) * _px
+                pending_split = None
+
         if plan is not None:
             exec_ord = d_ord
             exec_list_pos = bisect.bisect_right(listing_calendar, d)
@@ -1930,7 +2531,7 @@ def run_portfolio_backtest(
                         transfer_shares_per_share=vals_ca[2],
                     )
 
-            if not plan.skipped:
+            if not plan.skipped and split_n == 0:
                 val_prices = np.where(np.isfinite(open_row), open_row, last_close)
                 val_prices = np.nan_to_num(val_prices, nan=0.0)
                 equity_open = strategy_cash + float(
@@ -1938,6 +2539,35 @@ def run_portfolio_backtest(
                 )
                 sel_cols = plan.target_cols
                 sel_weights = plan.target_weights
+                if (
+                    config.buffer_exit_rank > 0
+                    and plan.ranked_cols is not None
+                    and plan.ranked_allowed is not None
+                    and len(plan.ranked_cols)
+                ):
+                    ranked = plan.ranked_cols[plan.ranked_allowed]
+                    rank_pos = {int(c): i + 1 for i, c in enumerate(ranked)}
+                    top_k = int(config.top_n) if config.top_n > 0 else len(ranked)
+                    top_names = [int(c) for c in ranked[:top_k]]
+                    held_now = np.nonzero(strategy_shares > 0)[0]
+                    keep = [
+                        int(c)
+                        for c in held_now
+                        if int(c) in rank_pos and rank_pos[int(c)] <= int(config.buffer_exit_rank)
+                    ]
+                    target_list = list(dict.fromkeys([*top_names, *keep]))
+                    buffer_active_rebalances += 1
+                    n_t = len(target_list)
+                    if n_t:
+                        w_b = min(
+                            float(config.max_weight),
+                            (1.0 - float(config.cash_buffer)) / float(n_t),
+                        )
+                        sel_cols = np.asarray(target_list, dtype=np.int64)
+                        sel_weights = np.full(n_t, w_b, dtype=np.float64)
+                    else:
+                        sel_cols = np.array([], dtype=np.int64)
+                        sel_weights = np.array([], dtype=np.float64)
                 selected_weight_map: dict[int, float] = {
                     int(c): float(w) for c, w in zip(sel_cols, sel_weights, strict=True)
                 }
@@ -1951,7 +2581,7 @@ def run_portfolio_backtest(
                     if not np.isfinite(op) or op <= 0:
                         if int(strategy_shares[col]) == 0:
                             order_count_day += 1
-                            reason = _check_order(
+                            reason = _check_order_cfg(
                                 col,
                                 "BUY",
                                 row=row,
@@ -1996,6 +2626,41 @@ def run_portfolio_backtest(
                     target_shares_map[col] = target_shares
                     lot_rounding_gap_total += max(0.0, target_value - target_shares * op)
                 rebalance_equity_total += equity_open
+                scale_turnover = 1.0
+                if config.max_turnover_per_rebalance > 0 and equity_open > 0:
+                    abs_diff_notional = 0.0
+                    _cols_all = {int(c) for c in np.nonzero(strategy_shares > 0)[0]}
+                    _cols_all.update(int(c) for c in target_shares_map)
+                    for _c in _cols_all:
+                        _op = (
+                            float(open_row[_c])
+                            if np.isfinite(open_row[_c])
+                            else float(last_close[_c])
+                        )
+                        if not np.isfinite(_op) or _op <= 0:
+                            continue
+                        _tgt = int(target_shares_map.get(_c, 0))
+                        abs_diff_notional += abs(_tgt - int(strategy_shares[_c])) * _op
+                    one_way = abs_diff_notional / 2.0
+                    cap_notional = float(config.max_turnover_per_rebalance) * equity_open
+                    if one_way > cap_notional and one_way > 0:
+                        scale_turnover = max(0.0, cap_notional / one_way)
+                if scale_turnover < 1.0:
+                    adjusted_targets: dict[int, int] = {}
+                    for _c, _t in target_shares_map.items():
+                        _cur = int(strategy_shares[_c])
+                        _diff = int(_t) - _cur
+                        if _diff > 0:
+                            adjusted_targets[_c] = _cur + lot_rules[_c].align_buy(
+                                int(math.floor(_diff * scale_turnover))
+                            )
+                        elif _diff < 0:
+                            adjusted_targets[_c] = _cur - lot_rules[_c].align_sell_reduce(
+                                int(math.floor(-_diff * scale_turnover))
+                            )
+                        else:
+                            adjusted_targets[_c] = int(_t)
+                    target_shares_map = adjusted_targets
 
                 # ---- sells first (symbol order)
                 held_cols = np.nonzero(strategy_shares > 0)[0]
@@ -2009,16 +2674,29 @@ def run_portfolio_backtest(
                         target = 0
                     if current <= target:
                         continue
-                    sell_qty = (
-                        current
-                        if target == 0
-                        else min(current, lot_rules[col].align_sell_reduce(current - target))
-                    )
+                    if target == 0:
+                        if scale_turnover < 1.0:
+                            sell_qty = min(
+                                current,
+                                lot_rules[col].align_sell_reduce(
+                                    int(math.floor(current * scale_turnover))
+                                ),
+                            )
+                        else:
+                            sell_qty = current
+                    else:
+                        sell_qty = min(current, lot_rules[col].align_sell_reduce(current - target))
                     if sell_qty <= 0:
+                        continue
+                    if (
+                        config.min_hold_days > 0
+                        and (row - int(min_hold_entry_row[col])) < config.min_hold_days
+                    ):
+                        min_hold_protected_orders += 1
                         continue
                     info_tuple = plan.selection_info.get(col)
                     requested = sell_qty
-                    reason = _check_order(
+                    reason = _check_order_cfg(
                         col,
                         "SELL",
                         row=row,
@@ -2078,36 +2756,36 @@ def run_portfolio_backtest(
                                 counters=rejection_counters,
                             )
                             continue
-                    liquidity_reduced = False
-                    if config.fill_model == "prev_volume_cap":
-                        vol_cap = int(
-                            math.floor(float(last_volume[col]) * config.max_participation + 1e-9)
-                        )
-                        if vol_cap < sell_qty:
-                            allowed = (
-                                lot_rules[col].align_sell_reduce(vol_cap) if vol_cap > 0 else 0
-                            )
-                            if allowed <= 0:
-                                reject_order(
-                                    col=col,
-                                    side="SELL",
-                                    requested=requested,
-                                    reason=str(RejectionReason.LIQUIDITY),
-                                    date=d,
-                                    signal_date=plan.signal_date,
-                                    symbol=symbols[col],
-                                    info_tuple=info_tuple,
-                                    selected_weight_map=selected_weight_map,
-                                    open_price=float(open_row[col]),
-                                    factor=config.factor or None,
-                                    counters=rejection_counters,
-                                )
-                                liquidity_rejected_orders += 1
-                                continue
-                            sell_qty = allowed
-                            liquidity_reduced = True
                     op = float(open_row[col])
-                    fees = broker.fees(date=d, side="SELL", open_price=op, shares=sell_qty)
+                    allowed_qty, cap_status = _liquidity_cap_qty(
+                        col, "SELL", sell_qty, op, row
+                    )
+                    liquidity_reduced = cap_status == "reduced"
+                    if cap_status == "rejected":
+                        reject_order(
+                            col=col,
+                            side="SELL",
+                            requested=requested,
+                            reason=str(RejectionReason.LIQUIDITY),
+                            date=d,
+                            signal_date=plan.signal_date,
+                            symbol=symbols[col],
+                            info_tuple=info_tuple,
+                            selected_weight_map=selected_weight_map,
+                            open_price=op,
+                            factor=config.factor or None,
+                            counters=rejection_counters,
+                        )
+                        liquidity_rejected_orders += 1
+                        continue
+                    sell_qty = allowed_qty
+                    impact_frac = _impact_frac(row, col, sell_qty, op, "SELL") if np.isfinite(op) else 0.0
+                    fees = broker.fees(
+                        date=d, side="SELL", open_price=op, shares=sell_qty,
+                        impact_frac=impact_frac,
+                    )
+                    exec_stats["impact_cost_total"] += float(fees.get("impact_cost", 0.0))
+                    _record_adv_ratio(row, col, sell_qty, op)
                     commission = fees["commission"]
                     stamp = fees["stamp_duty"]
                     transfer = fees["transfer_fee"]
@@ -2130,6 +2808,8 @@ def run_portfolio_backtest(
                     realized_delta_day += realized
                     strategy_cash += proceeds
                     strategy_shares[col] = current - sell_qty
+                    if int(strategy_shares[col]) == 0:
+                        min_hold_entry_row[col] = -10**9
                     strategy_sellable[col] = max(0, int(strategy_sellable[col]) - sell_qty)
                     traded_notional_day += notional
                     commission_day += commission
@@ -2212,7 +2892,7 @@ def run_portfolio_backtest(
                     info_tuple = plan.selection_info.get(col)
                     op = float(open_row[col]) if np.isfinite(open_row[col]) else float("nan")
                     order_count_day += 1
-                    reason = _check_order(
+                    reason = _check_order_cfg(
                         col,
                         "BUY",
                         row=row,
@@ -2251,34 +2931,31 @@ def run_portfolio_backtest(
                             counters=rejection_counters,
                         )
                         continue
-                    liquidity_reduced = False
                     buy_rule = lot_rules[col]
-                    if config.fill_model == "prev_volume_cap":
-                        vol_cap = int(
-                            math.floor(float(last_volume[col]) * config.max_participation + 1e-9)
+                    allowed_qty, cap_status = _liquidity_cap_qty(
+                        col, "BUY", buy_qty, op, row
+                    )
+                    if cap_status == "rejected":
+                        reject_order(
+                            col=col,
+                            side="BUY",
+                            requested=buy_qty_requested,
+                            reason=str(RejectionReason.LIQUIDITY),
+                            date=d,
+                            signal_date=plan.signal_date,
+                            symbol=symbols[col],
+                            info_tuple=info_tuple,
+                            selected_weight_map=selected_weight_map,
+                            open_price=op,
+                            factor=config.factor or None,
+                            counters=rejection_counters,
                         )
-                        cap_qty = buy_rule.align_buy(vol_cap)
-                        if cap_qty < buy_qty:
-                            if cap_qty <= 0:
-                                reject_order(
-                                    col=col,
-                                    side="BUY",
-                                    requested=buy_qty_requested,
-                                    reason=str(RejectionReason.LIQUIDITY),
-                                    date=d,
-                                    signal_date=plan.signal_date,
-                                    symbol=symbols[col],
-                                    info_tuple=info_tuple,
-                                    selected_weight_map=selected_weight_map,
-                                    open_price=op,
-                                    factor=config.factor or None,
-                                    counters=rejection_counters,
-                                )
-                                liquidity_rejected_orders += 1
-                                continue
-                            buy_qty = cap_qty
-                            liquidity_reduced = True
-                    exec_price = broker.execution_price(op, "BUY")
+                        liquidity_rejected_orders += 1
+                        continue
+                    liquidity_reduced = cap_status == "reduced"
+                    buy_qty = allowed_qty
+                    impact_frac = _impact_frac(row, col, buy_qty, op, "BUY") if np.isfinite(op) else 0.0
+                    exec_price = broker.execution_price(op, "BUY", impact_frac)
                     affordable = broker.max_affordable_shares(
                         cash=strategy_cash, exec_price=exec_price, rule=buy_rule, date=d
                     )
@@ -2288,6 +2965,15 @@ def run_portfolio_backtest(
                             cash_constrained_orders += 1
                         buy_qty = affordable
                         cash_reduced = True
+                        # Recompute impact on the reduced order size; re-check affordability.
+                        if buy_qty > 0 and np.isfinite(op):
+                            impact_frac = _impact_frac(row, col, buy_qty, op, "BUY")
+                            exec_price = broker.execution_price(op, "BUY", impact_frac)
+                            affordable2 = broker.max_affordable_shares(
+                                cash=strategy_cash, exec_price=exec_price, rule=buy_rule, date=d
+                            )
+                            if affordable2 < buy_qty:
+                                buy_qty = affordable2
                     if buy_qty <= 0:
                         reject_order(
                             col=col,
@@ -2304,7 +2990,13 @@ def run_portfolio_backtest(
                             counters=rejection_counters,
                         )
                         continue
-                    fees = broker.fees(date=d, side="BUY", open_price=op, shares=buy_qty)
+                    impact_frac = _impact_frac(row, col, buy_qty, op, "BUY") if np.isfinite(op) else 0.0
+                    fees = broker.fees(
+                        date=d, side="BUY", open_price=op, shares=buy_qty,
+                        impact_frac=impact_frac,
+                    )
+                    exec_stats["impact_cost_total"] += float(fees.get("impact_cost", 0.0))
+                    _record_adv_ratio(row, col, buy_qty, op)
                     commission = fees["commission"]
                     transfer = fees["transfer_fee"]
                     notional = fees["notional"]
@@ -2327,6 +3019,8 @@ def run_portfolio_backtest(
                         float(strategy_cost_basis[col]), notional, commission, transfer
                     )
                     strategy_shares[col] += buy_qty
+                    if was_flat:
+                        min_hold_entry_row[col] = row
                     if not config.t_plus_one:
                         strategy_sellable[col] += buy_qty
                     traded_notional_day += notional
@@ -2984,6 +3678,83 @@ def run_portfolio_backtest(
         f"T+1={config.t_plus_one}."
     )
 
+    # ---------------------------------------------- execution-model diagnostics
+    _n_orders = len(orders)
+    _req_total = sum(int(o.get("requested_shares") or 0) for o in orders)
+    _fill_total = sum(int(o.get("filled_shares") or 0) for o in orders)
+    _filled_n = sum(1 for o in orders if o.get("status") == "FILLED")
+    _partial_n = sum(1 for o in orders if o.get("status") == "PARTIALLY_FILLED")
+    _rejected_n = sum(1 for o in orders if o.get("status") == "REJECTED")
+    _calendar_pos = {d: i for i, d in enumerate(listing_calendar)}
+    _lag_vals: list[int] = []
+    for _o in orders:
+        if _o.get("status") in ("FILLED", "PARTIALLY_FILLED"):
+            _sd = _o.get("signal_date")
+            _od = _o.get("date")
+            _a = _calendar_pos.get(_sd) if isinstance(_sd, dt.date) else None
+            _b = _calendar_pos.get(_od) if isinstance(_od, dt.date) else None
+            if _a is not None and _b is not None and _b >= _a:
+                _lag_vals.append(int(_b - _a))
+    exec_model_info = {
+        "execution_schedule": config.execution_schedule,
+        "fill_model": config.fill_model,
+        "max_participation": config.max_participation if (config.fill_model != "open_full" or config.conservative_open) else None,
+        "impact_model": config.impact_model,
+        "impact_y": config.impact_y,
+        "impact_sigma_window": config.impact_sigma_window,
+        "conservative_open": bool(config.conservative_open),
+        "opening_auction_volume_available": False,
+        "orders_total": int(_n_orders),
+        "orders_filled": int(_filled_n),
+        "orders_partially_filled": int(_partial_n),
+        "orders_rejected": int(_rejected_n),
+        "order_fill_rate_shares": (float(_fill_total) / float(_req_total)) if _req_total > 0 else None,
+        "partial_fill_rate": (
+            float(_partial_n) / float(_n_orders) if _n_orders > 0 else None
+        ),
+        "reject_rate": (float(_rejected_n) / float(_n_orders)) if _n_orders > 0 else None,
+        "avg_execution_lag_trading_days": float(np.mean(_lag_vals)) if _lag_vals else None,
+        "impact_cost_total": float(exec_stats["impact_cost_total"]),
+        "avg_order_adv_ratio": (
+            float(exec_stats["adv_ratio_sum"]) / float(exec_stats["adv_ratio_count"])
+            if exec_stats["adv_ratio_count"] > 0
+            else None
+        ),
+        "adv_cap_reduced_orders": int(exec_stats["adv_cap_reduced_orders"]),
+        "adv_cap_rejected_orders": int(exec_stats["adv_cap_rejected_orders"]),
+        "conservative_capped_orders": int(exec_stats["conservative_capped_orders"]),
+        "split_superseded_rebalances": int(split_superseded_count),
+        "split_expired_residual_orders": int(split_expired_residual_orders),
+        "split_expired_residual_notional": float(split_expired_residual_notional),
+        "min_hold_protected_sells": int(min_hold_protected_orders),
+        "buffer_active_rebalances": int(buffer_active_rebalances),
+        "avg_cash_weight": (
+            float(np.mean([r["cash_weight"] for r in daily_rows])) if daily_rows else None
+        ),
+        "average_position_count": (
+            float(np.mean([r["n_positions"] for r in daily_rows])) if daily_rows else None
+        ),
+    }
+    if config.impact_model == "sqrt":
+        notes.append(
+            "Market-impact model sqrt: impact = Y * sigma * sqrt(order_value / ADV20) is a "
+            "STRESS-TEST ASSUMPTION (Y is a scenario parameter, sigma/ADV20 use PIT trailing "
+            f"{config.impact_sigma_window} trading days); it is not a calibrated real-world "
+            "impact estimate."
+        )
+    if config.conservative_open:
+        notes.append(
+            "Conservative open model: opening-auction volume is unavailable, so full-day "
+            "volume/amount is never treated as open capacity; orders are capped by prior-day "
+            "volume participation and opening at the theoretical limit is unfillable."
+        )
+    if split_n > 0:
+        notes.append(
+            f"Split execution ({config.execution_schedule}): rebalance targets are executed in "
+            f"{split_n} equal tranches over consecutive trading days; new signals supersede "
+            "unfinished tranches; leftover unfilled quantity at expiry is recorded."
+        )
+
     info: dict[str, Any] = {
         "strategy": config.strategy,
         "strategy_version": spec.version,
@@ -3145,7 +3916,8 @@ def run_portfolio_backtest(
         "t_plus_one": config.t_plus_one,
         "board_lot_rules": bool(config.board_lot_rules),
         "fill_model": config.fill_model,
-        "max_participation": config.max_participation if config.fill_model == "prev_volume_cap" else None,
+        "max_participation": config.max_participation if (config.fill_model != "open_full" or config.conservative_open) else None,
+        "execution_model": exec_model_info,
         "benchmark_index": index_info,
         "cost_model": cost_model.describe(),
         "sample_splits": {
