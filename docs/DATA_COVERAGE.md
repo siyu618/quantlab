@@ -442,11 +442,13 @@ missing rows.
 - **Label buffer**: research panel loads up to 120 calendar days after the
   analysis end date for forward-return labels; observations whose target date
   lies beyond loaded data are reported as missing by horizon/year.
-- **Missing forward returns (reversal_20, 2016–2025, full universe, 5-day):**
-  complete_case 0.294% missing (28,723 suspended/missing at target, 1,119
-  delisted/terminal, 10,112,847 valid); delisting_adjusted 0.285% (893
-  delisted settlements); execution_aware 0.069% (4,988 no tradable entry, 1,982
-  entry limit-up, 903 delisted settlement, 23,821 exit marked at last close).
+- **Missing forward returns (reversal_20, 2016–2025, full universe, 5-day,
+  metadata-based delisting classification):** complete_case 0.294% missing
+  (29,371 suspended/missing at target, 471 known-delisted/terminal, 10,112,847
+  valid); delisting_adjusted 0.290% missing (471 settled at last close);
+  execution_aware 0.069% missing (4,988 no tradable entry, 1,979 entry
+  limit-up, 350 delisted settlements, 24,377 exit bars missing and marked at
+  last close).
 - **Bars excluded by hygiene in the Phase 2 baseline run**: 10,354,447 rows
   loaded → 10,333,056 used (21,381 before list_date, 7 non-calendar dates,
   3 zero-OHL placeholders, 3 invalid prices, 32 zero-volume rows kept for

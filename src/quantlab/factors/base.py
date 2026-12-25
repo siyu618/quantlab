@@ -72,6 +72,12 @@ class FactorWindowConfig:
             raise FactorError("window must be >= 1")
         if self.min_observations is not None and int(self.min_observations) < 1:
             raise FactorError("min_observations must be >= 1")
+        if (
+            self.window is not None
+            and self.min_observations is not None
+            and int(self.min_observations) > int(self.window)
+        ):
+            raise FactorError("min_observations cannot exceed window")
         if self.max_calendar_span is not None and int(self.max_calendar_span) < 1:
             raise FactorError("max_calendar_span must be >= 1")
         if int(self.max_staleness) < 0:
@@ -135,6 +141,10 @@ class FactorDefinition:
             raise FactorError("lookback must be >= 1")
         if int(self.min_observations) < 1 or int(self.min_observations) > int(self.lookback):
             raise FactorError("min_observations must be in [1, lookback]")
+        if int(self.min_observations) > int(self.window):
+            raise FactorError(
+                f"min_observations={self.min_observations} cannot exceed window={self.window}"
+            )
         if self.frequency != "daily":
             raise FactorError("only daily frequency is supported")
 
@@ -204,27 +214,50 @@ def resolve_definition(
 ) -> FactorDefinition:
     """Return a copy with parameter / window overrides applied.
 
-    ``window`` overrides the ``window`` parameter (the lookback follows the new
-    window when the old lookback equalled the old window).  ``min_observations``
-    overrides the minimum count.  Validation is re-run by ``__post_init__``.
+    ``window`` (or ``parameters['window']``) overrides the window; ``lookback``
+    keeps the same ``lookback - window`` offset as the base definition (e.g.
+    volatility lookback = window + 1, reversal lookback = window) and
+    ``min_observations`` scales with the window when it equalled the base
+    window, so parameterised variants never crash on ``min_samples > window``.
+    Explicit ``min_observations`` larger than the new window raises.
     """
     params = definition.params_dict()
     old_window = int(params.get("window", definition.lookback))
+    old_lookback = int(definition.lookback)
+    offset = old_lookback - old_window
+    old_min = int(definition.min_observations)
+    explicit_min: int | None = min_observations
     if parameters:
         params.update({str(k): v for k, v in parameters.items()})
+        if explicit_min is None and "min_observations" in parameters:
+            explicit_min = int(parameters["min_observations"])
     if window is not None:
         params["window"] = int(window)
     new_window = int(params.get("window", old_window))
-    new_lookback = int(lookback) if lookback is not None else definition.lookback
-    if window is not None and definition.lookback == old_window:
-        new_lookback = new_window
-    new_min_obs = int(min_observations) if min_observations is not None else definition.min_observations
+    if new_window < 1:
+        raise FactorError("window must be >= 1")
+    if lookback is not None:
+        new_lookback = int(lookback)
+    elif new_window != old_window:
+        new_lookback = new_window + offset
+    else:
+        new_lookback = old_lookback
+    if explicit_min is not None:
+        new_min_obs = int(explicit_min)
+    elif new_window == old_window:
+        new_min_obs = old_min
+    elif old_min == old_window:
+        new_min_obs = new_window
+    else:
+        new_min_obs = min(old_min, new_window)
+    if new_min_obs > new_window:
+        raise FactorError(
+            f"min_observations={new_min_obs} cannot exceed window={new_window}"
+        )
     if new_min_obs > new_lookback:
-        if min_observations is not None:
-            raise FactorError(
-                f"min_observations={new_min_obs} cannot exceed lookback={new_lookback}"
-            )
         new_min_obs = new_lookback
+    if new_lookback < new_min_obs:
+        new_lookback = new_min_obs
     if new_lookback < 1:
         raise FactorError("lookback must be >= 1")
     return replace(

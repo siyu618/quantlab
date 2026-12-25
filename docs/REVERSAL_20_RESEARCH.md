@@ -24,13 +24,18 @@ verification passed all checks, §8). It is the combination of:
    Q10 +0.19%) but bends down at the extreme right tail (`inverted_u`,
    `extreme_tail_failure = true` at 1/5/10/20-day horizons). A linear IC hides
    this tail reversal.
-2. **Distressed-tail composition**: Top 1–30 is dominated by tiny, cheap,
-   volatile, ST/unknown and subsequently-delisting names. Post-hoc attribution
-   (never used for selection): ST-unknown ≈ 40% (SH/BJ ST history missing),
-   known ST ≈ 10.4% (vs 1.6% for ranks >500), median price CNY 11.98 (vs
-   13.80 for Top 1–100 and 23.5 across the top decile), 20-day volatility
-   4.0% (vs 2.9%), future-delisting ratio 0.53% (vs 0.0006% for ranks >500;
-   **post-hoc only**).
+2. **Distressed-tail composition**: the extreme tail is dominated by cheap,
+   volatile, ST/unknown and subsequently-delisting names. Baseline daily
+   complete-case 5-day attribution (Top 1–10 vs Rest >1000; future outcomes are
+   **post-hoc only**, never used for selection): future-delisted 1.29% vs
+   0.0005%, future-suspended-at-target 1.53% vs 0.26%, any missing bar in the
+   prior 20 trading days 33.5% vs 1.56%, ST true 13.93% vs 1.57%, ST unknown
+   38.49% vs 44.53%, median price CNY 9.55 vs 11.67, 20-day volatility 4.25%
+   vs 2.69%, executable 99.04% vs 99.94%. Top 1–30 has 0.53% future-delisted,
+   10.12% ST true, 22.6% recent-gap; in the SH+SZ weekly Top30 bucket ST true
+   10.35%, ST unknown 38.8%, future-delisted 0.53% vs 0.0006% for ranks >500.
+   Baseline daily Top 1–10 average 5-day return −1.86% vs −0.77% for Top 1–30,
+   +0.28% for Top 1–1000 and +0.24% for Rest >1000.
 3. **Window / suspension effect**: under the `valid_observations` window, a
    stock that resumes after a long suspension is scored on its last 20 *valid*
    bars, often producing extreme reversal scores for recently suspended /
@@ -110,9 +115,11 @@ complete_case, ascending factor = group 1 lowest reversal … group 10 highest):
 | 9 | +0.259% | 0.000% | +8.8% | — | — | — | 1.43% | 19.61 |
 | 10 | +0.193% | −0.130% | +4.1% | −55.0% | 0.28 | — | 2.82% | 23.51 |
 
-Monotonicity Spearman(group index, mean return) = **0.614** (10 groups; 5-group
-0.679) — clearly increasing but flattened/bent at the top; per-date Spearman
-mean 0.086 (std 0.667) shows weak daily monotonicity. Theoretical
+Monotonicity Spearman(group index, mean return) = **0.370** (10 groups; 5-group
+0.300) — **non-monotone** (broad improvement from Q1 to the middle, flattening
+at Q10; the Pearson correlation over group means is 0.614, which overstates
+rank monotonicity); per-date Spearman mean 0.086 (std 0.667) shows weak daily
+monotonicity. Theoretical
 top-minus-bottom mean forward return +0.613%/5d (NW t 5.82, p 6.8e-9),
 non-overlapping NAV annualised +32.6% / maxDD −30.1% / Sharpe 1.50 — a
 theoretical long-short, not tradable.
@@ -124,17 +131,17 @@ factor and bar (no optional filters), same data version:
 
 | Bucket | Complete-case close-to-close | Execution-aware (fees included) | 2019 execution-aware | NW t (cc) | Future delisted (post-hoc) | ST true | ST unknown | Median price | Mean amount20 | Mean vol20 |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| Top30 (rank 1–30) | −0.751% | −0.557% | −0.712% | −2.59 | 0.53% | 10.35% | 38.81% | 23.55 | 3.18e8 | 3.93% |
-| Top100 (cumulative) | +0.021% | −0.003% | +0.114% | +0.06 | 0.16% | 6.00% | 39.63% | 25.17 | 3.01e8 | 3.52% |
-| Top300 (cumulative) | +0.216% | +0.077% | +0.385% | +1.07 | 0.06% | 3.45% | 39.98% | 24.32 | 2.57e8 | 3.10% |
-| Top500 (cumulative) | +0.248% | +0.072% | +0.429% | +1.28 | 0.03% | 2.72% | 40.35% | 23.21 | 2.34e8 | 2.91% |
-| Rank 31–100 (exclusive) | +0.345% | +0.234% | +0.467% | +1.62 | 0.006% | 4.13% | 39.99% | 25.86 | 2.93e8 | 3.34% |
-| Rank 101–300 | +0.313% | +0.117% | +0.520% | +1.63 | 0.002% | 2.17% | 40.15% | 23.90 | 2.36e8 | 2.89% |
-| Rank 301–500 | +0.296% | +0.065% | +0.495% | +1.61 | 0.0% | 1.62% | 40.92% | 21.55 | 1.98e8 | 2.62% |
-| Rank 501+ | +0.237% | −0.022% | +0.162% | +1.22 | 0.0006% | 1.58% | 43.20% | 19.83 | 1.99e8 | 2.63% |
-| Top 5% (cumulative) | +0.200% | +0.084% | +0.248% | +0.73 | 0.08% | 4.29% | 40.69% | 25.58 | 2.84e8 | 3.25% |
-| Top 10% (cumulative) | +0.274% | +0.100% | +0.402% | +1.19 | 0.04% | 3.08% | 40.79% | 24.32 | 2.51e8 | 2.99% |
-| Top 20% (cumulative) | +0.289% | +0.075% | +0.413% | +1.36 | 0.02% | 2.29% | 41.30% | 22.27 | 2.16e8 | 2.74% |
+| Top30 (rank 1–30) | −0.751% | −0.555% | −0.712% | −2.59 | 0.53% | 10.35% | 38.81% | 23.55 | 2.78e8 | 3.03% |
+| Top100 (cumulative) | +0.021% | −0.002% | +0.114% | +0.06 | 0.16% | 6.00% | 39.63% | 25.17 | 2.81e8 | 3.07% |
+| Top300 (cumulative) | +0.216% | +0.078% | +0.385% | +1.07 | 0.06% | 3.45% | 39.98% | 24.32 | 2.47e8 | 2.89% |
+| Top500 (cumulative) | +0.248% | +0.072% | +0.429% | +1.28 | 0.03% | 2.72% | 40.35% | 23.21 | 2.26e8 | 2.76% |
+| Rank 31–100 (exclusive) | +0.345% | +0.234% | +0.467% | +1.62 | 0.006% | 4.13% | 39.99% | 25.86 | 2.82e8 | 3.09% |
+| Rank 101–300 | +0.313% | +0.117% | +0.520% | +1.63 | 0.002% | 2.17% | 40.15% | 23.90 | 2.31e8 | 2.80% |
+| Rank 301–500 | +0.296% | +0.065% | +0.495% | +1.61 | 0.0% | 1.62% | 40.92% | 21.55 | 1.95e8 | 2.57% |
+| Rank 501+ | +0.237% | −0.022% | +0.162% | +1.22 | 0.0006% | 1.58% | 43.20% | 19.83 | 1.96e8 | 2.59% |
+| Top 5% (cumulative) | +0.200% | +0.084% | +0.248% | +0.73 | 0.08% | 4.29% | 40.69% | 25.58 | 2.72e8 | 3.00% |
+| Top 10% (cumulative) | +0.274% | +0.100% | +0.402% | +1.19 | 0.04% | 3.08% | 40.79% | 24.32 | 2.44e8 | 2.83% |
+| Top 20% (cumulative) | +0.289% | +0.076% | +0.413% | +1.36 | 0.02% | 2.29% | 41.30% | 22.27 | 2.11e8 | 2.64% |
 
 (2019 complete-case buckets: Top30 −0.95%, Rank 31–100 +0.71%, Rank 101–300
 +0.84%, matching the direction and magnitude of the Phase 2 2019 observation
@@ -178,23 +185,29 @@ same 2016–2025 window; missing/unexecutable weights held as cash)
 
 | Filter relative to base (no optional filters) | Cumulative | Annualised | Avg return coverage | Δ cumulative vs base |
 |---|---:|---:|---:|---:|
-| Base (no optional filters) | −97.14% | −29.56% | 99.35% | 0.0 pp |
-| ST exclude (known) | −88.55% | −19.24% | 99.57% | +8.59 pp |
-| Price ≥ 2 | −77.65% | −13.74% | 99.69% | +19.49 pp |
-| Price ≥ 5 | −48.32% | −6.30% | 99.81% | +48.81 pp |
-| Amount20 ≥ 50M | −63.60% | −9.49% | 99.70% | +33.54 pp |
-| Amount20 ≥ 100M | −40.08% | −4.93% | 99.80% | +57.06 pp |
-| Listing ≥ 250 | −96.55% | −28.26% | 99.31% | +0.59 pp |
-| Listing ≥ 500 | −95.55% | −26.44% | 99.28% | +1.58 pp |
-| High-volatility filter (exclude top 20% vol20 cross-section) | −90.13% | −20.42% | 99.62% | +7.01 pp |
-| Recent gap filter (no missing bar in last 20 days) | −38.09% | −4.65% | 99.46% | +59.04 pp |
-| Long-suspension-resume filter (≥5 missing run in last 60d & bar today) | −77.25% | −13.59% | 99.51% | +19.88 pp |
-| Data-quality filter (gap20 & span≤52 & not stale) | −38.54% | −4.71% | 99.47% | +58.60 pp |
-| Frozen baseline filters (ST + listing250 + tradable/missing bar) | −86.53% | −17.94% | 99.54% | +10.61 pp |
+| Base (no optional filters) | −97.10% | −29.47% | 99.35% | 0.0 pp |
+| ST exclude (known) | −88.55% | −19.24% | 99.57% | +8.55 pp |
+| Price ≥ 2 | −77.34% | −13.62% | 99.69% | +19.75 pp |
+| Price ≥ 5 | −48.32% | −6.30% | 99.81% | +48.77 pp |
+| Amount20 ≥ 50M | **+14.61%** | +1.35% | 99.75% | +111.71 pp |
+| Amount20 ≥ 100M | **+40.46%** | +3.41% | 99.84% | +137.56 pp |
+| Listing ≥ 250 | −96.50% | −28.16% | 99.31% | +0.60 pp |
+| Listing ≥ 500 | −95.49% | −26.34% | 99.28% | +1.61 pp |
+| High-volatility filter (exclude top 20% vol20 cross-section) | −94.06% | −24.30% | 99.45% | +3.04 pp |
+| Recent gap filter (no missing bar in last 20 days) | −38.41% | −4.69% | 99.46% | +58.69 pp |
+| Long-suspension-resume filter (≥5 missing run in last 60d & bar today) | −76.95% | −13.48% | 99.51% | +20.15 pp |
+| Data-quality filter (gap20 & span≤52 & not stale) | −38.85% | −4.76% | 99.47% | +58.25 pp |
+| Frozen baseline filters (ST + listing250 + tradable/missing bar) | −86.53% | −17.94% | 99.54% | +10.57 pp |
 
 Most filters improve returns and reduce losses, consistent with the distressed
-tail mechanism, but none turns the frozen strategy into a profitable one; this
-is exploratory and not fine-tuned.
+tail mechanism. In this research-level equal-weight forward-return label the
+amount20 floors (≥50M / ≥100M) and gap/data-quality filters even turn the
+cumulative label positive (+14.6% / +40.5% / −38.4% / −38.8%), while in the
+frozen full engine backtest single filters remain deeply negative (best:
+strict ST −78.71%, price ≥5 −78.61%); the research label lacks minimum
+commission, board lots, cash drag, partial fills and has overlapping/next-open
+conventions differences. These are exploratory one-variable comparisons, not
+tuned recommendations.
 
 ## 5. Window definition: `trading_days` vs `valid_observations` (Experiment 5)
 
@@ -205,7 +218,7 @@ is exploratory and not fine-tuned.
   `trading_days` (drop policy) has only 105 extra.
 - Daily IC (h=5, complete-case): valid IC 0.03287 / RankIC 0.05639 / NW t
   10.66; trading_days IC 0.03707 / RankIC 0.05752 / NW t 10.79.
-  Execution-aware: IC 0.02212 / RankIC 0.04450 vs 0.02340 / 0.04517.
+  Execution-aware: IC 0.02668 / RankIC 0.04653 vs 0.02949 / 0.04746.
 - Top/bottom decile mean 5d return: valid top +0.211%, bottom −0.432%;
   trading_days top +0.257%, bottom −0.428%.
 - Research weekly Top30 portfolios (SH+SZ, frozen filters, weekly signals):
@@ -231,14 +244,14 @@ cash; ordered — increments are **order-dependent**, not additive):
 |---|---:|---:|---:|---:|
 | 1. Base selection, complete-case close-to-close, no filters | −0.734% | −98.92% | −36.04% | −0.953 |
 | 2. + PIT universe filters (known ST, listing ≥250, tradable/bar) | −0.348% | −91.39% | −21.48% | −0.479 |
-| 3. + delisting-adjusted settlement | −0.362% | −91.98% | −22.03% | −0.499 |
+| 3. + delisting-adjusted settlement | −0.353% | −91.61% | −21.68% | −0.486 |
 | 4. Next-open-to-close timing only (complete case) | +0.042% | −34.13% | −4.03% | +0.060 |
 | 5. Execution constraints (entry/limit/suspension/settlement), zero cost | −0.016% | −51.61% | −6.91% | −0.022 |
 | 6. + commission 3 bps | −0.076% | −64.33% | −9.67% | −0.106 |
 | 7. + historical transfer fee | −0.079% | −64.92% | −9.82% | −0.111 |
 | 8. + historical sell stamp duty | −0.167% | −77.59% | −13.72% | −0.233 |
 | 9. + 5 bps slippage each side (full execution-aware) | −0.266% | −86.53% | −17.94% | −0.373 |
-| Reference: broad top decile instead of Top30 (execution-aware full cost) | +0.186% | +7.38% | +0.70% | +0.334 |
+| Reference: broad top decile instead of Top30 (execution-aware full cost) | +0.186% | +7.36% | +0.70% | +0.167 |
 
 Signal-to-execution overnight gap for frozen Top30 selections: mean **−0.430%**
 (median 0, 40.9% positive, n=15,187), which explains why entering at the next

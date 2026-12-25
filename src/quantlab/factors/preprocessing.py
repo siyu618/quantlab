@@ -324,8 +324,12 @@ def preprocess_panel(
             .alias("factor_value")
         )
     # 4. winsorize
+    extreme_clipped = 0
     if cfg.winsorize is not None:
+        before_w = frame["factor_value"].clone()
         frame = frame.with_columns(_winsorize_expr(pl.col("factor_value"), cfg).alias("factor_value"))
+        diff_w = (before_w != frame["factor_value"]).fill_null(False)
+        extreme_clipped = int(diff_w.sum())
     # 5. standardize
     if cfg.standardize is not None:
         frame = frame.with_columns(
@@ -379,6 +383,7 @@ def preprocess_panel(
         "dates": int(validity.height),
         "symbols": int(out["symbol"].n_unique()) if out.height else 0,
         "infinite_values": inf_count,
+        "extreme_values_clipped": extreme_clipped,
         "missing_filled_or_dropped": missing_in,
         "constant_dates": int(validity.filter(pl.col("is_constant")).height)
         if validity.height

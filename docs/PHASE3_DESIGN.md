@@ -212,11 +212,18 @@ artifacts/research/<research_id>/
   (`resumed: true`); per-factor checkpoints allow resuming a partially failed
   run. Failed runs keep `status: "failed"`, error text and traceback.
 - `--background` spawns a detached subprocess and returns `pid` / `log_path`.
-- `research list/show/compare/replay/report/overview/search`; replay re-runs the
+- `research list/show/compare/replay/report/overview/search/export`; replay re-runs the
   saved config into a separate artifacts root and compares core artifacts
   byte-for-byte; search queries hypothesis/title/factors across past runs.
 - Batch evaluation applies BH-FDR across factors on the primary Rank IC
   Newey-West p-values and records the p-values used.
+- Quantile/decay/extreme/turnover/stability orient the score by factor
+  `direction` so "Top"/group G is always the favourable end (raw IC/RankIC keep
+  raw-factor sign and the report states this for `lower_is_better`).
+- Config `holdout` + `research_stage`: confirmatory runs require a reserved
+  holdout, analysis must end before it, and the label buffer is capped at the
+  holdout start. Resume guards check data version + implementation hash +
+  checkpoint data version/implementation hash.
 
 ## 7. HTML reports
 

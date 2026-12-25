@@ -91,7 +91,11 @@ def stepwise_portfolio_attribution(
         for i in range(1, len(rows_rebal)):
             spacing_rows.append(rows_rebal[i] - rows_rebal[i - 1])
         hold_rows = int(np.median(spacing_rows)) if spacing_rows else h
+        overlapping_schedule = bool(spacing_rows and hold_rows < h)
         nav = _nav_stats(pr, max(hold_rows, 1))
+        nav["overlapping_schedule"] = overlapping_schedule
+        if overlapping_schedule:
+            nav["compounding_note"] = "rebalance spacing < horizon: periods overlap; NAV is not a tradable compounding result"
         step_row: dict[str, Any] = {
             "step": len(out_rows) + 1,
             "label": label,
@@ -104,6 +108,7 @@ def stepwise_portfolio_attribution(
             "max_drawdown": round_or_none(nav.get("max_drawdown")),
             "increment_vs_previous_annualized": None,
             "increment_vs_previous_cumulative": None,
+            "overlapping_schedule": overlapping_schedule,
             "cumulative_delta_vs_base": None,
             "note": step.get("note", ""),
         }
@@ -111,6 +116,12 @@ def stepwise_portfolio_attribution(
             step_row["increment_vs_previous_cumulative"] = round_or_none(
                 (nav.get("cumulative_return") or 0.0) - prev_cum
             )
+        if len(out_rows) > 0:
+            prev_ann = out_rows[-1].get("annualized_return")
+            if prev_ann is not None and nav.get("annualized_return") is not None:
+                step_row["increment_vs_previous_annualized"] = round_or_none(
+                    nav["annualized_return"] - prev_ann
+                )
         if len(out_rows) > 0:
             base_cum = out_rows[0]["cumulative_return"]
             if base_cum is not None and nav.get("cumulative_return") is not None:

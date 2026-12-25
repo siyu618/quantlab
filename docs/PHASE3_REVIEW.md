@@ -164,7 +164,139 @@ observations. **Tests:** `test_extreme_bands_cumulative_vs_exclusive_and_nonline
 
 An independent reviewer agent (fresh context, read-only, no access to this
 reviewer's conclusions) reviewed the factor engine, statistics, forward returns,
-preprocessing, engine/manager/report code and tests. Findings and dispositions
-are appended below after the review completed.
+preprocessing, engine/manager/report code and tests (~11 minutes, 108 tool
+calls). Findings and dispositions:
 
-_(to be filled from the independent review result; any P0/P1 fixed and rerun)_
+### P0 — fixed
+
+**P0-1. `lower_is_better` factors were not oriented in quantile/decay analysis.**
+`run_factor_analysis` passed raw `F` to `quantile_analysis` and used
+`rank_rows(F)` for decay spread/turnover; only extreme/turnover/stability
+received `higher_is_better`. For ~17 factors (`volatility_*`, `amihud_20`,
+`max_drawdown_*`, `atr_14`, `high_low_range_20`, …) group G ("Top"),
+`long_only_top`, `group10_spread`/`top_minus_bottom` and decay spread were
+reversed (highest raw value = economically worst shown as top).
+*Fix*: `score_F = F if higher_is_better else -F` is passed to quantile
+analysis and decay (spread + turnover); raw IC/RankIC remain raw-value
+correlations and the report states that explicitly for `lower_is_better`;
+quantile convention text updated. *Test*:
+`test_lower_is_better_factor_quantile_direction_is_oriented` (volatility_20 on
+the synthetic warehouse: Top group equals the oriented (-F) group, not the raw
+group). *Rerun*: all affected research runs (baseline, trading_days, 39-factor
+library, experiments) regenerated after the fix.
+
+### P1 — fixed
+
+**P1-1. "Spearman" monotonicity and nonlinearity were computed as Pearson.**
+`quantile.py` aggregate/per-date monotonicity and `extreme.py`
+`spearman_bin_vs_return` used `np.corrcoef` on raw group indices/means; Pearson
+can misclassify monotone nonlinear curves (e.g. [0, .001, .005, .02, .2] →
+Pearson 0.76 vs Spearman 1.0). *Fix*: rank both axes (average ranks) for
+aggregate Spearman; per-date Spearman ranks group indices among present groups
+(handling empty groups) and ranks group means; extreme nonlinearity uses rank
+correlation. *Test*: `test_spearman_monotonicity_with_nonlinear_group_means`.
+
+**P1-2. Window/parameter overrides left lookback/min_observations stale and
+crashed rolling handlers.** `resolve_definition` only updated lookback when
+`lookback == old_window` and ignored `parameters['window']`, so
+`volatility_20` with window=5 kept min_obs=20 → Polars
+`min_samples <= window_size` crash; `parameters={'window': 60}` kept
+lookback 20. *Fix*: preserve `lookback − window` offset, scale min_obs when it
+equalled the old window, validate `min_observations <= window` in
+`FactorDefinition` / `FactorWindowConfig` / `resolve_definition`, convert
+errors to `BacktestError` in the compatibility wrapper. *Test*:
+`test_resolve_definition_scales_lookback_and_min_observations`.
+
+**P1-3. Execution-aware returns were populated for symbols without a bar on the
+signal date.** `has_entry` was not intersected with the current-bar mask, so a
+symbol with no bar at t got a finite label/`OK` (and biased `excess_return`
+row means / universe means). *Fix*: `has_entry = (entry_row >= 0) & cur`;
+no-bar signal rows remain NaN with `REASON_NO_T`. *Test*:
+`test_execution_aware_is_nan_without_signal_bar_and_board_filter_keeps_delisted`.
+
+**P1-4. Resume/checkpoints reused results across data versions and
+implementation changes.** Top-level resume checked only `config_hash`;
+checkpoints checked only `acfg.hash()` and ignored stored `implementation_hash`
+(and did not store data version). *Fix*: top-level resume requires matching
+`data_version` and current factor implementation hashes; checkpoints store and
+compare `data_version` + `implementation_hash`; `_definition_fingerprint`
+helper. *Test*: `test_research_resume_guards_data_version_and_checkpoint`.
+
+**P1-5. `boards` filter silently dropped delisted symbols (survivorship bias);
+delisted boards were empty for stability/limit logic.** Delistings have no
+`board` column; `board=NULL` failed board filters and treated delisted
+ChiNext/STAR names as main-board 10% limits. *Fix*:
+`build_reference_universe` derives board when absent from symbol prefix /
+exchange (688/689 star, 300/301 ChiNext, BJ/bse prefixes → bse, else main),
+so board filters keep delisted names and limit bands use the right board.
+*Test*: main-board filter keeps delisted `000999`; Phase 2/universe tests pass.
+
+**P1-6. Terminal/delisting classification depended on future bars.** The
+complete/delisting-adjusted/execution-aware labels used
+`last_bar_row < exit_row` computed over the whole loaded label buffer, so a
+suspension resuming after the buffer (or truncating data) changed past labels
+and delisting haircut treatment. *Fix*: terminal classification uses the
+symbol's known `delist_date` metadata (`delist_date <= exit date`); missing
+target bars without known delisting are suspended/missing (complete &
+delisting-adjusted NaN; execution-aware marks at last known close ≤ exit);
+delisted settlement still at last close × (1−haircut). Labels are now invariant
+to future bars beyond the exit date. *Test*:
+`test_delisting_classification_uses_metadata_not_future_bars` (full vs
+truncated panel give identical NaN/settlement/mark and reasons).
+
+**P1-7. Holdout enforcement described in RESEARCH_DISCIPLINE was not
+implemented.** *Fix*: `ResearchConfig` parses `holdout`, validates
+`research_stage ∈ {exploratory, confirmatory}`, requires a holdout for
+confirmatory runs, rejects analysis windows ending on/after the holdout start,
+and caps the label buffer so labels never touch the holdout; effective
+`label_end` is recorded. Documentation corrected to match. *Test*:
+`test_research_holdout_enforcement`.
+
+### P2 — fixed (selected, credibility/quality)
+
+- Constant cross-section IC floating cancellation: `pearson_rows` now centers
+  before summing and uses relative variance tolerances (constant 0.3 → NaN, not
+  ~−7e-9); `_rolling_corr` adds relative tolerances. Test added.
+- Rolling IC partial windows: `rolling_ic_w` now requires a full `w` valid
+  observations (no more 21-day mean labelled 250-day on short series). Test added.
+- Quantile NAV: missing scheduled periods are counted (`n_periods_total`,
+  `n_missing_periods`) and annualised over total scheduled periods; ratio
+  characteristics average only dates where the group exists; amount/price/
+  volatility means are NaN-aware; per-group turnover added.
+- Correlation: agglomerative clustering skips NaN pair distances; incremental
+  IC compares residual and original IC on the same joint observation mask;
+  rolling correlation requires a full window; lower_is_better top/bottom masks
+  mirror exactly.
+- Attribution helper: flags `overlapping_schedule` when rebalance spacing <
+  horizon, uses spacing for compounding and populates
+  `increment_vs_previous_annualized`.
+- HTML report: effective-holding-period column uses the right field; IC horizon
+  rows sorted numerically; overview detail uses configured quantile count and
+  labels groups generically; lower_is_better raw-IC note; theoretical long-short
+  curve and per-group turnover added.
+- `random_seed` wired into bootstrap and extreme scatter sampling.
+- Batch diagnostics now skip extreme-only computations when
+  `include_extreme=False`; `recent_gap20_ratio` uses warm-up history;
+  `future_suspended_ratio` always uses complete-case reasons.
+- Config validation added for negative costs/rates, unknown stamp/transfer
+  modes, quantile horizon ≤ 0, `min_obs > window`; duplicate factor ids in one
+  config are rejected; factor aliases are canonicalized (fixes correlation
+  lookup); missing-policy limitation documented; entry-delay formula documented
+  as capped by horizon.
+- `research export` CLI/manager added for result export.
+
+### Remaining known limitations (not fixed by design / documented)
+
+- Missing-value policies `median` / `industry_median` can only fill rows present
+  in the supplied panel; factor computation drops null factor rows, so these
+  policies are inert in the standard pipeline (documented in
+  `FACTOR_PREPROCESSING.md`).
+- Holdout is a config-level guard, not a warehouse access lock; future data
+  synced into the warehouse can still be inspected manually and reserved future
+  sets are not automatically withheld.
+- Preprocessed cache is stored but `run_factor_analysis` recomputes
+  preprocessing from the raw panel (fast relative to analytics); correlation
+  stage materialises factor matrices by pair with bounded lifetime.
+- `boards` inference for extremely rare symbols with unknown exchange falls
+  back to `main`; historical exchange/delisting metadata limits remain as in
+  `DATA_COVERAGE.md`.

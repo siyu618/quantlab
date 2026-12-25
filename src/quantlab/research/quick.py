@@ -96,6 +96,7 @@ def quick_analysis(
     symbols: list[str] | None = None,
     benchmark_symbol: str = "000905",
     delisted_haircut: float = 0.0,
+    random_seed: int = 20260101,
 ) -> tuple[FactorAnalysisConfig, Any]:
     panel = load_research_panel(
         store,
@@ -135,6 +136,7 @@ def quick_analysis(
         include_forward_sample_comparison=include_forward_sample_comparison,
         include_turnover_compare=include_turnover_compare,
         bootstrap=bootstrap,
+        random_seed=random_seed,
     )
     res = run_factor_analysis(panel, calc, acfg)
     return acfg, res

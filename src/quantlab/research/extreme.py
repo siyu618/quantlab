@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 import polars as pl
 
-from quantlab.research.common import ascending_ranks_rows, describe_series, round_or_none
+from quantlab.research.common import ascending_ranks_rows, describe_series, rank_rows, round_or_none
 
 CUMULATIVE_ABS = [
     ("Top 1-10", 1, 10),
@@ -73,6 +73,7 @@ class ExtremeConfig:
     n_value_bins: int = 50
     include_characteristics: bool = True
     min_obs: int = 10
+    seed: int = 20260101
 
 
 def _band_family_positions(
@@ -149,6 +150,8 @@ def extreme_analysis(
     volatility: np.ndarray | None = None,
     has_bar: np.ndarray | None = None,
     executable_by_horizon: dict[int, np.ndarray] | None = None,
+    suspended_by_horizon: dict[int, np.ndarray] | None = None,
+    recent_gap: np.ndarray | None = None,
     ever_delisted: np.ndarray | None = None,
 ) -> dict[str, Any]:
     cfg = config or ExtremeConfig()
@@ -219,6 +222,10 @@ def extreme_analysis(
                     ch["ever_delisted_symbol_ratio"] = float(
                         ever_delisted[si[pos]].astype(np.float64).mean()
                     )
+                if recent_gap is not None:
+                    ch["recent_gap20_ratio"] = float(
+                        recent_gap[ti[pos], si[pos]].astype(np.float64).mean()
+                    )
                 char_cache[fam][k] = ch
 
     rows: list[dict[str, Any]] = []
@@ -235,6 +242,12 @@ def extreme_analysis(
             else None
         )
         exec_flat = exec_mat[ti, si].astype(np.float64) if exec_mat is not None else None
+        susp_mat = (
+            suspended_by_horizon.get(int(h))
+            if suspended_by_horizon and int(h) in suspended_by_horizon
+            else None
+        )
+        susp_flat = susp_mat[ti, si].astype(np.float64) if susp_mat is not None else None
         for fam in family_positions:
             for k, (label, pos) in enumerate(family_positions[fam]):
                 if pos.size == 0:
@@ -268,6 +281,8 @@ def extreme_analysis(
                     row["future_delisted_ratio"] = round_or_none(float(future_del[pos].mean()))
                 if exec_flat is not None:
                     row["executable_ratio"] = round_or_none(float(exec_flat[pos].mean()))
+                if susp_flat is not None:
+                    row["future_suspended_ratio"] = round_or_none(float(susp_flat[pos].mean()))
                 if cfg.include_characteristics:
                     for ck, cv in char_cache.get(fam, {}).get(k, {}).items():
                         row[ck] = round_or_none(cv) if isinstance(cv, float) else cv
@@ -347,10 +362,10 @@ def extreme_analysis(
 
     # deterministic scatter sample (factor value vs forward return) for the report
     scatter_rows: list[dict[str, Any]] = []
-    rng = np.random.default_rng(20260101)
+    rng = np.random.default_rng(int(cfg.seed))
     valid_idx = np.flatnonzero(np.isfinite(factor[ti, si]))
     if valid_idx.size:
-        sample_n = min(20000, valid_idx.size)
+        sample_n = min(8000, valid_idx.size)
         pick = np.sort(rng.choice(valid_idx, size=sample_n, replace=False))
         for j in pick:
             row = {
@@ -385,7 +400,12 @@ def extreme_analysis(
         quad_coef = np.polyfit(x_n, y, 2)
         quad_pred = np.polyval(quad_coef, x_n)
         r2_quad = 1.0 - float(((y - quad_pred) ** 2).sum()) / ss_tot if ss_tot > 0 else 0.0
-        rho = float(np.corrcoef(x, y)[0, 1]) if np.std(x) > 0 and np.std(y) > 0 else 0.0
+        if np.std(x) > 0 and np.std(y) > 0:
+            rx = rank_rows(x[None, :])[0]
+            ry = rank_rows(y[None, :])[0]
+            rho = float(np.corrcoef(rx, ry)[0, 1]) if np.std(ry) > 0 else 0.0
+        else:
+            rho = 0.0
         curvature = float(quad_coef[0])
         if abs(rho) >= 0.8:
             relation = "monotone_increasing" if rho > 0 else "monotone_decreasing"

@@ -539,3 +539,80 @@ def test_stepwise_attribution_and_order_dependence_note() -> None:
     assert rows[1]["mean_per_rebalance_return"] == pytest.approx((0.03 + 0.04 - 0.05) / 3.0)
     assert rows[1]["increment_vs_previous_cumulative"] is not None
     assert "order-dependent" in res["summary"]["order_dependence_warning"]
+
+
+def test_all_missing_and_constant_inputs_are_handled_explicitly() -> None:
+    dates = n_business_days(dt.date(2024, 1, 2), 4)
+    Tw, S = 4, 8
+    factor = np.tile(np.arange(1.0, S + 1), (Tw, 1))
+    all_nan = np.full((Tw, S), np.nan)
+    q = quantile_analysis(
+        factor, all_nan, dates, horizon=1,
+        config=QuantileConfig(n_groups=4, min_obs=3, include_median=True, include_characteristics=False),
+    )
+    assert q["summary"]["groups"][0]["mean_forward_return"] is None
+    assert q["summary"]["top_minus_bottom"]["mean_forward_return"] is None
+    assert q["summary"]["monotonicity"]["direction"] == "insufficient"
+    ex = extreme_analysis(
+        factor,
+        {1: all_nan},
+        dates,
+        config=__import__("quantlab.research.extreme", fromlist=["ExtremeConfig"]).ExtremeConfig(
+            horizons=(1,), include_characteristics=False, min_obs=3
+        ),
+    )
+    assert ex["summary"]["n_valid_observations"] > 0
+    assert ex["summary"]["nonlinearity"]["1"]["relation"] == "insufficient"
+    # constant factor: deterministic tie-break gives groups; IC is NaN
+    const_factor = np.ones((Tw, S))
+    ic = cross_sectional_ic(const_factor, np.tile(np.arange(S, dtype=float), (Tw, 1)), min_obs=3)
+    assert np.all(np.isnan(ic["ic"]))
+    bins, _ = assign_quantiles(const_factor, 4, min_obs=3)
+    # deterministic tie-break by symbol order: ranks 1..8 -> bins 0,0,1,1,2,2,3,3
+    assert bins[0].tolist() == [0, 0, 1, 1, 2, 2, 3, 3]
+    # empty factor matrix
+    empty_f = np.full((0, S), np.nan)
+    empty_r = np.full((0, S), np.nan)
+    res = cross_sectional_ic(empty_f, empty_r, min_obs=3)
+    assert res["ic"].shape == (0,)
+
+
+def test_spearman_monotonicity_with_nonlinear_group_means() -> None:
+    dates = n_business_days(dt.date(2024, 1, 2), 3)
+    # 5 disjoint groups; group means are strictly monotone but strongly nonlinear
+    means = np.array([0.0, 0.001, 0.005, 0.02, 0.2])
+    S = 50
+    factor_row = np.repeat(np.arange(1.0, 6.0), S // 5)
+    forward_row = np.repeat(means, S // 5)
+    factor = np.tile(factor_row, (3, 1))
+    forward = np.tile(forward_row, (3, 1))
+    q = quantile_analysis(
+        factor, forward, dates, horizon=1,
+        config=QuantileConfig(n_groups=5, min_obs=5, include_median=False, include_characteristics=False),
+    )
+    mono = q["summary"]["monotonicity"]
+    assert mono["spearman_group_index_vs_mean_return"] == pytest.approx(1.0)
+    assert mono["direction"] == "increasing"
+    assert mono["per_date_spearman_mean"] == pytest.approx(1.0)
+    # extreme nonlinearity uses rank correlation: monotone exponential bins -> monotone_increasing
+    ex = extreme_analysis(
+        factor[:1], {1: forward[:1]}, dates[:1],
+        config=__import__("quantlab.research.extreme", fromlist=["ExtremeConfig"]).ExtremeConfig(
+            horizons=(1,), include_characteristics=False, min_obs=5, n_value_bins=5
+        ),
+    )
+    nl = ex["summary"]["nonlinearity"]["1"]
+    assert nl["spearman_bin_vs_return"] == pytest.approx(1.0)
+    assert nl["relation"] == "monotone_increasing"
+
+
+def test_constant_cross_section_any_value_has_nan_ic_and_full_rolling_window() -> None:
+    dates = n_business_days(dt.date(2024, 1, 2), 40)
+    F = np.full((40, 20), 0.3)
+    R = np.tile(np.arange(20.0), (40, 1))
+    res = cross_sectional_ic(F, R, min_obs=5, compute_rank_ic=False)
+    assert np.all(np.isnan(res["ic"]))
+    ic_res = analyze_ic(F, R + 0.001, dates, horizon=1, config=IcConfig(min_obs=5, compute_rank_ic=False))
+    frame = ic_res["ic_frame"]
+    assert frame["rolling_ic_20"].to_numpy()[18] != frame["rolling_ic_20"].to_numpy()[18]  # NaN
+    assert np.all(np.isnan(frame["rolling_ic_250"].to_numpy()))  # never full 250-window on 40 dates

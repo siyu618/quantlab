@@ -76,20 +76,26 @@ def pearson_rows(
     else:
         mask = mask & np.isfinite(a) & np.isfinite(b)
     n = mask.sum(axis=1).astype(np.float64)
+    nn = np.maximum(n, 1.0)
     x = np.where(mask, a, 0.0)
     y = np.where(mask, b, 0.0)
-    sx = x.sum(axis=1)
-    sy = y.sum(axis=1)
-    sxx = (x * x).sum(axis=1)
-    syy = (y * y).sum(axis=1)
-    sxy = (x * y).sum(axis=1)
+    mx = x.sum(axis=1) / nn
+    my = y.sum(axis=1) / nn
+    dx = np.where(mask, a - mx[:, None], 0.0)
+    dy = np.where(mask, b - my[:, None], 0.0)
+    cov = (dx * dy).sum(axis=1)
+    vx = (dx * dx).sum(axis=1)
+    vy = (dy * dy).sum(axis=1)
+    # relative variance tolerance: constant rows (including 0.3 etc.) -> NaN
+    scale_x = np.where(mask, np.abs(np.where(np.isfinite(a), a, 0.0)), 0.0).max(axis=1, initial=0.0)
+    scale_y = np.where(mask, np.abs(np.where(np.isfinite(b), b, 0.0)), 0.0).max(axis=1, initial=0.0)
+    tol_x = (1e-12 * np.maximum(scale_x, 1.0)) ** 2 * nn
+    tol_y = (1e-12 * np.maximum(scale_y, 1.0)) ** 2 * nn
     with np.errstate(invalid="ignore", divide="ignore"):
-        nn = np.maximum(n, 1.0)
-        cov = sxy - sx * sy / nn
-        vx = sxx - sx * sx / nn
-        vy = syy - sy * sy / nn
         den = np.sqrt(np.maximum(vx, 0.0) * np.maximum(vy, 0.0))
-        corr = np.where((n >= min_count) & (vx > 0) & (vy > 0) & (den > 0), cov / den, np.nan)
+        corr = np.where(
+            (n >= min_count) & (vx > tol_x) & (vy > tol_y) & (den > 0), cov / den, np.nan
+        )
     return corr
 
 

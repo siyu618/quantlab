@@ -18,12 +18,14 @@ granularity (checkpoint per factor) and failed experiments are retained with
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import json
 import math
 import time
 import traceback
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -41,6 +43,7 @@ from quantlab.factors.base import (
 from quantlab.factors.cache import FactorStore
 from quantlab.factors.compute_engine import compute_factor_panel_ex
 from quantlab.factors.preprocessing import PreprocessConfig, preprocess_panel
+from quantlab.factors.registry import normalize_factor
 from quantlab.research.correlation import CorrelationConfig, correlation_analysis
 from quantlab.research.diagnostics import (
     DEFAULT_DECAY_HORIZONS,
@@ -93,6 +96,27 @@ def _parse_date_any(value: Any, default: dt.date) -> dt.date:
     if value is None:
         return default
     return parse_date(str(value))
+
+
+def _parse_optional_date(value: Any) -> dt.date | None:
+    if value is None or str(value).strip() == "":
+        return None
+    return parse_date(str(value))
+
+
+def _parse_holdout(raw: Any) -> tuple[dt.date | None, dt.date | None]:
+    if raw is None:
+        return None, None
+    if isinstance(raw, Mapping):
+        return _parse_optional_date(raw.get("start")), _parse_optional_date(raw.get("end"))
+    text = str(raw).strip()
+    if not text:
+        return None, None
+    for sep in ("..", ",", ":"):
+        if sep in text:
+            a, b = text.split(sep, 1)
+            return _parse_optional_date(a), _parse_optional_date(b)
+    return _parse_optional_date(text), None
 
 
 @dataclass
@@ -148,6 +172,8 @@ class ResearchConfig:
     max_entry_delay_days: int = 5
     use_cache: bool = True
     random_seed: int = 20260101
+    holdout_start: dt.date | None = None
+    holdout_end: dt.date | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -205,6 +231,14 @@ class ResearchConfig:
             },
             "use_cache": self.use_cache,
             "random_seed": self.random_seed,
+            "holdout": (
+                {
+                    "start": self.holdout_start.isoformat() if self.holdout_start else None,
+                    "end": self.holdout_end.isoformat() if self.holdout_end else None,
+                }
+                if (self.holdout_start or self.holdout_end)
+                else None
+            ),
             "extra": self.extra,
         }
 
@@ -265,6 +299,9 @@ def research_config_from_mapping(data: dict[str, Any]) -> ResearchConfig:
             factors.append(FactorSpecConfig(str(item), {}))
     if not factors:
         raise QuantlabError("research config requires at least one factor")
+    for f in factors:
+        with contextlib.suppress(ValueError):
+            f.factor_id = normalize_factor(f.factor_id)  # unknown factor retained for run_research
     pp = PreprocessConfig(
         winsorize=pre.get("winsorize"),
         winsorize_limit=float(pre.get("winsorize_limit", 3.0)),
@@ -274,6 +311,7 @@ def research_config_from_mapping(data: dict[str, Any]) -> ResearchConfig:
         neutralize=pre.get("neutralize"),
         min_valid_observations=int(pre.get("min_valid_observations", 3)),
     )
+    holdout_start, holdout_end = _parse_holdout(data.get("holdout"))
     cfg = ResearchConfig(
         research_id=str(data.get("research_id") or ""),
         title=str(data.get("title") or data.get("name") or ""),
@@ -322,6 +360,8 @@ def research_config_from_mapping(data: dict[str, Any]) -> ResearchConfig:
         max_entry_delay_days=int(forward.get("max_entry_delay_days", 5)),
         use_cache=bool(data.get("use_cache", True)),
         random_seed=int(data.get("random_seed", 20260101)),
+        holdout_start=holdout_start,
+        holdout_end=holdout_end,
         extra=dict(data.get("extra") or {}),
     )
     return cfg
@@ -366,6 +406,7 @@ def _analysis_config_for(cfg: ResearchConfig, fcfg: FactorSpecConfig) -> tuple[F
         include_turnover=cfg.include_turnover,
         include_quantile_median=cfg.include_quantile_median,
         include_characteristics=cfg.include_characteristics,
+        random_seed=cfg.random_seed,
         include_forward_sample_comparison=cfg.include_forward_sample_comparison,
         include_turnover_compare=cfg.include_turnover_compare,
         bootstrap=cfg.bootstrap,
@@ -602,6 +643,14 @@ def _hypothesis_md(cfg: ResearchConfig, defs: list[dict[str, Any]]) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _definition_fingerprint(cfg: ResearchConfig) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for f in cfg.factors:
+        _, d = _analysis_config_for(cfg, f)
+        out[d["factor_id"]] = d.get("implementation_hash") or ""
+    return out
+
+
 def default_research_id(cfg: ResearchConfig) -> str:
     if cfg.research_id:
         return cfg.research_id
@@ -619,6 +668,9 @@ def run_research(
     progress: Any | None = None,
 ) -> dict[str, Any]:
     """Run (or resume) a factor research experiment and write all artifacts."""
+    for f in cfg.factors:
+        with contextlib.suppress(ValueError):
+            f.factor_id = normalize_factor(f.factor_id)
     artifacts_dir = store.settings.artifacts_dir
     config_hash = cfg.config_hash()
     rid = research_id or default_research_id(cfg)
@@ -628,12 +680,27 @@ def run_research(
     meta_path = research_dir / "metadata.json"
     if meta_path.exists() and not force:
         existing = json.loads(meta_path.read_text(encoding="utf-8"))
+        resume_ok = False
         if (
             existing.get("status") == "succeeded"
             and existing.get("config_hash") == config_hash
             and (research_dir / "summary.md").exists()
             and (research_dir / "factor_summary.json").exists()
         ):
+            try:
+                current_dv = store.current_data_version()
+                current_fp = _definition_fingerprint(cfg)
+                existing_fp = {
+                    d.get("factor_id"): d.get("implementation_hash")
+                    for d in (existing.get("factor_definitions") or [])
+                }
+                resume_ok = (
+                    existing.get("data_version") == current_dv
+                    and existing_fp == current_fp
+                )
+            except Exception:  # noqa: BLE001
+                resume_ok = False
+        if resume_ok:
             existing["resumed"] = True
             return existing
 
@@ -664,6 +731,36 @@ def run_research(
     checkpoints_dir = research_dir / "checkpoints"
     checkpoints_dir.mkdir(parents=True, exist_ok=True)
     try:
+        if cfg.research_stage not in ("exploratory", "confirmatory"):
+            raise QuantlabError(
+                f"research_stage must be exploratory|confirmatory, got {cfg.research_stage!r}"
+            )
+        if (
+            cfg.holdout_start is not None
+            and cfg.holdout_end is not None
+            and cfg.holdout_end < cfg.holdout_start
+        ):
+            raise QuantlabError("holdout end must be >= holdout start")
+        if cfg.research_stage == "confirmatory" and cfg.holdout_start is None:
+            raise QuantlabError(
+                "confirmatory research requires an explicit reserved holdout window in config `holdout`"
+            )
+        if cfg.holdout_start is not None and cfg.end_date >= cfg.holdout_start:
+            raise QuantlabError(
+                f"analysis end {cfg.end_date} overlaps the reserved holdout starting {cfg.holdout_start}; "
+                "choose an analysis window strictly before the holdout"
+            )
+        for f in cfg.factors:
+            with contextlib.suppress(ValueError):
+                f.factor_id = normalize_factor(f.factor_id)
+        seen_ids: set[str] = set()
+        for f in cfg.factors:
+            if f.factor_id in seen_ids:
+                raise QuantlabError(
+                    f"duplicate factor id {f.factor_id!r} in one research config; "
+                    "use separate runs for parameter variants"
+                )
+            seen_ids.add(f.factor_id)
         for f in cfg.factors:
             acfg, d = _analysis_config_for(cfg, f)
             factor_analysis_cfgs[f.factor_id] = acfg
@@ -676,7 +773,14 @@ def run_research(
             start_date=cfg.start_date,
             end_date=cfg.end_date,
             warmup_calendar_days=cfg.warmup_calendar_days,
-            label_buffer_calendar_days=cfg.label_buffer_calendar_days,
+            label_buffer_calendar_days=(
+                min(
+                    cfg.label_buffer_calendar_days,
+                    max(0, (cfg.holdout_start - cfg.end_date).days - 1),
+                )
+                if cfg.holdout_start is not None
+                else cfg.label_buffer_calendar_days
+            ),
             symbols=list(cfg.symbols) or None,
             markets=cfg.markets,
             boards=cfg.boards,
@@ -718,6 +822,12 @@ def run_research(
             ckpt_path = checkpoints_dir / f"{fid}.json"
             fdir = research_dir / "factors" / fid
             frames_dir = fdir / "frames"
+            defn = resolve_definition(
+                get_default_registry().get(fid),
+                parameters=acfg.parameters or None,
+                window=acfg.window,
+                min_observations=acfg.min_observations,
+            )
             if (
                 not force
                 and ckpt_path.exists()
@@ -725,7 +835,12 @@ def run_research(
                 and (fdir / "library_row.json").exists()
             ):
                 ck = json.loads(ckpt_path.read_text(encoding="utf-8"))
-                if ck.get("status") == "done" and ck.get("config_hash") == acfg.hash():
+                if (
+                    ck.get("status") == "done"
+                    and ck.get("config_hash") == acfg.hash()
+                    and ck.get("data_version") == panel.data_version
+                    and ck.get("implementation_hash") == defn.implementation_hash
+                ):
                     factor_paths[fid] = ck.get("paths", {})
                     factor_summaries[fid] = json.loads((fdir / "summary.json").read_text(encoding="utf-8"))
                     factor_quality[fid] = json.loads((fdir / "data_quality.json").read_text(encoding="utf-8")) if (fdir / "data_quality.json").exists() else {}
@@ -733,12 +848,6 @@ def run_research(
                     timings[f"factor_{fid}"] = ck.get("elapsed_seconds", 0.0)
                     continue
             t_f = time.perf_counter()
-            defn = resolve_definition(
-                get_default_registry().get(fid),
-                parameters=acfg.parameters or None,
-                window=acfg.window,
-                min_observations=acfg.min_observations,
-            )
             wcfg = acfg.effective_window_config(defn)
             deps = sorted(set(defn.required_fields) | set(defn.dependency))
             raw_panel = None
@@ -838,6 +947,7 @@ def run_research(
                 "status": "done",
                 "factor_id": fid,
                 "config_hash": acfg.hash(),
+                "data_version": panel.data_version,
                 "implementation_hash": defn.implementation_hash,
                 "cache_hit": cache_hit,
                 "elapsed_seconds": elapsed_f,
@@ -905,6 +1015,10 @@ def run_research(
             ("yearly_rank_ic", "yearly_rank_ic.parquet"),
         ):
             _copy(extra_src, extra_dst)
+
+        # ensure the required top-level artifact exists even for single-factor runs
+        if not (research_dir / "correlation.parquet").exists():
+            write_parquet_atomic(pl.DataFrame(), research_dir / "correlation.parquet")
 
         # correlation across factors
         correlation_summary = None

@@ -177,10 +177,10 @@ def build_ic_frame(
             return out
         cs = np.concatenate([[0.0], np.cumsum(vals)])
         for k in range(vals.size):
-            lo = max(0, k - w + 1)
-            cnt_w = k - lo + 1
-            if cnt_w == min(w, vals.size) or (vals.size < w and cnt_w >= min_obs):
-                out[valid_idx[k]] = (cs[k + 1] - cs[lo]) / cnt_w
+            if k + 1 < w:
+                continue
+            lo = k - w + 1
+            out[valid_idx[k]] = (cs[k + 1] - cs[lo]) / w
         return out
 
     cols: dict[str, Any] = {

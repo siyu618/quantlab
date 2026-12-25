@@ -136,13 +136,14 @@ Sequential execution only (no unbounded concurrency).
 
 | Workload | Command / run | Wall / internal time | Peak RSS |
 |---|---|---:|---:|
-| Warehouse panel load (full 2015–2026, SH+SZ, warmup + label buffer) | `load_research_panel` | ~4.6 s (includes `prepare_bars` ~2.3 s) | ~? (part of run) |
+| Warehouse panel load (full 2015–2026, SH+SZ, warmup + label buffer) | `load_research_panel` | ~4.6 s (includes `prepare_bars` ~2.3 s) | part of run (~5–7 GB) |
 | Single factor compute (reversal_20, 10y, cold) | `compute_factor_panel_ex` over 12M bars | ~2–3 s | — |
-| Single factor full research (2016–2025, SH/SZ/BJ; daily IC 8 horizons, quantile 1/5/20 & 5/10 groups, extreme 1/5/10/20 with characteristics, decay, turnover compare, stability, bootstrap 500) | `res_reversal_20_baseline` | 123.3 s (foreground; concurrent load existed), earlier clean run 108.0 s | 6.70 GB (clean run 5.25 GB) |
+| Single factor full research (2016–2025, SH/SZ/BJ; daily IC 8 horizons, quantile 1/5/20 & 5/10 groups, extreme 1/5/10/20 with characteristics, decay, turnover compare, stability, bootstrap 500) | `res_reversal_20_baseline` | 130.8 s post-review rerun under concurrent load; standalone earlier run 108.0 s | 5.54 GB (standalone 5.25 GB) |
+| Same for `trading_days` window mode | `res_reversal_20_trading_days` | 136.0 s post-review rerun under concurrent load | 6.22 GB |
 | Single factor quick/batch analysis (10 horizons decay + 5/10 groups at h=5, turnover; no extreme/stability/sample comparison) | per factor in `res_factor_library_2016_2025` | ~20–21 s per factor (cache-hit raw panel); see batch metadata | see batch |
 | 39-factor batch evaluation + correlation + overview (cold raw cache) | `configs/research/factor_library.yaml` | see `res_factor_library_2016_2025/metadata.json` | see metadata |
 | Portfolio 10y full-market backtest (unchanged Phase 2) | `p3_rev20_baseline` | ~10–12 s | ~5.4 GB |
-| Phase 2 independent reference check (real artifacts) | `scripts/verify_phase2_reference.py` | ~? s (reads artifacts + sampled warehouse symbols) | small |
+| Phase 2 independent reference check (real artifacts) | `scripts/verify_phase2_reference.py` | 20.4 s (observed) | small |
 
 Caching:
 

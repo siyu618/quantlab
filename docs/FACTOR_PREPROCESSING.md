@@ -48,6 +48,12 @@ Per date cross-section `x`:
 | | `industry` | subtract per-date industry mean (industry dummies) |
 | | `industry_market_cap` | OLS residual on `[1, log(market_cap), industry dummies]` |
 
+Note on missing policies: factor computation drops rows with null factor
+values, so `median` / `industry_median` can only fill rows that are present in
+the input panel (e.g. a caller-supplied re-indexed panel with explicit null
+rows); they do not resurrect dates removed by factor computation. `drop` /
+`keep` and all validity statistics apply to the panel as supplied.
+
 Order: infinite → missing handling → neutralisation → winsorise → standardise →
 validity filter (min valid observations, constant cross-section → null) →
 finite check.

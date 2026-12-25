@@ -83,7 +83,32 @@ def build_reference_universe(
         return pl.DataFrame(schema=REFERENCE_SCHEMA)
     combined = pl.concat(parts, how="vertical")
     combined = combined.filter(pl.col("symbol").is_not_null() & (pl.col("symbol") != ""))
-    return combined.unique(subset=["symbol"], keep="first").sort("symbol")
+    combined = combined.unique(subset=["symbol"], keep="first")
+    # Derive board when the source omits it (delistings have no board column):
+    # never leave a delisted symbol without a board, otherwise a board filter
+    # would silently drop delisted names (survivorship bias).
+    sym = pl.col("symbol").cast(pl.String)
+    ex = pl.col("exchange").cast(pl.String).str.to_uppercase()
+    derived_board = (
+        pl.when(pl.col("board").is_not_null() & (pl.col("board").cast(pl.String).str.strip_chars() != ""))
+        .then(pl.col("board").cast(pl.String).str.to_lowercase())
+        .when(sym.str.starts_with("688") | sym.str.starts_with("689"))
+        .then(pl.lit("star"))
+        .when(sym.str.starts_with("300") | sym.str.starts_with("301"))
+        .then(pl.lit("chinext"))
+        .when(
+            (ex == "BJ")
+            | sym.str.starts_with("43")
+            | sym.str.starts_with("83")
+            | sym.str.starts_with("87")
+            | sym.str.starts_with("92")
+        )
+        .then(pl.lit("bse"))
+        .otherwise(pl.lit("main"))
+        .alias("board")
+    )
+    combined = combined.with_columns(derived_board).sort("symbol")
+    return combined
 
 
 def _valid_ohlc(df: pl.DataFrame) -> pl.Expr:

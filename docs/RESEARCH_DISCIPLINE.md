@@ -29,12 +29,20 @@ a time against a no-filter reference.
     H-day label window would touch the test period);
   - embargo shifts the test start by `embargo_days` trading rows.
 - Tests assert every training label ends strictly before the test window.
-- Framework convention: confirmatory studies must declare the holdout region
-  in config `extra.holdout` and the runner refuses to touch it during
-  exploratory runs (users/agents must keep future warehouse updates out of the
-  reserved set). There is no automatic reservation of future data in the
-  warehouse; the available future bars are used only as label buffer for the
-  analysis window and are reported (`label_buffer_days`).
+- Holdout enforcement (implemented in `run_research`): a config may declare
+  `holdout: {start: "YYYY-MM-DD", end: "YYYY-MM-DD"}` (or `"start..end"`).
+  - `research_stage` must be `exploratory` or `confirmatory`.
+  - `confirmatory` runs require an explicit holdout; otherwise the run fails
+    (failed metadata is retained).
+  - The analysis window must end strictly before `holdout.start`; overlapping
+    windows are rejected.
+  - The label buffer is capped so forward-return labels never use bars on or
+    after `holdout.start`; the effective `label_end` is recorded in metadata.
+  - This is a config-level guard, not a lock on warehouse updates: users/agents
+    must still not sync/peek at reserved data. There is no automatic reservation
+    of future data supplied later; the analysis-window buffer is used only for
+    labels of the analysis window and its length is recorded
+    (`label_buffer_days`).
 
 ## 3. No look-ahead / leakage rules
 

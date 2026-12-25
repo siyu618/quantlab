@@ -107,8 +107,12 @@ def _rolling_corr(x: pl.Expr, y: pl.Expr, w: int, min_obs: int) -> pl.Expr:
     syy = (yv * yv).fill_null(0.0).rolling_sum(w, min_samples=1).over("symbol")
     sxy = (xv * yv).fill_null(0.0).rolling_sum(w, min_samples=1).over("symbol")
     num = n * sxy - sx * sy
-    den = ((n * sxx - sx * sx) * (n * syy - sy * sy)).sqrt()
-    return pl.when((n >= min_obs) & (den > 0)).then(num / den).otherwise(None)
+    vx = n * sxx - sx * sx
+    vy = n * syy - sy * sy
+    tol_x = (n * sxx).abs() * 1e-10 + 1e-30
+    tol_y = (n * syy).abs() * 1e-10 + 1e-30
+    den = (vx * vy).sqrt()
+    return pl.when((n >= min_obs) & (vx > tol_x) & (vy > tol_y) & (den > 0)).then(num / den).otherwise(None)
 
 
 def _prepare_frame(bars: pl.DataFrame, *, window_mode: str) -> pl.DataFrame:

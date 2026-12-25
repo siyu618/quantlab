@@ -34,6 +34,20 @@ class TurnoverConfig:
     transfer_fee_mode: str = "historical"
     cost_multiplier: float = 1.0
 
+    def __post_init__(self) -> None:
+        if int(self.top_n) < 1:
+            raise ValueError("top_n must be >= 1")
+        if self.top_fraction is not None and not (0 < float(self.top_fraction) <= 1):
+            raise ValueError("top_fraction must be in (0, 1]")
+        if int(self.min_obs) < 1:
+            raise ValueError("min_obs must be >= 1")
+        if self.commission_rate < 0 or self.slippage_rate < 0 or self.cost_multiplier < 0:
+            raise ValueError("commission_rate, slippage_rate and cost_multiplier must be >= 0")
+        if self.stamp_duty_mode not in ("historical", "fixed", "off"):
+            raise ValueError("stamp_duty_mode must be historical|fixed|off")
+        if self.transfer_fee_mode not in ("historical", "fixed", "off"):
+            raise ValueError("transfer_fee_mode must be historical|fixed|off")
+
 
 def rebalance_rows_for_dates(dates: list[dt.date], frequency: str, every_n: int = 5) -> list[int]:
     """Indices into ``dates`` for daily / weekly / monthly / every_n rebalancing."""

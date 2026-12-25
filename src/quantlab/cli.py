@@ -2430,6 +2430,7 @@ def factor_analyze_all(
     full: bool = typer.Option(False, "--full", help="Full extreme/stability analyses (slower)."),
     top_n: int = typer.Option(30, "--top-n", help="Top-N for turnover."),
     min_observations: int = typer.Option(20, "--min-observations", help="Minimum cross-section observations."),
+    markets: str = typer.Option("SH,SZ", "--markets", help="Comma-separated markets (universe)."),
     research_id: str | None = typer.Option(None, "--research-id", help="Explicit research id."),
     force: bool = typer.Option(False, "--force", help="Rerun even if a completed run exists."),
     bootstrap: int = typer.Option(0, "--bootstrap", help="Block bootstrap draws (0 = off)."),
@@ -2457,6 +2458,7 @@ def factor_analyze_all(
         top_n=top_n,
         bootstrap=bootstrap,
         min_obs=min_observations,
+        markets=markets,
     )
     try:
         meta = run_research(store, cfg, force=force)
@@ -2498,6 +2500,7 @@ def factor_compare(
     horizon: int = typer.Option(5, "--horizon"),
     window_mode: str = typer.Option("valid_observations", "--window-mode"),
     min_observations: int = typer.Option(20, "--min-observations"),
+    markets: str = typer.Option("SH,SZ", "--markets"),
     force: bool = typer.Option(False, "--force"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -2513,6 +2516,7 @@ def factor_compare(
         research_type="factor_comparison",
         research_id=f"res_compare_{factor_a}__{factor_b}_{start}_{end}_h{horizon}",
         window_mode=window_mode, include_correlation=True, quick=True, min_obs=min_observations,
+        markets=markets,
     )
     try:
         meta = run_research(store, cfg, force=force)
@@ -2552,6 +2556,7 @@ def factor_correlation(
     horizon: int = typer.Option(5, "--horizon"),
     window_mode: str = typer.Option("valid_observations", "--window-mode"),
     min_observations: int = typer.Option(20, "--min-observations"),
+    markets: str = typer.Option("SH,SZ", "--markets"),
     force: bool = typer.Option(False, "--force"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
@@ -2571,6 +2576,7 @@ def factor_correlation(
         research_type="correlation_analysis",
         research_id=f"res_correlation_{len(flist)}f_{start}_{end}_h{horizon}",
         window_mode=window_mode, include_correlation=True, quick=True, min_obs=min_observations,
+        markets=markets,
     )
     try:
         meta = run_research(store, cfg, force=force)
@@ -3032,6 +3038,28 @@ def research_overview_cmd(
         _print_json(payload)
     else:
         console.print(f"Factor library overview for {research_id} written to {path}")
+
+
+@research_app.command("export")
+def research_export_cmd(
+    ctx: typer.Context,
+    research_id: str = typer.Option(..., "--id", help="Research id."),
+    output: Path = typer.Option(..., "--output", "-o", help="Output directory for JSON/CSV/HTML export."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Export key artifacts of a research experiment as JSON/CSV/HTML."""
+    from quantlab.research.manager import export_research
+
+    state = _state(ctx)
+    try:
+        payload = export_research(state.settings.artifacts_dir, research_id, output)
+    except QuantlabError as exc:
+        err_console.print(f"[red]research export error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(payload)
+    else:
+        console.print(f"Exported {payload['count']} files for {research_id} to {payload['output_dir']}")
 
 
 @research_app.command("search")

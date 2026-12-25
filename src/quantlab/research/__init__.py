@@ -34,6 +34,7 @@ from quantlab.research.diagnostics import (
     run_factor_analysis,
 )
 from quantlab.research.engine import (
+    FactorSpecConfig,
     ResearchConfig,
     load_research_config,
     research_config_from_mapping,
@@ -50,6 +51,7 @@ from quantlab.research.forward_returns import (
 from quantlab.research.ic import IcConfig, analyze_ic, cross_sectional_ic, summarize_ic
 from quantlab.research.manager import (
     compare_research,
+    export_research,
     list_research,
     replay_research,
     search_research,
@@ -81,6 +83,7 @@ __all__ = [
     "FactorAnalysisResult",
     "FactorDefinition",
     "FactorRegistry",
+    "FactorSpecConfig",
     "FactorStore",
     "FactorWindowConfig",
     "ForwardReturnCalculator",
@@ -105,6 +108,7 @@ __all__ = [
     "decay_analysis",
     "deflated_sharpe_ratio",
     "exposure_availability",
+    "export_research",
     "extreme_analysis",
     "factor_cache_key",
     "fdr_adjust",

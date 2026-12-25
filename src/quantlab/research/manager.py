@@ -309,3 +309,39 @@ def search_research(artifacts_dir: Path, query: str) -> dict[str, Any]:
             )
     matches.sort(key=lambda r: (-r["match_score"], r["research_id"]))
     return {"query": query, "n_matches": len(matches), "matches": matches}
+
+
+def export_research(
+    artifacts_dir: Path, research_id: str, output_dir: Path
+) -> dict[str, Any]:
+    """Export the key saved artifacts (JSON/CSV/HTML) of a research run to a folder."""
+    src = research_root(artifacts_dir) / research_id
+    if not src.exists():
+        raise QuantlabError(f"research experiment {research_id!r} not found")
+    out = Path(output_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    copied: list[str] = []
+    for name in (
+        "metadata.json", "factor_summary.json", "data_quality.json", "config.yaml",
+        "hypothesis.md", "summary.md", "report.html", "factor_library_overview.html",
+        "correlation_summary.json",
+    ):
+        p = src / name
+        if p.exists():
+            shutil.copy2(p, out / name)
+            copied.append(name)
+    for p in sorted(src.glob("*.parquet")):
+        try:
+            frame = pl.read_parquet(p)
+            target = out / (p.stem + ".csv")
+            frame.write_csv(target)
+            copied.append(target.name)
+        except Exception:  # noqa: BLE001
+            continue
+    return {
+        "research_id": research_id,
+        "source_dir": str(src),
+        "output_dir": str(out),
+        "files": copied,
+        "count": len(copied),
+    }

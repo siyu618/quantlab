@@ -228,7 +228,7 @@ def _quantile_chart(q_primary: pl.DataFrame, groups: int, horizon: int) -> go.Fi
     )
     fig.add_hline(y=0, line_color=GRID)
     fig.update_yaxes(title_text="平均未来收益 %", ticksuffix="%")
-    fig.update_xaxes(title_text="分位组（1=因子值最低，G=最高）")
+    fig.update_xaxes(title_text="分位组（1=最不利端，G=最有利端，按 factor direction 定向）")
     _base_layout(fig, 380, f"分组平均未来收益（{groups} 组，持有 {horizon} 日）")
     return fig
 
@@ -243,6 +243,18 @@ def _quantile_nav_chart(nav: pl.DataFrame, groups: int, horizon: int) -> go.Figu
     colors = [SERIES_1, "#2f80ed", "#56b4e9", "#6a9f58", "#9bbf30", "#d4b106", SERIES_2, "#c0504d", SERIES_4, "#8e44ad"]
     for g in sorted(q["quantile"].unique().to_list()):
         sub = q.filter(pl.col("quantile") == g).sort("date")
+        if int(g) == 0:
+            fig.add_trace(
+                go.Scatter(
+                    x=sub["date"].to_list(),
+                    y=sub["nav"].to_list(),
+                    mode="lines",
+                    name="理论多空 (Top−Bottom)",
+                    line={"width": 2.2, "color": "#111111", "dash": "dash"},
+                    hovertemplate="理论多空 %{x|%Y-%m-%d} %{y:.4f}<extra></extra>",
+                )
+            )
+            continue
         fig.add_trace(
             go.Scatter(
                 x=sub["date"].to_list(),
@@ -412,11 +424,11 @@ def _scatter_chart(scatter: pl.DataFrame, horizon: int) -> go.Figure | None:
     y_raw = scatter[col].to_list()
     y = [(v * 100 if v is not None else None) for v in y_raw]
     fig = go.Figure(
-        go.Scattergl(
+        go.Scatter(
             x=x,
             y=y,
             mode="markers",
-            marker={"size": 4, "color": SERIES_1, "opacity": 0.35},
+            marker={"size": 3, "color": SERIES_1, "opacity": 0.35},
             hovertemplate="因子值 %{x:.4g}<br>收益 %{y:.3f}%<extra></extra>",
         )
     )
@@ -535,6 +547,11 @@ def _build_conclusions(summary: dict[str, Any], lib: dict[str, Any]) -> tuple[li
         )
     else:
         conclusions.append("主预测周期 IC/Rank IC 样本不足，无法给出统计结论。")
+    if summary.get("direction_used") == "lower_is_better":
+        conclusions.append(
+            "因子方向为 lower_is_better：IC/RankIC 按原始因子值计算（负值表示低值更有利）；"
+            "分组、极端排名与换手分析已按 direction 定向，Top/G 组代表经济有利端（低值）。"
+        )
     quant = summary.get("quantile") or {}
     qkey = f"h{h}_g{summary.get('config', {}).get('quantiles', 10)}"
     q = quant.get(qkey) or {}
@@ -750,9 +767,7 @@ def generate_factor_report(research_dir: Path, cfg: Any | None = None) -> Path:
 
     ic_table_rows = []
     by_h = ic_cfg.get("by_horizon") or {}
-    for h_str in sorted(by_h, key=lambda k: (k == "primary_ic", k)):
-        if not h_str.startswith("h"):
-            continue
+    for h_str in sorted([k for k in by_h if k.startswith("h") and k[1:].isdigit()], key=lambda k: int(k[1:])):
         item = by_h[h_str]
         si = item.get("ic") or {}
         sr = item.get("rank_ic") or {}
@@ -801,6 +816,7 @@ def generate_factor_report(research_dir: Path, cfg: Any | None = None) -> Path:
                 _num(r.get("sharpe"), 2),
                 _pct(r.get("win_rate"), 1),
                 _pct(r.get("excess_vs_universe"), 3),
+                _pct(r.get("turnover"), 2),
                 _pct(r.get("future_delisted_ratio"), 2),
                 _pct(r.get("st_ratio"), 2),
                 _num(r.get("mean_price"), 2),
@@ -809,7 +825,7 @@ def generate_factor_report(research_dir: Path, cfg: Any | None = None) -> Path:
                 _pct(r.get("executable_ratio"), 2),
             ])
     q_table = _table(
-        ["组", "均值", "中位数", "日均股票数", "缺失率", "年化(非重叠)", "最大回撤", "Sharpe", "胜率", "超额vs全市场", "未来退市比", "ST比", "均价", "均成交额", "均波动", "可成交比"],
+        ["组", "均值", "中位数", "日均股票数", "缺失率", "年化(非重叠)", "最大回撤", "Sharpe", "胜率", "超额vs全市场", "组换手", "未来退市比", "ST比", "均价", "均成交额", "均波动", "可成交比"],
         q_rows,
     ) if q_rows else _empty_note("分组结果不可用")
 
@@ -841,12 +857,14 @@ def generate_factor_report(research_dir: Path, cfg: Any | None = None) -> Path:
                     _pct(r.get("st_ratio"), 2),
                     _pct(r.get("st_unknown_ratio"), 2),
                     _pct(r.get("executable_ratio"), 2),
+                    _pct(r.get("future_suspended_ratio"), 2),
+                    _pct(r.get("recent_gap20_ratio"), 2),
                     _num(r.get("price_median"), 2),
                     _num(r.get("amount_median"), 0),
                     _num(r.get("volatility_mean"), 3),
                 ])
     ext_table = _table(
-        ["区间族", "区间", "观测数", "日期数", "均值", "中位", "亏损概率", "<-10%", "<-20%", "缺失率", "未来退市比", "ST比", "ST未知比", "可成交比", "价格中位", "成交额中位", "波动率"],
+        ["区间族", "区间", "观测数", "日期数", "均值", "中位", "亏损概率", "<-10%", "<-20%", "缺失率", "未来退市比", "ST比", "ST未知比", "可成交比", "未来停牌比", "近20日缺口比", "价格中位", "成交额中位", "波动率"],
         ext_rows,
     ) if ext_rows else _empty_note("极端分组结果不可用")
 
@@ -882,7 +900,7 @@ def generate_factor_report(research_dir: Path, cfg: Any | None = None) -> Path:
         to_rows.append([
             r.get("frequency"), r.get("n_rebalances"), _pct(r.get("mean_one_way_turnover"), 2),
             _num(r.get("rebalances_per_year_est"), 2), _num(r.get("annualized_turnover_est"), 2),
-            _pct(r.get("annualized_cost_drag_est"), 2), _num(r.get("annualized_turnover_est"), 2),
+            _pct(r.get("annualized_cost_drag_est"), 2), _num(r.get("effective_holding_period_rebalances"), 2),
         ])
     to_table = _table(["调仓频率", "调仓次数", "单边换手", "年调仓次数", "年化换手", "年化成本", "有效持有期"], to_rows) if to_rows else _empty_note("换手对比不可用")
     decay_rows = []
@@ -979,11 +997,11 @@ def generate_factor_report(research_dir: Path, cfg: Any | None = None) -> Path:
   {panel_html("monthly_heat", "月度 IC 热力图不可用")}
   {panel_html("monthly_heat_rank", "月度 Rank IC 热力图不可用")}
 
-  <h2>4. 因子分组收益分析（分位数，升序：组1=因子值最低）</h2>
+  <h2>4. 因子分组收益分析（分位数，按 factor direction 定向：组1=最不利端，G=最有利端）</h2>
   <div class="panel">{q_table}</div>
   {panel_html("quant_bar", "分组收益柱状图不可用")}
   {panel_html("quant_nav", "分组累计净值不可用")}
-  <p class="muted">分组累计净值按每 {primary_h} 个交易日非重叠调仓构建；Top-Bottom 理论多空为平均未来收益差，非可交易净值。理论多空年化={_pct((tmb.get('theoretical_long_short_nav') or {}).get('annualized_return'))}，最大回撤={_pct((tmb.get('theoretical_long_short_nav') or {}).get('max_drawdown'))}。</p>
+  <p class="muted">Tab 分组按经济方向定向（higher_is_better 用原值，lower_is_better 取相反数）；分组累计净值按每 {primary_h} 个交易日非重叠调仓构建；Top-Bottom 理论多空为平均未来收益差，非可交易净值。理论多空年化={_pct((tmb.get('theoretical_long_short_nav') or {}).get('annualized_return'))}，最大回撤={_pct((tmb.get('theoretical_long_short_nav') or {}).get('max_drawdown'))}。</p>
 
   <h2>5. 极端排名与非线性分析</h2>
   {panel_html("extreme", "极端分组图不可用")}
@@ -1043,7 +1061,9 @@ def generate_factor_report(research_dir: Path, cfg: Any | None = None) -> Path:
     return out
 
 
-def _extract_factor_detail(rd: Path, fid: str, primary_h: int) -> dict[str, Any]:
+def _extract_factor_detail(
+    rd: Path, fid: str, primary_h: int, primary_groups: int = 10
+) -> dict[str, Any]:
     """Pull small per-factor details embedded in the library overview."""
     detail: dict[str, Any] = {}
     fdir = rd / "factors" / fid
@@ -1057,7 +1077,8 @@ def _extract_factor_detail(rd: Path, fid: str, primary_h: int) -> dict[str, Any]
         detail["parameters"] = definition.get("parameters")
         detail["lookback"] = definition.get("lookback")
         detail["min_observations"] = definition.get("min_observations")
-        q = (summary.get("quantile") or {}).get(f"h{primary_h}_g10") or {}
+        q = (summary.get("quantile") or {}).get(f"h{primary_h}_g{primary_groups}") or {}
+        detail["quantile_groups_count"] = primary_groups
         groups = q.get("groups") or []
         detail["quantile_groups"] = [
             {"quantile": g.get("quantile"), "mean": g.get("mean_forward_return")} for g in groups
@@ -1086,11 +1107,12 @@ def generate_factor_library_overview(research_dir: Path, cfg: Any | None = None)
         )
         return rd / "factor_library_overview.html"
     primary_h = int((summary.get("config") or {}).get("analysis", {}).get("primary_horizon", 5))
+    primary_groups = int((summary.get("config") or {}).get("analysis", {}).get("quantiles", 10))
     records: list[dict[str, Any]] = []
     for r in lib.to_dicts():
         fid = r["factor_id"]
         rec = {k: (v if not isinstance(v, float) or math.isfinite(v) else None) for k, v in r.items()}
-        rec["detail"] = _extract_factor_detail(rd, fid, primary_h)
+        rec["detail"] = _extract_factor_detail(rd, fid, primary_h, primary_groups)
         rec["detail_url"] = f"factors/{fid}/summary.json"
         records.append(rec)
     columns = list(lib.columns)
@@ -1292,7 +1314,7 @@ function renderDetail(r) {{
       <div class="kv"><b>假设：</b>${{esc(d.hypothesis || '-')}}<br><b>描述：</b>${{esc(d.description || '-')}}</div>
       <div class="kv"><b>IC / RankIC：</b>${{fmt("ic_mean", r.ic_mean)}} / ${{fmt("rank_ic_mean", r.rank_ic_mean)}} · <b>NW t：</b>${{fmt("rank_ic_nw_t_stat", r.rank_ic_nw_t_stat)}} · <b>FDR q：</b>${{fmt("fdr_q_value_rank_ic", r.fdr_q_value_rank_ic)}}<br><b>10组多空：</b>${{fmt("group10_spread", r.group10_spread)}} · <b>单调性：</b>${{fmt("group10_monotonicity", r.group10_monotonicity)}}<br><b>Top组年化/回撤：</b>${{fmt("long_only_top_annualized", r.long_only_top_annualized)}} / ${{fmt("long_only_top_max_drawdown", r.long_only_top_max_drawdown)}}<br><b>换手 / 年化成本：</b>${{fmt("turnover_one_way", r.turnover_one_way)}} / ${{fmt("annualized_cost_drag", r.annualized_cost_drag)}}<br><b>非线性：</b>${{esc(nl)}} · <b>峰值周期：</b>${{esc(r.peak_rank_ic_horizon)}} 日 · <b>半衰期：</b>${{fmt("half_life_rank_ic_days", r.half_life_rank_ic_days)}} 日</div>
     </div>
-    <div style="margin-top:10px"><b>十分组平均未来收益（${{DATA.primary_horizon}} 日，升序 Q1→Q10）：</b></div>
+    <div style="margin-top:10px"><b>分组平均未来收益（${{DATA.primary_horizon}} 日，${{d.quantile_groups_count || 10}} 组，升序 Q1→Q${{d.quantile_groups_count || 10}}，Q${{d.quantile_groups_count || 10}}=最有利端）：</b></div>
     ${{barChart(d.quantile_groups)}}
     <p class="muted">完整结果：<code>${{esc(r.detail_url || '')}}</code>；样本口径对照：${{esc(JSON.stringify(d.sample_comparison || {{}}))}}</p>`;
 }}

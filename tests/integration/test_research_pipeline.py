@@ -398,6 +398,8 @@ def test_research_engine_artifacts_reports_resume_compare_replay(synth_store: Da
     # quantile frames contain both 5 and 10 groups
     q = pl.read_parquet(rd / "quantile_returns.parquet")
     assert set(q["n_groups"].unique().to_list()) == {3, 5}
+    qnav = pl.read_parquet(rd / "quantile_nav.parquet")
+    assert 0 in qnav["quantile"].unique().to_list()  # theoretical long-short NAV curve
     # factor_summary has per-factor data quality & neutralization unavailable
     assert summary["neutralization_availability"]["market_cap"]["available"] is False
     assert "forward_return_missing" in json.loads((rd / "data_quality.json").read_text(encoding="utf-8"))
@@ -595,6 +597,12 @@ def test_research_cli_commands(synth_store: DataStore, tmp_path: Path) -> None:
     res = _cli(synth_store, "research", "overview", "--id", "res_cli_yaml", "--output", str(out_ov), "--json")
     assert res.exit_code == 0, res.output
     assert out_ov.exists() and "因子库总览" in out_ov.read_text(encoding="utf-8")
+    out_exp = tmp_path / "export"
+    res = _cli(synth_store, "research", "export", "--id", "res_cli_yaml", "--output", str(out_exp), "--json")
+    assert res.exit_code == 0, res.output
+    exp_payload = json.loads(res.output)
+    assert (out_exp / "metadata.json").exists() and (out_exp / "factor_summary.json").exists()
+    assert any(f.endswith(".csv") for f in exp_payload["files"])
     res = _cli(synth_store, "research", "search", "--query", "反转", "--json")
     assert res.exit_code == 0, res.output
     assert any(m["research_id"] == "res_cli_yaml" for m in json.loads(res.output)["matches"])
@@ -603,3 +611,177 @@ def test_research_cli_commands(synth_store: DataStore, tmp_path: Path) -> None:
     assert res.exit_code == 0, res.output
     bg = json.loads(res.output)
     assert bg["status"] == "running" and bg["pid"] > 0 and Path(bg["log_path"]).exists()
+
+
+def test_lower_is_better_factor_quantile_direction_is_oriented(synth_store: DataStore) -> None:
+    from quantlab.research.diagnostics import FactorAnalysisConfig, run_factor_analysis
+    from quantlab.research.quantile import QuantileConfig, quantile_analysis
+
+    panel = load_research_panel(
+        synth_store, start_date=dt.date(2024, 3, 1), end_date=dt.date(2024, 6, 4),
+        benchmark_symbol="000300", markets=("SH", "SZ"),
+    )
+    wr = panel.window_rows
+    calc = ForwardReturnCalculator(panel, ForwardReturnConfig(horizons=(5,)))
+    R = calc.forward_returns(5, "close_to_close", "complete_case")[wr]
+    acfg = FactorAnalysisConfig(
+        factor="volatility_20", primary_horizon=5, decay_horizons=(5,),
+        quantile_horizons=(5,), quantile_group_sets=(5,), extreme_horizons=(5,),
+        quantiles=5, min_obs=5, include_extreme=False, include_stability=False,
+        include_turnover=False, include_quantile_median=False, include_characteristics=False,
+        include_forward_sample_comparison=False, include_turnover_compare=False,
+    )
+    res = run_factor_analysis(panel, calc, acfg)
+    F = res.matrix_processed
+    qcfg = QuantileConfig(n_groups=5, min_obs=5, include_median=False, include_characteristics=False)
+    raw = quantile_analysis(F, R, panel.window_dates, horizon=5, config=qcfg)
+    oriented = quantile_analysis(-F, R, panel.window_dates, horizon=5, config=qcfg)
+    got = res.summary["quantile"]["h5_g5"]
+    # "Top" (group G) must be the favourable end: lowest raw volatility (oriented score)
+    assert got["groups"][4]["mean_forward_return"] == pytest.approx(
+        oriented["summary"]["groups"][4]["mean_forward_return"], abs=1e-9
+    )
+    assert got["top_minus_bottom"]["mean_forward_return"] == pytest.approx(
+        oriented["summary"]["top_minus_bottom"]["mean_forward_return"], abs=1e-9
+    )
+    # raw un-oriented quantile would have put the highest-volatility end in group G
+    assert raw["summary"]["groups"][4]["mean_forward_return"] != pytest.approx(
+        got["groups"][4]["mean_forward_return"], abs=1e-9
+    )
+    # IC remains raw-value correlation (sign follows direction metadata)
+    assert got["group_convention"].startswith("1 = least favourable")
+
+
+def test_execution_aware_is_nan_without_signal_bar_and_board_filter_keeps_delisted(
+    synth_store: DataStore,
+) -> None:
+    from quantlab.research.panel import REASON_NO_T
+    from tests.helpers import n_business_days
+
+    full_dates = n_business_days(dt.date(2024, 1, 2), 40)
+    store = DataStore(Settings(data_dir=Path("/tmp/ql_unused_data3"), artifacts_dir=Path("/tmp/ql_unused_art3")))
+    store.init()
+    seed_portfolio_synthetic_store(store)
+    dates = full_dates[20:30]
+    close = np.full((10, 2), 10.0)
+    close[2, 0] = np.nan  # no bar for symbol 0 at signal row 2
+    panel = _make_panel(store, base_dates=dates, symbols=["000001", "000002"], close=close, list_date=full_dates[0])
+    calc = ForwardReturnCalculator(panel, ForwardReturnConfig(horizons=(1,)))
+    ret = calc.forward_returns(1, "close_to_close", "execution_aware")
+    reason = calc.reason_matrix(1, "close_to_close", "execution_aware")
+    assert np.isnan(ret[2, 0]) and reason[2, 0] == REASON_NO_T
+    assert np.isfinite(ret[2, 1])
+    assert np.isnan(calc.forward_returns(1, "close_to_close", "complete_case")[2, 0])
+    # board filter must not drop delisted symbols (board derived from symbol/exchange)
+    filtered = load_research_panel(
+        synth_store, start_date=dt.date(2024, 3, 1), end_date=dt.date(2024, 6, 4),
+        benchmark_symbol="000300", markets=("SH", "SZ"), boards=("main",),
+    )
+    assert "000999" in filtered.symbols
+    assert filtered.board[filtered.symbols.index("000999")] == "main"
+
+
+def test_delisting_classification_uses_metadata_not_future_bars() -> None:
+    from quantlab.research.panel import REASON_EXIT_MARKED_AT_LAST_CLOSE, REASON_SUSPENDED_AT_TARGET
+    from tests.helpers import n_business_days
+
+    full_dates = n_business_days(dt.date(2024, 1, 2), 40)
+    store = DataStore(Settings(data_dir=Path("/tmp/ql_unused_data4"), artifacts_dir=Path("/tmp/ql_unused_art4")))
+    store.init()
+    seed_portfolio_synthetic_store(store)
+    dates = full_dates[20:30]
+    close = np.full((10, 1), 10.0)
+    close[6, 0] = np.nan  # exit bar missing at row 6
+    close[7, 0] = 5.0     # price continues later (resumption) -> must not change row-4 labels
+    panel_full = _make_panel(
+        store, base_dates=dates, symbols=["000001"], close=close, list_date=full_dates[0],
+        delist_dates=[dates[7]],
+    )
+    panel_trunc = _make_panel(
+        store, base_dates=dates[:7], symbols=["000001"], close=close[:7], list_date=full_dates[0],
+        delist_dates=[dates[7]],  # known delist date is after the truncated calendar
+    )
+    cfg = ForwardReturnConfig(horizons=(2,), delisted_haircut=0.5)
+    c_full = ForwardReturnCalculator(panel_full, cfg)
+    c_trunc = ForwardReturnCalculator(panel_trunc, cfg)
+    for sample in ("complete_case", "delisting_adjusted"):
+        a = c_full.forward_returns(2, "close_to_close", sample)
+        b = c_trunc.forward_returns(2, "close_to_close", sample)
+        # exit row 6 < known delist date row 7 -> suspension, not delisting, with or without future rows
+        assert np.isnan(a[4, 0]) and np.isnan(b[4, 0]), sample
+        assert c_full.reason_matrix(2, "close_to_close", sample)[4, 0] == REASON_SUSPENDED_AT_TARGET
+        assert c_trunc.reason_matrix(2, "close_to_close", sample)[4, 0] == REASON_SUSPENDED_AT_TARGET
+    a = c_full.forward_returns(2, "close_to_close", "execution_aware")
+    b = c_trunc.forward_returns(2, "close_to_close", "execution_aware")
+    assert np.isfinite(a[4, 0]) and a[4, 0] == pytest.approx(b[4, 0], abs=1e-7)
+    assert c_full.reason_matrix(2, "close_to_close", "execution_aware")[4, 0] == REASON_EXIT_MARKED_AT_LAST_CLOSE
+    assert c_trunc.reason_matrix(2, "close_to_close", "execution_aware")[4, 0] == REASON_EXIT_MARKED_AT_LAST_CLOSE
+
+
+def _quick_mapping_analysis() -> dict:
+    an = dict(_research_mapping()["analysis"])
+    an.update(
+        include_extreme=False, include_stability=False, include_turnover=False,
+        include_correlation=False, quantile_group_sets=[5], quantiles=5,
+        decay_horizons=[5], quantile_horizons=[5], extreme_horizons=[5],
+        include_forward_sample_comparison=False, include_turnover_compare=False, bootstrap=0,
+    )
+    return an
+
+
+def test_research_resume_guards_data_version_and_checkpoint(synth_store: DataStore) -> None:
+    cfg = research_config_from_mapping(
+        _research_mapping(research_id="res_guard", factors=["reversal_20"], analysis=_quick_mapping_analysis())
+    )
+    meta1 = run_research(synth_store, cfg, force=True)
+    assert meta1["status"] == "succeeded"
+    rd = Path(meta1["artifacts_dir"])
+    meta_path = rd / "metadata.json"
+    ck_path = rd / "checkpoints" / "reversal_20.json"
+    # data-version change in metadata invalidates the top-level resume
+    payload = json.loads(meta_path.read_text(encoding="utf-8"))
+    payload["data_version"] = "dv_stale"
+    meta_path.write_text(json.dumps(payload), encoding="utf-8")
+    meta2 = run_research(synth_store, cfg, force=False)
+    assert not meta2.get("resumed", False)
+    assert meta2["data_version"] == meta1["data_version"]
+    # stale checkpoint data version forces factor recomputation
+    ck = json.loads(ck_path.read_text(encoding="utf-8"))
+    ck["data_version"] = "dv_stale"
+    ck_path.write_text(json.dumps(ck), encoding="utf-8")
+    payload = json.loads(meta_path.read_text(encoding="utf-8"))
+    payload["data_version"] = "dv_stale"
+    meta_path.write_text(json.dumps(payload), encoding="utf-8")
+    run_research(synth_store, cfg, force=False)
+    ck_after = json.loads(ck_path.read_text(encoding="utf-8"))
+    assert ck_after["data_version"] == meta1["data_version"]
+
+
+def test_research_holdout_enforcement(synth_store: DataStore) -> None:
+    analysis = _quick_mapping_analysis()
+    bad = research_config_from_mapping(
+        _research_mapping(
+            research_id="res_hold_none", factors=["reversal_20"], analysis=analysis,
+            research_stage="confirmatory",
+        )
+    )
+    with pytest.raises(QuantlabError):
+        run_research(synth_store, bad, force=True)
+    overlap = research_config_from_mapping(
+        _research_mapping(
+            research_id="res_hold_overlap", factors=["reversal_20"], analysis=analysis,
+            holdout={"start": "2024-05-01", "end": "2024-07-31"},
+        )
+    )
+    with pytest.raises(QuantlabError):
+        run_research(synth_store, overlap, force=True)
+    good = research_config_from_mapping(
+        _research_mapping(
+            research_id="res_hold_ok", factors=["reversal_20"], analysis=analysis,
+            research_stage="confirmatory",
+            holdout={"start": "2024-06-10", "end": "2024-12-31"},
+        )
+    )
+    meta = run_research(synth_store, good, force=True)
+    assert meta["status"] == "succeeded"
+    assert meta["panel"]["label_end"] <= "2024-06-09"  # labels never touch the reserved holdout

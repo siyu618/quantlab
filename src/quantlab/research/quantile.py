@@ -72,13 +72,24 @@ def _segment_median(values: np.ndarray, keys: np.ndarray, n_keys: int) -> np.nda
     return out
 
 
+def _segment_median_masked(
+    values: np.ndarray, keys: np.ndarray, valid: np.ndarray, n_keys: int
+) -> np.ndarray:
+    keep = valid & np.isfinite(values)
+    return _segment_median(values[keep], keys[keep], n_keys)
+
+
 def _nav_stats(period_returns: np.ndarray, horizon: int) -> dict[str, Any]:
-    r = np.asarray(period_returns, dtype=np.float64)
-    r = r[np.isfinite(r)]
+    r_all = np.asarray(period_returns, dtype=np.float64)
+    n_total = int(r_all.size)
+    finite_mask = np.isfinite(r_all)
+    r = r_all[finite_mask]
     n = r.size
     if n == 0:
         return {
             "n_periods": 0,
+            "n_periods_total": n_total,
+            "n_missing_periods": n_total,
             "cumulative_return": None,
             "annualized_return": None,
             "volatility": None,
@@ -88,7 +99,8 @@ def _nav_stats(period_returns: np.ndarray, horizon: int) -> dict[str, Any]:
         }
     nav = np.cumprod(1.0 + r)
     total = float(nav[-1] - 1.0)
-    ann = float(nav[-1] ** (HD / (horizon * n)) - 1.0) if nav[-1] > 0 else -1.0
+    # annualise over ALL scheduled periods (incl. missing ones) so gaps cannot inflate returns
+    ann = float(nav[-1] ** (HD / (horizon * max(n_total, 1))) - 1.0) if nav[-1] > 0 else -1.0
     vol = float(r.std(ddof=1) * math.sqrt(HD / horizon)) if n > 1 else 0.0
     sharpe = float((r.mean() / r.std(ddof=1)) * math.sqrt(HD / horizon)) if n > 1 and r.std(ddof=1) > 0 else 0.0
     peaks = np.maximum.accumulate(np.concatenate([[1.0], nav]))
@@ -96,6 +108,8 @@ def _nav_stats(period_returns: np.ndarray, horizon: int) -> dict[str, Any]:
     dd = float(np.min(path / peaks - 1.0))
     return {
         "n_periods": int(n),
+        "n_periods_total": n_total,
+        "n_missing_periods": int(n_total - n),
         "cumulative_return": total,
         "annualized_return": ann,
         "volatility": vol,
@@ -125,6 +139,8 @@ def quantile_analysis(
     G = int(cfg.n_groups)
     if G < 2:
         raise ValueError("n_groups must be >= 2")
+    if int(horizon) < 1:
+        raise ValueError("horizon must be >= 1")
     Tw, S = factor.shape
     if Tw == 0:
         raise ValueError("empty factor matrix")
@@ -152,6 +168,7 @@ def quantile_analysis(
     # optional composition characteristics (computed on all factor-valid rows)
     delisted_grid = st_grid = st_unknown_grid = amt_grid = px_grid = vol_grid = None
     amt_med_grid = px_med_grid = None
+    amt_cnt_grid = px_cnt_grid = vol_cnt_grid = None
     if cfg.include_characteristics:
         if future_delisted is not None:
             w = future_delisted[ti, si].astype(np.float64)
@@ -163,29 +180,78 @@ def quantile_analysis(
                 idx_f, weights=(stv == -1).astype(np.float64), minlength=total_groups
             ).reshape(Tw, G)
         if amount is not None:
-            av = np.nan_to_num(amount[ti, si].astype(np.float64), nan=0.0)
+            av_raw = amount[ti, si].astype(np.float64)
+            av_ok = np.isfinite(av_raw)
+            av = np.where(av_ok, av_raw, 0.0)
             amt_grid = np.bincount(idx_f, weights=av, minlength=total_groups).reshape(Tw, G)
+            amt_cnt_grid = np.bincount(idx_f, weights=av_ok.astype(np.float64), minlength=total_groups).reshape(Tw, G)
             if cfg.include_median:
-                med = _segment_median(av, idx_f, total_groups)
-                amt_med_grid = med.reshape(Tw, G)
+                amt_med_grid = _segment_median_masked(av_raw, idx_f, av_ok, total_groups).reshape(Tw, G)
         if price is not None:
-            pv = np.nan_to_num(price[ti, si].astype(np.float64), nan=0.0)
+            pv_raw = price[ti, si].astype(np.float64)
+            pv_ok = np.isfinite(pv_raw)
+            pv = np.where(pv_ok, pv_raw, 0.0)
             px_grid = np.bincount(idx_f, weights=pv, minlength=total_groups).reshape(Tw, G)
+            px_cnt_grid = np.bincount(idx_f, weights=pv_ok.astype(np.float64), minlength=total_groups).reshape(Tw, G)
             if cfg.include_median:
-                px_med_grid = _segment_median(pv, idx_f, total_groups).reshape(Tw, G)
+                px_med_grid = _segment_median_masked(pv_raw, idx_f, pv_ok, total_groups).reshape(Tw, G)
         if volatility is not None:
-            vv = np.nan_to_num(volatility[ti, si].astype(np.float64), nan=0.0)
+            vv_raw = volatility[ti, si].astype(np.float64)
+            vv_ok = np.isfinite(vv_raw)
+            vv = np.where(vv_ok, vv_raw, 0.0)
             vol_grid = np.bincount(idx_f, weights=vv, minlength=total_groups).reshape(Tw, G)
+            vol_cnt_grid = np.bincount(idx_f, weights=vv_ok.astype(np.float64), minlength=total_groups).reshape(Tw, G)
 
     if universe_return is None:
-        with np.errstate(invalid="ignore"):
-            universe_return = np.nanmean(forward, axis=1)
+        fv = np.isfinite(forward)
+        cnt_u = fv.sum(axis=1)
+        sum_u = np.where(fv, forward, 0.0).sum(axis=1)
+        universe_return = np.where(cnt_u > 0, sum_u / np.maximum(cnt_u, 1), np.nan)
     univ = np.asarray(universe_return, dtype=np.float64)
     rebal_rows = np.arange(0, Tw, max(int(horizon), 1))
     nav_dates = [dates[int(r)] for r in rebal_rows if int(r) < len(dates)]
 
     group_rows: list[dict[str, Any]] = []
     nav_rows: list[dict[str, Any]] = []
+    # per-group one-way membership turnover between consecutive non-overlapping rebalance rows
+    rebal_members = {
+        g: (bins[rebal_rows] == g) for g in range(G)
+    } if rebal_rows.size else {}
+
+    def _group_turnover(g: int) -> tuple[float | None, int]:
+        mem = rebal_members.get(g)
+        if mem is None or mem.shape[0] < 2:
+            return None, 0
+        tos: list[float] = []
+        for i in range(1, mem.shape[0]):
+            a = mem[i - 1]
+            b = mem[i]
+            na = int(a.sum())
+            if na == 0:
+                continue
+            inter = int((a & b).sum())
+            tos.append(1.0 - inter / na)
+        return (float(np.mean(tos)) if tos else None), len(tos)
+
+    def _ratio_mean(
+        grid: np.ndarray | None,
+        valid_count: np.ndarray | None,
+        g: int,
+        cnt_g: np.ndarray,
+        has_g: np.ndarray,
+    ) -> float | None:
+        if grid is None:
+            return None
+        if valid_count is None:
+            m = has_g
+            if not m.any():
+                return None
+            return float((grid[m, g] / np.maximum(cnt_g[m], 1)).mean())
+        m = has_g & (valid_count[:, g] > 0)
+        if not m.any():
+            return None
+        return float((grid[m, g] / np.maximum(valid_count[m, g], 1)).mean())
+
     for g in range(G):
         gm = means_grid[:, g]
         valid = np.isfinite(gm)
@@ -208,41 +274,43 @@ def quantile_analysis(
             "excess_vs_universe": round_or_none(float(rel.mean())) if rel.size else None,
             "group_return_std": round_or_none(float(gm[valid].std(ddof=1))) if valid.sum() > 1 else None,
         }
+        g_to, g_to_n = _group_turnover(g)
+        row["turnover"] = round_or_none(g_to)
+        row["turnover_n_periods"] = g_to_n
         # median of all observation-level forward returns in the group
         if cfg.include_median:
             seg_keys = np.flatnonzero(b_v == g)
             row["median_forward_return"] = (
                 round_or_none(float(np.median(r_v[seg_keys]))) if seg_keys.size else None
             )
+        cnt_g = counts_f.reshape(Tw, G)[:, g]
+        has_g = cnt_g > 0
+        row["avg_stocks_per_date"] = round(float(cnt_g[has_g].mean()), 2) if has_g.any() else None
+
         if delisted_grid is not None:
-            tot = np.maximum(counts_f.reshape(Tw, G)[:, g], 1)
-            row["future_delisted_ratio"] = round_or_none(float((delisted_grid[:, g] / tot).mean()))
+            row["future_delisted_ratio"] = round_or_none(_ratio_mean(delisted_grid, None, g, cnt_g, has_g))
         if st_grid is not None:
-            tot = np.maximum(counts_f.reshape(Tw, G)[:, g], 1)
-            row["st_ratio"] = round_or_none(float((st_grid[:, g] / tot).mean()))
+            row["st_ratio"] = round_or_none(_ratio_mean(st_grid, None, g, cnt_g, has_g))
             if st_unknown_grid is not None:
-                row["st_unknown_ratio"] = round_or_none(float((st_unknown_grid[:, g] / tot).mean()))
+                row["st_unknown_ratio"] = round_or_none(_ratio_mean(st_unknown_grid, None, g, cnt_g, has_g))
         if amt_grid is not None:
-            tot = np.maximum(counts_f.reshape(Tw, G)[:, g], 1)
-            row["mean_amount"] = round_or_none(float((amt_grid[:, g] / tot).mean()))
+            row["mean_amount"] = round_or_none(_ratio_mean(amt_grid, amt_cnt_grid, g, cnt_g, has_g))
             if amt_med_grid is not None:
-                vals_m = amt_med_grid[:, g]
+                vals_m = amt_med_grid[has_g, g]
                 vals_m = vals_m[np.isfinite(vals_m)]
                 row["median_amount"] = round_or_none(float(vals_m.mean())) if vals_m.size else None
         if px_grid is not None:
-            tot = np.maximum(counts_f.reshape(Tw, G)[:, g], 1)
-            row["mean_price"] = round_or_none(float((px_grid[:, g] / tot).mean()))
+            row["mean_price"] = round_or_none(_ratio_mean(px_grid, px_cnt_grid, g, cnt_g, has_g))
             if px_med_grid is not None:
-                vals_p = px_med_grid[:, g]
+                vals_p = px_med_grid[has_g, g]
                 vals_p = vals_p[np.isfinite(vals_p)]
                 row["median_price"] = round_or_none(float(vals_p.mean())) if vals_p.size else None
         if vol_grid is not None:
-            tot = np.maximum(counts_f.reshape(Tw, G)[:, g], 1)
-            row["mean_volatility"] = round_or_none(float((vol_grid[:, g] / tot).mean()))
+            row["mean_volatility"] = round_or_none(_ratio_mean(vol_grid, vol_cnt_grid, g, cnt_g, has_g))
         if executable is not None:
             ex = executable[ti, si].astype(np.float64)
             ex_grid = np.bincount(idx_f, weights=ex, minlength=total_groups).reshape(Tw, G)
-            row["executable_ratio"] = round_or_none(float((ex_grid[:, g] / np.maximum(counts_f.reshape(Tw, G)[:, g], 1)).mean()))
+            row["executable_ratio"] = round_or_none(_ratio_mean(ex_grid, None, g, cnt_g, has_g))
         group_rows.append(row)
         # NAV path rows for charting
         nav_val = 1.0
@@ -256,6 +324,13 @@ def quantile_analysis(
     top = means_grid[:, G - 1] if G > 1 else np.full(Tw, np.nan)
     bottom = means_grid[:, 0]
     spread = top - bottom
+    # theoretical long-short (Top minus Bottom) non-overlapping NAV path for charting
+    ls_nav_val = 1.0
+    nav_rows.append({"quantile": 0, "date": dates[0] if dates else None, "nav": 1.0, "period_return": None})
+    for d, r in zip(nav_dates, spread[rebal_rows] if rebal_rows.size else np.array([]), strict=True):
+        if np.isfinite(r):
+            ls_nav_val *= 1.0 + float(r)
+            nav_rows.append({"quantile": 0, "date": d, "nav": ls_nav_val, "period_return": float(r)})
     spread_valid = spread[np.isfinite(spread)]
     spread_nw_lag = max(int(horizon) - 1, 0)
     spread_nw = newey_west_tstat(spread, spread_nw_lag)
@@ -267,14 +342,19 @@ def quantile_analysis(
         x = group_idx[ok]
         y = group_means[ok]
         if np.std(x) > 0 and np.std(y) > 0:
-            monotonicity = float(np.corrcoef(x, y)[0, 1])
-    # per-date rank correlation between group index and group mean returns (stability)
+            rx = rank_rows(x[None, :])[0]
+            ry = rank_rows(y[None, :])[0]
+            if np.std(ry) > 0:
+                monotonicity = float(np.corrcoef(rx, ry)[0, 1])
+    # per-date Spearman rank correlation between group index and group mean returns:
+    # ranks are computed among the present groups only (gaps in group ids handled).
+    present = np.isfinite(means_grid)
+    x_rank = np.cumsum(present, axis=1).astype(np.float64)
     gm_rank = rank_rows(means_grid)
-    gidx_mat = np.broadcast_to(group_idx[None, :], means_grid.shape)
     per_date_corr = pearson_rows(
-        gidx_mat,
+        x_rank,
         gm_rank,
-        mask=np.isfinite(means_grid) & np.isfinite(gm_rank),
+        mask=present & np.isfinite(gm_rank),
         min_count=2,
     )
     per_date_mono = [float(v) for v in per_date_corr[np.isfinite(per_date_corr)]]
@@ -283,7 +363,7 @@ def quantile_analysis(
     summary = {
         "horizon": int(horizon),
         "n_groups": G,
-        "group_convention": "1 = lowest factor value, G = highest factor value (ascending)",
+        "group_convention": "1 = least favourable score, G = most favourable score (score = factor value for higher_is_better, negated for lower_is_better; ascending)",
         "groups": group_rows,
         "top_minus_bottom": {
             "mean_forward_return": round_or_none(float(spread_valid.mean())) if spread_valid.size else None,
@@ -356,6 +436,7 @@ def quantile_analysis(
                 "sharpe": (r["nav"] or {}).get("sharpe"),
                 "max_drawdown": (r["nav"] or {}).get("max_drawdown"),
                 "excess_vs_universe": r.get("excess_vs_universe"),
+                "turnover": r.get("turnover"),
                 "future_delisted_ratio": r.get("future_delisted_ratio"),
                 "st_ratio": r.get("st_ratio"),
                 "mean_amount": r.get("mean_amount"),

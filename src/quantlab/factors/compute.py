@@ -99,14 +99,17 @@ def compute_factor_panel(
         from quantlab.factors.registry import factor_definition
 
         defn = factor_definition(key)
-        cfg = FactorWindowConfig(
-            window_mode=window_mode,
-            window=window,
-            min_observations=min_observations,
-            max_calendar_span=max_calendar_span,
-            max_staleness=max_staleness,
-            missing_policy=missing_policy,
-        )
+        try:
+            cfg = FactorWindowConfig(
+                window_mode=window_mode,
+                window=window,
+                min_observations=min_observations,
+                max_calendar_span=max_calendar_span,
+                max_staleness=max_staleness,
+                missing_policy=missing_policy,
+            )
+        except Exception as exc:  # FactorError -> BacktestError for caller compat
+            raise BacktestError(str(exc)) from exc
         out = compute_factor_panel_ex(
             bars, defn, window_config=cfg, calendar=calendar, parameters=parameters
         )

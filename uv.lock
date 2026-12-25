@@ -1298,6 +1298,8 @@ dependencies = [
     { name = "akshare", version = "1.20.39", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.11.5'" },
     { name = "akshare", version = "1.20.94", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.11.5'" },
     { name = "duckdb" },
+    { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
+    { name = "numpy", version = "2.5.5", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "plotly" },
     { name = "polars" },
     { name = "pyarrow" },
@@ -1315,6 +1317,7 @@ dev = [
 requires-dist = [
     { name = "akshare", specifier = ">=1.18.0" },
     { name = "duckdb", specifier = ">=1.1.0" },
+    { name = "numpy", specifier = ">=1.26.0" },
     { name = "plotly", specifier = ">=5.24.0" },
     { name = "polars", specifier = ">=1.0.0" },
     { name = "pyarrow", specifier = ">=17.0.0" },

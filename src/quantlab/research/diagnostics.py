@@ -41,7 +41,7 @@ from quantlab.research.ic import (
     yearly_ic_table,
 )
 from quantlab.research.neutralization import exposure_availability
-from quantlab.research.panel import ResearchPanel
+from quantlab.research.panel import REASON_SUSPENDED_AT_TARGET, ResearchPanel
 from quantlab.research.quantile import QuantileConfig, quantile_analysis
 from quantlab.research.stability import StabilityConfig, stability_analysis
 from quantlab.research.turnover import (
@@ -85,6 +85,7 @@ class FactorAnalysisConfig:
     bootstrap: int = 0
     higher_is_better: bool | None = None
     ic_hac_lag: int | None = None
+    random_seed: int = 20260101
 
     def effective_window_config(self, defn: Any) -> FactorWindowConfig:
         w = int(self.window) if self.window is not None else int(defn.window)
@@ -136,6 +137,7 @@ class FactorAnalysisConfig:
             "bootstrap": self.bootstrap,
             "higher_is_better": self.higher_is_better,
             "ic_hac_lag": self.ic_hac_lag,
+            "random_seed": self.random_seed,
         }
 
     def hash(self) -> str:
@@ -266,6 +268,10 @@ def run_factor_analysis(
         processed_df = pp_result.frame
         F = panel.matrix_from_long(processed_df, "factor_value")[wr]
     used_processed = not identity_pp
+    # orientation for quantile/decay "Top": favourable end of the factor
+    # (higher values for higher_is_better; negated for lower_is_better).
+    # IC/RankIC remain raw factor-value correlations (sign reflects direction metadata).
+    score_F = F if higher_is_better else -F
 
     # forward returns
     horizons = sorted(
@@ -284,6 +290,7 @@ def run_factor_analysis(
     ic_cfg = IcConfig(
         min_obs=config.min_obs,
         n_bootstrap=config.bootstrap,
+        bootstrap_seed=config.random_seed,
         hac_lag=config.ic_hac_lag,
     )
     ic_by_horizon: dict[int, float | None] = {}
@@ -359,7 +366,7 @@ def run_factor_analysis(
                 include_characteristics=config.include_characteristics and h == primary_h and ng == config.quantiles,
             )
             qres = quantile_analysis(
-                F,
+                score_F,
                 R[h],
                 dates,
                 horizon=h,
@@ -390,7 +397,7 @@ def run_factor_analysis(
 
     # quantile spread by horizon for decay
     spread_by_horizon: dict[int, float | None] = {}
-    ranks_F = rank_rows(F)
+    ranks_F = rank_rows(score_F)
     n_valid_F = np.isfinite(ranks_F).sum(axis=1, keepdims=True).astype(np.float64)
     with np.errstate(invalid="ignore"):
         frac_F = (ranks_F - 1.0) / np.maximum(n_valid_F, 1.0)
@@ -411,7 +418,7 @@ def run_factor_analysis(
 
     # decay
     decay_res = decay_analysis(
-        F,
+        score_F,
         dates,
         ic_by_horizon=ic_by_horizon,
         rank_ic_by_horizon=rank_ic_by_horizon,
@@ -423,18 +430,33 @@ def run_factor_analysis(
 
     # extreme
     extreme_res = None
-    future_del_by_h = {
-        h: calc.future_delisted_matrix(h)[wr] for h in config.extreme_horizons
-    }
-    exec_by_h = {
-        h: np.isfinite(calc.forward_returns(h, "close_to_close", "execution_aware")[wr])
-        for h in config.extreme_horizons
-    }
-    ever_delisted = np.array(
-        [bool(panel.symbol_meta.get(s, {}).get("is_delisted", False)) for s in panel.symbols],
-        dtype=bool,
-    )
     if config.include_extreme:
+        future_del_by_h = {
+            h: calc.future_delisted_matrix(h)[wr] for h in config.extreme_horizons
+        }
+        exec_by_h = {
+            h: np.isfinite(calc.forward_returns(h, "close_to_close", "execution_aware")[wr])
+            for h in config.extreme_horizons
+        }
+        susp_by_h = {
+            h: (
+                calc.reason_matrix(h, "close_to_close", "complete_case")[wr]
+                == REASON_SUSPENDED_AT_TARGET
+            )
+            for h in config.extreme_horizons
+        }
+        # recent 20-day data gap using the full loaded calendar (includes warm-up)
+        hb_full = panel.has_bar.astype(np.int64)
+        _z = np.zeros((1, hb_full.shape[1]), dtype=np.int64)
+        _cs = np.vstack([_z, np.cumsum(hb_full, axis=0)])
+        _last20_full = np.zeros_like(hb_full)
+        if hb_full.shape[0] >= 20:
+            _last20_full[19:] = _cs[20:] - _cs[:-20]
+        recent_gap = (_last20_full < 20)[wr]
+        ever_delisted = np.array(
+            [bool(panel.symbol_meta.get(s, {}).get("is_delisted", False)) for s in panel.symbols],
+            dtype=bool,
+        )
         extreme_res = extreme_analysis(
             F,
             {h: R[h] for h in config.extreme_horizons},
@@ -444,6 +466,7 @@ def run_factor_analysis(
                 horizons=tuple(config.extreme_horizons),
                 include_characteristics=config.include_characteristics,
                 min_obs=config.min_obs,
+                seed=config.random_seed,
             ),
             future_delisted_by_horizon=future_del_by_h,
             st_matrix=panel.st_matrix[wr],
@@ -452,6 +475,8 @@ def run_factor_analysis(
             volatility=panel.return_volatility(20)[wr],
             has_bar=panel.has_bar[wr],
             executable_by_horizon=exec_by_h,
+            suspended_by_horizon=susp_by_h,
+            recent_gap=recent_gap,
             ever_delisted=ever_delisted,
         )
 

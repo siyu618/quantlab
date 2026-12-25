@@ -75,14 +75,21 @@ Details, tables and commands: `docs/REVERSAL_20_RESEARCH.md`. Summary:
 - Overall IC is genuinely positive: daily IC +0.0324, Rank IC +0.0562
   (2016–2025; NW t = 10.76 lag 4; non-overlap t = 8.64); Phase 2 weekly sample
   IC +0.0301463585 / RankIC +0.0534283739 reproduced to 10 decimals.
+  Spearman group monotonicity is only 0.370 (10 groups) / 0.300 (5 groups):
+  non-monotone, with a broad improvement from Q1 to the middle and flattening
+  at Q10.
 - The relation is **inverted-U with extreme-tail failure**: Top 1–10 5-day mean
   −1.86%, Top 1–30 −0.77%, Rank 11–30 −0.24%, while broad ranks 101–300 /
   301–500 earn +0.31% / +0.30% and the top decile (daily complete-case) +0.19%
   (non-overlap annualised +4.07%, Sharpe 0.28, max DD −55.0%).
-- Tail composition (post-hoc attribution only): Top30 vs ranks >500 — ST true
-  10.35% vs 1.58%, ST unknown 38.8% vs 43.2%, future delisted 0.53% vs 0.0006%,
-  median price 23.55 vs 19.83, mean amount 3.18e8 vs 1.99e8, mean vol20 3.93%
-  vs 2.63% (Top 1–10 baseline: median price 9.55, vol 4.25%).
+- Tail composition (post-hoc attribution only): baseline daily Top 1–10 vs
+  Rest >1000 — future delisted 1.29% vs 0.0005%, future suspended at target
+  2.95% vs 0.26%, missing bar in prior 20 days 33.1% vs 1.21%, ST true 13.93%
+  vs 1.57%, ST unknown 38.49% vs 44.53%, median price 9.55 vs 11.67, vol20
+  4.34% vs 2.68%, executable 99.05% vs 99.94%. SH+SZ weekly Top30 vs ranks
+  >500 — ST true 10.35% vs 1.58%, ST unknown 38.8% vs 43.2%, future delisted
+  0.53% vs 0.0006%, median price 23.55 vs 19.83, mean amount20 2.78e8 vs 1.96e8,
+  mean vol20 3.03% vs 2.59%.
 - Engine baseline is unchanged and reproduced exactly: cumulative −97.89%,
   annualised −32.99%, Sharpe −1.512, max DD −98.00%, final NAV 21,064.82;
   cost-0 reference −92.63% / −23.69% ann. Costs CNY 241,616.80 = 81.9% of avg
@@ -95,16 +102,24 @@ Details, tables and commands: `docs/REVERSAL_20_RESEARCH.md`. Summary:
   Top30 research portfolio −29.3% vs valid_observations −86.5%; engine
   backtest −87.14% vs −97.89% cumulative. `recent_gap20_filter` gives −38.1%
   vs base −97.1% in the research-level comparison; `long_suspension_resume_filter`
-  −77.3%.
+  −77.0%.
 - Signal-to-execution overnight gap for frozen Top30 selections averaged
   −0.430% (open t+1 / close t − 1; 40.9% positive), so entering at next open
   avoids a negative overnight move relative to signal close (the
   next_open_to_close label also holds one fewer overnight interval).
 - Risk filters (one variable at a time, PIT only): engine strict ST exclusion
   −78.71% vs reference −99.49%; min price ≥5 −78.61%; amount ≥100M −88.94%;
-  research-level data-quality/gap filters −38.5% / −38.1%; price ≥5 −48.3%;
-  amount ≥100M −40.1%; high-vol filter −90.1%. Listing-age filters alone do
-  not help. No filter makes the frozen strategy profitable.
+  research-level (SH+SZ weekly Top30, execution-aware 5d, final run)
+  data-quality filter −38.8% / recent-gap −38.4%; price ≥5 −48.3%;
+  amount ≥100M **+40.5%**, amount ≥50M +14.6%; high-vol filter −94.1%;
+  long-suspension-resume filter −77.0%; known-ST exclude −88.5%; listing ≥250
+  −96.5%. Listing-age filters alone do not help. Some research-level filters
+  (amount, gap) turn the return positive in this equal-weight forward-return
+  label, but the frozen engine vs strict filter remains negative; no tuning
+  was done and these are exploratory. In SH+SZ weekly Top30 the extreme tail
+  underperforms the broad top decile by ~0.19%/week (execution-aware:
+  Top30 −0.555% vs top decile +0.19% mean forward; broad top-decile portfolio
+  cumulative +7.4%).
 
 ## 5. IC positive vs extreme-portfolio loss — explanation
 
@@ -125,11 +140,18 @@ settlement losses. This is tail failure + frictions, not an accounting error.
 - Quantile groups (baseline daily, 10 groups, 5-day forward mean):
   Q1 −0.419%, Q2 +0.051%, Q3 +0.211%, Q4 +0.267%, Q5 +0.293%, Q6 +0.299%,
   Q7 +0.285%, Q8 +0.282%, Q9 +0.259%, Q10 +0.193%; 5-group: −0.184%, +0.239%,
-  +0.296%, +0.283%, +0.226%. Monotonicity 0.614 (10 groups) / 0.679 (5).
+  +0.296%, +0.283%, +0.226%. Spearman monotonicity 0.370 (10 groups) / 0.300
+  (5 groups) — non-monotone: broad improvement from Q1 to the middle then
+  flattening at Q10 (Pearson over group means was 0.614; rank correlation is
+  the documented measure). Per-group non-overlapping rebalance turnover:
+  Q1 44.2%, Q2 71.5%, Q3 78.2%, Q4 80.6%, Q5 81.7%, Q6 81.8%, Q7 81.1%,
+  Q8 79.0%, Q9 73.7%, Q10 50.8% (middle quantiles churn far more than the
+  extreme top/bottom deciles).
 - Tail buckets SH+SZ weekly (execution-aware 5-day, table in
-  `REVERSAL_20_RESEARCH.md` §3): Top30 −0.557%/week (2019 −0.712%), Rank 31–100
-  +0.234% (2019 +0.467%), Rank 101–300 +0.117% (2019 +0.520%), Rank 301–500
-  +0.065%, Top 5% +0.084%, Top 10% +0.100%, Top 20% +0.075%.
+  `REVERSAL_20_RESEARCH.md` §3, post-review run): Top30 −0.555%/week
+  (2019 −0.712%), Rank 31–100 +0.234% (2019 +0.467%), Rank 101–300 +0.117%
+  (2019 +0.520%), Rank 301–500 +0.065%, Top 5% +0.084%, Top 10% +0.100%,
+  Top 20% +0.076%, Rank 501+ −0.022%.
 
 ## 7. Holding-period / rebalance-frequency comparison (Experiment 3)
 
@@ -158,7 +180,7 @@ negative; no holding period makes the extreme Top30 profitable.
 | extra observations | 67,639 | 105 |
 | Daily IC / RankIC (complete, h=5) | 0.03287 / 0.05639 | 0.03707 / 0.05752 |
 | NW t (RankIC) | 10.66 | 10.79 |
-| Execution-aware IC / RankIC | 0.02212 / 0.04450 | 0.02340 / 0.04517 |
+| Execution-aware IC / RankIC | 0.02668 / 0.04653 | 0.02949 / 0.04746 |
 | Top decile mean 5d | +0.211% | +0.257% |
 | Bottom decile mean 5d | −0.432% | −0.428% |
 | Research Top30 (complete) cumulative | −91.39% | −31.85% |
@@ -167,6 +189,12 @@ negative; no holding period makes the extreme Top30 profitable.
 | Engine max DD / turnover | −98.00% / 53.3× | −90.41% / 59.4× |
 
 (Research Top30 numbers in this table use frozen PIT filters; see `exp5_window_definition.json`.)
+The full `trading_days` research run (`res_reversal_20_trading_days`, SH+SZ+BJ,
+daily, uncapped) gives daily IC 0.03650 / RankIC 0.05734 (NW t 10.89), top
+decile non-overlap annualised +6.77%, Spearman 10-group monotonicity 0.455
+(non-monotone), one-way turnover 63.9% and estimated annualised cost drag
+8.49%; future-sample comparison (complete / delisting-adjusted /
+execution-aware) RankIC 0.05734 / 0.05733 / 0.04709.
 
 ## 9. Factor correlation & redundancy (Experiment 6 correlation)
 
@@ -175,7 +203,7 @@ negative; no holding period makes the extreme Top30 profitable.
 ## 10. Tests, review & verification
 
 - `uv run ruff check .` — All checks passed.
-- `uv run pytest -o addopts="" -q` — **213 passed, 1 skipped** (live AKShare test
+- `uv run pytest -o addopts="" -q` — **223 passed, 1 skipped** (live AKShare test
   not run by default; 135 original Phase 1/1.5/2 tests all still pass).
 - Phase 2 independent reference check (`scripts/verify_phase2_reference.py`,
   run `p3_rev20_baseline`): all 11 checks pass (150 factor values, 25
@@ -185,7 +213,10 @@ negative; no holding period makes the extreme Top30 profitable.
 - Research replay: `res_reversal_20_baseline` core artifacts byte-identical.
 - HTML report regeneration byte-identical; browser check (headless Chrome)
   confirms charts render, Chinese text displays, layout/tables fit.
-- Independent adversarial review: see `docs/PHASE3_REVIEW.md` §3.
+- Independent adversarial review (fresh agent context): 1 P0 (lower_is_better
+  orientation in quantile/decay) and 7 P1 findings fixed with regression tests;
+  selected P2 fixes; all real-data experiments/reports in this document were
+  rerun after the fixes. Full findings/dispositions: `docs/PHASE3_REVIEW.md` §3.
 
 ## 11. Performance & resource consumption
 

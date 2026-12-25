@@ -89,6 +89,12 @@ class ForwardReturnConfig:
             raise ValueError("delisted_haircut must be in [0, 1]")
         if self.max_entry_delay_days < 0:
             raise ValueError("max_entry_delay_days must be >= 0")
+        if self.commission_rate < 0 or self.slippage_rate < 0 or self.cost_multiplier < 0:
+            raise ValueError("commission_rate, slippage_rate and cost_multiplier must be >= 0")
+        if self.stamp_duty_mode not in ("historical", "off"):
+            raise ValueError("stamp_duty_mode must be historical|off")
+        if self.transfer_fee_mode not in ("historical", "off"):
+            raise ValueError("transfer_fee_mode must be historical|off")
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -163,6 +169,27 @@ class ForwardReturnCalculator:
         }
         return self._limit_cache
 
+    def _delisted_matrix(self) -> np.ndarray:
+        """[T x S] bool: known delist_date <= calendar date of row (metadata only).
+
+        Terminal/delisting classification uses the symbol's known delist date
+        from reference metadata, never the absence of future bars in the loaded
+        label buffer, so labels do not change with future resumption or with
+        the length of the loaded data.
+        """
+        if "_delisted_mat" in self._cache:
+            return self._cache["_delisted_mat"]
+        panel = self.panel
+        T, S = panel.n_dates, panel.n_symbols
+        out = np.zeros((T, S), dtype=bool)
+        cal = panel.calendar_np
+        for j, sym in enumerate(panel.symbols):
+            d = panel.symbol_meta.get(sym, {}).get("delist_date")
+            if isinstance(d, dt.date):
+                out[:, j] = cal >= np.datetime64(d)
+        self._cache["_delisted_mat"] = out
+        return out
+
     # ----------------------------------------------------- complete case
     def _convention_offsets(self, return_mode: str, h: int) -> tuple[int, int, str, str]:
         """Return (entry_offset, exit_offset, denom_kind, exit_kind)."""
@@ -183,7 +210,7 @@ class ForwardReturnCalculator:
         adj_close = panel.adj_close
         adj_open = panel.adj_open
         has_bar = panel.has_bar
-        last_bar_row = panel.last_bar_row
+        delisted_by_row = self._delisted_matrix()
         denom_mat = adj_close if denom_kind == "close" else adj_open
         exit_mat = adj_close if exit_kind == "close" else adj_open
         for t in range(T):
@@ -213,7 +240,7 @@ class ForwardReturnCalculator:
             if entry_off == 1:
                 entry_num_missing = bad & ~np.isfinite(denom)
                 if entry_num_missing.any():
-                    terminal = entry_num_missing & (last_bar_row < entry_row)
+                    terminal = entry_num_missing & delisted_by_row[entry_row]
                     suspended = entry_num_missing & ~terminal
                     reason[t, terminal] = REASON_DELISTED_TERMINAL
                     reason[t, suspended] = REASON_SUSPENDED_AT_TARGET
@@ -222,7 +249,7 @@ class ForwardReturnCalculator:
                 rest = bad
             if rest.any():
                 exit_missing = rest & ~np.isfinite(exit_val)
-                terminal = exit_missing & (last_bar_row < exit_row)
+                terminal = exit_missing & delisted_by_row[exit_row]
                 suspended = exit_missing & ~terminal
                 reason[t, terminal] = REASON_DELISTED_TERMINAL
                 reason[t, suspended] = REASON_SUSPENDED_AT_TARGET
@@ -259,7 +286,8 @@ class ForwardReturnCalculator:
             denom = denom_mat[t] if entry_off == 0 else denom_mat[t + entry_off]
             ok = (
                 cur
-                & (last_row > entry_row)
+                & (last_row >= entry_row)
+                & (last_row >= t)
                 & np.isfinite(denom)
                 & (denom > 0)
                 & np.isfinite(filled_close[exit_row])
@@ -300,7 +328,11 @@ class ForwardReturnCalculator:
             self._cache[("_ffill_close",)] = filled
             self._cache[("_ffill_close_row",)] = last
         filled_close = self._cache[("_ffill_close",)]
-        last_bar_row = panel.last_bar_row
+        if ("_ffill_close_row",) not in self._cache:
+            _, last_valid_row = _ffill_gather(adj_close)
+            self._cache[("_ffill_close_row",)] = last_valid_row
+        last_valid_row = self._cache[("_ffill_close_row",)]
+        delisted_by_row = self._delisted_matrix()
         max_delay = max(0, min(int(self.config.max_entry_delay_days), h))
         cal = panel.calendar
         stamp_row = np.array(
@@ -338,7 +370,7 @@ class ForwardReturnCalculator:
                 ok = unassigned & entry_ok[r]
                 entry_row[ok] = r
                 hit_limit_up |= unassigned & has_bar[r] & tradable[r] & limits["limit_up_open"][r]
-            has_entry = entry_row >= 0
+            has_entry = (entry_row >= 0) & cur
             no_entry = cur & ~has_entry
             reason[t, no_entry & hit_limit_up] = REASON_ENTRY_LIMIT_UP
             reason[t, no_entry & ~hit_limit_up] = REASON_NO_ENTRY
@@ -372,17 +404,17 @@ class ForwardReturnCalculator:
             if need_fallback.size:
                 fb_sel = sel_l[need_fallback]
                 fb_x = x_r[need_fallback]
-                fb_lv = last_bar_row[fb_sel]
-                terminal = fb_lv < fb_x
-                # delisted / terminal: settle at last known close inside [entry, exit]
+                fb_lv = last_valid_row[fb_x, fb_sel]
+                # terminal only when the known delist_date is on/before the exit date
+                terminal = delisted_by_row[fb_x, fb_sel]
                 settle_ok = terminal & (fb_lv >= e_r[need_fallback])
                 if settle_ok.any():
                     gi = need_fallback[settle_ok]
-                    g_lv = np.minimum(fb_lv[settle_ok], T - 1)
-                    exit_px[gi] = filled_close[g_lv, sel_l[gi]] * (1.0 - haircut)
-                    exit_rows_used[gi] = g_lv
+                    g_x = np.clip(fb_x[settle_ok], 0, T - 1)
+                    exit_px[gi] = filled_close[g_x, sel_l[gi]] * (1.0 - haircut)
+                    exit_rows_used[gi] = np.minimum(fb_lv[settle_ok], T - 1)
                     exit_reason[gi] = REASON_DELISTED_SETTLED
-                # suspended at target but resumes later: mark at last known close <= x
+                # missing exit bar without known delisting: mark at last known close <= x
                 suspended = ~terminal
                 if suspended.any():
                     gi = need_fallback[suspended]

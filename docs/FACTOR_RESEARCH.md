@@ -31,7 +31,7 @@ uv run quantlab factor analyze-all --start 2016-01-01 --end 2025-12-31 --horizon
 
 # cache
 uv run quantlab factor cache status [--json]
-uv run quantlab quantlab factor cache clear --factor reversal_20 --layer raw --json
+uv run quantlab factor cache clear --factor reversal_20 --layer raw --json
 
 # research experiments (YAML config; resumable; background)
 uv run quantlab research run --config configs/research/reversal_20_baseline.yaml [--json]
@@ -42,6 +42,7 @@ uv run quantlab research compare res_reversal_20_baseline res_reversal_20_tradin
 uv run quantlab research replay --id res_reversal_20_baseline --json
 uv run quantlab research report --id res_reversal_20_baseline [--overview] [--output PATH] --json
 uv run quantlab research overview --id res_factor_library_2016_2025 --json
+uv run quantlab research export --id res_reversal_20_baseline --output /tmp/reversal_export --json
 uv run quantlab research search --query "反转 尾部 流动性" --json
 ```
 
@@ -61,7 +62,8 @@ title: ...
 hypothesis: |                      # saved to hypothesis.md & summary
   ...
 research_type: factor_research     # factor_research | batch_evaluation | factor_comparison | correlation_analysis
-research_stage: exploratory        # exploratory | confirmatory
+research_stage: exploratory        # exploratory | confirmatory (confirmatory requires `holdout`)
+holdout: {start: "2026-01-01", end: "2026-12-31"}   # optional reserved holdout; analysis must end before it
 factors:
   - reversal_20
   - factor_id: volatility_20       # optional parameters per factor

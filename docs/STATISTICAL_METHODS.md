@@ -36,8 +36,9 @@ Samples:
   trading after the exit row (suspension), the value stays missing and the
   reason is `suspended_or_missing_at_target`.
 - **execution_aware**:
-  - Entry: first row `e ∈ [t+1, t+max_entry_delay_days]` (default 5) with a
-    valid bar, `volume > 0` (tradable), `open > 0`, and opening price not at the
+  - Entry: first row `e ∈ [t+1, t+min(max_entry_delay_days, H)]` (default
+    delay 5, capped at the horizon so entry stays inside the H-day label) with
+    a valid bar, `volume > 0` (tradable), `open > 0`, and opening price not at the
     theoretical limit-up price. Theoretical limits: main 10% (5% if known ST),
     ChiNext 10% before 2020-08-24 then 20%, STAR 20%, BSE 30%; stocks with fewer
     than 10 trading days since listing are exempt; ST unknown uses the board
@@ -47,10 +48,15 @@ Samples:
   - Exit row = `e + H − 1` (close convention) or `e + H` (open convention).
     Mark at that row's adjusted close/open if a bar exists (even if the day is
     limit-down — we do not "sell earlier" using future information). If the
-    exit bar is missing: if the symbol is terminal (no bars at/after exit) and
-    has a last bar within `[e, exit]`, settle at last close × `(1 − haircut)`
-    (`delisted_settled_at_last_close`); else if it resumes later, mark at the
-    last known close (`exit_bar_missing_marked_last_close`).
+    exit bar is missing: terminal/delisting is classified **from the symbol's
+    known `delist_date` metadata** (`delist_date <= exit date`), never from the
+    absence of future bars in the loaded buffer (so labels do not change with
+    future resumption or label-buffer length). If terminal and a last bar
+    exists within `[e, exit]`, settle at last close × `(1 − haircut)`
+    (`delisted_settled_at_last_close`); otherwise mark at the last known close
+    (`exit_bar_missing_marked_last_close`). Complete/delisting-adjusted
+    samples classify missing target bars the same way (`delisted_or_terminal`
+    only when known delist date ≤ target; otherwise suspended/missing).
   - Net return: `(exit_price / entry_price) × (1 − sell_cost) / (1 + buy_cost) − 1`
     with `buy_cost = commission + historical transfer fee(entry date) + slippage`
     and `sell_cost = commission + historical transfer fee(exit date) +
@@ -94,9 +100,13 @@ Summaries (over dates where IC is finite):
 
 ## 3. Quantile analysis
 
-- Groups `G ∈ {5,10,20,50, custom}`. Per date, stocks with valid factor are
-  ranked ascending with deterministic tie-break by symbol; group
-  `g = floor((rank−1)·G/n_valid)+1` (group 1 = lowest factor, G = highest).
+- Groups `G ∈ {5,10,20,50, custom}`. Scores are **oriented** so that the
+  favourable end is always the top: `score = factor` for `higher_is_better`,
+  `score = −factor` for `lower_is_better` (raw IC/RankIC still use raw factor
+  values; their sign follows the factor's direction metadata). Per date, stocks
+  with valid score are ranked ascending with deterministic tie-break by symbol;
+  group `g = floor((rank−1)·G/n_valid)+1` (group 1 = least favourable, G = most
+  favourable).
 - Per group/date: mean & median forward return, count, missing returns,
   future-delisted ratio, ST ratio / ST-unknown ratio, mean/median price &
   amount, mean 20-day volatility, executable ratio (attribution only).
@@ -111,8 +121,9 @@ Summaries (over dates where IC is finite):
   non-overlapping NAV (theoretical long-short, not a tradable portfolio).
 - Long-only top = group G non-overlapping NAV & excess over equal-weight
   universe mean return.
-- Monotonicity: Spearman correlation between group index `1..G` and aggregate
-  group mean returns; plus per-date Spearman mean/std (vectorised).
+- Monotonicity: Spearman correlation between group index and aggregate group
+  mean returns (ranks computed on present groups); plus per-date Spearman
+  mean/std (ranks computed among the present groups only, vectorised).
 
 ## 4. Extreme ranks & nonlinearity
 

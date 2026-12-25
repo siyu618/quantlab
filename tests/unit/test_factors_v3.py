@@ -430,6 +430,27 @@ def test_factor_store_cache_key_and_layers(tmp_path: Path) -> None:
         preprocessing_hash="", universe_hash="uh1", dependencies=["adjusted_close"],
     )
     assert k1 != k2
+    k3 = factor_cache_key(
+        factor_id="reversal_20", implementation_hash="def", parameters={"window": 20},
+        window_config={"window_mode": "valid_observations"}, data_version="dv1",
+        preprocessing_hash="", universe_hash="uh1", dependencies=["adjusted_close"],
+    )
+    k4 = factor_cache_key(
+        factor_id="reversal_20", implementation_hash="abc", parameters={"window": 10},
+        window_config={"window_mode": "valid_observations"}, data_version="dv1",
+        preprocessing_hash="", universe_hash="uh1", dependencies=["adjusted_close"],
+    )
+    k5 = factor_cache_key(
+        factor_id="reversal_20", implementation_hash="abc", parameters={"window": 20},
+        window_config={"window_mode": "valid_observations"}, data_version="dv1",
+        preprocessing_hash="pp1", universe_hash="uh1", dependencies=["adjusted_close"],
+    )
+    k6 = factor_cache_key(
+        factor_id="reversal_20", implementation_hash="abc", parameters={"window": 20},
+        window_config={"window_mode": "valid_observations"}, data_version="dv1",
+        preprocessing_hash="", universe_hash="uh2", dependencies=["adjusted_close"],
+    )
+    assert len({k1, k3, k4, k5, k6}) == 5
     store = FactorStore(tmp_path / "artifacts")
     bars = make_bars(60, ("A", "B"))
     panel = compute_factor_panel(bars, "reversal_20", return_diagnostics=True)
@@ -470,3 +491,43 @@ def test_factor_store_cache_key_and_layers(tmp_path: Path) -> None:
     removed = store.invalidate(factor_id="reversal_20", layer="raw")
     assert removed == 1
     assert store.status()["entries"] == 1
+
+
+def test_phase3_valid_observations_matches_legacy_phase2_for_8_factors() -> None:
+    bars = make_bars(120, ("A", "B"))
+    for fid in ("reversal_5", "reversal_10", "reversal_20", "momentum_20", "momentum_60",
+                "volatility_20", "amount_mean_20", "volume_ratio_20"):
+        legacy = compute_factor_panel(bars, fid).sort(["symbol", "date"])
+        v2 = compute_factor_panel(bars, fid, return_diagnostics=True).sort(["symbol", "date"])
+        assert legacy.height == v2.height, fid
+        assert legacy["date"].to_list() == v2["date"].to_list(), fid
+        assert legacy["symbol"].to_list() == v2["symbol"].to_list(), fid
+        assert np.allclose(
+            legacy["factor_value"].to_numpy(), v2["factor_value"].to_numpy(), atol=1e-12, equal_nan=True
+        ), fid
+
+
+def test_resolve_definition_scales_lookback_and_min_observations() -> None:
+    from quantlab.factors import FactorWindowConfig, resolve_definition
+    from quantlab.factors.base import FactorError
+    from quantlab.factors.compute_engine import compute_factor_panel_ex
+
+    reg = get_default_registry()
+    vol5 = resolve_definition(reg.get("volatility_20"), window=5)
+    assert vol5.window == 5 and vol5.lookback == 6 and vol5.min_observations == 5
+    bars = make_bars(60, ("A", "B"))
+    out = compute_factor_panel_ex(
+        bars,
+        reg.get("volatility_20"),
+        window_config=FactorWindowConfig(window=5),
+    )
+    assert out.height > 0
+    rev60 = resolve_definition(reg.get("reversal_20"), parameters={"window": 60})
+    assert rev60.window == 60 and rev60.lookback == 60 and rev60.min_observations == 60
+    # explicit min_observations larger than the window is rejected, not crashed deep in Polars
+    with pytest.raises(FactorError):
+        resolve_definition(reg.get("volatility_20"), window=5, min_observations=10)
+    with pytest.raises(FactorError):
+        FactorWindowConfig(window=5, min_observations=10)
+    with pytest.raises(BacktestError):
+        compute_factor_panel(bars, "volatility_20", window=5, min_observations=10, return_diagnostics=True)

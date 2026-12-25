@@ -78,10 +78,13 @@ def _agglomerative_clusters(
         for ai in range(len(active)):
             for bi in range(ai + 1, len(active)):
                 ca, cb = active[ai], active[bi]
-                d = float(np.mean(dist[np.ix_(members[ca], members[cb])]))
+                d = float(np.nanmean(dist[np.ix_(members[ca], members[cb])]))
+                if not np.isfinite(d):
+                    continue
                 if best is None or d < best[0]:
                     best = (d, ca, cb)
-        assert best is not None
+        if best is None:
+            break
         d, ca, cb = best
         if d > distance_threshold:
             break
@@ -152,9 +155,12 @@ def correlation_analysis(
         n_valid = np.isfinite(asc).sum(axis=1, keepdims=True).astype(np.float64)
         with np.errstate(invalid="ignore"):
             frac_asc = (asc - 1.0) / np.maximum(n_valid, 1.0)
-        frac = frac_asc if direction.get(name, True) else 1.0 - frac_asc
-        top_m = np.isfinite(frac) & (frac >= 1.0 - cfg.top_fraction)
-        bot_m = np.isfinite(frac) & (frac < cfg.top_fraction)
+        if direction.get(name, True):
+            top_m = np.isfinite(frac_asc) & (frac_asc >= 1.0 - cfg.top_fraction)
+            bot_m = np.isfinite(frac_asc) & (frac_asc < cfg.top_fraction)
+        else:
+            top_m = np.isfinite(frac_asc) & (frac_asc < cfg.top_fraction)
+            bot_m = np.isfinite(frac_asc) & (frac_asc >= 1.0 - cfg.top_fraction)
         rv = np.isfinite(forward) & np.isfinite(f)
         top_m &= rv
         bot_m &= rv
@@ -222,10 +228,13 @@ def correlation_analysis(
             a, b = key
             for target, base in ((b, a), (a, b)):
                 resid = orthogonalize_rows(factors[target], factors[base])
-                icr = pearson_rows(resid, forward, min_count=cfg.min_obs)
+                joint_mask = np.isfinite(resid) & np.isfinite(forward)
+                icr = pearson_rows(resid, forward, mask=joint_mask, min_count=cfg.min_obs)
                 icr = icr[np.isfinite(icr)]
                 residual_ic = round_or_none(float(icr.mean())) if icr.size else None
-                base_ic = ic_base.get(target)
+                orig_on_joint = pearson_rows(factors[target], forward, mask=joint_mask, min_count=cfg.min_obs)
+                orig_on_joint = orig_on_joint[np.isfinite(orig_on_joint)]
+                base_ic = round_or_none(float(orig_on_joint.mean())) if orig_on_joint.size else None
                 gain = (
                     round_or_none(residual_ic - base_ic)
                     if residual_ic is not None and base_ic is not None
@@ -260,7 +269,7 @@ def correlation_analysis(
         for t in range(w - 1, Tw):
             lo = t - w + 1
             c = cm[t] - (cm[lo - 1] if lo > 0 else 0.0)
-            if c >= max(5, w // 2):
+            if c >= w:
                 s = csum[t] - (csum[lo - 1] if lo > 0 else 0.0)
                 rolling_rows.append(
                     {"date": dates[t], "factor_a": a, "factor_b": b, "rolling_corr": round_or_none(s / c)}
