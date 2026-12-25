@@ -186,8 +186,14 @@ def _monthly_heatmap(ic: pl.DataFrame, value_col: str = "ic", title: str = "IC æ
     frame = ic.with_columns(pl.col("date").dt.year().alias("year"), pl.col("date").dt.month().alias("month")).filter(pl.col(value_col).is_not_null())
     if frame.height == 0:
         return None
-    agg = frame.group_by(["year", "month"]).agg(pl.col(value_col).mean().alias("v")).sort(["year", "month"])
-    grid: dict[tuple[int, int], float] = {(int(r["year"]), int(r["month"])): float(r["v"]) for r in agg.to_dicts()}
+    # Deterministic float aggregation: a Polars parallel mean can sum in a
+    # non-deterministic order and change the last ULP between processes.
+    buckets: dict[tuple[int, int], list[float]] = {}
+    for r in frame.sort(["date", value_col]).select(["year", "month", value_col]).iter_rows():
+        buckets.setdefault((int(r[0]), int(r[1])), []).append(float(r[2]))
+    grid: dict[tuple[int, int], float] = {
+        key: math.fsum(vals) / len(vals) for key, vals in buckets.items()
+    }
     years = sorted({y for y, _ in grid})
     z = [[grid.get((y, m)) for m in range(1, 13)] for y in years]
     text = [[("" if v is None else f"{v:.4f}") for v in row] for row in z]

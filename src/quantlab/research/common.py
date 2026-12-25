@@ -71,6 +71,10 @@ def pearson_rows(
     min_count: int = 3,
 ) -> np.ndarray:
     """Row-wise Pearson correlation with explicit joint mask; NaN otherwise."""
+    if a.dtype != np.float64:
+        a = a.astype(np.float64)
+    if b.dtype != np.float64:
+        b = b.astype(np.float64)
     if mask is None:
         mask = np.isfinite(a) & np.isfinite(b)
     else:

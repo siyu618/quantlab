@@ -6,6 +6,7 @@ import datetime as dt
 import math
 
 import numpy as np
+import polars as pl
 import pytest
 
 from quantlab.research.attribution import stepwise_portfolio_attribution
@@ -237,6 +238,28 @@ def test_ic_summary_hac_nonoverlap_monthly_yearly_rolling() -> None:
     # empty series summary
     empty = summarize_ic(np.array([np.nan, np.nan]), dates[:2], horizon=5)
     assert empty["n_dates"] == 0 and empty["mean"] is None
+
+
+def test_monthly_yearly_ic_tables_use_deterministic_fsum() -> None:
+    # Sequential float summation of [0.3, 1e16, -1e16] loses the 0.3 term;
+    # fsum preserves it, so the monthly mean must be 0.1 rather than 0.0.
+    frame = pl.DataFrame(
+        {
+            "date": [dt.date(2024, 1, 2), dt.date(2024, 1, 3), dt.date(2024, 1, 4), dt.date(2024, 2, 1)],
+            "ic": [0.3, 1e16, -1e16, 0.5],
+            "rank_ic": [0.3, 1e16, -1e16, 0.5],
+        }
+    )
+    mtable = monthly_ic_table(frame).sort("month")
+    assert mtable.height == 2
+    assert mtable["month"].to_list() == [1, 2]
+    assert mtable["n_days"].to_list() == [3, 1]
+    jan = mtable.filter(pl.col("month") == 1)
+    assert jan["mean_ic"][0] == pytest.approx(math.fsum([0.3, 1e16, -1e16]) / 3, abs=1e-12)
+    assert mtable.filter(pl.col("month") == 2)["std_ic"][0] is None
+    ytable = yearly_ic_table(frame)
+    assert ytable.height == 1 and ytable["n_days"][0] == 4
+    assert ytable["mean_ic"][0] == pytest.approx(math.fsum([0.3, 1e16, -1e16, 0.5]) / 4, abs=1e-12)
 
 
 def test_quantile_groups_monotonicity_and_nonoverlap_nav() -> None:

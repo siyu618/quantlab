@@ -242,37 +242,85 @@ def analyze_ic(
     return out
 
 
+def _deterministic_group_table(
+    frame: pl.DataFrame,
+    keys: list[str],
+    value_col: str,
+    schema: dict[str, Any],
+) -> pl.DataFrame:
+    """Stable mean/std/count aggregation sorted by ``keys``.
+
+    Polars parallel group-by reductions may sum floats in a non-deterministic
+    order, changing the last ULP between processes; aggregated artifact hashes
+    and HTML reports must be byte-reproducible, so use Python ``math.fsum`` in
+    a fixed key/date order.
+    """
+    if frame.height == 0:
+        return pl.DataFrame(schema=schema)
+    buckets: dict[tuple[Any, ...], list[float]] = {}
+    for row in frame.sort(["date", value_col]).select([*keys, value_col]).iter_rows():
+        key = tuple(row[: len(keys)])
+        bucket = buckets.setdefault(key, [])
+        if row[-1] is not None:
+            bucket.append(float(row[-1]))
+    rows: list[dict[str, Any]] = []
+    for key in sorted(buckets):
+        vals = buckets[key]
+        n = len(vals)
+        mean: float | None
+        std: float | None
+        if n == 0:
+            mean = None
+            std = None
+        else:
+            mean = math.fsum(vals) / n
+            if n > 1:
+                var = math.fsum((v - mean) ** 2 for v in vals) / (n - 1)
+                std = math.sqrt(max(var, 0.0))
+            else:
+                std = None
+        row: dict[str, Any] = dict(zip(keys, key, strict=True))
+        row.update({"mean_ic": mean, "std_ic": std, "n_days": n})
+        rows.append(row)
+    return pl.DataFrame(rows, schema=schema)
+
+
 def monthly_ic_table(ic_frame: pl.DataFrame, value_col: str = "ic") -> pl.DataFrame:
     """Monthly aggregate table (mean, std, count) from a daily IC frame."""
     if ic_frame.height == 0:
         return pl.DataFrame()
-    return (
-        ic_frame.with_columns(
-            pl.col("date").dt.year().alias("year"),
-            pl.col("date").dt.month().alias("month"),
-        )
-        .group_by(["year", "month"])
-        .agg(
-            pl.col(value_col).mean().alias("mean_ic"),
-            pl.col(value_col).std().alias("std_ic"),
-            pl.col(value_col).count().alias("n_days"),
-        )
-        .sort("year", "month")
+    frame = ic_frame.with_columns(
+        pl.col("date").dt.year().cast(pl.Int32).alias("year"),
+        pl.col("date").dt.month().cast(pl.Int8).alias("month"),
+    )
+    return _deterministic_group_table(
+        frame,
+        ["year", "month"],
+        value_col,
+        {
+            "year": pl.Int32,
+            "month": pl.Int8,
+            "mean_ic": pl.Float64,
+            "std_ic": pl.Float64,
+            "n_days": pl.UInt32,
+        },
     )
 
 
 def yearly_ic_table(ic_frame: pl.DataFrame, value_col: str = "ic") -> pl.DataFrame:
     if ic_frame.height == 0:
         return pl.DataFrame()
-    return (
-        ic_frame.with_columns(pl.col("date").dt.year().alias("year"))
-        .group_by("year")
-        .agg(
-            pl.col(value_col).mean().alias("mean_ic"),
-            pl.col(value_col).std().alias("std_ic"),
-            pl.col(value_col).count().alias("n_days"),
-        )
-        .sort("year")
+    frame = ic_frame.with_columns(pl.col("date").dt.year().cast(pl.Int32).alias("year"))
+    return _deterministic_group_table(
+        frame,
+        ["year"],
+        value_col,
+        {
+            "year": pl.Int32,
+            "mean_ic": pl.Float64,
+            "std_ic": pl.Float64,
+            "n_days": pl.UInt32,
+        },
     )
 
 

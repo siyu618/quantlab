@@ -34,7 +34,7 @@ def main() -> None:
     args = ap.parse_args()
     rd = Path(Settings().artifacts_dir) / "research" / args.id
     lib = pl.read_parquet(rd / "library_summary.parquet")
-    print("| factor | category | coverage | IC | RankIC | RankICIR | NW t | FDR q | 5组多空 | 10组多空 | 单调性 | Top年化 | Top最大回撤 | 换手 | 年化成本 | 峰值周期 | 年度正比 | 尾部失效 |")
+    print("| factor | category | coverage | IC | RankIC | RankICIR | NW t | FDR q | 5组多空 | 10组多空 | 单调性 | Top年化 | Top最大回撤 | 换手 | 年化成本 | 峰值周期 | 年度正比 | 尾部失效(未启用) |")
     print("|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---|")
     for r in lib.sort("factor_id").to_dicts():
         print(
@@ -56,7 +56,7 @@ def main() -> None:
                 cost=_f(r.get("annualized_cost_drag"), 2, pct=True),
                 peak=r.get("peak_rank_ic_horizon"),
                 ypos=_f(r.get("yearly_rank_ic_positive_pct"), 1, pct=True),
-                tail=str(r.get("extreme_tail_failure_h5")),
+                tail="-" if r.get("extreme_tail_failure_h5") is None else str(r.get("extreme_tail_failure_h5")),
             )
         )
     print()

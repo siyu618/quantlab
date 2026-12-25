@@ -32,6 +32,8 @@ class CorrelationConfig:
 
 def orthogonalize_rows(y: np.ndarray, x: np.ndarray) -> np.ndarray:
     """Per-row OLS residual of ``y`` on ``x`` with intercept (NaN preserved)."""
+    y = np.asarray(y, dtype=np.float64)
+    x = np.asarray(x, dtype=np.float64)
     mask = np.isfinite(x) & np.isfinite(y)
     n = mask.sum(axis=1).astype(np.float64)
     xv = np.where(mask, x, 0.0)
@@ -49,7 +51,9 @@ def orthogonalize_rows(y: np.ndarray, x: np.ndarray) -> np.ndarray:
 
 
 def _pair_corr_summary(a: np.ndarray, b: np.ndarray, min_obs: int) -> np.ndarray:
-    return pearson_rows(a, b, min_count=min_obs)
+    a64 = a if a.dtype == np.float64 else a.astype(np.float64)
+    b64 = b if b.dtype == np.float64 else b.astype(np.float64)
+    return pearson_rows(a64, b64, min_count=min_obs)
 
 
 def _flat_corr(a: np.ndarray, b: np.ndarray) -> float | None:
@@ -164,11 +168,12 @@ def correlation_analysis(
         rv = np.isfinite(forward) & np.isfinite(f)
         top_m &= rv
         bot_m &= rv
+        fwd64 = forward.astype(np.float64)
         n_top = top_m.sum(axis=1)
         n_bot = bot_m.sum(axis=1)
         with np.errstate(invalid="ignore", divide="ignore"):
-            top_ret = np.where(n_top > 0, (np.where(top_m, forward, 0.0)).sum(axis=1) / np.maximum(n_top, 1), np.nan)
-            bot_ret = np.where(n_bot > 0, (np.where(bot_m, forward, 0.0)).sum(axis=1) / np.maximum(n_bot, 1), np.nan)
+            top_ret = np.where(n_top > 0, (np.where(top_m, fwd64, 0.0)).sum(axis=1) / np.maximum(n_top, 1), np.nan)
+            bot_ret = np.where(n_bot > 0, (np.where(bot_m, fwd64, 0.0)).sum(axis=1) / np.maximum(n_bot, 1), np.nan)
         ls_returns[name] = top_ret - bot_ret
     ls_corr_mean = np.full((n, n), np.nan)
     np.fill_diagonal(ls_corr_mean, 1.0)
