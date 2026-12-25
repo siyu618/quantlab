@@ -35,6 +35,10 @@ import polars as pl
 from quantlab.config import Settings
 from quantlab.data.portal import DataPortal
 from quantlab.errors import QuantlabError
+from quantlab.experiments.fingerprint import (
+    ImplementationFingerprint,
+    compute_implementation_fingerprint,
+)
 from quantlab.portfolio.config import PortfolioConfig
 from quantlab.portfolio.data import prepare_bars
 from quantlab.portfolio.engine import _window_dates, run_portfolio_backtest
@@ -264,6 +268,7 @@ class BatchJobRunner:
         max_retries: int = 1,
         log: Any = print,
         save_benchmark_navs: bool = False,
+        implementation_fingerprint: ImplementationFingerprint | None = None,
     ) -> None:
         self.context = context
         self.job_dir = Path(output_dir) / job_name
@@ -278,6 +283,9 @@ class BatchJobRunner:
         self.job_spec = job_spec or {}
         self.max_retries = int(max_retries)
         self.log = log
+        self.implementation: ImplementationFingerprint = (
+            implementation_fingerprint or compute_implementation_fingerprint()
+        )
         self._existing: dict[str, dict[str, Any]] = {}
         self._load_existing()
 
@@ -299,6 +307,7 @@ class BatchJobRunner:
                     self._existing[str(rid)] = rec
 
     def _ensure_meta(self, planned_total: int, force: bool) -> None:
+        impl_meta = self.implementation.metadata
         meta = {
             "job_name": self.job_dir.name,
             "spec_hash": self.spec_hash,
@@ -310,6 +319,7 @@ class BatchJobRunner:
                 "warmup_calendar_days": self.context.warmup_calendar_days,
             },
             "planned_total": planned_total,
+            **impl_meta,
         }
         if self.meta_path.exists() and not force:
             old = json.loads(self.meta_path.read_text(encoding="utf-8"))
@@ -322,6 +332,34 @@ class BatchJobRunner:
                 raise QuantlabError(
                     f"batch job {self.job_dir.name}: spec_hash changed; use --force to rerun"
                 )
+            old_fp = old.get("implementation_fingerprint")
+            if old_fp and old_fp != self.implementation.fingerprint:
+                # Implementation changed: automatically invalidate old results
+                # (records carrying the old fingerprint are not reused; new
+                # records are appended; the previous fingerprint stays recorded).
+                history = list(old.get("implementation_history") or [])
+                if not any(h.get("fingerprint") == old_fp for h in history):
+                    history.append(
+                        {
+                            "fingerprint": old_fp,
+                            "engine_hash": old.get("engine_hash"),
+                            "strategy_hash": old.get("strategy_hash"),
+                            "factor_hash": old.get("factor_hash"),
+                            "execution_hash": old.get("execution_hash"),
+                            "dependency_hash": old.get("dependency_hash"),
+                            "git_commit": old.get("git_commit"),
+                            "git_dirty_fingerprint": old.get("git_dirty_fingerprint"),
+                            "invalidated_at": dt.datetime.now(dt.UTC).isoformat(),
+                        }
+                    )
+                meta["implementation_history"] = history
+                self.log(
+                    f"[{self.job_dir.name}] implementation fingerprint changed "
+                    f"{old_fp} -> {self.implementation.fingerprint}; existing results "
+                    "are not reused and will be recomputed"
+                )
+            elif old.get("implementation_history"):
+                meta["implementation_history"] = old["implementation_history"]
             meta["planned_total"] = max(int(old.get("planned_total") or 0), planned_total)
             meta["created_at"] = old.get("created_at")
             meta["job_spec"] = old.get("job_spec") or meta["job_spec"]
@@ -366,6 +404,9 @@ class BatchJobRunner:
                 and prev.get("config_hash") == task.config_hash
                 and prev.get("factor_window_mode") == task.factor_window_mode
                 and prev.get("factor_max_calendar_span") == task.factor_max_calendar_span
+                and prev.get("implementation_fingerprint")
+                == self.implementation.fingerprint
+                and prev.get("data_version") == self.context.data_version
                 and not force
             ):
                 skipped += 1
@@ -409,6 +450,7 @@ class BatchJobRunner:
                     "info": _round_floats(_compact_info(result.info)),
                     "elapsed_seconds": round(elapsed, 4),
                     "data_version": self.context.data_version,
+                    **self.implementation.metadata,
                 }
                 nav = result.daily["nav"].to_numpy().astype(np.float64)
                 np.save(self.nav_dir / f"{task.run_id}.npy", nav)
@@ -446,6 +488,7 @@ class BatchJobRunner:
                     "error": err,
                     "elapsed_seconds": round(elapsed, 4),
                     "data_version": self.context.data_version,
+                    **self.implementation.metadata,
                 }
                 failed.append(task.run_id)
             with self.results_path.open("a", encoding="utf-8") as fh:
@@ -474,6 +517,7 @@ class BatchJobRunner:
                 "last_status": rec["status"],
                 "data_version": self.context.data_version,
                 "spec_hash": self.spec_hash,
+                "implementation_fingerprint": self.implementation.fingerprint,
                 "updated_at": dt.datetime.now(dt.UTC).isoformat(),
             }
             _atomic_write_json(self.status_path, status)

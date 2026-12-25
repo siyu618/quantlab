@@ -277,6 +277,14 @@ def flatten_record(rec: dict[str, Any], *, window_mode: str | None = None) -> di
         "config_hash": rec.get("config_hash"),
         "elapsed_seconds": rec.get("elapsed_seconds"),
         "data_version": rec.get("data_version"),
+        "implementation_fingerprint": rec.get("implementation_fingerprint"),
+        "engine_hash": rec.get("engine_hash"),
+        "strategy_hash": rec.get("strategy_hash"),
+        "factor_hash": rec.get("factor_hash"),
+        "execution_hash": rec.get("execution_hash"),
+        "dependency_hash": rec.get("dependency_hash"),
+        "git_commit": rec.get("git_commit"),
+        "git_dirty_fingerprint": rec.get("git_dirty_fingerprint"),
     }
     for k in _NUMERIC_METRICS:
         row[k] = m.get(k)
@@ -921,20 +929,32 @@ def run_monte_carlo_group(
 
 
 def _mc_rows(exp: dict[str, Any], out: Path) -> list[dict[str, Any]]:
-    """Merge MC shard job results into one row per completed seed."""
+    """Merge MC shard job results into one row per completed seed.
+
+    Refuses to mix shards produced by different implementation fingerprints
+    (Phase 3.2 cache-integrity rule).
+    """
     by_seed: dict[int, dict[str, Any]] = {}
+    fingerprints: set[str] = set()
     for job in sorted(out.glob("monte_carlo*")):
         if not job.is_dir() or not (job / "results.jsonl").exists():
             continue
         for rec in load_batch_results(job):
             if rec.get("status") != "ok" or rec.get("seed") is None:
                 continue
+            if rec.get("implementation_fingerprint"):
+                fingerprints.add(str(rec["implementation_fingerprint"]))
             seed = int(rec["seed"])
             row = flatten_record(rec, window_mode="trading_days")
             row["seed"] = seed
             row["config_hash"] = rec.get("config_hash")
             row["config"] = rec.get("config") or {}
             by_seed[seed] = row
+    if len(fingerprints) > 1:
+        raise QuantlabError(
+            "refusing to merge Monte Carlo shards from different implementation "
+            f"fingerprints: {sorted(fingerprints)}"
+        )
     return [by_seed[s] for s in sorted(by_seed)]
 
 
