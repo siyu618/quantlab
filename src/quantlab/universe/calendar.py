@@ -85,6 +85,8 @@ class TradingCalendar:
                 is_reb = self._iso_week_key(d) != self._iso_week_key(prev)
             elif frequency == "monthly":
                 is_reb = (d.year, d.month) != (prev.year, prev.month)
+            elif frequency == "quarterly":
+                is_reb = (d.year, (d.month - 1) // 3) != (prev.year, (prev.month - 1) // 3)
             else:
                 raise ValueError(f"unsupported rebalance frequency {frequency!r}")
             if is_reb:

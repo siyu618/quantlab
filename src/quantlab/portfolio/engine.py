@@ -68,6 +68,12 @@ from quantlab.factors.compute import compute_factor_panel
 from quantlab.portfolio.config import PortfolioConfig
 from quantlab.portfolio.corporate_actions import resolve_corporate_actions
 from quantlab.portfolio.data import prepare_bars
+from quantlab.portfolio.selection import (
+    align_values,
+    risk_filter_active,
+    risk_filter_exclusions,
+    seeded_permutation,
+)
 from quantlab.strategies.registry import strategy_spec
 from quantlab.universe.calendar import TradingCalendar
 from quantlab.universe.universe import build_reference_universe
@@ -240,6 +246,9 @@ class _RebalancePlan:
     selection_stats: dict[str, int] = field(default_factory=dict)
     skipped: bool = False
     skip_reason: str | None = None
+    hold_only: bool = False
+    risk_excluded: int = 0
+    risk_reasons: dict[str, int] = field(default_factory=dict)
 
 
 def _empty(schema: dict[str, pl.DataType]) -> pl.DataFrame:
@@ -527,6 +536,14 @@ def run_portfolio_backtest(
     all_trade_dates: list[dt.date] | None = None,
     factor_window_mode: str = "valid_observations",
     factor_max_calendar_span: int | None = None,
+    prepared: pl.DataFrame | None = None,
+    prepared_stats: dict[str, Any] | None = None,
+    prepared_notes: list[str] | None = None,
+    factor_cache: dict[Any, pl.DataFrame] | None = None,
+    factor_date_cache: dict[Any, dict[dt.date, tuple[np.ndarray, np.ndarray]]] | None = None,
+    snapshot_cache: dict[Any, dict[dt.date, dict[str, np.ndarray]]] | None = None,
+    dense_cache: dict[Any, dict[str, np.ndarray]] | None = None,
+    presence_cache: dict[Any, tuple[np.ndarray, dict[dt.date, int]]] | None = None,
 ) -> PortfolioBacktestResult:
     t_start = time.perf_counter()
     timings: dict[str, float] = {}
@@ -573,14 +590,19 @@ def run_portfolio_backtest(
     ).unique(subset=["symbol"], keep="first")
 
     t0 = time.perf_counter()
-    prepared, prep_stats = prepare_bars(
-        bars,
-        trade_dates=cal_dates,
-        universe=universe,
-        adj_factors=adj_factors,
-        stock_dividends=stock_dividends,
-        notes=notes,
-    )
+    if prepared is not None:
+        prep_stats = dict(prepared_stats or {})
+        if prepared_notes:
+            notes.extend(prepared_notes)
+    else:
+        prepared, prep_stats = prepare_bars(
+            bars,
+            trade_dates=cal_dates,
+            universe=universe,
+            adj_factors=adj_factors,
+            stock_dividends=stock_dividends,
+            notes=notes,
+        )
     timings["prepare_bars"] = round(time.perf_counter() - t0, 4)
     if prepared.height == 0:
         raise BacktestError(
@@ -839,65 +861,157 @@ def run_portfolio_backtest(
 
     # ---------------------------------------- signal-date snapshot & factor
     t0 = time.perf_counter()
-    prep_ext = prepared.with_columns(
-        pl.col("amount")
-        .cast(pl.Float64)
-        .fill_null(0.0)
-        .rolling_mean(window_size=20, min_samples=20)
-        .over("symbol")
-        .alias("avg_amount_20")
-    )
-    snapshot_by_date: dict[dt.date, dict[str, np.ndarray]] = {}
-    if signal_dates:
-        snap_df = (
-            prep_ext.filter(pl.col("date").is_in(signal_dates))
-            .select(
-                "symbol",
-                "date",
-                "close",
-                "tradable",
-                "volume",
-                "amount",
-                "avg_amount_20",
-            )
-            .join(sym_map, on="symbol", how="inner")
+    lookup_key = (cal_dates[0], window[0], window[-1], tuple(signal_dates))
+    if snapshot_cache is not None and lookup_key in snapshot_cache:
+        snapshot_by_date = snapshot_cache[lookup_key]
+    else:
+        prep_ext = prepared.with_columns(
+            pl.col("amount")
+            .cast(pl.Float64)
+            .fill_null(0.0)
+            .rolling_mean(window_size=20, min_samples=20)
+            .over("symbol")
+            .alias("avg_amount_20")
         )
-        for key, sub in snap_df.partition_by("date", as_dict=True).items():
-            d = key[0] if isinstance(key, tuple) else key
-            sub = sub.sort("col")
-            snapshot_by_date[d] = {
-                "cols": np.asarray(sub["col"].to_numpy(), dtype=np.int64),
-                "close": np.asarray(sub["close"].to_numpy(), dtype=np.float64),
-                "tradable": np.asarray(sub["tradable"].to_numpy(), dtype=bool),
-                "volume": np.asarray(sub["volume"].to_numpy(), dtype=np.float64),
-                "avg_amount_20": np.asarray(
-                    sub["avg_amount_20"].fill_null(float("nan")).to_numpy(),
-                    dtype=np.float64,
-                ),
-            }
-    factor_by_date: dict[dt.date, tuple[np.ndarray, np.ndarray]] = {}
-    factor_version = None
-    if spec.requires_factor and plans:
-        factor_panel = compute_factor_panel(
+        snapshot_by_date = {}
+        if signal_dates:
+            snap_df = (
+                prep_ext.filter(pl.col("date").is_in(signal_dates))
+                .select(
+                    "symbol",
+                    "date",
+                    "close",
+                    "tradable",
+                    "volume",
+                    "amount",
+                    "avg_amount_20",
+                )
+                .join(sym_map, on="symbol", how="inner")
+            )
+            for key, sub in snap_df.partition_by("date", as_dict=True).items():
+                d = key[0] if isinstance(key, tuple) else key
+                sub = sub.sort("col")
+                snapshot_by_date[d] = {
+                    "cols": np.asarray(sub["col"].to_numpy(), dtype=np.int64),
+                    "close": np.asarray(sub["close"].to_numpy(), dtype=np.float64),
+                    "tradable": np.asarray(sub["tradable"].to_numpy(), dtype=bool),
+                    "volume": np.asarray(sub["volume"].to_numpy(), dtype=np.float64),
+                    "avg_amount_20": np.asarray(
+                        sub["avg_amount_20"].fill_null(float("nan")).to_numpy(),
+                        dtype=np.float64,
+                    ),
+                }
+        if snapshot_cache is not None:
+            snapshot_cache[lookup_key] = snapshot_by_date
+
+    def _get_factor_panel(factor_name: str, lookback: int) -> pl.DataFrame:
+        key = (
+            factor_name,
+            int(lookback),
+            str(factor_window_mode),
+            factor_max_calendar_span,
+            cal_dates[0],
+            cal_dates[-1],
+        )
+        if factor_cache is not None and key in factor_cache:
+            return factor_cache[key]
+        panel = compute_factor_panel(
             prepared,
-            config.factor,
-            config.lookback_days,
+            factor_name,
+            lookback,
             window_mode=factor_window_mode,
             max_calendar_span=factor_max_calendar_span,
             calendar=cal_dates,
         )
-        factor_version = f"{config.factor}_w{config.lookback_days}_v{spec.version}"
-        if factor_panel.height:
+        if factor_cache is not None:
+            factor_cache[key] = panel
+        return panel
+
+    def _factor_by_date(factor_name: str, lookback: int):
+        dkey = (
+            "fbd",
+            factor_name,
+            int(lookback),
+            str(factor_window_mode),
+            factor_max_calendar_span,
+            cal_dates[0],
+            tuple(signal_dates),
+        )
+        if factor_date_cache is not None and dkey in factor_date_cache:
+            return factor_date_cache[dkey]
+        out: dict[dt.date, tuple[np.ndarray, np.ndarray]] = {}
+        if not plans:
+            if factor_date_cache is not None:
+                factor_date_cache[dkey] = out
+            return out
+        panel = _get_factor_panel(factor_name, lookback)
+        if panel is not None and panel.height:
             fp_sel = (
-                factor_panel.filter(pl.col("date").is_in(signal_dates))
+                panel.filter(pl.col("date").is_in(signal_dates))
                 .join(sym_map, on="symbol", how="inner")
+                .sort("col")
             )
             for key, sub in fp_sel.partition_by("date", as_dict=True).items():
                 d = key[0] if isinstance(key, tuple) else key
-                factor_by_date[d] = (
+                out[d] = (
                     np.asarray(sub["col"].to_numpy(), dtype=np.int64),
                     np.asarray(sub["factor_value"].to_numpy(), dtype=np.float64),
                 )
+        if factor_date_cache is not None:
+            factor_date_cache[dkey] = out
+        return out
+
+    factor_by_date: dict[dt.date, tuple[np.ndarray, np.ndarray]] = {}
+    factor_version = None
+    if spec.requires_factor and plans:
+        factor_by_date = _factor_by_date(config.factor, config.lookback_days)
+        factor_version = f"{config.factor}_w{config.lookback_days}_v{spec.version}"
+
+    # Extra factors needed only by point-in-time risk filters.
+    filters_active = risk_filter_active(config)
+    filter_reversal_by_date: dict[dt.date, tuple[np.ndarray, np.ndarray]] = {}
+    filter_volatility_by_date: dict[dt.date, tuple[np.ndarray, np.ndarray]] = {}
+    if filters_active and plans:
+        if (
+            config.filter_exclude_reversal_top_n > 0
+            or config.filter_exclude_reversal_top_pct > 0
+            or config.filter_exclude_decline_pct > 0
+        ):
+            filter_reversal_by_date = _factor_by_date("reversal_20", 20)
+        if config.filter_exclude_high_volatility_pct > 0:
+            filter_volatility_by_date = _factor_by_date("volatility_20", 20)
+
+    # Trailing bar-presence matrix for PIT gap / recent-resume filters.
+    presence: np.ndarray | None = None
+    date_to_cal_row: dict[dt.date, int] | None = None
+    if filters_active and plans and (
+        config.filter_exclude_recent_gap_days > 0
+        or config.filter_exclude_recent_resume_gap > 0
+    ):
+        pkey = (cal_dates[0], cal_dates[-1], int(prepared.height), n_syms)
+        if presence_cache is not None and pkey in presence_cache:
+            presence, date_to_cal_row = presence_cache[pkey]
+        else:
+            present = np.zeros((len(cal_dates), n_syms), dtype=bool)
+            if prepared.height:
+                dmap = pl.DataFrame(
+                    {"date": cal_dates, "row": np.arange(len(cal_dates), dtype=np.int64)}
+                )
+                j = (
+                    prepared.select(
+                        pl.col("symbol").cast(pl.String), pl.col("date").cast(pl.Date)
+                    )
+                    .join(dmap, on="date", how="inner")
+                    .join(sym_map, on="symbol", how="inner")
+                )
+                present[
+                    j["row"].to_numpy().astype(np.int64),
+                    j["col"].to_numpy().astype(np.int64),
+                ] = True
+            date_to_cal_row = {d: i for i, d in enumerate(cal_dates)}
+            if presence_cache is not None:
+                presence_cache[pkey] = (present, date_to_cal_row)
+            presence = present
     timings["factor_and_snapshot"] = round(time.perf_counter() - t0, 4)
     timings["schedule"] = round(
         timings.get("schedule", 0.0) + (time.perf_counter() - t0), 4
@@ -906,6 +1020,12 @@ def run_portfolio_backtest(
     # ------------------------------------------------------ selection plans
     t0 = time.perf_counter()
     filter_reason_counts: Counter = Counter()
+    risk_filter_totals: Counter = Counter()
+    risk_pool_total = 0
+    risk_pool_after = 0
+    risk_rebalances = 0
+    buy_and_hold_holds = 0
+    frozen_buy_hold_cols: np.ndarray | None = None
     signal_rows: list[dict[str, Any]] = []
     selection_candidates_total = 0
     eligible_total = 0
@@ -913,6 +1033,17 @@ def run_portfolio_backtest(
     st_excluded_true_total = 0
     st_excluded_unknown_total = 0
     rebalances_skipped = 0
+
+    def _aligned_factor(
+        by_date: dict[dt.date, tuple[np.ndarray, np.ndarray]],
+        d: dt.date,
+        cols: np.ndarray,
+    ) -> np.ndarray:
+        sub = by_date.get(d)
+        if sub is None:
+            return np.full(len(cols), np.nan, dtype=np.float64)
+        return align_values(sub[0], sub[1], cols)
+
     for plan in plans:
         sig_ord = plan.signal_date.toordinal()
         exec_ord = plan.date.toordinal()
@@ -933,218 +1064,22 @@ def run_portfolio_backtest(
         eligible_plan = 0
         st_excluded_true_plan = 0
         st_excluded_unknown_plan = 0
-        if spec.selection_mode == "factor_top_k":
-            sub = factor_by_date.get(plan.signal_date)
-            if sub is not None and len(sub[0]):
-                cols, vals = sub
-                finite = np.isfinite(vals)
-                candidates_plan = int(finite.sum())
-                if finite.any():
-                    cols_f = cols[finite]
-                    vals_f = vals[finite]
-                    snap_aligned = _snapshot_lookup(snap, cols_f)
-                    keep, reasons = _filter_candidates(
-                        cols_f,
-                        snap_aligned,
-                        list_ord=list_ord,
-                        delist_ord=delist_ord,
-                        list_pos=list_pos,
-                        sig_ord=sig_ord,
-                        sig_list_pos=sig_list_pos,
-                        exec_ord=exec_ord,
-                        market_ok=market_ok,
-                        board_ok=board_ok,
-                        custom_ok=custom_ok,
-                        st_true_mask=st_true_mask,
-                        st_unknown_mask=st_unknown_mask,
-                        config=config,
-                    )
-                    filter_reason_counts.update(reasons)
-                    st_excluded_true_plan = int(reasons.get("st", 0))
-                    st_excluded_unknown_plan = int(reasons.get("st_unknown_strict", 0))
-                    cand_cols = cols_f[keep]
-                    cand_vals = vals_f[keep]
-                    eligible_plan = len(cand_cols)
-                    if len(cand_cols):
-                        if spec.direction == "top":
-                            order = np.lexsort((cand_cols, -cand_vals))
-                        else:
-                            order = np.lexsort((cand_cols, cand_vals))
-                        cap_k = config.top_n
-                        if config.max_positions > 0:
-                            cap_k = min(cap_k, config.max_positions)
-                        k = min(cap_k, len(order))
-                        ranked = order[:k]
-                        sel_cols = cand_cols[ranked]
-                        n_sel = len(sel_cols)
-                        if n_sel:
-                            w = min(config.max_weight, (1.0 - config.cash_buffer) / n_sel)
-                            sel_weights = np.full(n_sel, w, dtype=np.float64)
-                            for rank_i, idx in enumerate(ranked, start=1):
-                                c = int(cand_cols[idx])
-                                selection_info[c] = (
-                                    float(w),
-                                    float(cand_vals[idx]),
-                                    rank_i,
-                                )
-                                sel_signal_rows.append(
-                                    {
-                                        "date": plan.signal_date,
-                                        "execution_date": plan.date,
-                                        "symbol": symbols[c],
-                                        "factor": config.factor,
-                                        "factor_value": float(cand_vals[idx]),
-                                        "rank": rank_i,
-                                        "selected": True,
-                                        "target_weight": float(w),
-                                        "candidates": candidates_plan,
-                                        "eligible": eligible_plan,
-                                        "selected_count": n_sel,
-                                    }
-                                )
-        elif spec.selection_mode == "equal_weight_all":
-            if snap is not None and len(snap.get("cols", [])):
-                cols = snap["cols"]
-                candidates_plan = len(cols)
-                snap_self = {
-                    "has": np.ones(len(cols), dtype=bool),
-                    "close": snap["close"],
-                    "tradable": snap["tradable"],
-                    "volume": snap["volume"],
-                    "avg_amount_20": snap["avg_amount_20"],
-                }
-                keep, reasons = _filter_candidates(
-                    cols,
-                    snap_self,
-                    list_ord=list_ord,
-                    delist_ord=delist_ord,
-                    list_pos=list_pos,
-                    sig_ord=sig_ord,
-                    sig_list_pos=sig_list_pos,
-                    exec_ord=exec_ord,
-                    market_ok=market_ok,
-                    board_ok=board_ok,
-                    custom_ok=custom_ok,
-                    st_true_mask=st_true_mask,
-                    st_unknown_mask=st_unknown_mask,
-                    config=config,
-                )
-                filter_reason_counts.update(reasons)
-                st_excluded_true_plan = int(reasons.get("st", 0))
-                st_excluded_unknown_plan = int(reasons.get("st_unknown_strict", 0))
-                cand_cols = np.sort(cols[keep])
-                eligible_plan = len(cand_cols)
-                sel_cols = cand_cols[: config.max_positions] if config.max_positions > 0 else cand_cols
-                n_sel = len(sel_cols)
-                if n_sel:
-                    w = min(config.max_weight, (1.0 - config.cash_buffer) / n_sel)
-                    sel_weights = np.full(n_sel, w, dtype=np.float64)
-                    for rank_i, c in enumerate(sel_cols, start=1):
-                        selection_info[int(c)] = (float(w), None, rank_i)
-                        sel_signal_rows.append(
-                            {
-                                "date": plan.signal_date,
-                                "execution_date": plan.date,
-                                "symbol": symbols[int(c)],
-                                "factor": None,
-                                "factor_value": None,
-                                "rank": rank_i,
-                                "selected": True,
-                                "target_weight": float(w),
-                                "candidates": candidates_plan,
-                                "eligible": eligible_plan,
-                                "selected_count": n_sel,
-                            }
-                        )
-        else:  # custom_weights
-            if snap is not None and len(snap.get("cols", [])):
-                cols = snap["cols"]
-                candidates_plan = int(sum(1 for c in cols if int(c) in custom_weight_by_col))
-                snap_self = {
-                    "has": np.ones(len(cols), dtype=bool),
-                    "close": snap["close"],
-                    "tradable": snap["tradable"],
-                    "volume": snap["volume"],
-                    "avg_amount_20": snap["avg_amount_20"],
-                }
-                keep, reasons = _filter_candidates(
-                    cols,
-                    snap_self,
-                    list_ord=list_ord,
-                    delist_ord=delist_ord,
-                    list_pos=list_pos,
-                    sig_ord=sig_ord,
-                    sig_list_pos=sig_list_pos,
-                    exec_ord=exec_ord,
-                    market_ok=market_ok,
-                    board_ok=board_ok,
-                    custom_ok=custom_ok,
-                    st_true_mask=st_true_mask,
-                    st_unknown_mask=st_unknown_mask,
-                    config=config,
-                )
-                filter_reason_counts.update(reasons)
-                st_excluded_true_plan = int(reasons.get("st", 0))
-                st_excluded_unknown_plan = int(reasons.get("st_unknown_strict", 0))
-                cand_cols = np.array(
-                    sorted(int(c) for c in cols[keep] if int(c) in custom_weight_by_col),
-                    dtype=np.int64,
-                )
-                eligible_plan = len(cand_cols)
-                cand_order = sorted(
-                    range(len(cand_cols)),
-                    key=lambda i: (-custom_weight_by_col[int(cand_cols[i])], int(cand_cols[i])),
-                )
-                if config.max_positions > 0:
-                    cand_order = cand_order[: config.max_positions]
-                if cand_order:
-                    sel_cols = cand_cols[cand_order]
-                    sel_weights = np.array(
-                        [custom_weight_by_col[int(c)] for c in sel_cols], dtype=np.float64
-                    )
-                n_sel = len(sel_cols)
-                for rank_i, c in enumerate(sel_cols, start=1):
-                    c_int = int(c)
-                    w = float(custom_weight_by_col[c_int])
-                    selection_info[c_int] = (w, None, rank_i)
-                    sel_signal_rows.append(
-                        {
-                            "date": plan.signal_date,
-                            "execution_date": plan.date,
-                            "symbol": symbols[c_int],
-                            "factor": None,
-                            "factor_value": None,
-                            "rank": rank_i,
-                            "selected": True,
-                            "target_weight": w,
-                            "candidates": candidates_plan,
-                            "eligible": eligible_plan,
-                            "selected_count": n_sel,
-                        }
-                    )
-        # Minimum-holdings guard: skip the rebalance (keep current positions) when
-        # fewer eligible/selected names exist than the configured minimum.
-        if config.min_positions > 0 and len(sel_cols) < config.min_positions:
-            plan.skipped = True
-            plan.skip_reason = "min_positions_not_met"
-            sel_cols = np.array([], dtype=np.int64)
-            sel_weights = np.array([], dtype=np.float64)
-            selection_info = {}
-        else:
-            signal_rows.extend(sel_signal_rows)
-        # Benchmark candidates: same eligible universe (all snapshot symbols)
+
+        # Base point-in-time eligible universe from the signal-date snapshot
+        # (same base filters used for the equal-weight benchmark).
+        universe_cols = np.array([], dtype=np.int64)
         if snap is not None and len(snap.get("cols", [])):
-            bcols = snap["cols"]
-            snap_b = {
-                "has": np.ones(len(bcols), dtype=bool),
+            cols = snap["cols"]
+            snap_self = {
+                "has": np.ones(len(cols), dtype=bool),
                 "close": snap["close"],
                 "tradable": snap["tradable"],
                 "volume": snap["volume"],
                 "avg_amount_20": snap["avg_amount_20"],
             }
-            bkeep, _breasons = _filter_candidates(
-                bcols,
-                snap_b,
+            bkeep, breasons = _filter_candidates(
+                cols,
+                snap_self,
                 list_ord=list_ord,
                 delist_ord=delist_ord,
                 list_pos=list_pos,
@@ -1158,7 +1093,269 @@ def run_portfolio_backtest(
                 st_unknown_mask=st_unknown_mask,
                 config=config,
             )
-            bench_candidates = np.sort(bcols[bkeep])
+            filter_reason_counts.update(breasons)
+            st_excluded_true_plan = int(breasons.get("st", 0))
+            st_excluded_unknown_plan = int(breasons.get("st_unknown_strict", 0))
+            universe_cols = np.sort(cols[bkeep])
+        candidates_plan = len(universe_cols)
+
+        # Phase 3.1 PIT risk filters over the base eligible universe.
+        allowed = np.ones(candidates_plan, dtype=bool)
+        plan_risk_reasons: dict[str, int] = {}
+        if filters_active and candidates_plan:
+            snap_u = _snapshot_lookup(snap, universe_cols)
+            rev_vals = (
+                _aligned_factor(filter_reversal_by_date, plan.signal_date, universe_cols)
+                if filter_reversal_by_date
+                else None
+            )
+            vol_vals = (
+                _aligned_factor(filter_volatility_by_date, plan.signal_date, universe_cols)
+                if filter_volatility_by_date
+                else None
+            )
+            excluded, rc = risk_filter_exclusions(
+                universe_cols,
+                signal_date=plan.signal_date,
+                reversal_vals=rev_vals,
+                volatility_vals=vol_vals,
+                amount20_vals=snap_u["avg_amount_20"],
+                present=presence,
+                date_to_cal_row=date_to_cal_row,
+                config=config,
+            )
+            allowed = ~excluded
+            plan_risk_reasons = dict(rc)
+            risk_filter_totals.update(rc)
+            risk_pool_total += candidates_plan
+            risk_pool_after += int(allowed.sum())
+            risk_rebalances += 1
+        plan.risk_excluded = int((~allowed).sum()) if candidates_plan else 0
+        plan.risk_reasons = plan_risk_reasons
+
+        if spec.selection_mode in ("factor_top_k", "factor_rank_band", "factor_quantile_group"):
+            if candidates_plan:
+                fv = _aligned_factor(factor_by_date, plan.signal_date, universe_cols)
+                fidx = np.flatnonzero(np.isfinite(fv))
+                fcols = universe_cols[fidx]
+                fvals = fv[fidx]
+                fallowed = allowed[fidx]
+                eligible_plan = int(fallowed.sum())
+                if len(fcols):
+                    sort_key = -fvals if spec.direction == "top" else fvals
+                    order = np.lexsort((fcols, sort_key))
+                    rcols = fcols[order]
+                    rvals = fvals[order]
+                    rallowed = fallowed[order]
+                    sel_fvals = np.array([], dtype=np.float64)
+                    if spec.selection_mode == "factor_top_k":
+                        cap_k = config.top_n
+                        if config.max_positions > 0:
+                            cap_k = min(cap_k, config.max_positions)
+                        sel_idx = np.flatnonzero(rallowed)[:cap_k]
+                        sel_cols = rcols[sel_idx]
+                        sel_fvals = rvals[sel_idx]
+                    elif spec.selection_mode == "factor_rank_band":
+                        end_r = config.rank_end if config.rank_end > 0 else len(rcols)
+                        lo = config.rank_start - 1
+                        hi = min(end_r, len(rcols))
+                        if lo < hi:
+                            bcols = rcols[lo:hi]
+                            bvals = rvals[lo:hi]
+                            ballowed = rallowed[lo:hi]
+                            if config.rank_sample == "random":
+                                perm = seeded_permutation(
+                                    len(bcols), config.random_seed, plan.signal_date
+                                )
+                                picks: list[int] = []
+                                for j in perm:
+                                    if ballowed[int(j)]:
+                                        picks.append(int(j))
+                                        if len(picks) >= config.top_n:
+                                            break
+                                idx = np.asarray(picks, dtype=np.int64)
+                                sel_cols = bcols[idx]
+                                sel_fvals = bvals[idx]
+                            else:
+                                sel_cols = bcols[ballowed]
+                                sel_fvals = bvals[ballowed]
+                    else:  # factor_quantile_group
+                        n_rank = len(rcols)
+                        g = config.rank_group
+                        groups = config.rank_groups
+                        lo = int(math.floor((g - 1) * n_rank / groups))
+                        hi = int(math.floor(g * n_rank / groups))
+                        if hi <= lo and lo < n_rank:
+                            hi = lo + 1
+                        gcols = rcols[lo:hi]
+                        gvals = rvals[lo:hi]
+                        gallowed = rallowed[lo:hi]
+                        sel_cols = gcols[gallowed]
+                        sel_fvals = gvals[gallowed]
+                    n_sel = len(sel_cols)
+                    if n_sel:
+                        w = min(config.max_weight, (1.0 - config.cash_buffer) / n_sel)
+                        sel_weights = np.full(n_sel, w, dtype=np.float64)
+                        for rank_i, (c, v) in enumerate(
+                            zip(sel_cols, sel_fvals, strict=True), start=1
+                        ):
+                            c_int = int(c)
+                            selection_info[c_int] = (float(w), float(v), rank_i)
+                            sel_signal_rows.append(
+                                {
+                                    "date": plan.signal_date,
+                                    "execution_date": plan.date,
+                                    "symbol": symbols[c_int],
+                                    "factor": config.factor,
+                                    "factor_value": float(v),
+                                    "rank": rank_i,
+                                    "selected": True,
+                                    "target_weight": float(w),
+                                    "candidates": candidates_plan,
+                                    "eligible": eligible_plan,
+                                    "selected_count": n_sel,
+                                }
+                            )
+                    else:
+                        sel_weights = np.array([], dtype=np.float64)
+        elif spec.selection_mode in ("random_selection", "random_buy_and_hold"):
+            eligible_plan = int(allowed.sum())
+            is_buy_hold = spec.selection_mode == "random_buy_and_hold"
+            if is_buy_hold and frozen_buy_hold_cols is not None:
+                plan.skipped = True
+                plan.skip_reason = "buy_and_hold"
+                plan.hold_only = True
+                buy_and_hold_holds += 1
+            else:
+                if candidates_plan:
+                    perm = seeded_permutation(
+                        candidates_plan, config.random_seed, plan.signal_date
+                    )
+                    picks = []
+                    for j in perm:
+                        jj = int(j)
+                        if allowed[jj]:
+                            picks.append(jj)
+                            if len(picks) >= config.top_n:
+                                break
+                    if picks:
+                        sel_cols = universe_cols[np.asarray(picks, dtype=np.int64)]
+                if is_buy_hold:
+                    frozen_buy_hold_cols = sel_cols.copy()
+                n_sel = len(sel_cols)
+                if n_sel:
+                    w = min(config.max_weight, (1.0 - config.cash_buffer) / n_sel)
+                    sel_weights = np.full(n_sel, w, dtype=np.float64)
+                    for rank_i, c in enumerate(sel_cols, start=1):
+                        c_int = int(c)
+                        selection_info[c_int] = (float(w), None, rank_i)
+                        sel_signal_rows.append(
+                            {
+                                "date": plan.signal_date,
+                                "execution_date": plan.date,
+                                "symbol": symbols[c_int],
+                                "factor": None,
+                                "factor_value": None,
+                                "rank": rank_i,
+                                "selected": True,
+                                "target_weight": float(w),
+                                "candidates": candidates_plan,
+                                "eligible": eligible_plan,
+                                "selected_count": n_sel,
+                            }
+                        )
+                else:
+                    sel_weights = np.array([], dtype=np.float64)
+        elif spec.selection_mode == "equal_weight_all":
+            eligible_plan = int(allowed.sum())
+            sel_cols = universe_cols[allowed]
+            if config.max_positions > 0:
+                sel_cols = sel_cols[: config.max_positions]
+            n_sel = len(sel_cols)
+            if n_sel:
+                w = min(config.max_weight, (1.0 - config.cash_buffer) / n_sel)
+                sel_weights = np.full(n_sel, w, dtype=np.float64)
+                for rank_i, c in enumerate(sel_cols, start=1):
+                    c_int = int(c)
+                    selection_info[c_int] = (float(w), None, rank_i)
+                    sel_signal_rows.append(
+                        {
+                            "date": plan.signal_date,
+                            "execution_date": plan.date,
+                            "symbol": symbols[c_int],
+                            "factor": None,
+                            "factor_value": None,
+                            "rank": rank_i,
+                            "selected": True,
+                            "target_weight": float(w),
+                            "candidates": candidates_plan,
+                            "eligible": eligible_plan,
+                            "selected_count": n_sel,
+                        }
+                    )
+            else:
+                sel_weights = np.array([], dtype=np.float64)
+        else:  # custom_weights
+            eligible_plan = int(
+                sum(1 for c in universe_cols[allowed] if int(c) in custom_weight_by_col)
+            )
+            cand_cols = np.array(
+                sorted(int(c) for c in universe_cols[allowed] if int(c) in custom_weight_by_col),
+                dtype=np.int64,
+            )
+            cand_order = sorted(
+                range(len(cand_cols)),
+                key=lambda i: (-custom_weight_by_col[int(cand_cols[i])], int(cand_cols[i])),
+            )
+            if config.max_positions > 0:
+                cand_order = cand_order[: config.max_positions]
+            if cand_order:
+                sel_cols = cand_cols[cand_order]
+                sel_weights = np.array(
+                    [custom_weight_by_col[int(c)] for c in sel_cols], dtype=np.float64
+                )
+            n_sel = len(sel_cols)
+            for rank_i, c in enumerate(sel_cols, start=1):
+                c_int = int(c)
+                w = float(custom_weight_by_col[c_int])
+                selection_info[c_int] = (w, None, rank_i)
+                sel_signal_rows.append(
+                    {
+                        "date": plan.signal_date,
+                        "execution_date": plan.date,
+                        "symbol": symbols[c_int],
+                        "factor": None,
+                        "factor_value": None,
+                        "rank": rank_i,
+                        "selected": True,
+                        "target_weight": w,
+                        "candidates": candidates_plan,
+                        "eligible": eligible_plan,
+                        "selected_count": n_sel,
+                    }
+                )
+
+        # Minimum-holdings guard: skip the rebalance (keep current positions) when
+        # fewer eligible/selected names exist than the configured minimum.
+        if (
+            not plan.skipped
+            and config.min_positions > 0
+            and len(sel_cols) < config.min_positions
+        ):
+            plan.skipped = True
+            plan.skip_reason = "min_positions_not_met"
+            sel_cols = np.array([], dtype=np.int64)
+            sel_weights = np.array([], dtype=np.float64)
+            selection_info = {}
+        elif not plan.skipped:
+            signal_rows.extend(sel_signal_rows)
+        # Benchmark candidates: base eligible universe (optionally risk-filtered).
+        if snap is not None and len(snap.get("cols", [])) and len(universe_cols):
+            bench_candidates = (
+                universe_cols[allowed]
+                if config.apply_risk_filters_to_benchmark
+                else universe_cols
+            )
         else:
             bench_candidates = np.array([], dtype=np.int64)
         plan.target_cols = sel_cols
@@ -1169,41 +1366,94 @@ def run_portfolio_backtest(
             "candidates": int(candidates_plan),
             "eligible": int(eligible_plan),
             "selected": int(len(sel_cols)),
+            "risk_excluded": int(plan.risk_excluded),
+            "risk_pool": int(candidates_plan),
             "st_excluded_true": int(st_excluded_true_plan),
             "st_excluded_unknown": int(st_excluded_unknown_plan),
             "benchmark_eligible": int(len(bench_candidates)),
-            "skipped_min_positions": 1 if plan.skipped else 0,
+            "skipped_min_positions": 1 if plan.skip_reason == "min_positions_not_met" else 0,
+            "buy_and_hold_hold": 1 if plan.hold_only else 0,
         }
         selection_candidates_total += candidates_plan
         eligible_total += eligible_plan
         selected_total += len(sel_cols)
         st_excluded_true_total += st_excluded_true_plan
         st_excluded_unknown_total += st_excluded_unknown_plan
-        if plan.skipped:
+        if plan.skip_reason == "min_positions_not_met":
             rebalances_skipped += 1
     plans_by_row = {p.row: p for p in plans}
+    risk_filter_info = {
+        "enabled": bool(filters_active),
+        "rebalances": int(risk_rebalances),
+        "pool_total": int(risk_pool_total),
+        "pool_after_filters": int(risk_pool_after),
+        "excluded_total": int(sum(risk_filter_totals.values())),
+        "excluded_by_reason": dict(sorted(risk_filter_totals.items())),
+        "rules": {
+            "exclude_reversal_top_n": config.filter_exclude_reversal_top_n,
+            "exclude_reversal_top_pct": config.filter_exclude_reversal_top_pct,
+            "exclude_low_liquidity_pct": config.filter_exclude_low_liquidity_pct,
+            "exclude_high_volatility_pct": config.filter_exclude_high_volatility_pct,
+            "exclude_recent_gap_days": config.filter_exclude_recent_gap_days,
+            "exclude_recent_resume_gap": config.filter_exclude_recent_resume_gap,
+            "exclude_recent_resume_lookback": config.filter_exclude_recent_resume_lookback,
+            "exclude_decline_pct": config.filter_exclude_decline_pct,
+            "apply_to_benchmark": config.apply_risk_filters_to_benchmark,
+        },
+        "note": (
+            "Risk filters are point-in-time only (signal-date close/amount, trailing bar "
+            "presence, backward-looking reversal_20/volatility_20). Cross-sectional top-N / "
+            "percentile exclusions are computed on the base eligible universe at each signal "
+            "date; future delisting/ST status is never used for selection."
+        ),
+    }
     timings["selection"] = round(time.perf_counter() - t0, 4)
 
     # -------------------------------------------------------- dense matrices
     t0 = time.perf_counter()
-    date_map = pl.DataFrame({"date": window, "row": np.arange(n_days, dtype=np.int64)})
-    win_df = (
-        prepared.filter(pl.col("date").is_in(window))
-        .join(date_map, on="date", how="inner")
-        .join(sym_map, on="symbol", how="inner")
+    mkey = (
+        window[0],
+        window[-1],
+        n_days,
+        symbols[0] if symbols else "",
+        symbols[-1] if symbols else "",
+        n_syms,
+        int(prepared.height),
     )
-    rows_idx = win_df["row"].to_numpy().astype(np.int64)
-    cols_idx = win_df["col"].to_numpy().astype(np.int64)
-    close_mat = np.full((n_days, n_syms), np.nan, dtype=np.float64)
-    open_mat = np.full((n_days, n_syms), np.nan, dtype=np.float64)
-    volume_mat = np.zeros((n_days, n_syms), dtype=np.float64)
-    valid_mat = np.zeros((n_days, n_syms), dtype=bool)
-    tradable_mat = np.zeros((n_days, n_syms), dtype=bool)
-    close_mat[rows_idx, cols_idx] = win_df["close"].to_numpy().astype(np.float64)
-    open_mat[rows_idx, cols_idx] = win_df["open"].to_numpy().astype(np.float64)
-    volume_mat[rows_idx, cols_idx] = win_df["volume"].to_numpy().astype(np.float64)
-    valid_mat[rows_idx, cols_idx] = True
-    tradable_mat[rows_idx, cols_idx] = win_df["tradable"].to_numpy().astype(bool)
+    if dense_cache is not None and mkey in dense_cache:
+        cached = dense_cache[mkey]
+        close_mat = cached["close"]
+        open_mat = cached["open"]
+        volume_mat = cached["volume"]
+        valid_mat = cached["valid"]
+        tradable_mat = cached["tradable"]
+    else:
+        date_map = pl.DataFrame({"date": window, "row": np.arange(n_days, dtype=np.int64)})
+        win_df = (
+            prepared.filter(pl.col("date").is_in(window))
+            .join(date_map, on="date", how="inner")
+            .join(sym_map, on="symbol", how="inner")
+        )
+        rows_idx = win_df["row"].to_numpy().astype(np.int64)
+        cols_idx = win_df["col"].to_numpy().astype(np.int64)
+        close_mat = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+        open_mat = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+        volume_mat = np.zeros((n_days, n_syms), dtype=np.float64)
+        valid_mat = np.zeros((n_days, n_syms), dtype=bool)
+        tradable_mat = np.zeros((n_days, n_syms), dtype=bool)
+        close_mat[rows_idx, cols_idx] = win_df["close"].to_numpy().astype(np.float64)
+        open_mat[rows_idx, cols_idx] = win_df["open"].to_numpy().astype(np.float64)
+        volume_mat[rows_idx, cols_idx] = win_df["volume"].to_numpy().astype(np.float64)
+        valid_mat[rows_idx, cols_idx] = True
+        tradable_mat[rows_idx, cols_idx] = win_df["tradable"].to_numpy().astype(bool)
+        if dense_cache is not None:
+            dense_cache[mkey] = {
+                "close": close_mat,
+                "open": open_mat,
+                "volume": volume_mat,
+                "valid": valid_mat,
+                "tradable": tradable_mat,
+            }
     timings["matrices"] = round(time.perf_counter() - t0, 4)
 
     index_nav, index_dd, index_info = _prepare_index_benchmark(index_bars, config, window, notes)
@@ -1283,6 +1533,12 @@ def run_portfolio_backtest(
         "unknown_limit": 0,
     }
     cash_constrained_orders = 0
+    min_commission_orders = 0
+    min_commission_extra_cost = 0.0
+    liquidity_reduced_orders = 0
+    liquidity_rejected_orders = 0
+    lot_rounding_gap_total = 0.0
+    rebalance_equity_total = 0.0
     bench_rebalances = 0
     strategy_rebalances = 0
     order_counter = 0
@@ -1680,7 +1936,10 @@ def run_portfolio_backtest(
                     target_value = w * equity_open
                     rule = lot_rules[col]
                     max_shares = int(math.floor(target_value / op + 1e-9))
-                    target_shares_map[col] = max(0, rule.align_buy(max_shares))
+                    target_shares = max(0, rule.align_buy(max_shares))
+                    target_shares_map[col] = target_shares
+                    lot_rounding_gap_total += max(0.0, target_value - target_shares * op)
+                rebalance_equity_total += equity_open
 
                 # ---- sells first (symbol order)
                 held_cols = np.nonzero(strategy_shares > 0)[0]
@@ -1787,6 +2046,7 @@ def run_portfolio_backtest(
                                     factor=config.factor or None,
                                     counters=rejection_counters,
                                 )
+                                liquidity_rejected_orders += 1
                                 continue
                             sell_qty = allowed
                             liquidity_reduced = True
@@ -1796,6 +2056,13 @@ def run_portfolio_backtest(
                     stamp = fees["stamp_duty"]
                     transfer = fees["transfer_fee"]
                     notional = fees["notional"]
+                    if liquidity_reduced:
+                        liquidity_reduced_orders += 1
+                    if config.min_commission > 0 and notional * config.commission_rate < config.min_commission:
+                        min_commission_orders += 1
+                        min_commission_extra_cost += commission - round(
+                            notional * config.commission_rate, 2
+                        )
                     proceeds = notional - commission - stamp - transfer
                     shares_before = current
                     basis_before = float(strategy_cost_basis[col])
@@ -1951,6 +2218,7 @@ def run_portfolio_backtest(
                                     factor=config.factor or None,
                                     counters=rejection_counters,
                                 )
+                                liquidity_rejected_orders += 1
                                 continue
                             buy_qty = cap_qty
                             liquidity_reduced = True
@@ -1984,6 +2252,13 @@ def run_portfolio_backtest(
                     commission = fees["commission"]
                     transfer = fees["transfer_fee"]
                     notional = fees["notional"]
+                    if liquidity_reduced:
+                        liquidity_reduced_orders += 1
+                    if config.min_commission > 0 and notional * config.commission_rate < config.min_commission:
+                        min_commission_orders += 1
+                        min_commission_extra_cost += commission - round(
+                            notional * config.commission_rate, 2
+                        )
                     cost = notional + commission + transfer
                     if cost > strategy_cash + 1e-6:
                         raise BacktestError(
@@ -2658,7 +2933,11 @@ def run_portfolio_backtest(
         "lookback_days": config.lookback_days if spec.requires_factor else None,
         "top_n": (
             config.top_n
-            if spec.requires_factor
+            if (
+                spec.requires_factor
+                or spec.selection_mode in ("random_selection", "random_buy_and_hold")
+                or (spec.selection_mode == "factor_rank_band" and config.rank_sample == "random")
+            )
             else ("custom_weights" if spec.selection_mode == "custom_weights" else "all_eligible")
         ),
         "min_positions": config.min_positions,
@@ -2724,7 +3003,39 @@ def run_portfolio_backtest(
             "st_excluded_true_total": int(st_excluded_true_total),
             "st_excluded_unknown_total": int(st_excluded_unknown_total),
             "rebalances_skipped_min_positions": int(rebalances_skipped),
+            "buy_and_hold_holds": int(buy_and_hold_holds),
             "filter_reason_counts": dict(sorted(filter_reason_counts.items())),
+            "risk_filters": risk_filter_info,
+            "selection_mode": spec.selection_mode,
+            "random_seed": config.random_seed,
+            "rank_start": config.rank_start,
+            "rank_end": config.rank_end,
+            "rank_sample": config.rank_sample,
+            "rank_group": config.rank_group,
+            "rank_groups": config.rank_groups,
+        },
+        "factor_window_mode": factor_window_mode,
+        "factor_max_calendar_span": factor_max_calendar_span,
+        "execution_capacity": {
+            "min_commission_orders": int(min_commission_orders),
+            "min_commission_extra_cost": round(float(min_commission_extra_cost), 10),
+            "liquidity_reduced_orders": int(liquidity_reduced_orders),
+            "liquidity_rejected_orders": int(liquidity_rejected_orders),
+            "lot_rounding_gap_total": round(float(lot_rounding_gap_total), 10),
+            "rebalance_equity_total": round(float(rebalance_equity_total), 10),
+            "lot_rounding_gap_ratio": (
+                round(float(lot_rounding_gap_total / rebalance_equity_total), 10)
+                if rebalance_equity_total > 0
+                else None
+            ),
+            "rejected_order_count": int(rejection_counters["rejected"]),
+            "order_count": int(order_counter),
+            "rejected_order_ratio": (
+                round(float(rejection_counters["rejected"] / order_counter), 10)
+                if order_counter > 0
+                else 0.0
+            ),
+            "cash_constrained_orders": int(cash_constrained_orders),
         },
         "st_status": {
             "exclude_st": bool(config.exclude_st),

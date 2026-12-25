@@ -102,6 +102,8 @@ def portfolio_config_from_mapping(data: dict[str, Any]) -> PortfolioConfig:
     slippage_mode = str(cost.get("slippage_mode") or ("bps" if "slippage_bps" in cost else "off")).lower()
     in_sample = sample.get("in_sample") or {}
     out_sample = sample.get("out_of_sample") or {}
+    filters = data.get("filters") or {}
+    rank = data.get("rank") or {}
     markets = universe.get("markets") or ("SH", "SZ", "BJ")
     if isinstance(markets, str):
         markets = [markets]
@@ -164,6 +166,42 @@ def portfolio_config_from_mapping(data: dict[str, Any]) -> PortfolioConfig:
         in_sample_end=parse_date(in_sample["end"]) if in_sample.get("end") else None,
         out_of_sample_start=parse_date(out_sample["start"]) if out_sample.get("start") else None,
         out_of_sample_end=parse_date(out_sample["end"]) if out_sample.get("end") else None,
+        random_seed=int(data.get("random_seed", portfolio.get("random_seed", 0))),
+        rank_start=int(rank.get("start", portfolio.get("rank_start", 0))),
+        rank_end=int(rank.get("end", portfolio.get("rank_end", 0))),
+        rank_sample=str(rank.get("sample", portfolio.get("rank_sample", "random"))).lower(),
+        rank_group=int(rank.get("group", portfolio.get("rank_group", 0))),
+        rank_groups=int(rank.get("groups", portfolio.get("rank_groups", 0))),
+        filter_exclude_reversal_top_n=int(
+            filters.get("exclude_reversal_top_n", universe.get("filter_exclude_reversal_top_n", 0))
+        ),
+        filter_exclude_reversal_top_pct=float(
+            filters.get("exclude_reversal_top_pct", universe.get("filter_exclude_reversal_top_pct", 0.0))
+        ),
+        filter_exclude_low_liquidity_pct=float(
+            filters.get("exclude_low_liquidity_pct", universe.get("filter_exclude_low_liquidity_pct", 0.0))
+        ),
+        filter_exclude_high_volatility_pct=float(
+            filters.get("exclude_high_volatility_pct", universe.get("filter_exclude_high_volatility_pct", 0.0))
+        ),
+        filter_exclude_recent_gap_days=int(
+            filters.get("exclude_recent_gap_days", universe.get("filter_exclude_recent_gap_days", 0))
+        ),
+        filter_exclude_recent_resume_gap=int(
+            filters.get("exclude_recent_resume_gap", universe.get("filter_exclude_recent_resume_gap", 0))
+        ),
+        filter_exclude_recent_resume_lookback=int(
+            filters.get(
+                "exclude_recent_resume_lookback",
+                universe.get("filter_exclude_recent_resume_lookback", 60),
+            )
+        ),
+        filter_exclude_decline_pct=float(
+            filters.get("exclude_decline_pct", universe.get("filter_exclude_decline_pct", 0.0))
+        ),
+        apply_risk_filters_to_benchmark=bool(
+            filters.get("apply_to_benchmark", universe.get("apply_risk_filters_to_benchmark", False))
+        ),
     )
     return config
 

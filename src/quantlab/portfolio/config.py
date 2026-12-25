@@ -89,6 +89,23 @@ class PortfolioConfig:
     in_sample_end: dt.date | None = None
     out_of_sample_start: dt.date | None = None
     out_of_sample_end: dt.date | None = None
+    # ---- Phase 3.1 selection benchmark parameters -------------------------
+    random_seed: int = 0  # deterministic seed for random / rank-band sampling
+    rank_start: int = 0  # 1-based inclusive rank start (factor direction order)
+    rank_end: int = 0  # 1-based inclusive rank end (0 => to the last eligible rank)
+    rank_sample: str = "random"  # random | all (factor_rank_band)
+    rank_group: int = 0  # 1-based group number (factor_quantile_group)
+    rank_groups: int = 0  # number of equal-count groups (factor_quantile_group)
+    # Point-in-time risk filters applied to strategy selection (never future data).
+    filter_exclude_reversal_top_n: int = 0  # exclude top-N largest 20d losers
+    filter_exclude_reversal_top_pct: float = 0.0  # exclude largest pct (%) 20d losers
+    filter_exclude_low_liquidity_pct: float = 0.0  # exclude lowest pct (%) avg amount20
+    filter_exclude_high_volatility_pct: float = 0.0  # exclude highest pct (%) vol20
+    filter_exclude_recent_gap_days: int = 0  # exclude missing bar within last N trading days
+    filter_exclude_recent_resume_gap: int = 0  # exclude if >= G consecutive missing bars...
+    filter_exclude_recent_resume_lookback: int = 60  # ...within last L trading days
+    filter_exclude_decline_pct: float = 0.0  # exclude 20d decline > pct (%)
+    apply_risk_filters_to_benchmark: bool = False  # EW benchmark uses filtered universe
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "strategy", normalize_strategy(self.strategy))
@@ -101,8 +118,8 @@ class PortfolioConfig:
         spec = strategy_spec(self.strategy)
         if self.start_date > self.end_date:
             raise ValueError("start_date must be <= end_date")
-        if self.rebalance not in ("daily", "weekly", "monthly", "every_n"):
-            raise ValueError("rebalance must be daily|weekly|monthly|every_n")
+        if self.rebalance not in ("daily", "weekly", "monthly", "quarterly", "every_n"):
+            raise ValueError("rebalance must be daily|weekly|monthly|quarterly|every_n")
         if self.rebalance_every_n < 1:
             raise ValueError("rebalance_every_n must be >= 1")
         if self.initial_capital <= 0:
@@ -111,8 +128,29 @@ class PortfolioConfig:
             raise ValueError("lot_size must be >= 1")
         if self.top_n < 0:
             raise ValueError("top_n must be >= 0")
-        if spec.requires_factor and self.top_n < 1:
+        if spec.requires_factor and self.top_n < 1 and spec.selection_mode not in (
+            "factor_rank_band",
+            "factor_quantile_group",
+        ):
             raise ValueError(f"strategy {self.strategy} requires top_n >= 1")
+        if spec.selection_mode in ("random_selection", "random_buy_and_hold") and self.top_n < 1:
+            raise ValueError(f"strategy {self.strategy} requires top_n >= 1")
+        if self.random_seed < 0:
+            raise ValueError("random_seed must be >= 0")
+        if self.rank_sample not in ("random", "all"):
+            raise ValueError("rank_sample must be random|all")
+        if spec.selection_mode == "factor_rank_band":
+            if self.rank_start < 1 or (self.rank_end and self.rank_end < self.rank_start):
+                raise ValueError("factor_rank_band requires 1 <= rank_start <= rank_end")
+            if self.rank_sample == "random" and self.top_n < 1:
+                raise ValueError("factor_rank_band with rank_sample=random requires top_n >= 1")
+        elif self.rank_start or self.rank_end or self.rank_sample != "random":
+            raise ValueError("rank_start/rank_end/rank_sample only apply to factor_rank_band")
+        if spec.selection_mode == "factor_quantile_group":
+            if self.rank_groups < 2 or not (1 <= self.rank_group <= self.rank_groups):
+                raise ValueError("factor_quantile_group requires rank_groups >= 2 and 1 <= rank_group <= rank_groups")
+        elif self.rank_group or self.rank_groups:
+            raise ValueError("rank_group/rank_groups only apply to factor_quantile_group")
         if self.min_positions < 0 or self.max_positions < 0:
             raise ValueError("min_positions and max_positions must be >= 0")
         if self.min_positions and self.max_positions and self.min_positions > self.max_positions:
@@ -214,6 +252,26 @@ class PortfolioConfig:
             raise ValueError("min_listing_days must be >= 0")
         if self.min_price < 0 or self.min_avg_amount_20 < 0:
             raise ValueError("min_price and min_avg_amount_20 must be >= 0")
+        if self.filter_exclude_reversal_top_n < 0:
+            raise ValueError("filter_exclude_reversal_top_n must be >= 0")
+        for name in (
+            "filter_exclude_reversal_top_pct",
+            "filter_exclude_low_liquidity_pct",
+            "filter_exclude_high_volatility_pct",
+            "filter_exclude_decline_pct",
+        ):
+            v = getattr(self, name)
+            if v < 0 or v > 100:
+                raise ValueError(f"{name} must be in [0, 100]")
+        if self.filter_exclude_recent_gap_days < 0:
+            raise ValueError("filter_exclude_recent_gap_days must be >= 0")
+        if self.filter_exclude_recent_resume_gap < 0 or self.filter_exclude_recent_resume_lookback < 1:
+            raise ValueError("recent resume filter gap must be >= 0 and lookback >= 1")
+        if self.filter_exclude_recent_resume_gap > 0 and (
+            self.filter_exclude_recent_resume_gap
+            > self.filter_exclude_recent_resume_lookback
+        ):
+            raise ValueError("recent resume gap cannot exceed lookback")
         object.__setattr__(self, "markets", _norm_tuple_str(self.markets, "markets"))
         if not self.markets:
             object.__setattr__(self, "markets", _MARKETS)

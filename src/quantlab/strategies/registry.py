@@ -124,6 +124,108 @@ STRATEGY_SPECS: dict[str, StrategySpec] = {
         default_top_n=0,
         default_window=0,
     ),
+    # ---- Phase 3.1 selection benchmark strategies -------------------------
+    "extreme_momentum": StrategySpec(
+        name="extreme_momentum",
+        description=(
+            "Extreme momentum: rank eligible stocks by momentum_20 (+20-observation return) "
+            "descending, long the top-K equal weight (largest past 20-day gainers)."
+        ),
+        factor="momentum_20",
+        direction="top",
+        selection_mode="factor_top_k",
+        default_top_n=30,
+        default_window=20,
+    ),
+    "high_volatility": StrategySpec(
+        name="high_volatility",
+        description=(
+            "High volatility: rank eligible stocks by volatility_20 descending, long the "
+            "top-K equal weight (highest 20-day realised volatility)."
+        ),
+        factor="volatility_20",
+        direction="top",
+        selection_mode="factor_top_k",
+        default_top_n=30,
+        default_window=20,
+    ),
+    "low_liquidity": StrategySpec(
+        name="low_liquidity",
+        description=(
+            "Low liquidity: rank eligible stocks by amount_mean_20 ascending, long the "
+            "top-K equal weight (lowest 20-day average traded amount)."
+        ),
+        factor="amount_mean_20",
+        direction="bottom",
+        selection_mode="factor_top_k",
+        default_top_n=30,
+        default_window=20,
+    ),
+    "high_liquidity": StrategySpec(
+        name="high_liquidity",
+        description=(
+            "High liquidity: rank eligible stocks by amount_mean_20 descending, long the "
+            "top-K equal weight (highest 20-day average traded amount)."
+        ),
+        factor="amount_mean_20",
+        direction="top",
+        selection_mode="factor_top_k",
+        default_top_n=30,
+        default_window=20,
+    ),
+    "rank_band_reversal": StrategySpec(
+        name="rank_band_reversal",
+        description=(
+            "Rank-band reversal: rank eligible stocks by reversal_20 descending (rank 1 = "
+            "largest past 20-day decline); restrict to ranks [rank_start, rank_end]; either "
+            "sample top_n names uniformly with a deterministic seed (rank_sample=random) or "
+            "hold the whole band equal weight (rank_sample=all)."
+        ),
+        factor="reversal_20",
+        direction="top",
+        selection_mode="factor_rank_band",
+        default_top_n=30,
+        default_window=20,
+    ),
+    "rank_quantile_reversal": StrategySpec(
+        name="rank_quantile_reversal",
+        description=(
+            "Rank-group reversal: rank eligible stocks by reversal_20 descending (rank 1 = "
+            "largest past 20-day decline), split the cross-section into rank_groups equal-count "
+            "groups and hold group rank_group equal weight (group 1 = largest losers)."
+        ),
+        factor="reversal_20",
+        direction="top",
+        selection_mode="factor_quantile_group",
+        default_top_n=0,
+        default_window=20,
+    ),
+    "random_selection": StrategySpec(
+        name="random_selection",
+        description=(
+            "Random selection: every rebalance draw top_n eligible stocks uniformly without "
+            "replacement from the point-in-time investable universe using a deterministic seed "
+            "derived from (random_seed, signal date)."
+        ),
+        factor=None,
+        direction="equal",
+        selection_mode="random_selection",
+        default_top_n=30,
+        default_window=0,
+    ),
+    "random_buy_and_hold": StrategySpec(
+        name="random_buy_and_hold",
+        description=(
+            "Random buy-and-hold: at the first rebalance draw top_n eligible stocks uniformly "
+            "without replacement with a deterministic seed and hold them; no scheduled "
+            "rebalancing (delisted holdings are settled under the configured policy)."
+        ),
+        factor=None,
+        direction="equal",
+        selection_mode="random_buy_and_hold",
+        default_top_n=30,
+        default_window=0,
+    ),
 }
 
 STRATEGY_ALIASES: dict[str, str] = {
@@ -149,6 +251,27 @@ STRATEGY_ALIASES: dict[str, str] = {
     "single_factor_bottom": "single_factor_bottom",
     "factor_bottom": "single_factor_bottom",
     "bottom_k": "single_factor_bottom",
+    # Phase 3.1 canonical names + aliases
+    "extreme_momentum": "extreme_momentum",
+    "high_volatility": "high_volatility",
+    "low_liquidity": "low_liquidity",
+    "high_liquidity": "high_liquidity",
+    "rank_band_reversal": "rank_band_reversal",
+    "rank_quantile_reversal": "rank_quantile_reversal",
+    "random_selection": "random_selection",
+    "random_buy_and_hold": "random_buy_and_hold",
+    "extreme_reversal": "reversal_20",
+    "moderate_reversal_1": "rank_band_reversal",
+    "moderate_reversal_2": "rank_band_reversal",
+    "moderate_reversal_3": "rank_band_reversal",
+    "random": "random_selection",
+    "random_weekly": "random_selection",
+    "random_buy_hold": "random_buy_and_hold",
+    "buy_and_hold_random": "random_buy_and_hold",
+    "high_vol": "high_volatility",
+    "low_liq": "low_liquidity",
+    "high_liq": "high_liquidity",
+    "rank_group_reversal": "rank_quantile_reversal",
 }
 
 
