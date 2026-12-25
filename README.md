@@ -487,3 +487,45 @@ Phase 3 adds a generic factor research platform on top of the Phase 2 engine
   limit pools only recent dates.
 - No future-delisting/ST exclusion; no tuning on out-of-sample; all attempts
   (including failed) are kept under `artifacts/research/`.
+
+## Phase 3.1 — Selection Strategy Benchmark & Negative Alpha Research
+
+Real-data research phase (2016–2025, **exploratory**): selection-strategy
+benchmark (extreme/moderate reversal, extreme momentum, low/high volatility,
+low/high liquidity, random selection, equal-weight universe, CSI500, random
+buy-and-hold), Monte Carlo random-selection distribution (10/100/1000 fixed
+seeds), full rank–return curves (10/20/50/100 groups + Top-N loser/gainer
+bands), 13 point-in-time negative-alpha risk filters (paired seeds), position ×
+frequency sensitivity grid, capital-scale / liquidity-cap sensitivity, stepwise
+cost attribution, yearly/market-regime analysis, and research-layer vs
+portfolio-engine execution-gap reconciliation.
+
+```bash
+export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+uv run quantlab experiment status --json
+uv run quantlab experiment run --config configs/experiments/phase3_1.yaml --groups strategies
+uv run quantlab experiment run --config configs/experiments/phase3_1.yaml --groups attribution,gap_analysis
+uv run quantlab experiment run --config configs/experiments/phase3_1.yaml --groups rank_research,rank_engine
+uv run quantlab experiment monte-carlo --runs 1000 --shards 4 --shard 0 --background
+uv run quantlab experiment sensitivity
+uv run quantlab experiment run --config configs/experiments/phase3_1.yaml --groups filters,capital,regimes
+uv run quantlab experiment compare A F
+uv run quantlab experiment report          # artifacts/experiments/phase3_1/report.html + summary.md
+```
+
+New engine/CLI capabilities: seeded `random_selection` / `random_buy_and_hold`,
+rank-band & quantile-group selection, quarterly rebalance, PIT risk filters
+(`filter_exclude_*`), shared-data `BatchExperimentRunner` with checkpoint/resume/
+ETA/sharding (`experiments/batch.py`), execution-capacity counters (min
+commission, lot rounding, liquidity caps), and the `quantlab experiment ...`
+CLI. Full documentation: `docs/PHASE3_1_DESIGN.md`, `docs/PHASE3_1_RESULTS.md`,
+`docs/RANDOM_SELECTION_RESEARCH.md`, `docs/NEGATIVE_ALPHA_RESEARCH.md`,
+`docs/EXECUTION_GAP_ANALYSIS.md`, `docs/PHASE3_1_REVIEW.md`; skill:
+`skills/quant-experiment/`.
+
+**Exploratory disclosure:** 2016–2025 (incl. 2023–2025) was already viewed in
+Phase 2; none of it is presented as pristine out-of-sample. Monte Carlo draws
+share the same market history. Large-capital results use prior-day-volume
+participation caps only and must not be interpreted as real strategy capacity.
+Not investment advice.

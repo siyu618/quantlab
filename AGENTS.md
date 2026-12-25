@@ -376,3 +376,49 @@ extreme_groups/turnover/stability/correlation/library_summary parquet,
 data_quality, report.html, factor_library_overview.html, summary.md,
 factors/<id>/, checkpoints/). `configs/research/factor_library.yaml` is the
 39-factor batch config (~20 min sequential, resumable).
+
+## Phase 3.1 additions — selection benchmark & negative-alpha research
+
+Design & docs: `docs/PHASE3_1_DESIGN.md`, `docs/PHASE3_1_PROGRESS.md`,
+`docs/PHASE3_1_RESULTS.md`, `docs/PHASE3_1_REVIEW.md`,
+`docs/RANDOM_SELECTION_RESEARCH.md`, `docs/NEGATIVE_ALPHA_RESEARCH.md`,
+`docs/EXECUTION_GAP_ANALYSIS.md`; skill `skills/quant-experiment/`.
+
+Key modules:
+
+```text
+src/quantlab/portfolio/selection.py    seeded permutation, PIT risk-filter helpers
+src/quantlab/strategies/registry.py    random_selection, random_buy_and_hold,
+                                       rank_band_reversal, rank_quantile_reversal,
+                                       extreme_momentum, low/high volatility,
+                                       low/high liquidity
+src/quantlab/portfolio/config.py       random_seed, rank_*, filter_exclude_* fields
+src/quantlab/portfolio/engine.py       selection modes, PIT risk filters, shared caches,
+                                       execution_capacity counters
+src/quantlab/experiments/batch.py      BatchContext / BatchJobRunner (shared data,
+                                       checkpoint/resume, NAV storage, status/ETA)
+src/quantlab/experiments/research_layer.py  research panel/forward-return helpers
+src/quantlab/experiments/phase31.py    all experiment groups, Monte Carlo summaries,
+                                       attribution, gap reconciliation, regimes, answers
+src/quantlab/report/phase31_html.py    25-section Chinese interactive report + summary.md
+configs/experiments/phase3_1.yaml      pre-registered plan (hypotheses, metrics, groups)
+```
+
+Phase 3.1 rules:
+
+1. All 2016–2025 experiments are **exploratory**; never re-label as independent
+   out-of-sample. Preserve losses/failures and all filter/combo attempts.
+2. Random selection uses a deterministic seed keyed by `(random_seed, signal date)`;
+   uniform without replacement; paired filter experiments restrict the same seeded
+   permutation to non-excluded names. Never use future delisting/ST to filter.
+3. Monte Carlo runs share one market history: report finite-sample-corrected
+   empirical p-values `(extreme_count+1)/(N+1)` and state the non-independence.
+4. Tradable claims use the full engine; research-layer execution-aware labels are
+   evaluation outcomes only. Give log-return attribution chains plus the
+   order-dependence warning.
+5. Large-capital/liquidity-cap results are mechanical sensitivities, never real
+   capacity claims.
+6. Report regeneration must be byte-identical (deterministic Plotly div ids).
+7. Commands: `uv run quantlab experiment status|run|resume|compare|monte-carlo|
+   sensitivity|attribution|report [--json]`, `uv run python scripts/summarize_phase31.py`,
+   `uv run python scripts/verify_phase2_reference.py --run-id p31_rev20_frozen_valid_observations`.

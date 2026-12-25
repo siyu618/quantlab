@@ -5,6 +5,12 @@ description: Use when reviewing a quantlab backtest or engine change for look-ah
 
 # quant-review — adversarial review and acceptance checks
 
+> **Phase 3.1:** additionally check seeded-random determinism/uniformity,
+> PIT risk-filter timing (no future delist/ST), paired random ordering, batch vs
+> single-run equality, account isolation, checkpoint/resume guards, report
+> byte-identical regeneration, and the gap-reconciliation ledger/selection checks
+> (`docs/EXECUTION_GAP_ANALYSIS.md`, `docs/PHASE3_1_REVIEW.md`).
+
 Use this skill before trusting, reporting or merging any quantlab backtest
 result or engine change. It encodes the checks that caught real bugs in Phase 2
 (see `docs/PHASE2_REVIEW.md`).

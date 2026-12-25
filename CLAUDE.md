@@ -151,3 +151,23 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
 * Research discipline: 2016–2025 (incl. 2023–2025) was already viewed in Phase 2
   → new studies are exploratory unless a holdout was pre-registered; all
   attempts/failures retained under `artifacts/research/`.
+
+## Phase 3.1 (selection benchmark & negative alpha) quick reference
+
+* Docs: `docs/PHASE3_1_DESIGN.md`, `docs/PHASE3_1_PROGRESS.md`,
+  `docs/PHASE3_1_RESULTS.md`, `docs/PHASE3_1_REVIEW.md`,
+  `docs/RANDOM_SELECTION_RESEARCH.md`, `docs/NEGATIVE_ALPHA_RESEARCH.md`,
+  `docs/EXECUTION_GAP_ANALYSIS.md`; skill `skills/quant-experiment/`.
+* Code: `src/quantlab/portfolio/selection.py`, engine selection/filter/cache/
+  counter extensions, `src/quantlab/experiments/{batch,phase31,research_layer}.py`,
+  `src/quantlab/report/phase31_html.py`, `configs/experiments/phase3_1.yaml`.
+* Commands:
+  `uv run quantlab experiment status|run|resume|compare|monte-carlo|sensitivity|attribution|report [--json]`
+  `uv run python scripts/summarize_phase31.py`
+  `uv run python scripts/verify_phase2_reference.py --run-id p31_rev20_frozen_valid_observations`
+* Artifacts: `artifacts/experiments/phase3_1/` (report.html, summary.md,
+  strategies_*, mc_*, rank_*, filters_*, sensitivity*, capital*,
+  attribution.json, gap_analysis.json, regimes.json); key full runs `p31_*` and
+  `p31_rev20_frozen_valid_observations` under `artifacts/backtests/`.
+* All 2016–2025 experiments are exploratory; Monte Carlo shares one market path;
+  capital/liquidity results are not real capacity; report byte-identical.

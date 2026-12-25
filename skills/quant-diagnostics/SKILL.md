@@ -5,6 +5,11 @@ description: Use when diagnosing a single factor's behaviour in detail — extre
 
 # quant-diagnostics — factor diagnosis & artifact interpretation
 
+> **Phase 3.1:** selection-benchmark diagnostics (rank-return nonlinearity across
+> 10/20/50/100 groups, extreme Top-N bands, research-vs-engine gap chain, Monte
+> Carlo percentiles, risk-filter paired deltas, cost attribution) live in
+> `experiments/phase31.py` and `docs/PHASE3_1_*.md`; see `quant-experiment`.
+
 Companion to `quant-research` (unified workflow) and `STATISTICAL_METHODS.md`
 (exact formulas). Use deterministic `quantlab` commands; never fabricate
 numbers.

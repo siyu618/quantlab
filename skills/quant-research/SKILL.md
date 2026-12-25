@@ -5,6 +5,13 @@ description: Use when the user asks to research a factor hypothesis, compare fac
 
 # quant-research — unified factor research entry point
 
+> **Phase 3.1:** for selection-strategy benchmarks, Monte Carlo random-selection
+> distributions, rank–return curves, negative-alpha risk filters, position/
+> frequency/capital sensitivity grids, cost attribution, market-regime analysis
+> and research-vs-engine gap reconciliation, use the `quant-experiment` skill and
+> `quantlab experiment ...` commands (config `configs/experiments/phase3_1.yaml`,
+> artifacts `artifacts/experiments/phase3_1/`, docs `docs/PHASE3_1_*.md`).
+
 Phase 3 turns a natural-language hypothesis into a reproducible, persisted
 experiment: deterministic Python/CLI computes every number; the agent plans,
 generates code if needed, interprets results and updates the research record.

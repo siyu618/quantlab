@@ -171,3 +171,35 @@ panel load ~4.6 s):
 |---|---:|---:|
 | Cold (no cached panel) | False | 9.62 s (and 8.01 s repeat cold) |
 | Cache hit (covering raw panel reused) | True | 5.93 s |
+
+## Phase 3.1 — Selection benchmark & BatchExperimentRunner (real data)
+
+Environment: Apple M3 Max / 36 GB; shared warehouse `dv_aa0f5ec7e4e8`; thread
+caps (`POLARS_MAX_THREADS`, `OPENBLAS_NUM_THREADS`, etc.) used per process to
+avoid oversubscription; the host enforced roughly 4–5 effective CPU cores during
+the long multi-job runs.
+
+| Workload | Observed time | Notes |
+|---|---:|---|
+| Single Phase 2 portfolio run (unchanged, loads via DataPortal) | 7.1 s valid_observations / 9.1 s trading_days | load 2.6 s; prepare 2.6 s; factor+snapshot 1.7–4.1 s; simulation 0.7–0.9 s |
+| Warm BatchContext random weekly run (shared prepared/snapshot/dense caches) | ≈1.3–2.0 s/run | first task includes context load ≈2.0 s + prepare ≈2.6 s; no factor for random |
+| Monte Carlo 1000 random_selection runs | shard status elapsed 472 / 498 / 540 / 519 s (4 parallel contiguous shards, incl. restarts/summary); steady state ≈2.3–2.6 s/run | 1000-run CPU ≈40 min; compact NAV `.npy` + JSONL records; 1 checklist smoke 10, basic 100, formal 1000 |
+| Group 1 strategies (120 runs, both modes; factor panels cached per mode) | ≈521 s wall single process under shared CPU | 19-seed bands etc; full artifacts for key runs saved separately |
+| Rank research (research layer, both modes, 1,560 rows) | 211.8 s | panel load + factor compute + 10/20/50/100 groups & Top-N bands × horizons |
+| Rank engine (388 runs, both modes, groups + bands) | ≈13.6 min CPU (td) / ≈12.4 min CPU (vo), two parallel mode jobs | 3–10 s/run (group of 10–100 names; larger groups slower due position loops; 1M capitals) |
+| Filters (322 runs incl. valid subset + combos) | ≈11 min CPU per mode, two parallel jobs | presence matrix built once; reversal/vol panels cached; ~3–5 s/run |
+| Sensitivity grid (280 runs, both modes) | ≈10 min CPU (td) / ≈9 min CPU (vo), two parallel jobs | daily/large-N slowest (up to ~20–50 s/run), weekly/monthly/quarterly ~2–4 s |
+| Capital sweep (35 runs) | ≈3–4 min | prior-day-volume cap; liquidity checks |
+| Attribution (10 steps + theoretical) / gap reconciliation | 124.1 s / 115.2 s | includes research layer & frictionless settle supplement |
+| Regimes (yearly/monthly/regimes/style) | 8.5 s | uses saved NAV matrices & bars |
+| Independent reference script on frozen run | ~20 s | 11/11 checks pass |
+
+Memory / disk: batch/context processes 1.5–3.0 GB RSS; rank research/rank
+engine and the gap reconciliation 2.5–5.5 GB; four MC shards together ≈6–8 GB;
+peak observed RSS of a standalone full-artifact run ≈4.8 GB. Per 1000 MC runs:
+`results.jsonl` ≈5 MB + NAV arrays ≈19 MB (float64 2,430 days) + summary
+parquet/JSON; full order/position/trade artifacts are written only for key runs
+and the 5 MC representative/extreme seeds (~20–30 MB each). Batch results are
+verified identical to a single `run_portfolio_backtest` run (unit test), and
+caches only reuse read-only prepared inputs; each run still builds independent
+account state.

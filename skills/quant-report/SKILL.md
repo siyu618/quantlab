@@ -5,6 +5,12 @@ description: Use when generating, regenerating, inspecting or presenting quantla
 
 # quant-report — generate and present research reports
 
+> **Phase 3.1:** `uv run quantlab experiment report` generates the Chinese 25-section
+> interactive report `artifacts/experiments/phase3_1/report.html` and
+> `summary.md` from saved experiment artifacts (byte-identical regeneration).
+> Title: 《A股选股策略对照实验与负Alpha研究 2016—2025》. Inspect in a browser
+> before delivery; see `quant-experiment` and `docs/PHASE3_1_RESULTS.md`.
+
 Source: `src/quantlab/report/portfolio_html.py` (Phase 2 portfolio report),
 `src/quantlab/report.py` (Phase 1 single-asset report); CLI:
 `quantlab report generate`, `quantlab backtest show/compare/list`.

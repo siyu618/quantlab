@@ -5,6 +5,16 @@ description: Use when configuring, running, reviewing or extending quantlab back
 
 # quant-backtest — run, review and reproduce honest backtests
 
+> **Phase 3.1 additions:** engine selection modes `random_selection`,
+> `random_buy_and_hold`, `rank_band_reversal` (`rank_start/rank_end/rank_sample`,
+> deterministic `random_seed`), `rank_quantile_reversal` (`rank_group/rank_groups`),
+> `extreme_momentum`, `high_volatility`, `low_liquidity`, `high_liquidity`;
+> quarterly rebalance; PIT risk-filter config fields (`filter_exclude_*`,
+> `apply_risk_filters_to_benchmark`); shared-cache batch runner
+> (`experiments/batch.py`) and `quantlab experiment ...` (see `quant-experiment`
+> skill). `info["execution_capacity"]` reports min-commission extra cost, lot
+> rounding gap, liquidity reduced/rejected orders and rejection counts.
+
 ## When to use this skill
 
 - Running `quantlab backtest run` (config-driven portfolio strategy or
