@@ -264,6 +264,164 @@ SPECS: dict[str, DatasetSpec] = {
         sort_keys=("trade_date", "symbol", "limit_type"),
         date_column="trade_date",
     ),
+    # ---------------------------------------------------------- Phase 3.2 PIT data
+    "share_capital": DatasetSpec(
+        name="share_capital",
+        description=(
+            "Point-in-time share capital events (shares, not 万股): total_shares / float_shares "
+            "from cninfo p_stock2215 (effective_date, announcement_date, available_date) and "
+            "explicitly estimated fallbacks (is_estimated=true, e.g. Baidu total market cap "
+            "implied shares for delisted names with no cninfo records)."
+        ),
+        columns=(
+            ("symbol", STR),
+            ("effective_date", DATE),
+            ("announcement_date", DATE),
+            ("available_date", DATE),
+            ("total_shares", F64),
+            ("float_shares", F64),
+            ("free_float_shares", F64),
+            ("change_reason", STR),
+            ("source", STR),
+            ("retrieved_at", STR),
+            ("is_estimated", pl.Boolean),
+        ),
+        primary_key=("symbol", "effective_date", "source"),
+        partition_by="symbol",
+        snapshot=True,
+        sort_keys=("symbol", "effective_date", "source"),
+        date_column="effective_date",
+    ),
+    "float_shares_daily": DatasetSpec(
+        name="float_shares_daily",
+        description=(
+            "Daily 流通股本 (shares) reported by Sina stock_zh_a_hist_sina payload field "
+            "outstanding_share (already stored in raw stock bar payloads; extracted without "
+            "re-fetching). One row per traded day; available_date = trade date."
+        ),
+        columns=(
+            ("symbol", STR),
+            ("date", DATE),
+            ("float_shares", F64),
+            ("source", STR),
+            ("retrieved_at", STR),
+        ),
+        primary_key=("symbol", "date", "source"),
+        partition_by="symbol",
+        snapshot=True,
+        sort_keys=("symbol", "date", "source"),
+        date_column="date",
+    ),
+    "trading_status_history": DatasetSpec(
+        name="trading_status_history",
+        description=(
+            "Historical ST and suspension intervals for SH+SZ from BaoStock daily "
+            "isST / tradestatus flags (2015+, symbol-level intervals). event_type is "
+            "'st' or 'suspension'; BJ is not covered (recorded gap)."
+        ),
+        columns=(
+            ("symbol", STR),
+            ("event_type", STR),
+            ("start_date", DATE),
+            ("end_date", DATE),
+            ("trading_days", pl.Int32),
+            ("source", STR),
+            ("retrieved_at", STR),
+        ),
+        primary_key=("symbol", "event_type", "start_date", "source"),
+        partition_by="symbol",
+        snapshot=True,
+        sort_keys=("symbol", "event_type", "start_date"),
+        date_column="start_date",
+    ),
+    "industry_sw": DatasetSpec(
+        name="industry_sw",
+        description=(
+            "Shenwan (SW 2021) industry classification history from "
+            "stock_industry_clf_hist_sw(): symbol, effective start_date, 6-digit industry_code, "
+            "update_time. Names/coarse CSRC classification live in industry_csrc."
+        ),
+        columns=(
+            ("symbol", STR),
+            ("effective_date", DATE),
+            ("available_date", DATE),
+            ("industry_code", STR),
+            ("industry_name", STR),
+            ("standard", STR),
+            ("source", STR),
+            ("retrieved_at", STR),
+        ),
+        primary_key=("symbol", "effective_date", "source"),
+        partition_by="single",
+        snapshot=True,
+        sort_keys=("symbol", "effective_date"),
+        date_column="effective_date",
+    ),
+    "industry_csrc": DatasetSpec(
+        name="industry_csrc",
+        description=(
+            "CSRC industry classification snapshots for all stocks from BaoStock "
+            "query_stock_industry(date=...): snapshot date, updateDate (effective date), named "
+            "industry classification. Monthly snapshots 2015-2026."
+        ),
+        columns=(
+            ("symbol", STR),
+            ("date", DATE),
+            ("effective_date", DATE),
+            ("industry_code", STR),
+            ("industry_name", STR),
+            ("standard", STR),
+            ("source", STR),
+            ("retrieved_at", STR),
+        ),
+        primary_key=("symbol", "date", "source"),
+        partition_by="trade_date",
+        snapshot=True,
+        sort_keys=("date", "symbol"),
+        date_column="date",
+    ),
+    "index_constituents": DatasetSpec(
+        name="index_constituents",
+        description=(
+            "Index constituents: historical month-end point-in-time snapshots for CSI 300 "
+            "(000300) and CSI 500 (000905) from BaoStock query_hs300_stocks/query_zz500_stocks "
+            "(is_point_in_time=true), plus current-only snapshots for CSI 1000/2000 from CSIndex "
+            "(is_point_in_time=false; never backfilled as history)."
+        ),
+        columns=(
+            ("index_symbol", STR),
+            ("date", DATE),
+            ("symbol", STR),
+            ("is_point_in_time", pl.Boolean),
+            ("source", STR),
+            ("retrieved_at", STR),
+        ),
+        primary_key=("index_symbol", "date", "symbol", "source"),
+        partition_by="index_symbol",
+        snapshot=False,
+        sort_keys=("index_symbol", "date", "symbol"),
+        date_column="date",
+    ),
+    "name_changes": DatasetSpec(
+        name="name_changes",
+        description=(
+            "Historical security short-name changes from SZSE stock_info_sz_change_name "
+            "('简称变更'); SH dated name changes are unavailable (recorded gap)."
+        ),
+        columns=(
+            ("symbol", STR),
+            ("change_date", DATE),
+            ("name_before", STR),
+            ("name_after", STR),
+            ("source", STR),
+            ("retrieved_at", STR),
+        ),
+        primary_key=("symbol", "change_date", "source"),
+        partition_by="single",
+        snapshot=True,
+        sort_keys=("symbol", "change_date"),
+        date_column="change_date",
+    ),
 }
 
 # Logical groups used by the CLI's ``--datasets all`` expansion.
@@ -271,6 +429,17 @@ REFERENCE_DATASETS = ("trade_calendar", "stock_list", "delistings")
 STATUS_DATASETS = ("st_status", "suspensions", "limit_status")
 BAR_DATASETS = ("stock_bars", "etf_bars", "index_bars")
 FACTOR_DATASETS = ("adj_factors", "etf_dividends", "stock_dividends")
+# Phase 3.2 point-in-time reference datasets (explicit opt-in; not part of "all"
+# so Phase 1/2 providers and backward-compatible sync behaviour are unchanged).
+PHASE3_2_DATASETS = (
+    "share_capital",
+    "float_shares_daily",
+    "trading_status_history",
+    "industry_sw",
+    "industry_csrc",
+    "index_constituents",
+    "name_changes",
+)
 
 ALL_DATASETS = tuple(SPECS.keys())
 

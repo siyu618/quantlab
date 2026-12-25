@@ -69,6 +69,10 @@ class FetchResult:
     # failed and no fallback recovered it). Failed *recovered* fallback
     # attempts remain visible in ``calls`` but do not make ``complete`` False.
     complete: bool = True
+    # Optional per-result provenance override (e.g. a method on the AKShare
+    # provider that delegates to BaoStock records provider_name="baostock").
+    provider_name: str | None = None
+    provider_id: str | None = None
 
     @property
     def partial_failures(self) -> list[SourceCall]:

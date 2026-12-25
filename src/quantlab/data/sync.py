@@ -29,6 +29,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import polars as pl
+
+from quantlab import schemas
 from quantlab.errors import QuantlabError
 from quantlab.providers.base import DataProvider, FetchResult, GapRecord
 from quantlab.providers.call import RetryConfig
@@ -58,6 +61,7 @@ class SyncOptions:
     resume: bool = False
     refresh_days: int = 0
     suspension_dates: list[str] = field(default_factory=list)
+    snapshot_dates: list[str] = field(default_factory=list)
     limit_days: int = 10
     refresh_factors: bool = False
     failed_only: bool = False
@@ -389,9 +393,156 @@ def plan_core_tasks(
                     {"symbol": sym},
                     lambda f=fetch, s=sym: f(s),
                 )
+        elif dataset == "share_capital":
+            if not stock_symbols:
+                raise QuantlabError("dataset share_capital requires --stock-symbols")
+            start = options.start or dt.date(1990, 1, 1)
+            end = options.end or dt.date.today()
+            for sym in stock_symbols:
+                pkey = partition_key_for(dataset, symbol=sym)
+                params = {"symbol": sym, "start": to_iso(start)[:10], "end": to_iso(end)[:10]}
+                add_task(
+                    dataset,
+                    pkey,
+                    params,
+                    lambda s=sym, a=start, b=end: provider.get_share_capital(s, a, b),
+                )
+        elif dataset == "float_shares_daily":
+            raise QuantlabError(
+                "dataset float_shares_daily is derived from already-stored raw stock_bars "
+                "payloads (outstanding_share); run "
+                "`uv run python scripts/build_phase32_reference_data.py float-shares`"
+            )
+        elif dataset == "trading_status_history":
+            if not stock_symbols:
+                raise QuantlabError("dataset trading_status_history requires --stock-symbols")
+            start = options.start or dt.date(2015, 1, 1)
+            end = options.end or dt.date.today()
+            for sym in stock_symbols:
+                pkey = partition_key_for(dataset, symbol=sym)
+                if not options.full and store.db.get_dataset_file(dataset, pkey):
+                    sig = task_signature(
+                        provider_id, dataset, pkey, {"symbol": sym, "up_to_date": True}
+                    )
+                    tasks.append(
+                        SyncTask(
+                            dataset=dataset,
+                            partition_key=pkey,
+                            signature=sig,
+                            params={"symbol": sym},
+                            run=None,
+                            skip_reason="up to date: partition exists (use --full to refetch)",
+                        )
+                    )
+                    continue
+                params = {"symbol": sym, "start": to_iso(start)[:10], "end": to_iso(end)[:10]}
+                add_task(
+                    dataset,
+                    pkey,
+                    params,
+                    lambda s=sym, a=start, b=end: provider.get_trading_status_history(s, a, b),
+                )
+        elif dataset == "industry_sw":
+            pkey = partition_key_for(dataset)
+            add_task(dataset, pkey, {}, provider.get_industry_sw)
+        elif dataset == "name_changes":
+            pkey = partition_key_for(dataset)
+            add_task(dataset, pkey, {}, provider.get_name_changes)
+        elif dataset == "industry_csrc":
+            dates = _parse_snapshot_dates(options.snapshot_dates)
+            if not dates:
+                raise QuantlabError(
+                    "dataset industry_csrc requires --snapshot-dates YYYY-MM-DD,..."
+                )
+            for d in dates:
+                pkey = partition_key_for(dataset, trade_date=d)
+                params = {"date": to_iso(d)[:10]}
+                add_task(dataset, pkey, params, lambda dd=d: provider.get_industry_csrc(dd))
+        elif dataset == "index_constituents":
+            if not index_symbols:
+                raise QuantlabError("dataset index_constituents requires --index-symbols")
+            dates = _parse_snapshot_dates(options.snapshot_dates)
+            for idx in index_symbols:
+                pkey = partition_key_for(dataset, symbol=idx)
+                params = {"index": idx, "dates": [to_iso(d)[:10] for d in dates] or ["latest"]}
+                if idx in ("000300", "000905"):
+                    if not dates:
+                        raise QuantlabError(
+                            "historical index_constituents for 000300/000905 requires "
+                            "--snapshot-dates (as-of dates)"
+                        )
+                    add_task(
+                        dataset,
+                        pkey,
+                        params,
+                        lambda i=idx, ds=dates: _fetch_index_constituents_historical(
+                            provider, i, ds
+                        ),
+                    )
+                else:
+                    add_task(
+                        dataset,
+                        pkey,
+                        params,
+                        lambda i=idx: provider.get_index_constituents_snapshot(i),
+                    )
         else:  # pragma: no cover - exhaustive because datasets are validated
             raise QuantlabError(f"unsupported dataset {dataset!r}")
     return tasks
+
+
+def _parse_snapshot_dates(values: list[str]) -> list[dt.date]:
+    out: list[dt.date] = []
+    for raw in values:
+        s = str(raw).strip()
+        if not s:
+            continue
+        for tok in s.split(","):
+            tok = tok.strip()
+            if not tok or tok.lower() in ("latest", "today", "now"):
+                continue
+            compact = tok.replace("-", "")
+            try:
+                out.append(dt.date(int(compact[:4]), int(compact[4:6]), int(compact[6:8])))
+            except (ValueError, IndexError) as exc:
+                raise QuantlabError(f"invalid snapshot date {tok!r}; use YYYY-MM-DD") from exc
+    return sorted(set(out))
+
+
+def _fetch_index_constituents_historical(provider: Any, index_symbol: str, dates: list[dt.date]) -> FetchResult:
+    standards: list[Any] = []
+    calls: list[Any] = []
+    raws: list[Any] = []
+    gaps: list[Any] = []
+    complete = True
+    for d in dates:
+        res = provider.get_index_constituents_historical(index_symbol, d)
+        standards.append(res.standard)
+        calls.extend(res.calls)
+        raws.extend(res.raws)
+        gaps.extend(res.gaps)
+        complete = complete and res.complete
+    if standards:
+        non_empty = [s for s in standards if s.height]
+        standard = (
+            pl.concat(non_empty, how="vertical")
+            if non_empty
+            else schemas.empty_frame("index_constituents")
+        )
+    else:
+        standard = schemas.empty_frame("index_constituents")
+    return FetchResult(
+        dataset="index_constituents",
+        standard=standard,
+        raws=raws,
+        calls=calls,
+        gaps=gaps,
+        complete=complete,
+        provider_name="baostock",
+        provider_id=provider._baostock_provider().provider_id
+        if hasattr(provider, "_baostock_provider")
+        else None,
+    )
 
 
 def plan_limit_tasks(
@@ -533,9 +684,9 @@ def _execute_task(
         stats = store.save_fetch_result(
             result,
             run_id=run_id,
-            provider_id=provider_id,
+            provider_id=result.provider_id or provider_id,
             partition_key=task.partition_key,
-            provider_name=provider.name,
+            provider_name=result.provider_name or provider.name,
             write_standard=write_standard,
         )
         status = "done" if result.complete else "partial"
@@ -653,6 +804,7 @@ def run_sync(
         "resume": options.resume,
         "refresh_days": options.refresh_days,
         "suspension_dates": options.suspension_dates,
+        "snapshot_dates": options.snapshot_dates,
         "limit_days": options.limit_days,
         "refresh_factors": options.refresh_factors,
         "failed_only": options.failed_only,

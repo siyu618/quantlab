@@ -248,6 +248,11 @@ def data_sync(
     resume: bool = typer.Option(False, "--resume", help="Skip tasks whose checkpoint is done; retry partial/failed."),
     refresh_days: int = typer.Option(0, "--refresh-days", help="Refetch this many trailing days (bar datasets)."),
     suspension_dates: str = typer.Option("", "--suspension-dates", help="Extra YYYYMMDD dates for Baidu suspension calendar."),
+    snapshot_dates: str = typer.Option(
+        "",
+        "--snapshot-dates",
+        help="Comma-separated YYYY-MM-DD dates for Phase 3.2 snapshot datasets (industry_csrc, index_constituents).",
+    ),
     limit_days: int = typer.Option(10, "--limit-days", help="Most recent eligible limit-pool dates to fetch."),
     refresh_factors: bool = typer.Option(
         False, "--refresh-factors", help="Refetch factor/dividend snapshots even if present."
@@ -274,6 +279,7 @@ def data_sync(
         resume=resume,
         refresh_days=refresh_days,
         suspension_dates=_split_csv(suspension_dates),
+        snapshot_dates=_split_csv(snapshot_dates),
         limit_days=limit_days,
         refresh_factors=refresh_factors,
         failed_only=failed_only,

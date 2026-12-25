@@ -766,6 +766,36 @@ class AKShareProvider(DataProvider):
             )
             return self._filter_bars(out, start, end, schemas.SPECS["index_bars"])
 
+        def standardize_index_csindex(raw: pl.DataFrame) -> pl.DataFrame:
+            # CSIndex columns: 日期, 开盘, 最高, 最低, 收盘, 成交量(股), 成交金额(亿元), 涨跌幅(%)
+            amount_expr = (
+                (_num_col(raw, "成交金额") * 100_000_000.0).alias("amount")
+                if "成交金额" in raw.columns
+                else pl.lit(None, dtype=pl.Float64).alias("amount")
+            )
+            out = raw.select(
+                pl.lit(bare).alias("symbol"),
+                _date_col(raw, "日期", "date"),
+                _num_col(raw, "开盘", "open"),
+                _num_col(raw, "最高", "high"),
+                _num_col(raw, "最低", "low"),
+                _num_col(raw, "收盘", "close"),
+                _num_col(raw, "成交量", "volume"),
+                amount_expr,
+                _num_col(raw, "涨跌幅", "pct_chg_pct"),
+                pl.lit(None, dtype=pl.Float64).alias("turnover_rate_pct"),
+                pl.lit("akshare:index_hist_csindex").alias("source"),
+            )
+            return self._filter_bars(out, start, end, schemas.SPECS["index_bars"])
+
+        csindex_source = (
+            "index_hist_csindex",
+            {"symbol": bare, "start_date": start_s, "end_date": end_s},
+            lambda: self.ak.index_hist_csindex(
+                symbol=bare, start_date=start_s, end_date=end_s
+            ),
+            lambda raw, s, a, b, src: standardize_index_csindex(raw),
+        )
         sources: list[tuple[str, dict[str, Any], Callable[[], Any], Callable[..., pl.DataFrame]]] = [
             (
                 "index_zh_daily_sina",
@@ -797,6 +827,13 @@ class AKShareProvider(DataProvider):
                 lambda raw, s, a, b, src: standardize_index_em(raw),
             ),
         ]
+        # CSI 2000 (932000) is unavailable on Sina/Tencent/Eastmoney in this
+        # environment; CSIndex (index_hist_csindex) supplies its full history
+        # since 2016 and is tried first for that symbol only.
+        if bare == "932000":
+            sources.insert(0, csindex_source)
+        else:
+            sources.append(csindex_source)
         return self._first_successful_bars("index_bars", bare, start, end, sources)
 
     def _first_successful_bars(
@@ -1545,6 +1582,339 @@ class AKShareProvider(DataProvider):
             calls=calls,
             gaps=gaps,
             complete=not failed,
+        )
+
+    # -------------------------------------------- Phase 3.2 PIT reference data
+    def _baostock_provider(self) -> Any:
+        if not hasattr(self, "_baostock"):
+            from quantlab.providers.baostock_provider import BaoStockProvider
+
+            self._baostock = BaoStockProvider(retry=self.retry, limiter=self.limiter)
+        return self._baostock
+
+    def get_trading_status_history(
+        self, symbol: str, start_date: dt.date, end_date: dt.date
+    ) -> FetchResult:
+        """ST + suspension intervals (BaoStock isST/tradestatus; SH+SZ only)."""
+        return self._baostock_provider().get_trading_status_history(
+            symbol, start_date, end_date
+        )
+
+    def get_industry_csrc(self, snapshot_date: dt.date) -> FetchResult:
+        """CSRC industry snapshot for all SH/SZ stocks (BaoStock)."""
+        return self._baostock_provider().get_industry_csrc(snapshot_date)
+
+    def get_index_constituents_historical(
+        self, index_symbol: str, as_of_date: dt.date
+    ) -> FetchResult:
+        """Historical HS300/CSI500 constituents (BaoStock; other indices gap)."""
+        return self._baostock_provider().get_index_constituents(index_symbol, as_of_date)
+
+    def get_share_capital(
+        self,
+        symbol: str,
+        start_date: dt.date = dt.date(1990, 1, 1),
+        end_date: dt.date | None = None,
+    ) -> FetchResult:
+        """Historical share capital events from cninfo p_stock2215 (万股 -> shares).
+
+        Delisted symbols return zero records from the endpoint (observed via
+        direct API probe: 000005/600290 records=[]); AKShare raises
+        ``KeyError('公告日期')`` on the empty payload, which is treated as a
+        valid empty result with a gap record (never as a clean zero change).
+        """
+        sym = normalize_symbol(symbol)
+        end_d = end_date or self._today()
+        params = {
+            "symbol": sym,
+            "start_date": start_date.strftime("%Y%m%d"),
+            "end_date": end_d.strftime("%Y%m%d"),
+        }
+
+        def _fetch() -> Any:
+            try:
+                return self.ak.stock_share_change_cninfo(
+                    symbol=sym,
+                    start_date=params["start_date"],
+                    end_date=params["end_date"],
+                )
+            except KeyError as exc:
+                if "公告日期" in str(exc):
+                    return pl.DataFrame()
+                raise
+
+        res = self._call(
+            dataset="share_capital",
+            function="stock_share_change_cninfo",
+            params=params,
+            fn=_fetch,
+            note="cninfo p_stock2215; 总股本/已流通股份 are in 万股 -> multiplied by 10000",
+        )
+        raws = [res.raw] if res.raw is not None else []
+        if res.raw is None:
+            gaps: list[GapRecord] = []
+            if res.call.status == "empty":
+                gaps.append(
+                    GapRecord(
+                        dataset="share_capital",
+                        code="no_share_change_records",
+                        message=(
+                            f"cninfo p_stock2215 returned no share-change records for {sym} "
+                            f"({start_date}..{end_d}); typically a delisted symbol (active "
+                            "symbols have periodic-report records). Total shares for such "
+                            "symbols are unavailable from cninfo (estimated fallback is "
+                            "stored with is_estimated=true where derivable)."
+                        ),
+                    )
+                )
+            return FetchResult(
+                dataset="share_capital",
+                standard=schemas.empty_frame("share_capital"),
+                raws=raws,
+                calls=[res.call],
+                gaps=gaps,
+                complete=res.call.status != "error",
+            )
+        raw = res.raw.frame
+        retrieved = self._now()
+        rows: list[dict[str, Any]] = []
+        for rec in raw.to_dicts():
+            eff = rec.get("变动日期")
+            ann = rec.get("公告日期")
+            eff_d = eff if isinstance(eff, dt.date) else None
+            ann_d = ann if isinstance(ann, dt.date) else None
+            if eff_d is None:
+                continue
+            total_wan = rec.get("总股本")
+            float_wan = rec.get("已流通股份")
+            total = float(total_wan) * 10_000.0 if total_wan is not None else None
+            flt = float(float_wan) * 10_000.0 if float_wan is not None else None
+            if (total is None or total <= 0) and (flt is None or flt <= 0):
+                continue
+            avail = max(eff_d, ann_d) if ann_d is not None else eff_d
+            rows.append(
+                {
+                    "symbol": sym,
+                    "effective_date": eff_d,
+                    "announcement_date": ann_d,
+                    "available_date": avail,
+                    "total_shares": total,
+                    "float_shares": flt,
+                    "free_float_shares": None,
+                    "change_reason": str(rec.get("变动原因") or ""),
+                    "source": "akshare:stock_share_change_cninfo",
+                    "retrieved_at": retrieved,
+                    "is_estimated": False,
+                }
+            )
+        standard = schemas.normalize_frame(
+            pl.DataFrame(rows, schema=schemas.SPECS["share_capital"].schema)
+            if rows
+            else schemas.empty_frame("share_capital"),
+            schemas.SPECS["share_capital"],
+        )
+        return FetchResult(
+            dataset="share_capital",
+            standard=standard,
+            raws=raws,
+            calls=[res.call],
+            complete=True,
+        )
+
+    def get_baidu_market_cap(self, symbol: str) -> FetchResult:
+        """Sparse historical total market cap (亿元) from Baidu valuation.
+
+        Returned as raw payload only; callers may derive *estimated* total
+        shares (is_estimated=true) for symbols with no cninfo history.
+        """
+        sym = normalize_symbol(symbol)
+        params = {"symbol": sym, "indicator": "总市值", "period": "全部"}
+        res = self._call(
+            dataset="share_capital",
+            function="stock_zh_valuation_baidu",
+            params=params,
+            fn=lambda: self.ak.stock_zh_valuation_baidu(
+                symbol=sym, indicator="总市值", period="全部"
+            ),
+            note="Baidu total market cap, units 亿元, sparse semi-monthly samples",
+        )
+        raws = [res.raw] if res.raw is not None else []
+        return FetchResult(
+            dataset="share_capital",
+            standard=schemas.empty_frame("share_capital"),
+            raws=raws,
+            calls=[res.call],
+            complete=res.call.status != "error",
+        )
+
+    def get_industry_sw(self) -> FetchResult:
+        """Shenwan 2021 industry classification change history (single call)."""
+        params: dict[str, Any] = {}
+        res = self._call(
+            dataset="industry_sw",
+            function="stock_industry_clf_hist_sw",
+            params=params,
+            fn=lambda: self.ak.stock_industry_clf_hist_sw(),
+            note="SW 2021 StockClassifyUse_stock.xls; symbol, 计入日期, 行业代码, 更新日期",
+        )
+        raws = [res.raw] if res.raw is not None else []
+        if res.raw is None:
+            return FetchResult(
+                dataset="industry_sw",
+                standard=schemas.empty_frame("industry_sw"),
+                raws=raws,
+                calls=[res.call],
+                complete=res.call.status != "error",
+            )
+        raw = res.raw.frame
+        retrieved = self._now()
+        rows: list[dict[str, Any]] = []
+        for rec in raw.to_dicts():
+            sym_raw = rec.get("symbol")
+            eff = rec.get("start_date")
+            code = rec.get("industry_code")
+            eff_d = eff if isinstance(eff, dt.date) else None
+            if not sym_raw or eff_d is None or not code:
+                continue
+            sym = str(sym_raw).strip()
+            if not (sym.isdigit() and len(sym) == 6):
+                continue
+            rows.append(
+                {
+                    "symbol": sym,
+                    "effective_date": eff_d,
+                    "available_date": eff_d,
+                    "industry_code": str(code).strip(),
+                    "industry_name": None,
+                    "standard": "SW2021",
+                    "source": "akshare:stock_industry_clf_hist_sw",
+                    "retrieved_at": retrieved,
+                }
+            )
+        standard = schemas.normalize_frame(
+            pl.DataFrame(rows, schema=schemas.SPECS["industry_sw"].schema)
+            if rows
+            else schemas.empty_frame("industry_sw"),
+            schemas.SPECS["industry_sw"],
+        )
+        return FetchResult(
+            dataset="industry_sw",
+            standard=standard,
+            raws=raws,
+            calls=[res.call],
+            complete=True,
+        )
+
+    def get_name_changes(self) -> FetchResult:
+        """SZSE short-name change history (SH dated name history unavailable)."""
+        params = {"symbol": "简称变更"}
+        res = self._call(
+            dataset="name_changes",
+            function="stock_info_sz_change_name",
+            params=params,
+            fn=lambda: self.ak.stock_info_sz_change_name(symbol="简称变更"),
+            note="SZSE short-name changes; SH dated name changes unavailable (gap)",
+        )
+        raws = [res.raw] if res.raw is not None else []
+        if res.raw is None:
+            return FetchResult(
+                dataset="name_changes",
+                standard=schemas.empty_frame("name_changes"),
+                raws=raws,
+                calls=[res.call],
+                complete=res.call.status != "error",
+            )
+        raw = res.raw.frame
+        retrieved = self._now()
+        rows: list[dict[str, Any]] = []
+        for rec in raw.to_dicts():
+            d = rec.get("变更日期")
+            d_val = d if isinstance(d, dt.date) else None
+            sym_raw = rec.get("证券代码")
+            if d_val is None or not sym_raw:
+                continue
+            rows.append(
+                {
+                    "symbol": normalize_symbol(str(sym_raw)),
+                    "change_date": d_val,
+                    "name_before": str(rec.get("变更前简称") or ""),
+                    "name_after": str(rec.get("变更后简称") or ""),
+                    "source": "akshare:stock_info_sz_change_name",
+                    "retrieved_at": retrieved,
+                }
+            )
+        standard = schemas.normalize_frame(
+            pl.DataFrame(rows, schema=schemas.SPECS["name_changes"].schema)
+            if rows
+            else schemas.empty_frame("name_changes"),
+            schemas.SPECS["name_changes"],
+        )
+        return FetchResult(
+            dataset="name_changes",
+            standard=standard,
+            raws=raws,
+            calls=[res.call],
+            complete=True,
+        )
+
+    def get_index_constituents_snapshot(self, index_symbol: str) -> FetchResult:
+        """Current-only CSIndex constituents snapshot (is_point_in_time=false)."""
+        idx = normalize_symbol(index_symbol)
+        params = {"symbol": idx}
+        res = self._call(
+            dataset="index_constituents",
+            function="index_stock_cons_csindex",
+            params=params,
+            fn=lambda: self.ak.index_stock_cons_csindex(symbol=idx),
+            note="current snapshot only (not historical); stored with is_point_in_time=false",
+        )
+        raws = [res.raw] if res.raw is not None else []
+        if res.raw is None:
+            return FetchResult(
+                dataset="index_constituents",
+                standard=schemas.empty_frame("index_constituents"),
+                raws=raws,
+                calls=[res.call],
+                complete=res.call.status != "error",
+            )
+        raw = res.raw.frame
+        retrieved = self._now()
+        as_of = self._today()
+        if "日期" in raw.columns:
+            vals = [v for v in raw["日期"].to_list() if isinstance(v, dt.date)]
+            if vals:
+                as_of = max(vals)
+        code_col = "成分券代码" if "成分券代码" in raw.columns else None
+        rows: list[dict[str, Any]] = []
+        if code_col:
+            for c in raw[code_col].to_list():
+                if c is None:
+                    continue
+                s = str(c).strip()
+                if not (s.isdigit() and len(s) == 6):
+                    continue
+                rows.append(
+                    {
+                        "index_symbol": idx,
+                        "date": as_of,
+                        "symbol": s,
+                        "is_point_in_time": False,
+                        "source": "akshare:index_stock_cons_csindex",
+                        "retrieved_at": retrieved,
+                    }
+                )
+        standard = schemas.normalize_frame(
+            pl.DataFrame(rows, schema=schemas.SPECS["index_constituents"].schema)
+            if rows
+            else schemas.empty_frame("index_constituents"),
+            schemas.SPECS["index_constituents"],
+        )
+        return FetchResult(
+            dataset="index_constituents",
+            standard=standard,
+            raws=raws,
+            calls=[res.call],
+            complete=True,
         )
 
 

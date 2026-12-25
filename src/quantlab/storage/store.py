@@ -164,6 +164,10 @@ def partition_key_for(
         if trade_date is None:
             raise ValueError(f"dataset {dataset} requires a trade_date partition")
         return f"trade_date={to_iso(trade_date)[:10]}"
+    if spec.partition_by == "index_symbol":
+        if not symbol:
+            raise ValueError(f"dataset {dataset} requires an index_symbol partition")
+        return f"index_symbol={symbol}"
     return "all"
 
 
