@@ -574,3 +574,173 @@ def test_market_cap_factor_backtest_selects_smallest_cap_end_to_end() -> None:
     first_buy = [t for t in res.trades.to_dicts() if t["side"] == "BUY"]
     assert first_buy
     assert first_buy[0]["symbol"] == "000002"  # smaller total market cap
+
+
+# ------------------------------------------- double sort / matched random
+def test_assign_buckets_equal_count_and_tie_break() -> None:
+    from quantlab.portfolio.selection import assign_buckets
+
+    vals = np.array([5.0, 1.0, 3.0, 4.0, 2.0, np.nan])
+    cols = np.array([0, 1, 2, 3, 4, 5], dtype=np.int64)
+    b = assign_buckets(vals, cols, 2)
+    # ascending ranks 0..4 -> floor(rank*2/5): ranks 0,1,2 -> bucket1; 3,4 -> bucket2
+    assert b.tolist() == [2, 1, 1, 2, 1, 0]
+    b4 = assign_buckets(vals, cols, 4)
+    assert b4[5] == 0 and set(b4[:5].tolist()) <= {1, 2, 3, 4}
+    # all buckets populated contiguously
+    assert sorted(set(b4[:5].tolist())) == [1, 2, 3, 4]
+
+
+def test_double_sort_selects_primary_secondary_cell() -> None:
+    n = 120
+    symbols = ["000001", "000002", "000003", "000004"]
+    closes = {s: [float(i + 1) for i in range(n)] for i, s in enumerate(symbols)}
+    # per-symbol amount levels give secondary ordering sym2 < sym4 < sym3 < sym1
+    amt_by_sym = {"000001": 40.0, "000002": 10.0, "000003": 30.0, "000004": 20.0}
+    bars = _bars(
+        symbols, DATES, closes,
+        amounts={s: [amt_by_sym[s] * 1e6] * n for s in symbols},
+    )
+    cfg = _cfg(
+        start_idx=25,
+        strategy="double_sort",
+        double_sort_primary_factor="raw_close",
+        double_sort_secondary_factor="amount_mean_20",
+        double_sort_buckets=2,
+        double_sort_primary_bucket=1,
+        double_sort_secondary_bucket=1,
+        max_weight=1.0,
+        cash_buffer=0.0,
+    )
+    res = _run(bars, symbols, cfg)
+    buys = [t for t in res.trades.to_dicts() if t["side"] == "BUY"]
+    assert buys
+    assert {t["symbol"] for t in buys} == {"000002"}
+    # cell (2, 2): primary bucket2 = {sym3, sym4}; secondary bucket2 = {sym3, sym1} -> sym3
+    cfg2 = _cfg(
+        start_idx=25, strategy="double_sort",
+        double_sort_primary_factor="raw_close",
+        double_sort_secondary_factor="amount_mean_20",
+        double_sort_buckets=2, double_sort_primary_bucket=2, double_sort_secondary_bucket=2,
+        max_weight=1.0, cash_buffer=0.0,
+    )
+    res2 = _run(bars, symbols, cfg2)
+    assert {t["symbol"] for t in res2.trades.to_dicts() if t["side"] == "BUY"} == {"000003"}
+
+
+def test_top_percentile_selection() -> None:
+    n = 120
+    symbols = ["000001", "000002", "000003", "000004"]
+    closes = {s: [float(i + 1) for i in range(n)] for i, s in enumerate(symbols)}
+    bars = _bars(symbols, DATES, closes)
+    cfg = _cfg(
+        start_idx=25,
+        strategy="single_factor_bottom",
+        factor="raw_close",
+        top_n=0,
+        top_percentile=50.0,
+        max_weight=1.0,
+        cash_buffer=0.0,
+    )
+    res = _run(bars, symbols, cfg)
+    buys = [t for t in res.trades.to_dicts() if t["side"] == "BUY"]
+    assert {t["symbol"] for t in buys} == {"000001", "000002"}  # lowest 50% price
+
+
+def _match_bars() -> tuple[pl.DataFrame, list[str], dict]:
+    n = 120
+    symbols = [f"00000{i}" for i in range(1, 7)]
+    closes = {s: [10.0] * n for s in symbols}
+    amounts = {
+        "000001": [5e5] * n, "000002": [6e5] * n, "000003": [7e5] * n,
+        "000004": [8e5] * n, "000005": [9e5] * n, "000006": [10e5] * n,
+    }
+    bars = _bars(symbols, DATES, closes, amounts=amounts)
+    # market caps: bucket1 = sym1..4 (shares 10,11,12,13), bucket2 = sym5,6 (100,110)
+    ref = {
+        "share_capital": pl.DataFrame(
+            [
+                {"symbol": "000001", "effective_date": DATES[0], "available_date": DATES[0],
+                 "total_shares": 10.0, "float_shares": 5.0, "is_estimated": False},
+                {"symbol": "000002", "effective_date": DATES[0], "available_date": DATES[0],
+                 "total_shares": 11.0, "float_shares": 5.0, "is_estimated": False},
+                {"symbol": "000003", "effective_date": DATES[0], "available_date": DATES[0],
+                 "total_shares": 12.0, "float_shares": 5.0, "is_estimated": False},
+                {"symbol": "000004", "effective_date": DATES[0], "available_date": DATES[0],
+                 "total_shares": 13.0, "float_shares": 5.0, "is_estimated": False},
+                {"symbol": "000005", "effective_date": DATES[0], "available_date": DATES[0],
+                 "total_shares": 100.0, "float_shares": 5.0, "is_estimated": False},
+                {"symbol": "000006", "effective_date": DATES[0], "available_date": DATES[0],
+                 "total_shares": 110.0, "float_shares": 5.0, "is_estimated": False},
+            ]
+        ),
+        "float_shares_daily": pl.DataFrame(),
+        "list_dates": pl.DataFrame([{"symbol": s, "list_date": DATES[0]} for s in symbols]),
+        "calendar": DATES,
+    }
+    return bars, symbols, ref
+
+
+def test_matched_random_matches_market_cap_bucket_and_is_deterministic() -> None:
+    bars, symbols, ref = _match_bars()
+    cfg = _cfg(
+        start_idx=25,
+        strategy="matched_random",
+        match_variables=("market_cap",),
+        match_buckets=2,
+        random_seed=7,
+        top_n=1,
+        max_weight=1.0,
+        cash_buffer=0.0,
+    )
+    res = _run(bars, symbols, cfg, factor_reference=ref)
+    first_buys = sorted(
+        t["symbol"] for t in res.trades.to_dicts()
+        if t["side"] == "BUY" and t["date"] == DATES[25]
+    )
+    # low-liquidity target is 000001 (smallest amount); cap bucket1 = {000001,000002,000003};
+    # peers in bucket1 excluding target are 000002/000003; picks one of them.
+    assert len(first_buys) == 1 and first_buys[0] in {"000002", "000003"}
+    mr = res.info["matched_random"]
+    assert mr["rebalances"] >= 1 and mr["exact"] >= 1 and mr["fallback_uniform"] == 0
+    # deterministic for same seed
+    res2 = _run(bars, symbols, cfg, factor_reference=ref)
+    assert sorted(
+        t["symbol"] for t in res2.trades.to_dicts()
+        if t["side"] == "BUY" and t["date"] == DATES[25]
+    ) == first_buys
+
+
+def test_matched_random_industry_requires_data_and_matches_same_industry() -> None:
+    bars, symbols, ref = _match_bars()
+    # industries: sym1,3,5 = C1; sym2,4,6 = C2
+    ind_rows = []
+    for i, s in enumerate(symbols, start=1):
+        ind_rows.append({
+            "symbol": s, "date": DATES[0], "industry_code": "C1" if i % 2 == 1 else "C2",
+        })
+    ref_ind = {**ref, "industry_csrc": pl.DataFrame(ind_rows)}
+    cfg = _cfg(
+        start_idx=25,
+        strategy="matched_random",
+        match_variables=("industry",),
+        random_seed=1,
+        top_n=2,
+        max_weight=0.5,
+        cash_buffer=0.0,
+    )
+    res = _run(bars, symbols, cfg, factor_reference=ref_ind)
+    first_buys = sorted(
+        t["symbol"] for t in res.trades.to_dicts()
+        if t["side"] == "BUY" and t["date"] == DATES[25]
+    )
+    # targets 000001 (C1) and 000002 (C2); one peer drawn from each same-industry pool
+    assert len(first_buys) == 2
+    assert first_buys[0] not in {"000001", "000002"} and first_buys[1] not in {"000001", "000002"}
+    ind_by_sym = {r["symbol"]: r["industry_code"] for r in ind_rows}
+    assert sorted(ind_by_sym[s] for s in first_buys) == ["C1", "C2"]
+    assert {ind_by_sym[s] for s in first_buys} == {"C1", "C2"}
+    from quantlab.errors import BacktestError
+
+    with pytest.raises(BacktestError, match="industry_csrc"):
+        _run(bars, symbols, cfg, factor_reference=ref)

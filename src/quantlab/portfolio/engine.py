@@ -70,6 +70,8 @@ from quantlab.portfolio.corporate_actions import resolve_corporate_actions
 from quantlab.portfolio.data import prepare_bars
 from quantlab.portfolio.selection import (
     align_values,
+    assign_buckets,
+    matched_random_pick,
     risk_filter_active,
     risk_filter_exclusions,
     seeded_permutation,
@@ -1107,6 +1109,55 @@ def run_portfolio_backtest(
     if spec.requires_factor and plans:
         factor_by_date = _factor_by_date(config.factor, config.lookback_days)
         factor_version = f"{config.factor}_w{config.lookback_days}_v{spec.version}"
+    # Phase 3.2 multi-factor strategies: load extra PIT factor panels (double sort /
+    # matched random) and industry snapshots.
+    extra_factor_names: set[str] = set()
+    if spec.selection_mode == "matched_random" and plans:
+        for _v in config.match_variables:
+            if _v != "industry":
+                extra_factor_names.add(_v)
+        extra_factor_names.add("amount_mean_20")
+    elif spec.selection_mode == "double_sort" and plans:
+        extra_factor_names.add(config.double_sort_primary_factor)
+        extra_factor_names.add(config.double_sort_secondary_factor)
+    extra_factor_names.discard(config.factor)
+    extra_factor_by_date: dict[str, dict[dt.date, tuple[np.ndarray, np.ndarray]]] = {}
+    if extra_factor_names and plans:
+        from quantlab.factors.registry import factor_spec as _factor_spec_lookup
+
+        for _fn in sorted(extra_factor_names):
+            _fdef = _factor_spec_lookup(_fn)
+            extra_factor_by_date[_fn] = _factor_by_date(_fn, _fdef.window)
+    industry_by_date: dict[dt.date, dict[str, str]] = {}
+    if spec.selection_mode == "matched_random" and "industry" in config.match_variables and plans:
+        _ind = (factor_reference or {}).get("industry_csrc")
+        if _ind is None or not isinstance(_ind, pl.DataFrame) or _ind.height == 0:
+            raise BacktestError(
+                "matched_random with match_variables containing 'industry' requires historical "
+                "industry_csrc data; none available (refusing to fabricate matched peers)"
+            )
+        _ind_df = (
+            _ind.select(
+                pl.col("symbol").cast(pl.String),
+                pl.col("date").cast(pl.Date),
+                pl.col("industry_code").cast(pl.String),
+            )
+            .drop_nulls(["symbol", "date", "industry_code"])
+            .filter(pl.col("symbol").is_in(symbols))
+        )
+        _snap_dates = sorted(_ind_df["date"].unique().to_list())
+        for _sd in signal_dates:
+            _elig_dates = [x for x in _snap_dates if x <= _sd]
+            if not _elig_dates:
+                raise BacktestError(
+                    f"industry_csrc has no snapshot on/before signal date {_sd}; refusing to "
+                    "use future industry classifications"
+                )
+            _snap = _elig_dates[-1]
+            _sub = _ind_df.filter(pl.col("date") == _snap)
+            industry_by_date[_sd] = dict(
+                zip(_sub["symbol"].to_list(), _sub["industry_code"].to_list(), strict=True)
+            )
 
     # Extra factors needed only by point-in-time risk filters.
     filters_active = risk_filter_active(config)
@@ -1176,6 +1227,13 @@ def run_portfolio_backtest(
     st_excluded_unknown_total = 0
     rebalances_skipped = 0
     benchmark_eligible_total = 0
+    matched_stats_accum: dict[str, int] = {
+        "rebalances": 0,
+        "targets": 0,
+        "exact": 0,
+        "fallback_first_var": 0,
+        "fallback_uniform": 0,
+    }
 
     def _aligned_factor(
         by_date: dict[dt.date, tuple[np.ndarray, np.ndarray]],
@@ -1296,7 +1354,13 @@ def run_portfolio_backtest(
                     plan.ranked_vals = rvals
                     sel_fvals = np.array([], dtype=np.float64)
                     if spec.selection_mode == "factor_top_k":
-                        cap_k = config.top_n
+                        if config.top_percentile > 0:
+                            n_elig = int(rallowed.sum())
+                            cap_k = max(
+                                1, int(math.floor(n_elig * float(config.top_percentile) / 100.0))
+                            )
+                        else:
+                            cap_k = config.top_n
                         if config.max_positions > 0:
                             cap_k = min(cap_k, config.max_positions)
                         sel_idx = np.flatnonzero(rallowed)[:cap_k]
@@ -1413,6 +1477,136 @@ def run_portfolio_backtest(
                         )
                 else:
                     sel_weights = np.array([], dtype=np.float64)
+        elif spec.selection_mode == "double_sort":
+            eligible_plan = int(allowed.sum())
+            if candidates_plan:
+                _pf = extra_factor_by_date.get(config.double_sort_primary_factor, {})
+                _sf = extra_factor_by_date.get(config.double_sort_secondary_factor, {})
+                f1 = _aligned_factor(_pf, plan.signal_date, universe_cols)
+                f2 = _aligned_factor(_sf, plan.signal_date, universe_cols)
+                mask = allowed & np.isfinite(f1) & np.isfinite(f2)
+                idx = np.flatnonzero(mask)
+                eligible_plan = int(idx.size)
+                if idx.size:
+                    c_sel = universe_cols[idx]
+                    v1 = f1[idx]
+                    v2 = f2[idx]
+                    b1 = assign_buckets(v1, c_sel, int(config.double_sort_buckets))
+                    b2 = assign_buckets(v2, c_sel, int(config.double_sort_buckets))
+                    keep = (b1 == int(config.double_sort_primary_bucket)) & (
+                        b2 == int(config.double_sort_secondary_bucket)
+                    )
+                    sel_cols = c_sel[keep]
+                    sel_fvals = v2[keep]
+                    n_sel = len(sel_cols)
+                    if n_sel:
+                        w = min(config.max_weight, (1.0 - config.cash_buffer) / n_sel)
+                        sel_weights = np.full(n_sel, w, dtype=np.float64)
+                        for rank_i, (c, v) in enumerate(
+                            zip(sel_cols, sel_fvals, strict=True), start=1
+                        ):
+                            c_int = int(c)
+                            selection_info[c_int] = (float(w), float(v), rank_i)
+                            sel_signal_rows.append(
+                                {
+                                    "date": plan.signal_date,
+                                    "execution_date": plan.date,
+                                    "symbol": symbols[c_int],
+                                    "factor": config.double_sort_secondary_factor,
+                                    "factor_value": float(v),
+                                    "rank": rank_i,
+                                    "selected": True,
+                                    "target_weight": float(w),
+                                    "candidates": candidates_plan,
+                                    "eligible": eligible_plan,
+                                    "selected_count": n_sel,
+                                }
+                            )
+                    else:
+                        sel_weights = np.array([], dtype=np.float64)
+        elif spec.selection_mode == "matched_random":
+            eligible_plan = int(allowed.sum())
+            if candidates_plan:
+                _amt = _aligned_factor(
+                    extra_factor_by_date.get("amount_mean_20", {}), plan.signal_date, universe_cols
+                )
+                numeric_vars = [v for v in config.match_variables if v != "industry"]
+                var_vals = [
+                    _aligned_factor(extra_factor_by_date.get(v, {}), plan.signal_date, universe_cols)
+                    for v in numeric_vars
+                ]
+                ind_vals: np.ndarray | None = None
+                if "industry" in config.match_variables:
+                    _mp = industry_by_date.get(plan.signal_date, {})
+                    ind_vals = np.array(
+                        [_mp.get(symbols[int(c)]) for c in universe_cols], dtype=object
+                    )
+                avail = allowed & np.isfinite(_amt)
+                for arr in var_vals:
+                    avail &= np.isfinite(arr)
+                if ind_vals is not None:
+                    avail &= np.array([x is not None for x in ind_vals], dtype=bool)
+                idx_avail = np.flatnonzero(avail)
+                eligible_plan = int(idx_avail.size)
+                if idx_avail.size:
+                    order_amt = np.lexsort((universe_cols[idx_avail], _amt[idx_avail]))
+                    t_idx = idx_avail[order_amt[: min(int(config.top_n), int(idx_avail.size))]]
+                    target_cols = universe_cols[t_idx]
+                    bucket_arrays_univ: list[np.ndarray] = []
+                    for arr in var_vals:
+                        b = np.zeros(len(universe_cols), dtype=np.int32)
+                        b[idx_avail] = assign_buckets(
+                            arr[idx_avail],
+                            universe_cols[idx_avail],
+                            int(config.match_buckets),
+                        )
+                        bucket_arrays_univ.append(b)
+                    if ind_vals is not None:
+                        uniq_ind = sorted({str(x) for x in ind_vals if x is not None})
+                        ind_map = {u: i + 1 for i, u in enumerate(uniq_ind)}
+                        b_ind = np.zeros(len(universe_cols), dtype=np.int32)
+                        for _pos_i, _x in enumerate(ind_vals):
+                            if _x is not None:
+                                b_ind[_pos_i] = ind_map[str(_x)]
+                        bucket_arrays_univ.append(b_ind)
+                    candidate_cols = universe_cols[idx_avail]
+                    bucket_arrays_cand = [b[idx_avail] for b in bucket_arrays_univ]
+                    picked_cols, mstats = matched_random_pick(
+                        target_cols=target_cols,
+                        candidate_cols=candidate_cols,
+                        bucket_arrays=bucket_arrays_cand,
+                        seed=int(config.random_seed),
+                        signal_date=plan.signal_date,
+                        n_pick=int(config.top_n),
+                    )
+                    sel_cols = picked_cols
+                    matched_stats_accum["rebalances"] += 1
+                    for _k in ("targets", "exact", "fallback_first_var", "fallback_uniform"):
+                        matched_stats_accum[_k] += int(mstats.get(_k, 0))
+                    n_sel = len(sel_cols)
+                    if n_sel:
+                        w = min(config.max_weight, (1.0 - config.cash_buffer) / n_sel)
+                        sel_weights = np.full(n_sel, w, dtype=np.float64)
+                        for rank_i, c in enumerate(sel_cols, start=1):
+                            c_int = int(c)
+                            selection_info[c_int] = (float(w), None, rank_i)
+                            sel_signal_rows.append(
+                                {
+                                    "date": plan.signal_date,
+                                    "execution_date": plan.date,
+                                    "symbol": symbols[c_int],
+                                    "factor": None,
+                                    "factor_value": None,
+                                    "rank": rank_i,
+                                    "selected": True,
+                                    "target_weight": float(w),
+                                    "candidates": candidates_plan,
+                                    "eligible": eligible_plan,
+                                    "selected_count": n_sel,
+                                }
+                            )
+                    else:
+                        sel_weights = np.array([], dtype=np.float64)
         elif spec.selection_mode == "equal_weight_all":
             eligible_plan = int(allowed.sum())
             sel_cols = universe_cols[allowed]
@@ -3918,6 +4112,9 @@ def run_portfolio_backtest(
         "fill_model": config.fill_model,
         "max_participation": config.max_participation if (config.fill_model != "open_full" or config.conservative_open) else None,
         "execution_model": exec_model_info,
+        "matched_random": (
+            dict(matched_stats_accum) if spec.selection_mode == "matched_random" else None
+        ),
         "benchmark_index": index_info,
         "cost_model": cost_model.describe(),
         "sample_splits": {

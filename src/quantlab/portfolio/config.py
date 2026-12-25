@@ -109,6 +109,15 @@ class PortfolioConfig:
     rank_sample: str = "random"  # random | all (factor_rank_band)
     rank_group: int = 0  # 1-based group number (factor_quantile_group)
     rank_groups: int = 0  # number of equal-count groups (factor_quantile_group)
+    # ---- Phase 3.2 selection extensions -----------------------------------
+    top_percentile: float = 0.0  # 0 = off; select bottom/top p% of eligible instead of top_n
+    match_variables: tuple[str, ...] = ()  # matched_random: PIT matching variables
+    match_buckets: int = 5  # quantile buckets per numeric matching variable
+    double_sort_primary_factor: str = ""  # double_sort: first sort factor
+    double_sort_secondary_factor: str = ""  # double_sort: second sort factor
+    double_sort_buckets: int = 5
+    double_sort_primary_bucket: int = 1  # 1-based (1 = lowest factor value)
+    double_sort_secondary_bucket: int = 1
     # Point-in-time risk filters applied to strategy selection (never future data).
     filter_exclude_reversal_top_n: int = 0  # exclude top-N largest 20d losers
     filter_exclude_reversal_top_pct: float = 0.0  # exclude largest pct (%) 20d losers
@@ -149,8 +158,52 @@ class PortfolioConfig:
         if spec.requires_factor and self.top_n < 1 and spec.selection_mode not in (
             "factor_rank_band",
             "factor_quantile_group",
-        ):
+        ) and not (self.top_percentile > 0 and spec.selection_mode == "factor_top_k"):
             raise ValueError(f"strategy {self.strategy} requires top_n >= 1")
+        if not (0 <= self.top_percentile <= 100):
+            raise ValueError("top_percentile must be in [0, 100]")
+        if self.top_percentile > 0 and self.top_n > 0:
+            raise ValueError("use either top_n or top_percentile, not both")
+        if self.top_percentile > 0 and spec.selection_mode != "factor_top_k":
+            raise ValueError("top_percentile only applies to factor_top_k strategies")
+        _allowed_match = {
+            "market_cap", "float_market_cap", "log_market_cap", "log_float_market_cap",
+            "free_float_market_cap", "raw_close", "log_price", "price_percentile",
+            "volatility_20", "downside_volatility_20", "amount_mean_20", "amount_median_20",
+            "amihud_20", "amihud_60", "turnover_mean_20", "turnover_mean_60", "industry",
+        }
+        mv = self.match_variables
+        if isinstance(mv, str):
+            mv = tuple(x.strip().lower() for x in mv.split(",") if x.strip())
+        else:
+            mv = tuple(sorted({str(x).strip().lower() for x in mv if str(x).strip()}))
+        bad_mv = set(mv) - _allowed_match
+        if bad_mv:
+            raise ValueError(f"unsupported match_variables {sorted(bad_mv)}")
+        object.__setattr__(self, "match_variables", mv)
+        if spec.selection_mode == "matched_random" and not mv:
+            raise ValueError("strategy matched_random requires match_variables")
+        if spec.selection_mode != "matched_random" and mv:
+            raise ValueError("match_variables only apply to matched_random")
+        if not (2 <= self.match_buckets <= 20):
+            raise ValueError("match_buckets must be in [2, 20]")
+        pf = self.double_sort_primary_factor
+        sf = self.double_sort_secondary_factor
+        if pf:
+            object.__setattr__(self, "double_sort_primary_factor", normalize_factor(pf))
+        if sf:
+            object.__setattr__(self, "double_sort_secondary_factor", normalize_factor(sf))
+        if spec.selection_mode == "double_sort":
+            if not self.double_sort_primary_factor or not self.double_sort_secondary_factor:
+                raise ValueError("strategy double_sort requires primary and secondary factors")
+            if not (2 <= self.double_sort_buckets <= 20):
+                raise ValueError("double_sort_buckets must be in [2, 20]")
+            if not (1 <= self.double_sort_primary_bucket <= self.double_sort_buckets):
+                raise ValueError("double_sort_primary_bucket out of range")
+            if not (1 <= self.double_sort_secondary_bucket <= self.double_sort_buckets):
+                raise ValueError("double_sort_secondary_bucket out of range")
+        elif pf or sf or self.double_sort_primary_bucket != 1 or self.double_sort_secondary_bucket != 1:
+            raise ValueError("double_sort_* fields only apply to strategy double_sort")
         if spec.selection_mode in ("random_selection", "random_buy_and_hold") and self.top_n < 1:
             raise ValueError(f"strategy {self.strategy} requires top_n >= 1")
         if self.random_seed < 0:

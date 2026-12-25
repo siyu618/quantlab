@@ -273,22 +273,46 @@ def _summary_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _config_factor_names(config: PortfolioConfig) -> list[str]:
+    from quantlab.strategies.registry import strategy_spec as _strategy_spec
+
+    spec = _strategy_spec(config.strategy)
+    names = [config.factor] if config.factor else []
+    if spec.selection_mode == "matched_random":
+        names += [v for v in config.match_variables if v != "industry"]
+        names.append("amount_mean_20")
+    elif spec.selection_mode == "double_sort":
+        names += [config.double_sort_primary_factor, config.double_sort_secondary_factor]
+    return names
+
+
 def _portal_factor_reference(portal: DataPortal, inputs: Any, config: PortfolioConfig) -> dict[str, Any] | None:
-    ref_kinds = ("market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap")
-    if config.factor not in ref_kinds:
+    ref_kinds = {"market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap"}
+    float_kinds = {"float_market_cap", "log_float_market_cap"}
+    from quantlab.strategies.registry import strategy_spec as _strategy_spec
+
+    spec = _strategy_spec(config.strategy)
+    names = _config_factor_names(config)
+    need_ref = any(n in ref_kinds for n in names)
+    need_float = any(n in float_kinds for n in names)
+    need_industry = spec.selection_mode == "matched_random" and "industry" in config.match_variables
+    if not (need_ref or need_industry):
         return None
     symbols = inputs.universe["symbol"].to_list()
     float_daily = (
         portal.float_shares_daily(symbols, inputs.warmup_start, config.end_date)
-        if config.factor in ("float_market_cap", "log_float_market_cap")
+        if need_float
         else pl.DataFrame()
     )
-    return {
+    ref = {
         "share_capital": portal.share_capital(symbols),
         "float_shares_daily": float_daily,
         "list_dates": inputs.universe.select("symbol", "list_date"),
         "calendar": inputs.all_trade_dates,
     }
+    if need_industry:
+        ref["industry_csrc"] = portal.industry_csrc()
+    return ref
 
 
 def run_portfolio_from_store(

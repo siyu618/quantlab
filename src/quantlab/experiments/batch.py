@@ -148,7 +148,9 @@ class BatchContext:
         self.prepared_cache[key] = entry
         return entry
 
-    def factor_reference(self, *, need_float_daily: bool) -> dict[str, Any]:
+    def factor_reference(
+        self, *, need_float_daily: bool, need_industry: bool = False
+    ) -> dict[str, Any]:
         symbols = self.inputs.universe["symbol"].to_list()
         if self._share_capital is None:
             self._share_capital = self.portal.share_capital(symbols)
@@ -156,7 +158,7 @@ class BatchContext:
             self._float_shares_daily = self.portal.float_shares_daily(
                 symbols, self.inputs.warmup_start, self.end_date
             )
-        return {
+        ref: dict[str, Any] = {
             "share_capital": self._share_capital,
             "float_shares_daily": (
                 self._float_shares_daily
@@ -166,6 +168,9 @@ class BatchContext:
             "list_dates": self.inputs.universe.select("symbol", "list_date"),
             "calendar": self.inputs.all_trade_dates,
         }
+        if need_industry:
+            ref["industry_csrc"] = self.portal.industry_csrc()
+        return ref
 
     def trading_status_history(self) -> pl.DataFrame:
         if self._trading_status is None:
@@ -184,12 +189,31 @@ class BatchContext:
         """Run one backtest using shared caches; returns the engine result."""
         prepared, prep_stats, prep_notes = self._prepared(config)
         self.runs_completed += 1
-        need_ref = config.factor in (
+        from quantlab.strategies.registry import strategy_spec as _strategy_spec
+
+        _spec = _strategy_spec(config.strategy)
+        _names = [config.factor] if config.factor else []
+        if _spec.selection_mode == "matched_random":
+            _names += [v for v in config.match_variables if v != "industry"]
+            _names.append("amount_mean_20")
+        elif _spec.selection_mode == "double_sort":
+            _names += [
+                config.double_sort_primary_factor, config.double_sort_secondary_factor
+            ]
+        _ref_kinds = {
             "market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap"
+        }
+        _float_kinds = {"float_market_cap", "log_float_market_cap"}
+        need_ref = any(n in _ref_kinds for n in _names)
+        need_float = any(n in _float_kinds for n in _names)
+        need_industry = (
+            _spec.selection_mode == "matched_random" and "industry" in config.match_variables
         )
-        factor_reference = self.factor_reference(
-            need_float_daily=config.factor in ("float_market_cap", "log_float_market_cap")
-        ) if need_ref else None
+        factor_reference = (
+            self.factor_reference(need_float_daily=need_float, need_industry=need_industry)
+            if (need_ref or need_industry)
+            else None
+        )
         trading_status = (
             self.trading_status_history()
             if getattr(config, "st_data_source", "legacy") != "legacy"

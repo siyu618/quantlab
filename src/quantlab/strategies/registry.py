@@ -213,6 +213,33 @@ STRATEGY_SPECS: dict[str, StrategySpec] = {
         default_top_n=30,
         default_window=0,
     ),
+    "matched_random": StrategySpec(
+        name="matched_random",
+        description=(
+            "Matched random benchmark: at each rebalance, profile the low-liquidity top_n "
+            "selections on PIT matching buckets (market cap, float cap, price, volatility, "
+            "liquidity, turnover, industry) and draw the same number of eligible stocks "
+            "uniformly from the matching cells using a deterministic seed."
+        ),
+        factor=None,
+        direction="equal",
+        selection_mode="matched_random",
+        default_top_n=30,
+        default_window=0,
+    ),
+    "double_sort": StrategySpec(
+        name="double_sort",
+        description=(
+            "Double-sort portfolio: rank the eligible universe by a primary factor and a "
+            "secondary factor into equal-count buckets (e.g. 5x5), hold one primary x secondary "
+            "cell equal weight at the next open."
+        ),
+        factor=None,
+        direction="equal",
+        selection_mode="double_sort",
+        default_top_n=0,
+        default_window=0,
+    ),
     "random_buy_and_hold": StrategySpec(
         name="random_buy_and_hold",
         description=(
@@ -260,6 +287,10 @@ STRATEGY_ALIASES: dict[str, str] = {
     "rank_quantile_reversal": "rank_quantile_reversal",
     "random_selection": "random_selection",
     "random_buy_and_hold": "random_buy_and_hold",
+    "matched_random": "matched_random",
+    "matched_random_selection": "matched_random",
+    "double_sort": "double_sort",
+    "double_sort_portfolio": "double_sort",
     "extreme_reversal": "reversal_20",
     "moderate_reversal_1": "rank_band_reversal",
     "moderate_reversal_2": "rank_band_reversal",

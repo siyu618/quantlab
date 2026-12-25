@@ -109,9 +109,22 @@ def _trade_dates(store: DataStore, start: dt.date, end: dt.date) -> list[dt.date
 
 # ---------------------------------------------------------------- workers
 def _share_worker(sym: str) -> tuple[str, FetchResult]:
+    import os
+
+    # The local HTTP proxy stalls concurrent TLS handshakes to cninfo; direct
+    # public access is reachable, so clear proxy env vars inside the worker.
+    for _k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        os.environ.pop(_k, None)
     from quantlab.providers.akshare_provider import AKShareProvider
 
-    provider = AKShareProvider(retry=RetryConfig(max_attempts=2, base_delay=1.0))
+    try:
+        from akshare.utils.context import config as ak_config
+
+        ak_config.set_timeout((8, 30))
+        ak_config.set_proxies({})
+    except Exception:
+        pass
+    provider = AKShareProvider(retry=RetryConfig(max_attempts=1, base_delay=0.5))
     return sym, provider.get_share_capital(sym)
 
 
@@ -139,7 +152,7 @@ def _run_pool(worker, symbols: list[str], *, processes: int) -> list[tuple[str, 
     ctx = mp.get_context("spawn")
     results: list[tuple[str, FetchResult]] = []
     with ctx.Pool(processes=max(1, processes)) as pool:
-        for item in pool.imap_unordered(worker, symbols, chunksize=8):
+        for item in pool.imap_unordered(worker, symbols, chunksize=1):
             results.append(item)
     return results
 
@@ -291,7 +304,6 @@ def build_share_capital(
         except Exception as exc:  # noqa: BLE001
             failed += 1
             failures.append(f"{sym}: {exc}")
-            _append_done("share_capital", sym, note=f"failed:{exc}")
         if idx % 50 == 0:
             _write_status(
                 {

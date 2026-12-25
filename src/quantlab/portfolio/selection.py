@@ -174,3 +174,129 @@ def risk_filter_exclusions(
                     has_bar_now = win[-1]
                     _exclude(had_run & has_bar_now, "exclude_recent_resume")
     return excluded, reasons
+
+
+def assign_buckets(
+    values: np.ndarray, cols: np.ndarray, n_buckets: int, *, descending: bool = False
+) -> np.ndarray:
+    """Assign equal-count buckets (1..n_buckets) to finite values.
+
+    Rows with non-finite values get 0 (unassigned).  Ordering is deterministic:
+    ascending (or descending) value with column-id tie-break.  Bucket sizes
+    differ by at most one; bucket 1 is the lowest (or highest if descending)
+    values.
+    """
+    n = len(values)
+    out = np.zeros(n, dtype=np.int32)
+    finite = np.isfinite(values)
+    idx = np.flatnonzero(finite)
+    m = len(idx)
+    if m == 0 or n_buckets < 1:
+        return out
+    key = -values[idx] if descending else values[idx]
+    order = np.lexsort((cols[idx], key))
+    ranks = np.empty(m, dtype=np.int64)
+    ranks[order] = np.arange(m, dtype=np.int64)
+    buckets = np.minimum(ranks * n_buckets // m, n_buckets - 1) + 1
+    out[idx] = buckets.astype(np.int32)
+    return out
+
+
+def matched_random_pick(
+    *,
+    target_cols: np.ndarray,
+    candidate_cols: np.ndarray,
+    bucket_arrays: list[np.ndarray],
+    seed: int,
+    signal_date: dt.date,
+    n_pick: int,
+) -> tuple[np.ndarray, dict[str, int]]:
+    """Draw matched random peers for ``target_cols`` from ``candidate_cols``.
+
+    ``bucket_arrays`` are aligned to ``candidate_cols`` (same length/order);
+    target buckets are looked up by matching column id.  Returns
+    (picked_cols, stats).  Fallback order when a joint cell is too small:
+    same bucket on the first variable, then uniform from remaining candidates.
+    The target stocks themselves are excluded from the candidate pool.
+    """
+    stats = {"exact": 0, "fallback_first_var": 0, "fallback_uniform": 0, "targets": int(len(target_cols))}
+    if len(target_cols) == 0:
+        return np.array([], dtype=np.int64), stats
+    cand_cols = np.asarray(candidate_cols, dtype=np.int64)
+    # exclude target names from the peer pool
+    target_set = set(int(c) for c in target_cols)
+    keep = np.array([int(c) not in target_set for c in cand_cols], dtype=bool)
+    pool_cols = cand_cols[keep]
+    pool_buckets = [b[keep] for b in bucket_arrays]
+    col_to_pos = {int(c): i for i, c in enumerate(cand_cols)}
+    # target bucket tuples
+    target_tuples = []
+    for c in target_cols:
+        pos = col_to_pos.get(int(c))
+        if pos is None:
+            target_tuples.append(tuple(-1 for _ in bucket_arrays))
+        else:
+            target_tuples.append(tuple(int(b[pos]) for b in bucket_arrays))
+    rng = seeded_rng(seed, signal_date)
+    picked: list[int] = []
+    picked_set: set[int] = set()
+
+    def _choose(pool_idx: np.ndarray, k: int) -> list[int]:
+        if len(pool_idx) == 0 or k <= 0:
+            return []
+        perm = rng.permutation(len(pool_idx))[:k]
+        return [int(pool_cols[int(pool_idx[j])]) for j in perm]
+
+    # group targets by bucket tuple (deterministic order)
+    groups: dict[tuple[int, ...], list[int]] = {}
+    for pos_t, tup in enumerate(target_tuples):
+        groups.setdefault(tup, []).append(int(target_cols[pos_t]))
+    # precompute index arrays per tuple and per first-variable bucket
+    tuple_to_pool: dict[tuple[int, ...], np.ndarray] = {}
+    if len(pool_cols):
+        all_tuples = list(zip(*[b.tolist() for b in pool_buckets], strict=True)) if pool_buckets else []
+        for i, tup in enumerate(all_tuples):
+            tuple_to_pool.setdefault(tup, []).append(i)  # type: ignore[arg-type]
+        tuple_to_pool = {k: np.asarray(v, dtype=np.int64) for k, v in tuple_to_pool.items()}
+    first_to_pool: dict[int, np.ndarray] = {}
+    if len(pool_cols) and pool_buckets:
+        first = pool_buckets[0]
+        for i in range(len(pool_cols)):
+            first_to_pool.setdefault(int(first[i]), []).append(i)  # type: ignore[arg-type]
+        first_to_pool = {k: np.asarray(v, dtype=np.int64) for k, v in first_to_pool.items()}
+    all_pool = np.arange(len(pool_cols), dtype=np.int64)
+
+    for tup in sorted(groups.keys()):
+        need = len(groups[tup])
+        available_exact = [
+            i
+            for i in tuple_to_pool.get(tup, np.array([], dtype=np.int64)).tolist()
+            if int(pool_cols[int(i)]) not in picked_set
+        ]
+        take = _choose(np.asarray(available_exact, dtype=np.int64), min(need, len(available_exact)))
+        picked.extend(take)
+        picked_set.update(take)
+        stats["exact"] += len(take)
+        need -= len(take)
+        if need > 0:
+            first_b = tup[0] if tup else -1
+            avail_first = [
+                i
+                for i in first_to_pool.get(first_b, np.array([], dtype=np.int64)).tolist()
+                if int(pool_cols[int(i)]) not in picked_set
+            ]
+            take2 = _choose(np.asarray(avail_first, dtype=np.int64), min(need, len(avail_first)))
+            picked.extend(take2)
+            picked_set.update(take2)
+            stats["fallback_first_var"] += len(take2)
+            need -= len(take2)
+        if need > 0:
+            avail_all = [
+                int(i) for i in all_pool.tolist() if int(pool_cols[int(i)]) not in picked_set
+            ]
+            take3 = _choose(np.asarray(avail_all, dtype=np.int64), min(need, len(avail_all)))
+            picked.extend(take3)
+            picked_set.update(take3)
+            stats["fallback_uniform"] += len(take3)
+    picked_arr = np.asarray(picked[:n_pick], dtype=np.int64)
+    return picked_arr, stats
