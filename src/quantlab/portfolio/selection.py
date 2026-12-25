@@ -56,6 +56,7 @@ def risk_filter_active(config: Any) -> bool:
         or config.filter_exclude_recent_gap_days > 0
         or config.filter_exclude_recent_resume_gap > 0
         or config.filter_exclude_decline_pct > 0
+        or config.filter_exclude_price_below > 0
     )
 
 
@@ -85,7 +86,8 @@ def risk_filter_exclusions(
     reversal_vals: np.ndarray | None,
     volatility_vals: np.ndarray | None,
     amount20_vals: np.ndarray | None,
-    present: np.ndarray | None,
+    close_vals: np.ndarray | None = None,
+    present: np.ndarray | None = None,
     date_to_cal_row: dict[dt.date, int] | None,
     config: Any,
 ) -> tuple[np.ndarray, Counter]:
@@ -125,6 +127,9 @@ def risk_filter_exclusions(
             np.isfinite(rev) & (rev > threshold + 1e-12),
             "exclude_decline_over_pct",
         )
+    if config.filter_exclude_price_below > 0:
+        px = close_vals if close_vals is not None else np.full(n, np.nan)
+        _exclude(np.isfinite(px) & (px < float(config.filter_exclude_price_below)), "exclude_price_below")
     if config.filter_exclude_low_liquidity_pct > 0:
         amt = amount20_vals if amount20_vals is not None else np.full(n, np.nan)
         finite = int(np.isfinite(amt).sum())

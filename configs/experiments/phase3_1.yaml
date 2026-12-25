@@ -1,0 +1,141 @@
+# Phase 3.1 — Selection Strategy Benchmark & Negative Alpha Research
+# Pre-registered (before running the real-data experiments) experiment plan.
+# All experiments are EXPLORATORY: 2016–2025 (incl. 2023–2025) was already
+# viewed in Phase 2 and must not be presented as pristine out-of-sample data.
+experiment_id: phase3_1_selection_benchmark
+title: "A股选股策略对照实验与负Alpha研究 2016—2025"
+research_stage: exploratory
+start: "2016-01-01"
+end: "2025-12-31"
+warmup_calendar_days: 250
+benchmark: "000905"
+markets: [SH, SZ]
+artifacts_subdir: phase3_1
+
+defaults:
+  initial_capital: 1000000
+  min_listing_days: 250
+  top_n: 30
+  rebalance: weekly
+  rebalance_every_n: 5
+  max_weight: 0.10
+  cash_buffer: 0.01
+  commission_rate: 0.0003
+  min_commission: 5
+  stamp_duty_mode: historical
+  transfer_fee_mode: historical
+  slippage_mode: bps
+  slippage_bps: 5
+  lot_size: 100
+  board_lot_rules: true
+  fill_model: open_full
+  max_participation: 0.10
+  limit_price_model: theoretical
+  enforce_limit_status: true
+  exclude_st: true
+  exclude_suspended: true
+  exclude_zero_volume: true
+  universe_mode: research
+  st_covered_exchanges: [SZ]
+  delisted_policy: settle_last_close
+  delisted_haircut: 0.0
+  stale_valuation_days: 0
+  random_seed: 0
+
+primary_metrics:
+  - cumulative_return
+  - annualized_return
+  - annualized_volatility
+  - sharpe
+  - max_drawdown
+  - excess_return_vs_csi500
+  - excess_return_vs_equal_weight
+  - turnover_annualized
+  - total_costs
+  - profitable_years_count
+  - monte_carlo_percentile
+
+secondary_metrics:
+  - sortino
+  - calmar
+  - avg_position_count
+  - avg_cash_weight
+  - rejected_order_ratio
+  - delisting_settlements
+  - final_nav
+
+hypotheses:
+  - id: H1
+    text: "随机选股（每周重新随机 30 只）在 2016–2025 的收益分布中心与分位是评估主动策略的基准；主动策略的亏损是否只是随机选股 + 交易成本的结果？"
+    pre_registered_direction: "open (no directional prior)"
+  - id: H2
+    text: "极端上涨股票（过去 20 日涨幅最大 30 只）是否具有动量效应或随后反转？"
+    pre_registered_direction: "open"
+  - id: H3
+    text: "温和超跌股票（跌幅排名 31–100 / 101–300 / 301–500）是否比极端超跌股票具有更好的反转收益？"
+    pre_registered_direction: "open"
+  - id: H4
+    text: "极端下跌股票（过去 20 日跌幅最大）是否具有持续负向预测能力，能作为风险排除因子？"
+    pre_registered_direction: "open"
+  - id: H5
+    text: "低波动策略能否在同等交易成本与约束下获得更好的风险调整收益，且是否跨市场状态持续？"
+    pre_registered_direction: "open"
+  - id: H6
+    text: "过去 20 日收益率排名与未来收益之间是否存在非线性（U 型 / 倒 U 型 / 极端尾部失效）关系？"
+    pre_registered_direction: "open"
+  - id: H7
+    text: "此前 reversal_20 Top30 的 -97.89% 亏损是否存在回测实现/会计错误？研究层 -29.3% 与引擎 -87.14% 的差距由哪些可量化因素构成？"
+    pre_registered_direction: "open"
+  - id: H8
+    text: "持仓数量、调仓频率、初始资金规模和交易成本规则如何影响策略收益与风险？"
+    pre_registered_direction: "open"
+  - id: H9
+    text: "策略收益主要由哪些风险暴露与尾部特征（ST、低流动性、退市、停牌、价格、小盘代理）贡献？"
+    pre_registered_direction: "open"
+
+groups:
+  strategies:
+    seeds_random_band: 10
+    seeds_buy_and_hold: 20
+    window_modes: [trading_days, valid_observations]
+    main_window_mode: trading_days
+    bands:
+      - {id: C, name: "Moderate Reversal 1", start: 31, end: 100}
+      - {id: D, name: "Moderate Reversal 2", start: 101, end: 300}
+      - {id: E, name: "Moderate Reversal 3", start: 301, end: 500}
+  monte_carlo:
+    seeds: 1000
+    checkpoints: [10, 100, 1000]
+    top_n: 30
+    window_mode: trading_days
+    save_representatives: true
+  rank:
+    groups: [10, 20, 50, 100]
+    bands: [10, 30, 50, 100, 200, 300, 500]
+    horizons: [1, 5, 10, 20]
+    window_modes: [trading_days, valid_observations]
+    engine_window_modes: [trading_days, valid_observations]
+  filters:
+    random_seeds: [0, 1, 2, 3, 4]
+    combo_definitions:
+      - {id: C1, name: "top5pct + gap20 + high_vol5pct", params: {filter_exclude_reversal_top_pct: 5.0, filter_exclude_recent_gap_days: 20, filter_exclude_high_volatility_pct: 5.0}}
+      - {id: C2, name: "top5pct + gap20 + price>=2 + decline>30pct", params: {filter_exclude_reversal_top_pct: 5.0, filter_exclude_recent_gap_days: 20, min_price: 2.0, filter_exclude_decline_pct: 30.0}}
+    sensitivity_filters: [F2, F5, R1, R2, R6, R7]
+  sensitivity:
+    positions: [10, 20, 30, 50, 100, 200, 300]
+    frequencies: [daily, weekly, biweekly, monthly, quarterly]
+    strategies: [extreme_reversal, extreme_momentum, low_volatility, random_selection]
+    window_modes: [trading_days, valid_observations]
+  capital:
+    capitals: [100000, 500000, 1000000, 5000000, 10000000, 50000000, 100000000]
+    strategies: [extreme_reversal, low_volatility, random_selection, extreme_momentum, low_liquidity]
+    max_participation: 0.10
+    window_modes: [trading_days]
+  attribution:
+    strategy: extreme_reversal
+    window_modes: [trading_days]
+    include_theoretical: true
+  gap_analysis:
+    strategy: extreme_reversal
+    window_mode: trading_days
+    reference_run_id: p31_extreme_reversal_trading_days

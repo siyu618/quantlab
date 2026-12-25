@@ -199,6 +199,9 @@ def portfolio_config_from_mapping(data: dict[str, Any]) -> PortfolioConfig:
         filter_exclude_decline_pct=float(
             filters.get("exclude_decline_pct", universe.get("filter_exclude_decline_pct", 0.0))
         ),
+        filter_exclude_price_below=float(
+            filters.get("exclude_price_below", universe.get("filter_exclude_price_below", 0.0))
+        ),
         apply_risk_filters_to_benchmark=bool(
             filters.get("apply_to_benchmark", universe.get("apply_risk_filters_to_benchmark", False))
         ),

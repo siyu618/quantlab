@@ -263,11 +263,14 @@ class BatchJobRunner:
         job_spec: dict[str, Any] | None = None,
         max_retries: int = 1,
         log: Any = print,
+        save_benchmark_navs: bool = False,
     ) -> None:
         self.context = context
         self.job_dir = Path(output_dir) / job_name
         self.job_dir.mkdir(parents=True, exist_ok=True)
         self.nav_dir = self.job_dir / "nav"
+        self.bench_nav_dir = self.job_dir / "nav_bench"
+        self.save_benchmark_navs = bool(save_benchmark_navs)
         self.results_path = self.job_dir / "results.jsonl"
         self.meta_path = self.job_dir / "meta.json"
         self.status_path = self.job_dir / "status.json"
@@ -341,7 +344,12 @@ class BatchJobRunner:
             self.results_path.write_text("", encoding="utf-8")
             for p in self.nav_dir.glob("*.npy"):
                 p.unlink()
+            if self.bench_nav_dir.exists():
+                for p in self.bench_nav_dir.glob("*.npz"):
+                    p.unlink()
         self.nav_dir.mkdir(parents=True, exist_ok=True)
+        if self.save_benchmark_navs:
+            self.bench_nav_dir.mkdir(parents=True, exist_ok=True)
         t_start = time.perf_counter()
         done = 0
         failed: list[str] = []
@@ -356,6 +364,8 @@ class BatchJobRunner:
                 prev is not None
                 and prev.get("status") == "ok"
                 and prev.get("config_hash") == task.config_hash
+                and prev.get("factor_window_mode") == task.factor_window_mode
+                and prev.get("factor_max_calendar_span") == task.factor_max_calendar_span
                 and not force
             ):
                 skipped += 1
@@ -402,6 +412,21 @@ class BatchJobRunner:
                 }
                 nav = result.daily["nav"].to_numpy().astype(np.float64)
                 np.save(self.nav_dir / f"{task.run_id}.npy", nav)
+                if self.save_benchmark_navs:
+                    ew = result.daily["benchmark_ew_nav"].to_numpy().astype(np.float64)
+                    idx_col = result.daily["benchmark_index_nav"]
+                    if idx_col.null_count() < idx_col.len():
+                        idx_arr = np.array(
+                            [np.nan if v is None else float(v) for v in idx_col.to_list()],
+                            dtype=np.float64,
+                        )
+                    else:
+                        idx_arr = np.full(len(ew), np.nan, dtype=np.float64)
+                    np.savez(
+                        self.bench_nav_dir / f"{task.run_id}.npz",
+                        equal_weight=ew,
+                        index=idx_arr,
+                    )
                 if not nav_dates_saved:
                     dates = [str(d) for d in result.daily["date"].to_list()]
                     _atomic_write_json(self.job_dir / "nav_dates.json", dates)
@@ -452,7 +477,12 @@ class BatchJobRunner:
                 "updated_at": dt.datetime.now(dt.UTC).isoformat(),
             }
             _atomic_write_json(self.status_path, status)
-            if idx % max(1, progress_every) == 0 or remaining == 0 or rec["status"] == "failed":
+            should_log = (
+                int(idx) % max(1, int(progress_every)) == 0
+                or int(remaining) == 0
+                or str(rec.get("status")) == "failed"
+            )
+            if should_log:
                 eta = status["eta_seconds"]
                 self.log(
                     f"[{self.job_dir.name}] {done + skipped}/{total} done, {len(failed)} failed, "

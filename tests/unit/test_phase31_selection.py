@@ -614,3 +614,181 @@ def test_batch_job_completed_reuse_force_rerun_deterministic(tmp_path: Path) -> 
     r2 = BatchJobRunner(ctx, out, "j", spec_hash="h", log=lambda *_: None).run([task], force=True)
     assert r1[0]["metrics"]["cumulative_return"] == r2[0]["metrics"]["cumulative_return"]
     assert r1[0]["config_hash"] == r2[0]["config_hash"]
+
+
+def test_cost_and_lot_attribution_counters_track_toggles() -> None:
+    symbols = [f"60000{i}" for i in range(6)]
+    bars = _frame(symbols, DATES, _closes(symbols, len(DATES)))
+    base = _cfg(
+        strategy="reversal_20",
+        lookback_days=20,
+        top_n=3,
+        rebalance="every_n",
+        rebalance_every_n=10,
+        cash_buffer=0.01,
+        max_weight=1.0,
+    )
+    frictionless = _cfg(
+        strategy="reversal_20",
+        lookback_days=20,
+        top_n=3,
+        rebalance="every_n",
+        rebalance_every_n=10,
+        cash_buffer=0.0,
+        max_weight=1.0,
+        board_lot_rules=False,
+        lot_size=1,
+    )
+    r0 = _run(bars, symbols, frictionless)
+    r1 = _run(bars, symbols, base.with_updates(
+        commission_rate=0.0003, min_commission=5.0, stamp_duty_mode="historical",
+        transfer_fee_mode="historical", slippage_mode="bps", slippage_bps=5.0,
+    ))
+    assert r0.metrics["total_costs"] == 0.0
+    assert (r0.info["execution_capacity"]["lot_rounding_gap_ratio"] or 0.0) < 1e-3
+    assert r1.metrics["total_costs"] > 0.0
+    cap = r1.info["execution_capacity"]
+    assert cap["min_commission_orders"] > 0
+    assert cap["min_commission_extra_cost"] > 0
+    assert (cap["lot_rounding_gap_ratio"] or 0.0) > 0.0
+    # commission-only vs commission+min commission: min commission adds cost
+    r2 = _run(bars, symbols, base.with_updates(
+        commission_rate=0.0003, min_commission=0.0, stamp_duty_mode="off",
+        transfer_fee_mode="off", slippage_mode="off",
+    ))
+    r3 = _run(bars, symbols, base.with_updates(
+        commission_rate=0.0003, min_commission=5.0, stamp_duty_mode="off",
+        transfer_fee_mode="off", slippage_mode="off",
+    ))
+    assert r3.metrics["total_costs"] >= r2.metrics["total_costs"]
+    assert r3.info["execution_capacity"]["min_commission_extra_cost"] > 0
+
+
+def test_phase31_helper_stats_and_step_definitions() -> None:
+    from quantlab.experiments.phase31 import (
+        _attribution_step_defs,
+        _daily_nav_metrics,
+        _yearly_from_nav,
+        load_phase31_config,
+    )
+
+    exp = load_phase31_config()
+    steps = _attribution_step_defs(exp)
+    assert [s["step"] for s in steps] == list(range(2, 12))
+    # cumulative overrides: each step keeps previous steps' mechanisms
+    cumulative: dict[str, object] = {}
+    for s in steps:
+        cumulative.update(s["overrides"])
+        if s["step"] == 2:
+            assert cumulative["commission_rate"] == 0.0 and cumulative["min_commission"] == 0.0
+        if s["step"] == 11:
+            assert cumulative["delisted_policy"] == "settle_last_close"
+            assert cumulative["fill_model"] == "prev_volume_cap"
+            assert cumulative["min_commission"] == 5.0
+            assert cumulative["slippage_bps"] == 5.0
+            assert cumulative["board_lot_rules"] is True
+    nav = np.array([1.0, 1.1, 0.9, 1.2])
+    m = _daily_nav_metrics(nav)
+    assert m["final_nav"] == pytest.approx(1.2)
+    assert m["cumulative_return"] == pytest.approx(0.2)
+    assert m["max_drawdown"] == pytest.approx(0.9 / 1.1 - 1.0)
+    yearly = _yearly_from_nav(["2024-01-02", "2024-12-31", "2025-12-31"], np.array([1.0, 1.1, 1.21]))
+    assert yearly["2024"] == pytest.approx(0.1)
+    assert yearly["2025"] == pytest.approx(0.1)
+
+
+def test_research_layer_group_bounds_partition_and_1_based() -> None:
+    from quantlab.experiments.research_layer import group_bounds
+
+    for n in (100, 101, 500, 5003):
+        for G in (10, 20, 50, 100):
+            bounds = [group_bounds(n, G, g) for g in range(1, G + 1)]
+            assert bounds[0][0] == 0
+            assert bounds[-1][1] == n
+            for a, b in zip(bounds, bounds[1:], strict=False):
+                assert a[1] == b[0]  # contiguous partition, no empty last group
+            assert all(b > a for a, b in bounds)
+
+
+def test_price_risk_filter_is_applied_after_universe_and_pairs_with_random() -> None:
+    from quantlab.portfolio.selection import risk_filter_active
+
+    cols = np.array([0, 1, 2, 3], dtype=np.int64)
+    cfg = _cfg(filter_exclude_price_below=5.0)
+    assert risk_filter_active(cfg)
+    ex, rc = risk_filter_exclusions(
+        cols,
+        signal_date=DATES[0],
+        reversal_vals=None,
+        volatility_vals=None,
+        amount20_vals=None,
+        close_vals=np.array([10.0, 4.9, 5.0, 2.0]),
+        present=None,
+        date_to_cal_row=None,
+        config=cfg,
+    )
+    assert ex.tolist() == [False, True, False, True]
+    assert rc["exclude_price_below"] == 2
+    # And the span-cap helper for window sensitivity
+    from quantlab.experiments.phase31 import _factor_span_for_mode
+
+    assert _factor_span_for_mode("trading_days") is None
+    assert _factor_span_for_mode("valid_observations") == 52
+
+
+def test_batch_resume_key_includes_factor_window_mode_and_span(tmp_path: Path) -> None:
+    store = _synthetic_store(tmp_path)
+    start, end = dt.date(2024, 3, 1), dt.date(2024, 6, 25)
+    ctx = BatchContext(
+        store, start_date=start, end_date=end, warmup_calendar_days=90, benchmark_index="000300"
+    )
+    cfg = PortfolioConfig(
+        start_date=start,
+        end_date=end,
+        strategy="reversal_20",
+        top_n=3,
+        rebalance="weekly",
+        cash_buffer=0.01,
+        max_weight=0.5,
+        benchmark_index="000300",
+        markets=("SH", "SZ"),
+        warmup_calendar_days=90,
+        delisted_policy="settle_last_close",
+    )
+    out = tmp_path / "out"
+    t1 = BatchTask(run_id="r0", config=cfg, factor_window_mode="valid_observations", factor_max_calendar_span=None)
+    t2 = BatchTask(run_id="r0", config=cfg, factor_window_mode="valid_observations", factor_max_calendar_span=90)
+    r1 = BatchJobRunner(ctx, out, "j", spec_hash="h", log=lambda *_: None).run([t1], force=True)
+    assert r1[0]["factor_max_calendar_span"] is None
+    # same run_id/config_hash but different span must rerun, not reuse stale result
+    r2 = BatchJobRunner(ctx, out, "j", spec_hash="h", log=lambda *_: None).run([t2])
+    assert r2[0]["factor_max_calendar_span"] == 90
+
+
+def test_mc_rows_preserves_replayable_config(tmp_path: Path) -> None:
+    from quantlab.experiments.phase31 import _mc_rows, load_phase31_config
+
+    out = tmp_path / "exp"
+    job = out / "monte_carlo_s0of1"
+    job.mkdir(parents=True)
+    rec = {
+        "run_id": "mc_seed_0005",
+        "status": "ok",
+        "seed": 5,
+        "config_hash": "abc",
+        "config": {"strategy": "random_selection", "random_seed": 5, "top_n": 30, "start_date": "2016-01-01", "end_date": "2025-12-31"},
+        "factor_window_mode": "trading_days",
+        "factor_max_calendar_span": None,
+        "metrics": {"cumulative_return": -0.5, "annualized_return": -0.07, "sharpe": -0.4, "max_drawdown": -0.7, "final_nav": 500000.0},
+        "benchmark_metrics": {},
+        "comparison": {},
+        "yearly_returns": {},
+        "info": {},
+        "elapsed_seconds": 1.0,
+        "data_version": "dv_test",
+    }
+    (job / "results.jsonl").write_text(json.dumps(rec) + "\n", encoding="utf-8")
+    rows = _mc_rows(load_phase31_config(), out)
+    assert len(rows) == 1
+    assert rows[0]["config"]["strategy"] == "random_selection"
+    assert rows[0]["config"]["random_seed"] == 5

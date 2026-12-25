@@ -3082,6 +3082,431 @@ def research_search_cmd(
 
 
 
+# ---------------------------------------------------- Phase 3.1 experiment commands
+experiment_app = typer.Typer(
+    help="Phase 3.1 selection-strategy experiments (run/status/resume/compare/monte-carlo/sensitivity/attribution/report).",
+    no_args_is_help=True,
+)
+app.add_typer(experiment_app, name="experiment")
+
+_P31_DEFAULT_CONFIG = Path("configs/experiments/phase3_1.yaml")
+
+
+def _p31_load(ctx: typer.Context, config: Path) -> tuple[Any, Any, Any]:
+    from quantlab.experiments.phase31 import exp_dir, load_phase31_config
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        exp = load_phase31_config(config)
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]experiment config error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    exp_dir(exp, state.settings.artifacts_dir)
+    return state, store, exp
+
+
+def _p31_launch_background(
+    state: Any, exp: dict[str, Any], subargs: list[str], log_name: str
+) -> dict[str, Any]:
+    from quantlab.experiments.phase31 import exp_dir
+
+    out = exp_dir(exp, state.settings.artifacts_dir)
+    jobs_dir = state.settings.artifacts_dir / "jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    log_path = jobs_dir / f"{log_name}.log"
+    cmd = [
+        sys.executable,
+        "-m",
+        "quantlab",
+        "--data-dir",
+        str(state.settings.data_dir),
+        "--artifacts-dir",
+        str(state.settings.artifacts_dir),
+        *subargs,
+    ]
+    env = dict(os.environ)
+    env["QUANTLAB_DATA_DIR"] = str(state.settings.data_dir)
+    env["QUANTLAB_ARTIFACTS_DIR"] = str(state.settings.artifacts_dir)
+    with log_path.open("a", encoding="utf-8") as lf:
+        proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+    return {"status": "running", "pid": proc.pid, "log_path": str(log_path), "artifacts_dir": str(out)}
+
+
+def _p31_status_payload(settings: Any, exp: dict[str, Any]) -> dict[str, Any]:
+    from quantlab.experiments.phase31 import exp_dir, read_json
+
+    out = exp_dir(exp, settings.artifacts_dir)
+    jobs = []
+    for sp in sorted(out.glob("*/status.json")):
+        try:
+            st = read_json(sp)
+        except Exception:  # noqa: BLE001
+            continue
+        jobs.append(
+            {
+                "job_name": st.get("job_name") or sp.parent.name,
+                "status": st.get("status"),
+                "total": st.get("total"),
+                "completed_now": st.get("completed_now"),
+                "failed": st.get("failed"),
+                "remaining": st.get("remaining"),
+                "elapsed_seconds": st.get("elapsed_seconds"),
+                "avg_seconds_per_run": st.get("avg_seconds_per_run"),
+                "eta_seconds": st.get("eta_seconds"),
+                "last_run_id": st.get("last_run_id"),
+                "last_status": st.get("last_status"),
+                "updated_at": st.get("updated_at"),
+            }
+        )
+    group_files = {
+        "strategies": "strategies_meta.json",
+        "attribution": "attribution.json",
+        "gap_analysis": "gap_analysis.json",
+        "rank_research": "rank_research_meta.json",
+        "rank_engine": "rank_engine_meta.json",
+        "filters": "filters_meta.json",
+        "sensitivity": "sensitivity_meta.json",
+        "capital": "capital_meta.json",
+        "regimes": "regimes_meta.json",
+        "monte_carlo_summary": "mc_summary_1000.json",
+    }
+    groups = {}
+    for g, fname in group_files.items():
+        fp = out / fname
+        if fp.exists():
+            try:
+                d = read_json(fp)
+                groups[g] = {"exists": True, "elapsed_seconds": d.get("elapsed_seconds") if isinstance(d, dict) else None}
+            except Exception:  # noqa: BLE001
+                groups[g] = {"exists": True}
+        else:
+            groups[g] = {"exists": False}
+    meta = read_json(out / "run_meta.json") if (out / "run_meta.json").exists() else {}
+    report = out / "report.html"
+    return {
+        "experiment_id": exp.get("experiment_id"),
+        "config_hash": exp.get("config_hash"),
+        "artifacts_dir": str(out),
+        "jobs": jobs,
+        "groups": groups,
+        "runs": meta.get("runs") or [],
+        "report_path": str(report) if report.exists() else None,
+    }
+
+
+@experiment_app.command("run")
+def experiment_run_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P31_DEFAULT_CONFIG, "--config", "-c", help="Phase 3.1 experiment YAML config."),
+    groups: str | None = typer.Option(None, "--groups", help="Comma-separated subset: strategies,attribution,gap_analysis,rank_research,rank_engine,filters,sensitivity,capital,regimes,monte_carlo."),
+    force: bool = typer.Option(False, "--force", help="Rerun completed tasks/groups."),
+    no_full_artifacts: bool = typer.Option(False, "--no-full-artifacts", help="Skip saving full artifacts for representative runs."),
+    background: bool = typer.Option(False, "--background", help="Run detached in a background process."),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
+) -> None:
+    """Run (or resume) Phase 3.1 experiment groups with checkpointed resume."""
+    from quantlab.experiments.phase31 import GROUP_ORDER, run_experiment
+
+    state, store, exp = _p31_load(ctx, config)
+    selected = [g.strip() for g in groups.split(",") if g.strip()] if groups else (GROUP_ORDER + ["monte_carlo"])
+    unknown = [g for g in selected if g not in GROUP_ORDER and g != "monte_carlo"]
+    if unknown:
+        raise typer.BadParameter(f"unknown experiment group(s): {unknown}")
+    if background:
+        sub = ["experiment", "run", "--config", str(config)]
+        if groups:
+            sub += ["--groups", groups]
+        if force:
+            sub.append("--force")
+        if no_full_artifacts:
+            sub.append("--no-full-artifacts")
+        payload = _p31_launch_background(state, exp, sub, f"experiment_{exp.get('experiment_id')}_run")
+        if as_json:
+            _print_json(payload)
+        else:
+            console.print(f"[bold]experiment run (background)[/bold] pid={payload['pid']} log={payload['log_path']}")
+        return
+    try:
+        payload = run_experiment(store, exp, groups=selected, force=force, save_full=not no_full_artifacts)
+    except QuantlabError as exc:
+        err_console.print(f"[red]experiment run error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        compact = {
+            "groups": payload.get("groups"),
+            "elapsed_seconds": payload.get("elapsed_seconds"),
+            "results": {
+                k: {kk: vv for kk, vv in (v or {}).items() if kk in ("elapsed_seconds", "n_rows", "n_tasks", "data_version", "status")}
+                for k, v in (payload.get("results") or {}).items()
+            },
+        }
+        _print_json(compact)
+        return
+    console.print(f"[bold]Phase 3.1 run finished[/bold] groups={payload.get('groups')} elapsed={payload.get('elapsed_seconds')}s")
+    for k, v in (payload.get("results") or {}).items():
+        console.print(f"  {k}: {json.dumps(v, default=str)[:200]}")
+
+
+@experiment_app.command("resume")
+def experiment_resume_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P31_DEFAULT_CONFIG, "--config", "-c"),
+    groups: str | None = typer.Option(None, "--groups"),
+    background: bool = typer.Option(False, "--background"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Resume an interrupted Phase 3.1 run (reuses completed tasks/checkpoints)."""
+    experiment_run_cmd(ctx, config=config, groups=groups, force=False, no_full_artifacts=False, background=background, as_json=as_json)
+
+
+@experiment_app.command("status")
+def experiment_status_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P31_DEFAULT_CONFIG, "--config", "-c"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show Phase 3.1 experiment job progress, ETA and completed groups."""
+    from quantlab.experiments.phase31 import load_phase31_config
+
+    state = _state(ctx)
+    try:
+        exp = load_phase31_config(config)
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]experiment config error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    payload = _p31_status_payload(state.settings, exp)
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]Phase 3.1[/bold] {payload['experiment_id']}  artifacts={payload['artifacts_dir']}")
+    for j in payload["jobs"]:
+        console.print(
+            f"  job {j['job_name']}: {j['completed_now']}/{j['total']} done, failed={j['failed']}, "
+            f"remaining={j['remaining']}, elapsed={j['elapsed_seconds']}s, eta={j['eta_seconds']}s, {j['status']}"
+        )
+    for g, v in payload["groups"].items():
+        console.print(f"  group {g}: {'done' if v.get('exists') else 'pending'}")
+    if payload["report_path"]:
+        console.print(f"  report: {payload['report_path']}")
+
+
+@experiment_app.command("monte-carlo")
+def experiment_monte_carlo_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P31_DEFAULT_CONFIG, "--config", "-c"),
+    runs: int | None = typer.Option(None, "--runs", help="Number of random-selection seeds (default from config: 1000)."),
+    shards: int = typer.Option(1, "--shards", help="Split seeds into N independent resumable shard jobs (controlled concurrency)."),
+    shard: int = typer.Option(0, "--shard", help="Which shard (0-based) this process runs."),
+    force: bool = typer.Option(False, "--force", help="Rerun even if completed."),
+    summary_only: bool = typer.Option(False, "--summary-only", help="Only recompute summaries from completed seeds."),
+    save_representatives: bool = typer.Option(False, "--save-representatives", help="Save full artifacts for best/worst/median/p05/p95 seeds."),
+    background: bool = typer.Option(False, "--background", help="Run detached in a background process."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run checkpointed Monte Carlo random-selection experiments (10/100/1000 seeds)."""
+    from quantlab.experiments.phase31 import (
+        exp_dir,
+        run_monte_carlo_group,
+        save_mc_representatives,
+        summarize_monte_carlo,
+    )
+
+    state, store, exp = _p31_load(ctx, config)
+    if background:
+        sub = ["experiment", "monte-carlo", "--config", str(config)]
+        if runs is not None:
+            sub += ["--runs", str(runs)]
+        if shards > 1:
+            sub += ["--shards", str(shards), "--shard", str(shard)]
+        if force:
+            sub.append("--force")
+        if summary_only:
+            sub.append("--summary-only")
+        if save_representatives:
+            sub.append("--save-representatives")
+        payload = _p31_launch_background(state, exp, sub, f"experiment_mc_s{shard}of{shards}")
+        if as_json:
+            _print_json(payload)
+        else:
+            console.print(f"[bold]monte-carlo (background)[/bold] pid={payload['pid']} log={payload['log_path']}")
+        return
+    try:
+        out = exp_dir(exp, state.settings.artifacts_dir)
+        if summary_only:
+            payload = summarize_monte_carlo(exp, out, runs=runs)
+        else:
+            payload = run_monte_carlo_group(
+                store, exp, runs=runs, shards=shards, shard=shard, force=force, summarize=True
+            )
+        reps = None
+        if save_representatives:
+            reps = save_mc_representatives(store, exp, force=force)
+            payload["representatives"] = reps
+    except QuantlabError as exc:
+        err_console.print(f"[red]monte-carlo error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        compact = {
+            "checkpoints": (payload.get("summary") or payload).get("checkpoints")
+            if isinstance(payload, dict)
+            else None,
+            "available_seeds": (payload.get("summary") or payload).get("available_seeds")
+            if isinstance(payload, dict)
+            else None,
+            "shards": shards,
+            "shard": shard,
+            "representatives": payload.get("representatives") if isinstance(payload, dict) else None,
+        }
+        _print_json(compact)
+        return
+    console.print(f"[bold]monte-carlo[/bold] shard={shard}/{shards} -> {json.dumps(payload, default=str)[:300]}")
+
+
+@experiment_app.command("sensitivity")
+def experiment_sensitivity_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P31_DEFAULT_CONFIG, "--config", "-c"),
+    window_mode: str | None = typer.Option(None, "--window-mode", help="trading_days | valid_observations (default: config list)."),
+    force: bool = typer.Option(False, "--force"),
+    background: bool = typer.Option(False, "--background"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run the position-count x rebalance-frequency sensitivity grid."""
+    from quantlab.experiments.phase31 import run_sensitivity_group
+
+    state, store, exp = _p31_load(ctx, config)
+    if background:
+        sub = ["experiment", "sensitivity", "--config", str(config)]
+        if window_mode:
+            sub += ["--window-mode", window_mode]
+        if force:
+            sub.append("--force")
+        payload = _p31_launch_background(state, exp, sub, "experiment_sensitivity")
+        if as_json:
+            _print_json(payload)
+        else:
+            console.print(f"[bold]sensitivity (background)[/bold] pid={payload['pid']} log={payload['log_path']}")
+        return
+    try:
+        payload = run_sensitivity_group(store, exp, force=force, window_mode=window_mode)
+    except QuantlabError as exc:
+        err_console.print(f"[red]sensitivity error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]sensitivity done[/bold] windows={payload.get('window_modes')} rows={payload.get('n_rows')} elapsed={payload.get('elapsed_seconds')}s")
+
+
+@experiment_app.command("attribution")
+def experiment_attribution_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P31_DEFAULT_CONFIG, "--config", "-c"),
+    force: bool = typer.Option(False, "--force"),
+    background: bool = typer.Option(False, "--background"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run the stepwise trading-cost attribution waterfall."""
+    from quantlab.experiments.phase31 import run_attribution_group
+
+    state, store, exp = _p31_load(ctx, config)
+    if background:
+        sub = ["experiment", "attribution", "--config", str(config)]
+        if force:
+            sub.append("--force")
+        payload = _p31_launch_background(state, exp, sub, "experiment_attribution")
+        if as_json:
+            _print_json(payload)
+        else:
+            console.print(f"[bold]attribution (background)[/bold] pid={payload['pid']} log={payload['log_path']}")
+        return
+    try:
+        payload = run_attribution_group(store, exp, force=force)
+    except QuantlabError as exc:
+        err_console.print(f"[red]attribution error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]attribution done[/bold] elapsed={payload.get('elapsed_seconds')}s")
+
+
+@experiment_app.command("compare")
+def experiment_compare_cmd(
+    ctx: typer.Context,
+    a: str = typer.Argument(..., help="Run id or strategy id (e.g. A/F/J)."),
+    b: str = typer.Argument(..., help="Run id or strategy id."),
+    window_mode: str = typer.Option("trading_days", "--window-mode"),
+    config: Path = typer.Option(_P31_DEFAULT_CONFIG, "--config", "-c"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Compare two strategy rows (by id) from the saved Phase 3.1 summary, or two backtest run ids."""
+    from quantlab.experiments.phase31 import exp_dir, load_phase31_config, read_json
+
+    state = _state(ctx)
+    store = state.store()
+    if store.db.get_portfolio_run(a) is not None and store.db.get_portfolio_run(b) is not None:
+        payload = compare_experiments(store, a, b)
+    else:
+        exp = load_phase31_config(config)
+        out = exp_dir(exp, state.settings.artifacts_dir)
+        sp = out / "strategies_summary.json"
+        if not sp.exists():
+            raise typer.BadParameter("strategies summary not found; run the strategies group first")
+        rows = (read_json(sp) or {}).get("rows") or []
+        ra = next((r for r in rows if str(r.get("id")) == a and r.get("window_mode") == window_mode), None)
+        rb = next((r for r in rows if str(r.get("id")) == b and r.get("window_mode") == window_mode), None)
+        if ra is None or rb is None:
+            raise typer.BadParameter(f"strategy id not found in {window_mode}: {a!r}/{b!r}")
+        keys = ["cumulative_return", "annualized_return", "annualized_volatility", "sharpe", "sortino", "calmar", "max_drawdown", "turnover_annualized", "total_costs", "profitable_years_count"]
+        payload = {
+            "a": {"id": a, "name": ra.get("name"), "window_mode": window_mode},
+            "b": {"id": b, "name": rb.get("name"), "window_mode": window_mode},
+            "rows": [
+                {
+                    "metric": k,
+                    "a": ra.get(k),
+                    "b": rb.get(k),
+                    "delta_b_minus_a": (float(rb[k]) - float(ra[k]))
+                    if isinstance(ra.get(k), (int, float)) and isinstance(rb.get(k), (int, float))
+                    else None,
+                }
+                for k in keys
+            ],
+        }
+    if as_json:
+        _print_json(payload)
+        return
+    if "rows" in payload and payload["rows"] and "metric" in payload["rows"][0]:
+        console.print(f"[bold]compare[/bold] {a} vs {b}")
+        for r in payload["rows"]:
+            console.print(f"  {r['metric']:<28} A={r.get('a')}  B={r.get('b')}  delta={r.get('delta_b_minus_a')}")
+
+
+@experiment_app.command("report")
+def experiment_report_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P31_DEFAULT_CONFIG, "--config", "-c"),
+    output: Path | None = typer.Option(None, "--output", "-o", help="HTML output path."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate the Chinese interactive HTML report and Markdown summary from saved artifacts."""
+    from quantlab.report.phase31_html import generate_experiment_report
+
+    state, store, exp = _p31_load(ctx, config)
+    try:
+        res = generate_experiment_report(store, exp, output_path=output)
+    except QuantlabError as exc:
+        err_console.print(f"[red]experiment report error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(res)
+        return
+    console.print(f"[bold]Phase 3.1 report[/bold] -> {res['report_path']}")
+    console.print(f"  markdown summary: {res['summary_path']}")
+
+
 __all__ = ["app"]
 
 

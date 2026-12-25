@@ -105,6 +105,7 @@ class PortfolioConfig:
     filter_exclude_recent_resume_gap: int = 0  # exclude if >= G consecutive missing bars...
     filter_exclude_recent_resume_lookback: int = 60  # ...within last L trading days
     filter_exclude_decline_pct: float = 0.0  # exclude 20d decline > pct (%)
+    filter_exclude_price_below: float = 0.0  # exclude signal-day close < price (risk filter layer)
     apply_risk_filters_to_benchmark: bool = False  # EW benchmark uses filtered universe
 
     def __post_init__(self) -> None:
@@ -265,6 +266,8 @@ class PortfolioConfig:
                 raise ValueError(f"{name} must be in [0, 100]")
         if self.filter_exclude_recent_gap_days < 0:
             raise ValueError("filter_exclude_recent_gap_days must be >= 0")
+        if self.filter_exclude_price_below < 0:
+            raise ValueError("filter_exclude_price_below must be >= 0")
         if self.filter_exclude_recent_resume_gap < 0 or self.filter_exclude_recent_resume_lookback < 1:
             raise ValueError("recent resume filter gap must be >= 0 and lookback >= 1")
         if self.filter_exclude_recent_resume_gap > 0 and (

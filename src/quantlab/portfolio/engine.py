@@ -784,6 +784,11 @@ def run_portfolio_backtest(
         "delisted_settlements": 0,
         "delisted_settlement_proceeds": 0.0,
         "delisted_settlement_realized_pnl": 0.0,
+        "strategy_delisted_settlements": 0,
+        "strategy_delisted_settlement_proceeds": 0.0,
+        "strategy_delisted_settlement_realized_pnl": 0.0,
+        "benchmark_delisted_settlements": 0,
+        "benchmark_delisted_settlement_proceeds": 0.0,
     }
     ca_resolution_stats: dict[str, int] = {}
     resolved_ca, ca_resolution_stats = resolve_corporate_actions(
@@ -1033,6 +1038,7 @@ def run_portfolio_backtest(
     st_excluded_true_total = 0
     st_excluded_unknown_total = 0
     rebalances_skipped = 0
+    benchmark_eligible_total = 0
 
     def _aligned_factor(
         by_date: dict[dt.date, tuple[np.ndarray, np.ndarray]],
@@ -1120,6 +1126,7 @@ def run_portfolio_backtest(
                 reversal_vals=rev_vals,
                 volatility_vals=vol_vals,
                 amount20_vals=snap_u["avg_amount_20"],
+                close_vals=snap_u["close"],
                 present=presence,
                 date_to_cal_row=date_to_cal_row,
                 config=config,
@@ -1377,6 +1384,7 @@ def run_portfolio_backtest(
         selection_candidates_total += candidates_plan
         eligible_total += eligible_plan
         selected_total += len(sel_cols)
+        benchmark_eligible_total += len(bench_candidates)
         st_excluded_true_total += st_excluded_true_plan
         st_excluded_unknown_total += st_excluded_unknown_plan
         if plan.skip_reason == "min_positions_not_met":
@@ -1398,6 +1406,7 @@ def run_portfolio_backtest(
             "exclude_recent_resume_gap": config.filter_exclude_recent_resume_gap,
             "exclude_recent_resume_lookback": config.filter_exclude_recent_resume_lookback,
             "exclude_decline_pct": config.filter_exclude_decline_pct,
+            "exclude_price_below": config.filter_exclude_price_below,
             "apply_to_benchmark": config.apply_risk_filters_to_benchmark,
         },
         "note": (
@@ -2405,6 +2414,9 @@ def run_portfolio_backtest(
                 ca_stats["delisted_settlements"] += 1
                 ca_stats["delisted_settlement_proceeds"] += proceeds
                 ca_stats["delisted_settlement_realized_pnl"] += realized
+                ca_stats["strategy_delisted_settlements"] += 1
+                ca_stats["strategy_delisted_settlement_proceeds"] += proceeds
+                ca_stats["strategy_delisted_settlement_realized_pnl"] += realized
                 ca_log.append(
                     {
                         "date": d,
@@ -2438,6 +2450,8 @@ def run_portfolio_backtest(
                 proceeds = gross * (1.0 - settlement_haircut)
                 bench_cash += proceeds
                 bench_shares[col] = 0.0
+                ca_stats["benchmark_delisted_settlements"] += 1
+                ca_stats["benchmark_delisted_settlement_proceeds"] += proceeds
                 ca_log.append(
                     {
                         "date": d,
@@ -3003,6 +3017,8 @@ def run_portfolio_backtest(
             "st_excluded_true_total": int(st_excluded_true_total),
             "st_excluded_unknown_total": int(st_excluded_unknown_total),
             "rebalances_skipped_min_positions": int(rebalances_skipped),
+            "rebalances_scheduled": int(len(plans)),
+            "benchmark_eligible_total": int(benchmark_eligible_total),
             "buy_and_hold_holds": int(buy_and_hold_holds),
             "filter_reason_counts": dict(sorted(filter_reason_counts.items())),
             "risk_filters": risk_filter_info,
@@ -3029,6 +3045,7 @@ def run_portfolio_backtest(
                 else None
             ),
             "rejected_order_count": int(rejection_counters["rejected"]),
+            "rejected_by_reason": rejected_by_reason,
             "order_count": int(order_counter),
             "rejected_order_ratio": (
                 round(float(rejection_counters["rejected"] / order_counter), 10)
