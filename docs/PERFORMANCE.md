@@ -138,10 +138,10 @@ Sequential execution only (no unbounded concurrency).
 |---|---|---:|---:|
 | Warehouse panel load (full 2015–2026, SH+SZ, warmup + label buffer) | `load_research_panel` | ~4.6 s (includes `prepare_bars` ~2.3 s) | part of run (~5–7 GB) |
 | Single factor compute (reversal_20, 10y, cold) | `compute_factor_panel_ex` over 12M bars | ~2–3 s | — |
-| Single factor full research (2016–2025, SH/SZ/BJ; daily IC 8 horizons, quantile 1/5/20 & 5/10 groups, extreme 1/5/10/20 with characteristics, decay, turnover compare, stability, bootstrap 500) | `res_reversal_20_baseline` | 130.8 s post-review rerun under concurrent load; standalone earlier run 108.0 s | 5.54 GB (standalone 5.25 GB) |
-| Same for `trading_days` window mode | `res_reversal_20_trading_days` | 136.0 s post-review rerun under concurrent load | 6.22 GB |
-| Single factor quick/batch analysis (10 horizons decay + 5/10 groups at h=5, turnover; no extreme/stability/sample comparison) | per factor in `res_factor_library_2016_2025` | ~20–21 s per factor (cache-hit raw panel); see batch metadata | see batch |
-| 39-factor batch evaluation + correlation + overview (cold raw cache) | `configs/research/factor_library.yaml` | see `res_factor_library_2016_2025/metadata.json` | see metadata |
+| Single factor full research (2016–2025, SH/SZ/BJ; daily IC 8 horizons, quantile 1/5/20 & 5/10 groups, extreme 1/5/10/20 with characteristics, decay, turnover compare, stability, bootstrap 500) | `res_reversal_20_baseline` | 146.5 s internal / 148.6 s wall (latest deterministic-aggregation rerun; earlier runs 108–131 s) | 7.86 GB (latest rerun; earlier 5.25–5.54 GB) |
+| Same for `trading_days` window mode | `res_reversal_20_trading_days` | 138.6 s internal / 141.0 s wall (latest rerun) | 7.66 GB (earlier 6.22 GB) |
+| Single factor quick/batch analysis (10 horizons decay + 5/10 groups at h=5, turnover; no extreme/stability/sample comparison) | per factor in `res_factor_library_2016_2025` | 20–30 s per factor (checkpoint sum 945.7 s / 15.8 min for 39 factors; cache-hit raw panel) | ~4–9 GB depending on stage |
+| 39-factor batch evaluation + correlation + overview | `configs/research/factor_library.yaml` → `res_factor_library_2016_2025` | 895.3 s internal / 897.6 s wall in the final run (23 valid checkpoints reused; 16 factors recomputed 393 s + correlation 502.5 s + reports); cold-run estimate ~24.2 min (factor stage 945.7 s + correlation 502.5 s + reports) | 9.05 GB (8.43 GiB) |
 | Portfolio 10y full-market backtest (unchanged Phase 2) | `p3_rev20_baseline` | ~10–12 s | ~5.4 GB |
 | Phase 2 independent reference check (real artifacts) | `scripts/verify_phase2_reference.py` | 20.4 s (observed) | small |
 
@@ -152,8 +152,22 @@ Caching:
   batch rerun cache hits were ~20–21 s total per factor vs ~30 s cold analysis
   path before optimisations; most remaining time is exact daily Rank IC across
   8 horizons, 2430 × ~5,500 cross-sections).
-- Correlation stage loads factor matrices one pair at a time from cached
-  Parquet and reuses full-cross-section ranks (peak memory stays within the
-  ~6–8 GB range rather than holding all 39 dense rank matrices).
+- Correlation stage (39 factors, 741 pairs × 2,430 window dates, 502.5 s for
+  pairwise Pearson/Spearman + clustering + incremental/rolling/style) loads
+  all 39 cached factor panels once into dense float32 matrices
+  (2,430 × 5,565 × 4 bytes ≈ 54 MB each, ≈ 2.1 GB) and holds full-cross-section
+  float64 average ranks for all factors (≈ 108 MB each, ≈ 4.2 GB); pairwise
+  correlations then reuse the ranks and advance pair by pair without retaining
+  per-pair histories except the rolling top-10 series. Peak RSS during the
+  batch/clustering stage was 9.05 GB (8.43 GiB), below the 12 GB target.
 - Research interruptions are resumable per factor via checkpoints; completed
   factors are skipped on rerun.
+
+Measured cache demonstration (CLI `factor compute reversal_20 --start 2016-01-01
+--end 2025-12-31 --warmup-days 420`, SH+SZ, 9,833,278 factor rows; includes
+panel load ~4.6 s):
+
+| Run | cache_hit | elapsed |
+|---|---:|---:|
+| Cold (no cached panel) | False | 9.62 s (and 8.01 s repeat cold) |
+| Cache hit (covering raw panel reused) | True | 5.93 s |

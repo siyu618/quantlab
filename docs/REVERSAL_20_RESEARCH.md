@@ -19,7 +19,7 @@ verification passed all checks, §8). It is the combination of:
 1. **Extreme-tail nonlinearity / inverted-U**: the most extreme reversal
    decile/top-N is *not* the best part of the cross-section. Top 1–10 lose
    **−1.86%** per 5-day week, Top 1–30 lose **−0.77%**, while Rank 11–30 lose
-   only **−0.24%** and broad ranks 101–300 / 301–500 earn **+0.31% / +0.30%**.
+   only **−0.24%** and broad ranks 101–300 / 301–500 earn **+0.29% / +0.29%**.
    The factor is monotone in the broad middle (Q1 −0.42% → Q5/Q6 +0.29%,
    Q10 +0.19%) but bends down at the extreme right tail (`inverted_u`,
    `extreme_tail_failure = true` at 1/5/10/20-day horizons). A linear IC hides
@@ -28,14 +28,14 @@ verification passed all checks, §8). It is the combination of:
    volatile, ST/unknown and subsequently-delisting names. Baseline daily
    complete-case 5-day attribution (Top 1–10 vs Rest >1000; future outcomes are
    **post-hoc only**, never used for selection): future-delisted 1.29% vs
-   0.0005%, future-suspended-at-target 1.53% vs 0.26%, any missing bar in the
-   prior 20 trading days 33.5% vs 1.56%, ST true 13.93% vs 1.57%, ST unknown
-   38.49% vs 44.53%, median price CNY 9.55 vs 11.67, 20-day volatility 4.25%
-   vs 2.69%, executable 99.04% vs 99.94%. Top 1–30 has 0.53% future-delisted,
-   10.12% ST true, 22.6% recent-gap; in the SH+SZ weekly Top30 bucket ST true
+   0.0005%, future-suspended-at-target 2.95% vs 0.26%, any missing bar in the
+   prior 20 trading days 33.1% vs 1.21%, ST true 13.93% vs 1.57%, ST unknown
+   38.49% vs 44.53%, median price CNY 9.55 vs 11.67, 20-day volatility 4.34%
+   vs 2.68%, executable 99.05% vs 99.94%. Top 1–30 has 0.53% future-delisted,
+   10.12% ST true, 22.1% recent-gap; in the SH+SZ weekly Top30 bucket ST true
    10.35%, ST unknown 38.8%, future-delisted 0.53% vs 0.0006% for ranks >500.
    Baseline daily Top 1–10 average 5-day return −1.86% vs −0.77% for Top 1–30,
-   +0.28% for Top 1–1000 and +0.24% for Rest >1000.
+   +0.24% for Top 1–1000 and +0.21% for Rest >1000.
 3. **Window / suspension effect**: under the `valid_observations` window, a
    stock that resumes after a long suspension is scored on its last 20 *valid*
    bars, often producing extreme reversal scores for recently suspended /

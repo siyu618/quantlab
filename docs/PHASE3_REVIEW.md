@@ -74,7 +74,7 @@ implementation searched *backward* for the last tradable close within the
 horizon and sold there. That uses future information (knowing at an earlier
 date that the target day would be blocked) and unrealistically escapes losses.
 **Evidence before fix** (2016–2025 SH/SZ, `reversal_20`): Top30 5-day
-execution-aware mean was −0.557% after fix but **+0.094%** before fix; the
+execution-aware mean was −0.555% after fix but **+0.094%** before fix; the
 stepwise attribution step 5 (execution constraints zero cost) had cumulative
 **+153.0%** before fix vs **−51.6%** after fix; baseline `execution_aware`
 Rank IC was 0.0442 (old) vs 0.0462 (fixed) at the portfolio level and sample
@@ -133,6 +133,27 @@ observations. **Tests:** `test_extreme_bands_cumulative_vs_exclusive_and_nonline
 - Engine report generation exceptions are caught and recorded in
   `metadata.json` (`report_error`) rather than silently leaving a stale/missing
   report; smoke test caught the above issues this way.
+
+### P1-6. Monthly/yearly aggregation and report heatmap were not byte-deterministic (fixed)
+**Where:** `research/ic.py::monthly_ic_table` / `yearly_ic_table` and
+`research/report_html.py::_monthly_heatmap` used Polars parallel
+`group_by(...).agg(mean())`.
+**Problem:** floating-point reduction order in parallel group-by changed the
+last ULP between separate processes. Re-running `research report` on the same
+saved baseline artifacts produced two different SHA-256 hashes with one
+heatmap value differing at ~1e-17 (e.g. `0.13990808376446778` vs
+`0.1399080837644678`), violating byte-identical report regeneration and risking
+replay mismatches in `library_summary.parquet` (`yearly_rank_ic_mean`).
+**Fix:** both places now aggregate in a fixed date/value order with
+`math.fsum` (two-pass sample std for tables); output schema and sorting are
+unchanged. **Test:**
+`test_monthly_yearly_ic_tables_use_deterministic_fsum` (cancellation values
+where sequential float sum loses 0.3). **Verification:** baseline and
+trading-days research rerun (`--force`) with deterministic code; `research
+replay --id res_reversal_20_baseline` reports all 10 core artifacts
+byte-identical (SHA-256); baseline and 39-factor library `report.html` and
+`factor_library_overview.html` regenerated twice in separate CLI processes are
+byte-identical.
 
 ### P2 / quality fixes
 - `research/config_hash` now excludes `research_id` (identity should not alter
@@ -266,7 +287,9 @@ and caps the label buffer so labels never touch the holdout; effective
 - Correlation: agglomerative clustering skips NaN pair distances; incremental
   IC compares residual and original IC on the same joint observation mask;
   rolling correlation requires a full window; lower_is_better top/bottom masks
-  mirror exactly.
+  mirror exactly; float32 batch factor matrices are cast to float64 before
+  Pearson/orthogonalisation so large-scale factors (amount/amihud) do not lose
+  variance precision.
 - Attribution helper: flags `overlapping_schedule` when rebalance spacing <
   horizon, uses spacing for compounding and populates
   `increment_vs_previous_annualized`.

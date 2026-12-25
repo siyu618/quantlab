@@ -225,3 +225,7 @@ top-level Parquet frames (`ic`, `rank_ic`, `quantile_returns`, `quantile_nav`,
 - Batch evaluation is sequential (no unbounded concurrency); avoid running
   multiple full-market Python processes at once on a 16 GB budget.
 - See `docs/PERFORMANCE.md` for measured cold/hit timings.
+- `scripts/phase3_library_summary.py --id <research_id>` renders the Markdown
+  table + correlation summary used in `docs/PHASE3_RESULTS.md`.
+- `scripts/verify_phase2_reference.py` performs the independent Phase 2
+  correctness check on a completed backtest run.

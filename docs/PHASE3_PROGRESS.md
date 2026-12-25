@@ -28,7 +28,7 @@
       background, checkpoints, failure retention, holdout enforcement,
       artifact layout, report + overview, manager list/show/compare/replay/
       search/export) + CLI (`factor ...`, `research ...`).
-- [x] Tests: 223 passed, 1 skipped; ruff clean. New modules:
+- [x] Tests: 224 passed, 1 skipped; ruff clean. New modules:
       `test_factors_v3.py`, `test_windows_preprocessing_v3.py`,
       `test_research_stats_v3.py`, `test_research_pipeline.py`.
 - [x] Phase 2 independent correctness review
@@ -44,21 +44,24 @@
       tests; selected P2 fixed; findings documented in `docs/PHASE3_REVIEW.md`.
 - [x] Docs: PHASE3_DESIGN, FACTOR_LIBRARY, FACTOR_RESEARCH,
       FACTOR_PREPROCESSING, STATISTICAL_METHODS, RESEARCH_DISCIPLINE,
-      REVERSAL_20_RESEARCH, PHASE3_REVIEW, PHASE3_RESULTS (final numbers
-      pending the post-review reruns).
+      REVERSAL_20_RESEARCH, PHASE3_REVIEW, PHASE3_RESULTS (all final numbers
+      filled from post-review reruns).
 - [x] Skills: quant-research, quant-diagnostics + updated quant-factor,
       quant-review, quant-report.
 - [x] `scripts/example_factor_api.py` + `scripts/phase3_library_summary.py`.
-
-## In progress (post-review reruns)
-
-- [ ] Experiment 6: 39-factor batch evaluation rerun with orientation + review
-      fixes (`res_factor_library_2016_2025`) → fill results table/correlation
-      in PHASE3_RESULTS, regenerate overview.
-- [ ] Baseline + trading_days research rerun with review fixes.
-- [ ] Experiments 2/4/5/7 rerun after review fixes.
-- [ ] Final independent phase2 verification on refreshed baseline artifacts.
-- [ ] Final docs numbers, test count, commit & push.
+- [x] Experiment 6: 39-factor batch evaluation (`res_factor_library_2016_2025`)
+      with orientation + review fixes; table/correlation filled in
+      PHASE3_RESULTS; `factor_library_overview.html` and `report.html`
+      regenerated.
+- [x] Baseline + trading_days research rerun with review fixes and
+      deterministic monthly/yearly aggregation; baseline replay all 10 core
+      artifacts byte-identical.
+- [x] Experiments 2/4/5/7 rerun after review fixes.
+- [x] Final independent Phase 2 verification on refreshed baseline artifacts:
+      all 11 checks pass.
+- [x] Final docs numbers, 224 tests passing / 1 skipped, ruff clean,
+      deterministic report regeneration verified (separate processes), commit
+      & push.
 
 ## Blockers
 
@@ -66,8 +69,12 @@
   unavailable (reported explicitly; never backfilled). Historical ST only SZ;
   limit-pool history recent only.
 
-## Next
+## Next (post-Phase 3 / Phase 4 candidates)
 
-1. Finish reruns, extract final numbers via `scripts/phase3_library_summary.py`.
-2. Update PHASE3_RESULTS/REVERSAL docs and PERFORMANCE.
-3. Final ruff + pytest + replay/report checks, commit, push branch, report.
+See `docs/PHASE3_RESULTS.md` §15 for Phase 4 suggestions: acquire historical
+SH/BJ ST, full suspension and limit history, historical market cap/industry;
+PIT delisting-risk models with a pre-registered holdout; fundamentals/analyst
+factors; capacity/turnover-aware portfolio construction; stronger execution
+modelling (historical limit/suspension data, auction/VWAP); extend forward
+return calculator with explicit post-horizon exit. All Phase 3 results remain
+exploratory because 2016–2025 was already viewed in Phase 2.
