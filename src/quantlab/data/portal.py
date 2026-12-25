@@ -167,6 +167,90 @@ class DataPortal:
             )
         return self._cache[key]
 
+    # ------------------------------------------ Phase 3.2 PIT reference data
+    def share_capital(self, symbols: list[str]) -> pl.DataFrame:
+        key = ("share_capital", tuple(symbols))
+        if key not in self._cache:
+            if self.store.has_rows("share_capital"):
+                frame = self._timed(
+                    "load_share_capital",
+                    lambda: self.store.read_dataset("share_capital", symbols=symbols),
+                )
+            else:
+                frame = pl.DataFrame()
+            self._cache[key] = frame
+        return self._cache[key]
+
+    def float_shares_daily(
+        self, symbols: list[str], start: dt.date, end: dt.date
+    ) -> pl.DataFrame:
+        key = ("float_shares_daily", tuple(symbols), start, end)
+        if key not in self._cache:
+            if self.store.has_rows("float_shares_daily"):
+                frame = self._timed(
+                    "load_float_shares_daily",
+                    lambda: self.store.read_dataset(
+                        "float_shares_daily", symbols=symbols, start=start, end=end
+                    ),
+                )
+            else:
+                frame = pl.DataFrame()
+            self._cache[key] = frame
+        return self._cache[key]
+
+    def trading_status_history(self, symbols: list[str]) -> pl.DataFrame:
+        key = ("trading_status_history", tuple(symbols))
+        if key not in self._cache:
+            if self.store.has_rows("trading_status_history"):
+                frame = self._timed(
+                    "load_trading_status_history",
+                    lambda: self.store.read_dataset(
+                        "trading_status_history", symbols=symbols
+                    ),
+                )
+            else:
+                frame = pl.DataFrame()
+            self._cache[key] = frame
+        return self._cache[key]
+
+    def industry_csrc(self, start: dt.date | None = None, end: dt.date | None = None) -> pl.DataFrame:
+        key = ("industry_csrc", start, end)
+        if key not in self._cache:
+            if self.store.has_rows("industry_csrc"):
+                frame = self._timed(
+                    "load_industry_csrc",
+                    lambda: self.store.read_dataset("industry_csrc", start=start, end=end),
+                )
+            else:
+                frame = pl.DataFrame()
+            self._cache[key] = frame
+        return self._cache[key]
+
+    def industry_sw(self) -> pl.DataFrame:
+        if "industry_sw" not in self._cache:
+            if self.store.has_rows("industry_sw"):
+                self._cache["industry_sw"] = self._timed(
+                    "load_industry_sw", lambda: self.store.read_dataset("industry_sw")
+                )
+            else:
+                self._cache["industry_sw"] = pl.DataFrame()
+        return self._cache["industry_sw"]
+
+    def index_constituents(self, index_symbols: list[str] | None = None) -> pl.DataFrame:
+        key = ("index_constituents", tuple(index_symbols or ()))
+        if key not in self._cache:
+            if self.store.has_rows("index_constituents"):
+                frame = self._timed(
+                    "load_index_constituents",
+                    lambda: self.store.read_dataset("index_constituents"),
+                )
+                if index_symbols:
+                    frame = frame.filter(pl.col("index_symbol").is_in(list(index_symbols)))
+            else:
+                frame = pl.DataFrame()
+            self._cache[key] = frame
+        return self._cache[key]
+
     def load_portfolio_inputs(
         self,
         *,

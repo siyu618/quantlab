@@ -116,6 +116,9 @@ class BatchContext:
         self.dense_cache: dict[Any, dict[str, np.ndarray]] = {}
         self.presence_cache: dict[Any, tuple[np.ndarray, dict[dt.date, int]]] = {}
         self.prepared_cache: dict[Any, tuple[pl.DataFrame, dict[str, Any], list[str]]] = {}
+        self._share_capital: pl.DataFrame | None = None
+        self._float_shares_daily: pl.DataFrame | None = None
+        self._trading_status: pl.DataFrame | None = None
         self.runs_completed = 0
         self.cache_hits = Counter()
 
@@ -145,6 +148,32 @@ class BatchContext:
         self.prepared_cache[key] = entry
         return entry
 
+    def factor_reference(self, *, need_float_daily: bool) -> dict[str, Any]:
+        symbols = self.inputs.universe["symbol"].to_list()
+        if self._share_capital is None:
+            self._share_capital = self.portal.share_capital(symbols)
+        if need_float_daily and self._float_shares_daily is None:
+            self._float_shares_daily = self.portal.float_shares_daily(
+                symbols, self.inputs.warmup_start, self.end_date
+            )
+        return {
+            "share_capital": self._share_capital,
+            "float_shares_daily": (
+                self._float_shares_daily
+                if self._float_shares_daily is not None
+                else pl.DataFrame()
+            ),
+            "list_dates": self.inputs.universe.select("symbol", "list_date"),
+            "calendar": self.inputs.all_trade_dates,
+        }
+
+    def trading_status_history(self) -> pl.DataFrame:
+        if self._trading_status is None:
+            self._trading_status = self.portal.trading_status_history(
+                self.inputs.universe["symbol"].to_list()
+            )
+        return self._trading_status
+
     def run_backtest(
         self,
         config: PortfolioConfig,
@@ -155,6 +184,17 @@ class BatchContext:
         """Run one backtest using shared caches; returns the engine result."""
         prepared, prep_stats, prep_notes = self._prepared(config)
         self.runs_completed += 1
+        need_ref = config.factor in (
+            "market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap"
+        )
+        factor_reference = self.factor_reference(
+            need_float_daily=config.factor in ("float_market_cap", "log_float_market_cap")
+        ) if need_ref else None
+        trading_status = (
+            self.trading_status_history()
+            if getattr(config, "st_data_source", "legacy") != "legacy"
+            else None
+        )
         return run_portfolio_backtest(
             self.inputs.bars,
             self.inputs.trade_dates,
@@ -179,6 +219,8 @@ class BatchContext:
             snapshot_cache=self.snapshot_cache,
             dense_cache=self.dense_cache,
             presence_cache=self.presence_cache,
+            factor_reference=factor_reference,
+            trading_status_history=trading_status,
         )
 
 

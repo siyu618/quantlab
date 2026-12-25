@@ -79,6 +79,8 @@ class TradingCalendar:
                 is_reb = True
             elif frequency == "every_n":
                 is_reb = row % max(1, every_n) == 0
+            elif frequency == "biweekly":
+                is_reb = row % 10 == 0
             elif prev is None:
                 is_reb = False
             elif frequency == "weekly":
@@ -87,6 +89,10 @@ class TradingCalendar:
                 is_reb = (d.year, d.month) != (prev.year, prev.month)
             elif frequency == "quarterly":
                 is_reb = (d.year, (d.month - 1) // 3) != (prev.year, (prev.month - 1) // 3)
+            elif frequency == "semiannual":
+                is_reb = (d.year, (d.month - 1) // 6) != (prev.year, (prev.month - 1) // 6)
+            elif frequency == "annual":
+                is_reb = d.year != prev.year
             else:
                 raise ValueError(f"unsupported rebalance frequency {frequency!r}")
             if is_reb:

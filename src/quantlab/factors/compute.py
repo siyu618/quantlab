@@ -69,6 +69,7 @@ def compute_factor_panel(
     calendar: list | None = None,
     parameters: dict | None = None,
     return_diagnostics: bool = False,
+    reference: dict | None = None,
 ) -> pl.DataFrame:
     """Compute a trailing factor per (symbol, date).
 
@@ -93,6 +94,7 @@ def compute_factor_panel(
         or missing_policy != "drop"
         or parameters is not None
         or return_diagnostics
+        or reference is not None
     )
     if use_v2:
         from quantlab.factors.compute_engine import compute_factor_panel_ex
@@ -111,7 +113,8 @@ def compute_factor_panel(
         except Exception as exc:  # FactorError -> BacktestError for caller compat
             raise BacktestError(str(exc)) from exc
         out = compute_factor_panel_ex(
-            bars, defn, window_config=cfg, calendar=calendar, parameters=parameters
+            bars, defn, window_config=cfg, calendar=calendar, parameters=parameters,
+            reference=reference,
         )
         if return_diagnostics:
             return out

@@ -129,6 +129,8 @@ class FactorDefinition:
     implementation_kind: str = ""
     enabled: bool = True
     notes: str = ""
+    # "available" | "unavailable" (missing required historical data; never fabricated)
+    data_availability: str = "available"
 
     def __post_init__(self) -> None:
         if not self.factor_id:
@@ -201,6 +203,7 @@ class FactorDefinition:
             "enabled": bool(self.enabled),
             "implementation_hash": self.implementation_hash,
             "notes": self.notes,
+            "data_availability": self.data_availability,
         }
 
 
@@ -318,6 +321,7 @@ def definition_from_dict(payload: Mapping[str, Any]) -> FactorDefinition:
         implementation_kind=kind,
         enabled=bool(data.get("enabled", True)),
         notes=str(data.get("notes") or ""),
+        data_availability=str(data.get("data_availability") or "available"),
     )
 
 

@@ -450,6 +450,8 @@ def _filter_candidates(
         _fail(st_true_mask[cols], "st")
         if config.universe_mode == "strict":
             _fail(st_unknown_mask[cols], "st_unknown_strict")
+    if getattr(config, "filter_exclude_st_unknown", False):
+        _fail(st_unknown_mask[cols], "st_unknown_filter")
     return ok, reasons
 
 
@@ -544,12 +546,19 @@ def run_portfolio_backtest(
     snapshot_cache: dict[Any, dict[dt.date, dict[str, np.ndarray]]] | None = None,
     dense_cache: dict[Any, dict[str, np.ndarray]] | None = None,
     presence_cache: dict[Any, tuple[np.ndarray, dict[dt.date, int]]] | None = None,
+    factor_reference: dict[str, Any] | None = None,
+    trading_status_history: pl.DataFrame | None = None,
 ) -> PortfolioBacktestResult:
     t_start = time.perf_counter()
     timings: dict[str, float] = {}
     notes: list[str] = []
     spec = strategy_spec(config.strategy)
     cal_dates, window, calendar = _window_dates(trade_dates, config)
+    if factor_reference is not None and "calendar" not in factor_reference:
+        factor_reference = {
+            **factor_reference,
+            "calendar": sorted({d for d in (all_trade_dates or cal_dates) if d is not None}),
+        }
     listing_calendar = sorted({d for d in (all_trade_dates or cal_dates) if d is not None})
     window_set = set(window)
     window_date_to_row = {d: i for i, d in enumerate(window)}
@@ -691,11 +700,17 @@ def run_portfolio_backtest(
         )
 
     # ---------------------------------------------------------- ST intervals
+    # legacy: SZSE name-change intervals (st_status); bao: BaoStock daily isST
+    # intervals (trading_status_history, SH+SZ); merged: union of both.
     st_intervals_by_col: dict[int, list[tuple[int, int]]] = {}
     st_rows = 0
+    st_legacy_rows = 0
+    st_bao_rows = 0
     st_symbols_set: set[str] = set()
+    st_source = str(getattr(config, "st_data_source", "legacy"))
     if (
-        st_status is not None
+        st_source in ("legacy", "merged")
+        and st_status is not None
         and st_status.height
         and {"symbol", "start_date", "end_date"} <= set(st_status.columns)
     ):
@@ -717,10 +732,40 @@ def run_portfolio_backtest(
             st_intervals_by_col.setdefault(col, []).append((start, end))
             st_symbols_set.add(r["symbol"])
             st_rows += 1
+            st_legacy_rows += 1
+    bao_covered: set[str] = set()
+    if (
+        st_source in ("bao", "merged")
+        and trading_status_history is not None
+        and trading_status_history.height
+        and {"symbol", "event_type", "start_date", "end_date"} <= set(trading_status_history.columns)
+    ):
+        tsh = (
+            trading_status_history.filter(pl.col("event_type").cast(pl.String) == "st")
+            .select(
+                pl.col("symbol").cast(pl.String),
+                pl.col("start_date").cast(pl.Date),
+                pl.col("end_date").cast(pl.Date),
+            )
+            .drop_nulls(["symbol", "start_date"])
+            .filter(pl.col("symbol").is_in(symbols))
+        )
+        for r in tsh.to_dicts():
+            col = sym_to_idx.get(r["symbol"])
+            if col is None:
+                continue
+            start = r["start_date"].toordinal()
+            end = r["end_date"].toordinal() if isinstance(r["end_date"], dt.date) else BIG
+            st_intervals_by_col.setdefault(col, []).append((start, end))
+            st_symbols_set.add(r["symbol"])
+            st_rows += 1
+            st_bao_rows += 1
+        # BaoStock was queried for SH+SZ bar symbols; those exchanges are covered.
+        bao_covered = {"SH", "SZ"}
     st_symbols_by_exchange = Counter(
         symbol_exchange.get(s, "UNKNOWN") for s in sorted(st_symbols_set)
     )
-    st_covered_exchanges = {e.upper() for e in config.st_covered_exchanges}
+    st_covered_exchanges = {e.upper() for e in config.st_covered_exchanges} | bao_covered
     st_known_mask = np.array(
         [(ex in st_covered_exchanges) or (s in st_symbols_set) for s, ex in zip(symbols, exchanges, strict=True)],
         dtype=bool,
@@ -927,6 +972,7 @@ def run_portfolio_backtest(
             window_mode=factor_window_mode,
             max_calendar_span=factor_max_calendar_span,
             calendar=cal_dates,
+            reference=factor_reference,
         )
         if factor_cache is not None:
             factor_cache[key] = panel
@@ -992,6 +1038,7 @@ def run_portfolio_backtest(
     if filters_active and plans and (
         config.filter_exclude_recent_gap_days > 0
         or config.filter_exclude_recent_resume_gap > 0
+        or config.filter_exclude_long_suspension_run > 0
     ):
         pkey = (cal_dates[0], cal_dates[-1], int(prepared.height), n_syms)
         if presence_cache is not None and pkey in presence_cache:

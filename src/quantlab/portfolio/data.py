@@ -51,6 +51,7 @@ PREPARED_BARS_SCHEMA: dict[str, pl.DataType] = {
     "close": pl.Float64,
     "volume": pl.Float64,
     "amount": pl.Float64,
+    "turnover_rate_pct": pl.Float64,
     "signal_factor": pl.Float64,
     "adj_close": pl.Float64,
     "tradable": pl.Boolean,
@@ -224,6 +225,11 @@ def prepare_bars(
             if "amount" in bars.columns
             else pl.lit(0.0, dtype=pl.Float64)
         ).alias("amount"),
+        (
+            pl.col("turnover_rate_pct").cast(pl.Float64)
+            if "turnover_rate_pct" in bars.columns
+            else pl.lit(None, dtype=pl.Float64)
+        ).alias("turnover_rate_pct"),
     ).drop_nulls(["symbol", "date"])
 
     universe_df = universe

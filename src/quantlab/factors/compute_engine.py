@@ -21,6 +21,8 @@ full-sample statistics.  Prefix invariance is covered by tests for every factor.
 
 from __future__ import annotations
 
+import datetime as dt
+
 import numpy as np
 import polars as pl
 
@@ -79,7 +81,28 @@ _LAG_OVERRIDES = {
     "bollinger_position": lambda w, p: max(w - 1, 0),
     "atr": lambda w, p: w,
     "high_low_range": lambda w, p: max(w - 1, 0),
+    "raw_close": lambda w, p: 0,
+    "log_price": lambda w, p: 0,
+    "low_price": lambda w, p: 0,
+    "price_percentile": lambda w, p: 0,
+    "listing_age": lambda w, p: 0,
+    "market_cap": lambda w, p: 0,
+    "log_market_cap": lambda w, p: 0,
+    "float_market_cap": lambda w, p: 0,
+    "log_float_market_cap": lambda w, p: 0,
+    "amount_median": lambda w, p: max(w - 1, 0),
+    "turnover_mean": lambda w, p: max(w - 1, 0),
+    "volume_mean": lambda w, p: max(w - 1, 0),
+    "amount_volatility": lambda w, p: max(w - 1, 0),
+    "suspension_days": lambda w, p: w,
+    "days_since_resume": lambda w, p: w,
+    "recent_missing_ratio": lambda w, p: w,
 }
+
+# Factor kinds that need point-in-time reference joins (share capital).
+_REFERENCE_KINDS = {"market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap"}
+# Factor kinds computed on a dense trading-calendar presence grid regardless of mode.
+_CALENDAR_KINDS = {"suspension_days", "days_since_resume", "recent_missing_ratio"}
 
 
 def lag_rows_for(definition: FactorDefinition) -> int:
@@ -132,7 +155,7 @@ def _prepare_frame(bars: pl.DataFrame, *, window_mode: str) -> pl.DataFrame:
                 if c in cols
                 else pl.lit(None, dtype=pl.Float64).alias(c)
             )
-            for c in ("open", "high", "low", "close", "volume", "amount")
+            for c in ("open", "high", "low", "close", "volume", "amount", "turnover_rate_pct")
         ],
         (
             pl.col("signal_factor").cast(pl.Float64)
@@ -414,7 +437,299 @@ def _value_expression(
             .otherwise(None)
         )
         return rng.rolling_mean(window_size=w, min_samples=min_obs).over("symbol")
+    if kind == "raw_close":
+        return pl.when(pl.col("close") > 0).then(pl.col("close")).otherwise(None)
+    if kind == "log_price":
+        return (
+            pl.when(pl.col("close") > 0)
+            .then(pl.col("close").log())
+            .otherwise(None)
+        )
+    if kind == "low_price":
+        threshold = float(params.get("threshold", 5.0))
+        return (
+            pl.when(pl.col("close") > 0)
+            .then((pl.col("close") < threshold).cast(pl.Float64))
+            .otherwise(None)
+        )
+    if kind == "amount_median":
+        return pl.col("amount").rolling_median(window_size=w, min_samples=min_obs).over("symbol")
+    if kind == "turnover_mean":
+        return (
+            pl.col("turnover_rate_pct")
+            .rolling_mean(window_size=w, min_samples=min_obs)
+            .over("symbol")
+        )
+    if kind == "volume_mean":
+        return pl.col("volume").rolling_mean(window_size=w, min_samples=min_obs).over("symbol")
+    if kind == "amount_volatility":
+        std = pl.col("amount").rolling_std(window_size=w, min_samples=min_obs, ddof=1).over("symbol")
+        mean = pl.col("amount").rolling_mean(window_size=w, min_samples=min_obs).over("symbol")
+        return pl.when(mean > 0).then(std / mean).otherwise(None)
     return None
+
+
+def _empty_panel() -> pl.DataFrame:
+    return pl.DataFrame(schema=PANEL_SCHEMA)
+
+
+def _join_share_reference(frame: pl.DataFrame, reference: dict | None) -> tuple[pl.DataFrame, bool]:
+    """Join PIT share capital as-of ``available_date <= date`` (never future)."""
+    if not reference:
+        return frame, False
+    sc = reference.get("share_capital")
+    if sc is None or not isinstance(sc, pl.DataFrame) or sc.height == 0:
+        return frame, False
+    cols = set(sc.columns)
+    if not {"symbol", "available_date"} <= cols:
+        return frame, False
+    total_expr = (
+        pl.col("total_shares").cast(pl.Float64)
+        if "total_shares" in cols
+        else pl.lit(None, dtype=pl.Float64)
+    )
+    float_expr = (
+        pl.col("float_shares").cast(pl.Float64)
+        if "float_shares" in cols
+        else pl.lit(None, dtype=pl.Float64)
+    )
+    est_expr = (
+        pl.col("is_estimated").cast(pl.Boolean).fill_null(False)
+        if "is_estimated" in cols
+        else pl.lit(False, dtype=pl.Boolean)
+    )
+    sc_df = (
+        sc.select(
+            pl.col("symbol").cast(pl.String),
+            pl.col("available_date").cast(pl.Date).alias("_avail"),
+            total_expr.alias("_total_shares_asof"),
+            float_expr.alias("_float_shares_cninfo"),
+            est_expr.alias("_is_est"),
+        )
+        .drop_nulls(["symbol", "_avail"])
+        .filter((pl.col("_total_shares_asof") > 0) | (pl.col("_float_shares_cninfo") > 0))
+        # on duplicate available_date prefer official (is_estimated=False)
+        .sort(["symbol", "_avail", "_is_est"], descending=[False, False, True])
+        .unique(subset=["symbol", "_avail"], keep="last")
+        .sort(["symbol", "_avail"])
+    )
+    joined = frame.sort(["symbol", "date"]).join_asof(
+        sc_df,
+        left_on="date",
+        right_on="_avail",
+        by="symbol",
+        strategy="backward",
+        check_sortedness=False,
+    ).drop("_is_est")
+    # Daily Sina outstanding_share is exact per traded day; prefer it for float shares.
+    fsd = reference.get("float_shares_daily")
+    if fsd is not None and isinstance(fsd, pl.DataFrame) and fsd.height:
+        if {"symbol", "date", "float_shares"} <= set(fsd.columns):
+            f_df = (
+                fsd.select(
+                    pl.col("symbol").cast(pl.String),
+                    pl.col("date").cast(pl.Date),
+                    pl.col("float_shares").cast(pl.Float64).alias("_float_shares_daily"),
+                )
+                .drop_nulls(["symbol", "date"])
+                .filter(pl.col("_float_shares_daily") > 0)
+                .unique(subset=["symbol", "date"], keep="last")
+                .sort(["symbol", "date"])
+            )
+            joined = joined.join_asof(
+                f_df,
+                left_on="date",
+                right_on="date",
+                by="symbol",
+                strategy="backward",
+                check_sortedness=False,
+            )
+        else:
+            joined = joined.with_columns(pl.lit(None, dtype=pl.Float64).alias("_float_shares_daily"))
+    else:
+        joined = joined.with_columns(pl.lit(None, dtype=pl.Float64).alias("_float_shares_daily"))
+    joined = joined.with_columns(
+        pl.coalesce(
+            pl.when(pl.col("_float_shares_daily") > 0).then(pl.col("_float_shares_daily")),
+            pl.when(pl.col("_float_shares_cninfo") > 0).then(pl.col("_float_shares_cninfo")),
+        ).alias("_float_shares_asof")
+    )
+    return joined, True
+
+
+def _reference_value_expr(kind: str) -> pl.Expr:
+    close = pl.col("close")
+    valid_close = pl.when(close > 0).then(close)
+    total = pl.col("_total_shares_asof")
+    flt = pl.col("_float_shares_asof")
+    cap_total = (
+        pl.when((valid_close.is_not_null()) & (total > 0))
+        .then(close * total)
+        .otherwise(None)
+    )
+    cap_float = (
+        pl.when((valid_close.is_not_null()) & (flt > 0))
+        .then(close * flt)
+        .otherwise(None)
+    )
+    if kind == "market_cap":
+        return cap_total
+    if kind == "log_market_cap":
+        return pl.when(cap_total.is_not_null() & (cap_total > 0)).then(cap_total.log()).otherwise(None)
+    if kind == "float_market_cap":
+        return cap_float
+    if kind == "log_float_market_cap":
+        return pl.when(cap_float.is_not_null() & (cap_float > 0)).then(cap_float.log()).otherwise(None)
+    raise BacktestError(f"unsupported reference factor kind {kind!r}")
+
+
+def _compute_calendar_kind(
+    bars: pl.DataFrame,
+    *,
+    kind: str,
+    w: int,
+    min_obs: int,
+    calendar: list | None,
+    cfg: FactorWindowConfig,
+) -> pl.DataFrame:
+    """Calendar-presence factors (suspension days / days since resume / missing ratio)."""
+    cal_dates = sorted(d for d in (calendar or []) if d is not None)
+    if not cal_dates:
+        return _empty_panel()
+    base = _prepare_frame(bars, window_mode="trading_days")
+    if base.height == 0:
+        return _empty_panel()
+    frame = _dense_grid(base, cal_dates).sort(["symbol", "date"])
+    frame = frame.with_columns(
+        (~pl.col("_valid_bar")).cast(pl.Int8).alias("_missing"),
+        pl.int_range(pl.len()).over("symbol").cast(pl.Int32).alias("_row"),
+    )
+    if kind == "suspension_days":
+        val = pl.col("_missing").cast(pl.Float64).rolling_sum(window_size=w, min_samples=min_obs).over("symbol")
+    elif kind == "recent_missing_ratio":
+        val = pl.col("_missing").cast(pl.Float64).rolling_mean(window_size=w, min_samples=min_obs).over("symbol")
+    elif kind == "days_since_resume":
+        last_miss = (
+            pl.when(pl.col("_missing") == 1)
+            .then(pl.col("_row"))
+            .otherwise(None)
+            .forward_fill()
+            .over("symbol")
+        )
+        frame = frame.with_columns(last_miss.alias("_last_miss"))
+        raw_days = pl.col("_row") - pl.col("_last_miss") - 1
+        val = (
+            pl.when(pl.col("_row") < (min_obs - 1))
+            .then(None)
+            .when(pl.col("_missing") == 1)
+            .then(None)
+            .when(pl.col("_last_miss").is_null() | (raw_days >= w))
+            .then(pl.lit(float(w)))
+            .otherwise(raw_days.cast(pl.Float64))
+        )
+    else:  # pragma: no cover - guarded by caller
+        return _empty_panel()
+    lag = w
+    src_date = pl.col("date").shift(lag).over("symbol")
+    span = (pl.col("date") - src_date).dt.total_days().cast(pl.Int32)
+    frame = frame.with_columns(
+        val.alias("_value"),
+        src_date.alias("window_start_date"),
+        span.alias("window_span_days"),
+    )
+    out = (
+        frame.filter(
+            pl.col("_valid_bar")
+            & pl.col("_value").is_finite()
+            & pl.col("_value").is_not_null()
+        )
+    )
+    if cfg.max_calendar_span is not None:
+        out = out.filter(
+            pl.col("window_span_days").is_null()
+            | (pl.col("window_span_days") <= int(cfg.max_calendar_span))
+        )
+    default_span = default_max_calendar_span(max(lag, 1))
+    out = out.with_columns(
+        pl.lit(cfg.window_mode, dtype=pl.String).alias("window_mode"),
+        pl.when(pl.col("window_span_days").is_null())
+        .then(pl.lit(False))
+        .otherwise(pl.col("window_span_days") > default_span)
+        .alias("stale_flag"),
+        pl.col("_value").cast(pl.Float64).alias("factor_value"),
+    )
+    return out.select(
+        "symbol", "date", "factor_value", "window_mode", "window_start_date",
+        "window_span_days", "stale_flag",
+    ).sort("symbol", "date")
+
+
+def _compute_listing_age(
+    bars: pl.DataFrame,
+    *,
+    reference: dict | None,
+    calendar: list | None,
+    cfg: FactorWindowConfig,
+) -> pl.DataFrame:
+    import bisect
+
+    list_df = (reference or {}).get("list_dates")
+    cal_dates = sorted(
+        d for d in (((reference or {}).get("calendar")) or calendar or []) if d is not None
+    )
+    if list_df is None or not isinstance(list_df, pl.DataFrame) or list_df.height == 0:
+        return _empty_panel()
+    if not cal_dates or "list_date" not in list_df.columns:
+        return _empty_panel()
+    list_map: dict[str, dt.date] = {}
+    for rec in list_df.select(
+        pl.col("symbol").cast(pl.String), pl.col("list_date").cast(pl.Date)
+    ).to_dicts():
+        if rec["symbol"] and isinstance(rec["list_date"], dt.date):
+            list_map[str(rec["symbol"])] = rec["list_date"]
+    if not list_map:
+        return _empty_panel()
+    frame = _prepare_frame(bars, window_mode=cfg.window_mode)
+    if frame.height == 0:
+        return _empty_panel()
+    if cfg.window_mode == "trading_days":
+        frame = _dense_grid(frame, cal_dates)
+    cal_pos = {d: i for i, d in enumerate(cal_dates)}
+    rows = []
+    for rec in frame.select("symbol", "date", "_valid_bar").to_dicts():
+        if not rec["_valid_bar"]:
+            continue
+        sym = str(rec["symbol"])
+        ld = list_map.get(sym)
+        d = rec["date"]
+        if ld is None or not isinstance(d, dt.date) or ld > d:
+            continue
+        di = cal_pos.get(d)
+        if di is None:
+            continue
+        li = bisect.bisect_left(cal_dates, ld)
+        if li >= len(cal_dates) or cal_dates[li] > d:
+            continue
+        age = float(di - li)
+        if age < 0:
+            continue
+        rows.append(
+            {
+                "symbol": sym,
+                "date": d,
+                "factor_value": age,
+                "window_mode": cfg.window_mode,
+                "window_start_date": d,
+                "window_span_days": 0,
+                "stale_flag": False,
+            }
+        )
+    if not rows:
+        return _empty_panel()
+    out = pl.DataFrame(rows, schema=PANEL_SCHEMA).sort("symbol", "date")
+    if cfg.max_calendar_span is not None and int(cfg.max_calendar_span) < 0:
+        return _empty_panel()
+    return out
 
 
 def _max_drawdown_column(frame: pl.DataFrame, w: int, min_obs: int) -> pl.Series:
@@ -471,6 +786,7 @@ def compute_factor_panel_ex(
     window_config: FactorWindowConfig | None = None,
     calendar: list | None = None,
     parameters: dict | None = None,
+    reference: dict | None = None,
 ) -> pl.DataFrame:
     """Compute a factor with explicit window mode and diagnostics.
 
@@ -494,8 +810,17 @@ def compute_factor_panel_ex(
     kind = defn.implementation_kind
     w = int(defn.window)
     min_obs = int(defn.min_observations)
+    if kind == "unavailable" or defn.data_availability == "unavailable":
+        # Missing required historical input: never fabricate values.
+        return _empty_panel()
     if kind in ("rolling_std_returns", "volume_volatility") and w < 2:
         raise BacktestError(f"{defn.factor_id} requires window >= 2")
+    if kind in _CALENDAR_KINDS:
+        return _compute_calendar_kind(
+            bars, kind=kind, w=w, min_obs=min_obs, calendar=calendar, cfg=cfg
+        )
+    if kind == "listing_age":
+        return _compute_listing_age(bars, reference=reference, calendar=calendar, cfg=cfg)
 
     frame = _prepare_frame(bars, window_mode=cfg.window_mode)
     if frame.height == 0:
@@ -504,6 +829,11 @@ def compute_factor_panel_ex(
     if dense:
         frame = _dense_grid(frame, calendar or [])
     frame = _add_aux(frame)
+    reference_joined = False
+    if kind in _REFERENCE_KINDS:
+        frame, reference_joined = _join_share_reference(frame, reference)
+        if not reference_joined:
+            return _empty_panel()
 
     lag = lag_rows_for(defn)
     carry_active = (
@@ -561,6 +891,18 @@ def compute_factor_panel_ex(
     if kind == "max_drawdown":
         vals = _max_drawdown_column(frame, w, min_obs)
         frame = frame.with_columns(vals.alias("_value"))
+    elif kind in _REFERENCE_KINDS:
+        frame = frame.with_columns(_reference_value_expr(kind).alias("_value"))
+    elif kind == "price_percentile":
+        raw_val = pl.when(pl.col("close") > 0).then(pl.col("close")).otherwise(None)
+        frame = frame.with_columns(raw_val.alias("_raw_value"))
+        n_valid = pl.col("_raw_value").is_not_null().cast(pl.Float64).sum().over("date")
+        frame = frame.with_columns(
+            pl.when((n_valid > 0) & pl.col("_raw_value").is_not_null())
+            .then(pl.col("_raw_value").rank("average").over("date") / n_valid)
+            .otherwise(None)
+            .alias("_value")
+        )
     elif value_expr is not None:
         if carry_active and kind in ("reversal", "momentum"):
             # recompute using the carried lag price (masked when carry invalid)

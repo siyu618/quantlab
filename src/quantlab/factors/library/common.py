@@ -28,6 +28,7 @@ def make_def(
     notes: str = "",
     parameters: dict[str, Any] | None = None,
     lookback: int | None = None,
+    data_availability: str = "available",
 ) -> FactorDefinition:
     params: dict[str, Any] = {"window": int(window)}
     if parameters:
@@ -53,4 +54,5 @@ def make_def(
         dependency=tuple(dependency or []),
         implementation_kind=kind,
         notes=notes,
+        data_availability=data_availability,
     )

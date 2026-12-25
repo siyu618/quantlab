@@ -60,8 +60,8 @@ class PortfolioConfig:
     cost_multiplier: float = 1.0
     lot_size: int = 100
     board_lot_rules: bool = True  # STAR 200+1, BSE 100+1, main/ChiNext 100-lot
-    fill_model: str = "open_full"  # open_full | prev_volume_cap
-    max_participation: float = 0.10  # share of PRIOR-day volume when fill_model=prev_volume_cap
+    fill_model: str = "open_full"  # open_full | prev_volume_cap | adv20_amount_cap
+    max_participation: float = 0.10  # share of PRIOR-day volume/ADV20 when capped
     dividend_tax_rate: float = 0.0
     risk_free_rate: float = 0.0
     warmup_calendar_days: int = 0  # 0 => auto (max(120, 3 * window))
@@ -83,6 +83,19 @@ class PortfolioConfig:
     delisted_haircut: float = 0.0  # used when delisted_policy=settle_last_close or haircut
     stale_valuation_days: int = 0  # 0 = off; after N consecutive missing days apply stale_haircut
     stale_haircut: float = 0.0
+    # ---- Phase 3.2 execution realism / risk controls ----------------------
+    execution_schedule: str = "same_day"  # same_day | delay_1 | delay_2 | split_2 | split_3 | split_5
+    impact_model: str = "none"  # none | sqrt  (pressure-test model: Y*sigma*sqrt(order_value/ADV20))
+    impact_y: float = 0.0  # scenario coefficient Y for impact_model=sqrt (stress-test assumption)
+    impact_sigma_window: int = 20  # trailing trading days for sigma/ADV20
+    conservative_open: bool = False  # never treat full-day volume as open-auction capacity; limit-open blocks
+    st_data_source: str = "legacy"  # legacy | bao | merged  (trading_status_history ST intervals)
+    filter_exclude_st_unknown: bool = False  # exclude stocks with unknown ST status (risk-filter layer)
+    filter_exclude_long_suspension_run: int = 0  # exclude if >= N consecutive missing bars ...
+    filter_exclude_long_suspension_lookback: int = 60  # ... within last L trading days
+    buffer_exit_rank: int = 0  # rank buffer: keep held names while rank <= buffer_exit_rank
+    min_hold_days: int = 0  # minimum holding period in trading days before selling
+    max_turnover_per_rebalance: float = 0.0  # 0 = off; one-way turnover cap as fraction of equity
     t_plus_one: bool = True
     store_daily_positions: bool = True
     in_sample_start: dt.date | None = None
@@ -119,8 +132,12 @@ class PortfolioConfig:
         spec = strategy_spec(self.strategy)
         if self.start_date > self.end_date:
             raise ValueError("start_date must be <= end_date")
-        if self.rebalance not in ("daily", "weekly", "monthly", "quarterly", "every_n"):
-            raise ValueError("rebalance must be daily|weekly|monthly|quarterly|every_n")
+        if self.rebalance not in (
+            "daily", "weekly", "biweekly", "monthly", "quarterly", "semiannual", "annual", "every_n"
+        ):
+            raise ValueError(
+                "rebalance must be daily|weekly|biweekly|monthly|quarterly|semiannual|annual|every_n"
+            )
         if self.rebalance_every_n < 1:
             raise ValueError("rebalance_every_n must be >= 1")
         if self.initial_capital <= 0:
@@ -194,10 +211,34 @@ class PortfolioConfig:
                 "custom weights sum exceeds 1 - cash_buffer "
                 f"({sum(norm_weights.values()):.6f} > {1.0 - self.cash_buffer:.6f})"
             )
-        if self.fill_model not in ("open_full", "prev_volume_cap"):
-            raise ValueError("fill_model must be open_full|prev_volume_cap")
-        if self.fill_model == "prev_volume_cap" and not (0 < self.max_participation <= 1):
-            raise ValueError("max_participation must be in (0, 1] when fill_model=prev_volume_cap")
+        if self.fill_model not in ("open_full", "prev_volume_cap", "adv20_amount_cap"):
+            raise ValueError("fill_model must be open_full|prev_volume_cap|adv20_amount_cap")
+        if self.fill_model != "open_full" and not (0 < self.max_participation <= 1):
+            raise ValueError(
+                "max_participation must be in (0, 1] when fill_model caps participation"
+            )
+        if self.execution_schedule not in ("same_day", "delay_1", "delay_2", "split_2", "split_3", "split_5"):
+            raise ValueError(
+                "execution_schedule must be same_day|delay_1|delay_2|split_2|split_3|split_5"
+            )
+        if self.impact_model not in ("none", "sqrt"):
+            raise ValueError("impact_model must be none|sqrt")
+        if self.impact_y < 0:
+            raise ValueError("impact_y must be >= 0")
+        if self.impact_sigma_window < 2:
+            raise ValueError("impact_sigma_window must be >= 2")
+        if self.st_data_source not in ("legacy", "bao", "merged"):
+            raise ValueError("st_data_source must be legacy|bao|merged")
+        if self.filter_exclude_long_suspension_run < 0:
+            raise ValueError("filter_exclude_long_suspension_run must be >= 0")
+        if self.filter_exclude_long_suspension_lookback < 1:
+            raise ValueError("filter_exclude_long_suspension_lookback must be >= 1")
+        if self.buffer_exit_rank < 0:
+            raise ValueError("buffer_exit_rank must be >= 0")
+        if self.min_hold_days < 0:
+            raise ValueError("min_hold_days must be >= 0")
+        if self.max_turnover_per_rebalance < 0 or self.max_turnover_per_rebalance > 1:
+            raise ValueError("max_turnover_per_rebalance must be in [0, 1]")
         if self.lookback_days < 0:
             raise ValueError("lookback_days must be >= 0")
         if not (0 < self.max_weight <= 1):

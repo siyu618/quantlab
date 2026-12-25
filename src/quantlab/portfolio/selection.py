@@ -57,6 +57,7 @@ def risk_filter_active(config: Any) -> bool:
         or config.filter_exclude_recent_resume_gap > 0
         or config.filter_exclude_decline_pct > 0
         or config.filter_exclude_price_below > 0
+        or config.filter_exclude_long_suspension_run > 0
     )
 
 
@@ -149,6 +150,17 @@ def risk_filter_exclusions(
                 win = present[lo : r + 1][:, cols]
                 missing_any = (~win).any(axis=0) if win.size else np.zeros(n, dtype=bool)
                 _exclude(missing_any, "exclude_recent_gap")
+            if config.filter_exclude_long_suspension_run > 0:
+                run = int(config.filter_exclude_long_suspension_run)
+                look = int(config.filter_exclude_long_suspension_lookback)
+                lo = max(0, r - look + 1)
+                win = present[lo : r + 1][:, cols]
+                if win.shape[0] >= run and win.shape[1] == n:
+                    miss = (~win).astype(np.int32)
+                    cs = np.vstack([np.zeros((1, n), dtype=np.int32), np.cumsum(miss, axis=0)])
+                    sums = cs[run:] - cs[:-run]
+                    had_long = (sums >= run).any(axis=0)
+                    _exclude(had_long, "exclude_long_suspension")
             if config.filter_exclude_recent_resume_gap > 0:
                 gap = int(config.filter_exclude_recent_resume_gap)
                 look = int(config.filter_exclude_recent_resume_lookback)

@@ -273,6 +273,24 @@ def _summary_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
+def _portal_factor_reference(portal: DataPortal, inputs: Any, config: PortfolioConfig) -> dict[str, Any] | None:
+    ref_kinds = ("market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap")
+    if config.factor not in ref_kinds:
+        return None
+    symbols = inputs.universe["symbol"].to_list()
+    float_daily = (
+        portal.float_shares_daily(symbols, inputs.warmup_start, config.end_date)
+        if config.factor in ("float_market_cap", "log_float_market_cap")
+        else pl.DataFrame()
+    )
+    return {
+        "share_capital": portal.share_capital(symbols),
+        "float_shares_daily": float_daily,
+        "list_dates": inputs.universe.select("symbol", "list_date"),
+        "calendar": inputs.all_trade_dates,
+    }
+
+
 def run_portfolio_from_store(
     store: DataStore,
     config: PortfolioConfig,
@@ -684,11 +702,25 @@ def run_factor_analysis_from_store(
     )
     if prepared.height == 0:
         raise BacktestError("no usable stock bars in the factor analysis window/warm-up")
+    factor_reference = None
+    if config.factor in ("market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap"):
+        ref_symbols = inputs["universe"]["symbol"].to_list()
+        factor_reference = {
+            "share_capital": portal.share_capital(ref_symbols),
+            "float_shares_daily": (
+                portal.float_shares_daily(ref_symbols, config.start_date - dt.timedelta(days=config.effective_warmup_calendar_days), config.end_date)
+                if config.factor in ("float_market_cap", "log_float_market_cap")
+                else pl.DataFrame()
+            ),
+            "list_dates": inputs["universe"].select("symbol", "list_date"),
+            "calendar": inputs.get("all_trade_dates") or inputs["trade_dates"],
+        }
     factor_panel = compute_factor_panel(
         prepared,
         config.factor,
         config.lookback_days,
         min_observations=config.min_observations,
+        reference=factor_reference,
     )
     diag = compute_factor_diagnostics(
         factor_panel,

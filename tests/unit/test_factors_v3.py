@@ -230,7 +230,7 @@ def reference_values(bars: pl.DataFrame, factor: str, symbol: str = "A") -> dict
 
 def test_registry_metadata_and_count() -> None:
     rows = list_all_factors()
-    assert len(rows) == 39
+    assert len(rows) == 61
     ids = {r["factor_id"] for r in rows}
     required = {
         "reversal_5", "reversal_10", "reversal_20", "reversal_60",
@@ -243,8 +243,18 @@ def test_registry_metadata_and_count() -> None:
         "close_location_value", "overnight_return", "intraday_return",
         "rsi_14", "ma_bias_5", "ma_bias_20", "ma_bias_60", "bollinger_position_20",
         "atr_14", "high_low_range_20",
+        # Phase 3.2 market-cap / price / liquidity / risk factors
+        "market_cap", "float_market_cap", "free_float_market_cap",
+        "log_market_cap", "log_float_market_cap", "raw_close", "log_price",
+        "price_percentile", "low_price", "amount_mean_10", "amount_mean_120",
+        "amount_median_20", "turnover_mean_20", "turnover_mean_60", "volume_mean_20",
+        "amihud_60", "amount_volatility_20", "suspension_days_60", "suspension_days_250",
+        "days_since_resume", "recent_missing_ratio", "listing_age",
     }
     assert required <= ids
+    by_id = {r["factor_id"]: r for r in rows}
+    assert by_id["free_float_market_cap"]["data_availability"] == "unavailable"
+    assert by_id["market_cap"]["data_availability"] == "available"
     for r in rows:
         for key in (
             "factor_id", "name", "display_name", "description", "category", "formula",
@@ -314,7 +324,7 @@ def test_registry_singleton_and_aliases() -> None:
     assert reg.resolve_id("reversal") == "reversal_20"
     assert reg.resolve_id("mom") == "momentum_20"
     assert reg.resolve_id("rsi_14") == "rsi_14"
-    assert reg.count() == 39
+    assert reg.count() == 61
     with pytest.raises(FactorError):
         reg.get("unknown_factor_xyz")
 
