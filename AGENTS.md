@@ -302,3 +302,77 @@ queries, reproducibility mismatches, missing runs.
       separated; no unverified numbers; no investment-advice framing.
 - [ ] For reviews: run `skills/quant-review/SKILL.md` checklist; classify
       P0/P1/P2; fix P0/P1 with regression tests before quoting results.
+
+## Phase 3 additions — factor research platform
+
+Architecture and exact rules: `docs/PHASE3_DESIGN.md`,
+`docs/STATISTICAL_METHODS.md`, `docs/FACTOR_LIBRARY.md`,
+`docs/FACTOR_RESEARCH.md`, `docs/FACTOR_PREPROCESSING.md`,
+`docs/RESEARCH_DISCIPLINE.md`, `docs/REVERSAL_20_RESEARCH.md`,
+`docs/PHASE3_RESULTS.md`, `docs/PHASE3_REVIEW.md`.
+
+Key modules:
+
+```text
+src/quantlab/factors/
+  base.py           FactorDefinition, FactorWindowConfig, FactorRegistry, hashes
+  library/          39 built-in factors (6 categories)
+  compute_engine.py two window modes + diagnostics + handlers
+  cache.py          FactorStore (raw/preprocessed layers, SQLite index)
+  preprocessing.py  per-date winsorise/standardise/missing/validity/neutralise
+src/quantlab/research/
+  panel.py, forward_returns.py, ic.py, quantile.py, extreme.py, decay.py,
+  turnover.py, correlation.py, stability.py, neutralization.py, robustness.py,
+  attribution.py, diagnostics.py, engine.py, manager.py, report_html.py, quick.py
+```
+
+Phase 3 non-negotiables:
+
+1. Forward returns are evaluation-only; never feed them into factors or
+   universe construction. Report complete_case, delisting_adjusted and
+   execution_aware separately with missing ratios by horizon/year.
+2. Overlapping H-day forward returns are serially correlated: report HAC
+   Newey-West t (lag H−1), non-overlap t and optional block bootstrap; do not
+   rely on naive t alone. Batch factor screens use BH-FDR; all attempts recorded.
+3. Execution-aware returns are a return label (proportional costs, theoretical
+   limit approximations, mark-to-market exit at target; never sell earlier using
+   future info), NOT a portfolio backtest. Tradable claims must use the Phase 2
+   engine backtest with costs, lots, limits, delisting settlement, benchmarks.
+4. Quantile/group NAV uses non-overlapping rebalances; never compound
+   overlapping multi-day forward returns daily. Theoretical long-short and
+   long-only non-overlap NAV are distinct.
+5. Extreme band families (cumulative vs exclusive, absolute vs percentile)
+   are never mixed; future delisting/ST ratios are post-hoc attribution only.
+6. Historical market cap / industry are unavailable: neutralisation must raise
+   / be reported unavailable; never backfill current snapshots. ST is
+   tri-state (SZ covered, SH/BJ unknown). Suspensions/limit history limited.
+7. Per-date preprocessing only (prefix invariance tested). Factor computations
+   are strictly backward-looking; prefix invariance tested for all 39 factors in
+   both window modes. Window span caps/stale flags are recorded.
+8. Research configs record research_stage; 2016–2025 (incl. 2023–2025) was
+   already viewed in Phase 2, so new hypotheses are exploratory unless a
+   holdout is pre-registered. No tuning on OOS; failed experiments retained.
+9. Reproducibility: config_hash/input_hash/data_version recorded; research
+   replay and report regeneration byte-identical; deterministic Plotly div ids.
+10. Never fabricate data/metrics/tests; report losses as observed; synthetic
+    test data labelled.
+
+Phase 3 commands:
+
+```bash
+uv run quantlab factor list|show|compute|compute-all|analyze|analyze-all|compare|correlation|decay|quantile|extreme|cache [--json]
+uv run quantlab research run --config configs/research/reversal_20_baseline.yaml [--background] [--force] [--json]
+uv run quantlab research list|show --id ID|compare A B|replay --id ID|report --id ID|overview --id ID|search --query TEXT [--json]
+uv run python scripts/verify_phase2_reference.py --run-id p3_rev20_baseline
+uv run python scripts/run_phase3_research_experiments.py
+uv run python scripts/run_phase3_portfolio_variants.py
+uv run python scripts/example_factor_api.py
+uv run ruff check . && uv run pytest -q
+```
+
+Research experiment artifacts: `artifacts/research/<research_id>/` (hypothesis,
+config, metadata, factor_summary, ic/rank_ic/quantile_returns/factor_decay/
+extreme_groups/turnover/stability/correlation/library_summary parquet,
+data_quality, report.html, factor_library_overview.html, summary.md,
+factors/<id>/, checkpoints/). `configs/research/factor_library.yaml` is the
+39-factor batch config (~20 min sequential, resumable).

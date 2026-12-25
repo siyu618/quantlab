@@ -1,0 +1,79 @@
+research_id: res_factor_library_2016_2025
+title: Factor Library 批量评价（39 个量价因子，2016–2025）
+hypothesis: >
+  对内置 39 个量价因子在相同数据版本、相同股票池与相同评价口径下做统一评价，
+  输出 IC/RankIC、ICIR、HAC/非重叠显著性、BH-FDR 校正、5/10 组收益、单调性、
+  换手、衰减、年度稳定性与因子相关性，以识别高相关冗余因子与不稳定的因子。
+research_type: batch_evaluation
+research_stage: exploratory
+factors:
+  - reversal_5
+  - reversal_10
+  - reversal_20
+  - reversal_60
+  - momentum_5
+  - momentum_20
+  - momentum_60
+  - momentum_120
+  - momentum_250
+  - momentum_12_1
+  - volatility_5
+  - volatility_20
+  - volatility_60
+  - downside_volatility_20
+  - upside_volatility_20
+  - amplitude_20
+  - max_drawdown_20
+  - max_drawdown_60
+  - volume_ratio_5
+  - volume_ratio_20
+  - volume_volatility_20
+  - amount_mean_5
+  - amount_mean_20
+  - amount_mean_60
+  - amihud_20
+  - zero_volume_ratio_20
+  - price_volume_corr_20
+  - return_volume_corr_20
+  - price_amount_corr_20
+  - close_location_value
+  - overnight_return
+  - intraday_return
+  - rsi_14
+  - ma_bias_5
+  - ma_bias_20
+  - ma_bias_60
+  - bollinger_position_20
+  - atr_14
+  - high_low_range_20
+start: "2016-01-01"
+end: "2025-12-31"
+universe:
+  markets: [SH, SZ]
+  benchmark: "000905"
+window:
+  window_mode: valid_observations
+  missing_policy: drop
+preprocess: {}
+analysis:
+  primary_horizon: 5
+  decay_horizons: [1, 2, 3, 5, 10, 20, 40, 60]
+  quantile_horizons: [5]
+  extreme_horizons: [5]
+  quantiles: 10
+  quantile_group_sets: [5, 10]
+  sample: complete_case
+  return_mode: close_to_close
+  min_obs: 20
+  top_n: 30
+  turnover_frequency: weekly
+  include_extreme: false
+  include_stability: false
+  include_turnover: true
+  include_correlation: true
+  include_quantile_median: false
+  include_characteristics: false
+  include_forward_sample_comparison: false
+  include_turnover_compare: false
+  bootstrap: 0
+use_cache: true

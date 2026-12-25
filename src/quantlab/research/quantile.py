@@ -27,6 +27,7 @@ import polars as pl
 from quantlab.research.common import (
     ascending_ranks_rows,
     newey_west_tstat,
+    pearson_rows,
     rank_rows,
     round_or_none,
 )
@@ -267,23 +268,16 @@ def quantile_analysis(
         y = group_means[ok]
         if np.std(x) > 0 and np.std(y) > 0:
             monotonicity = float(np.corrcoef(x, y)[0, 1])
-    # per-date rank correlation between group index and group mean (stability)
-    gm_rank = np.full_like(means_grid, np.nan)
-    for t in range(Tw):
-        row = means_grid[t]
-        m = np.isfinite(row)
-        if m.sum() >= 2:
-            r = rank_rows(row[None, m]).ravel()
-            if np.std(r) > 0:
-                gm_rank[t, m] = r
-    per_date_mono = []
-    for t in range(Tw):
-        m = np.isfinite(means_grid[t]) & np.isfinite(gm_rank[t])
-        if m.sum() >= 2:
-            x = group_idx[m]
-            y = gm_rank[t, m]
-            if np.std(y) > 0:
-                per_date_mono.append(float(np.corrcoef(x, y)[0, 1]))
+    # per-date rank correlation between group index and group mean returns (stability)
+    gm_rank = rank_rows(means_grid)
+    gidx_mat = np.broadcast_to(group_idx[None, :], means_grid.shape)
+    per_date_corr = pearson_rows(
+        gidx_mat,
+        gm_rank,
+        mask=np.isfinite(means_grid) & np.isfinite(gm_rank),
+        min_count=2,
+    )
+    per_date_mono = [float(v) for v in per_date_corr[np.isfinite(per_date_corr)]]
     spread_nav_periods = spread[rebal_rows] if rebal_rows.size else np.array([])
     long_only = _nav_stats(top[rebal_rows], int(horizon)) if rebal_rows.size else _nav_stats(np.array([]), horizon)
     summary = {

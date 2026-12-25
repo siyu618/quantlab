@@ -413,3 +413,44 @@ missing rows.
    (value-preserving total-return ratio; cash component treated as shares).
 7. ETF portfolio universe is not part of Phase 2 (single-asset ETF backtest
    remains in Phase 1).
+
+## Phase 3 research data coverage notes
+
+- Research panel: all SH/SZ/BJ reference symbols (5,925 incl. delistings),
+  stock_bars 2015-01-05..2026-12-23, `dv_aa0f5ec7e4e8`. Phase 3 research
+  experiments default to SH+SZ (matching the Phase 2 investable universe);
+  baseline factor evaluation used SH+SZ+BJ to reproduce Phase 2 full-universe
+  diagnostics.
+- **Historical free-float / total market cap: unavailable** (current
+  `stock_list` snapshot has no market cap). Market-cap neutralisation is
+  reported unavailable and never backfilled.
+- **Historical industry classification: unavailable** (current snapshot only).
+  Industry neutralisation is reported unavailable and never backfilled.
+- **ST history**: only Shenzhen (name-change proxy, tri-state TRUE/FALSE for SZ,
+  UNKNOWN for SH/BJ). In `reversal_20` extreme tails ~39–43% of observations
+  have ST status UNKNOWN; research mode keeps them, strict mode excludes them
+  (engine experiment shows large effect).
+- **Suspensions**: dataset is a thin recent snapshot (14 rows, 2026-12-04..);
+  historical suspension is inferred from missing bars / zero-volume rows, which
+  is a tri-state unknown absence rather than a complete history.
+- **Limit pools**: only recent dates (2026-12-04..2026-12-23, 971 rows);
+  historical execution uses the theoretical limit model (approximation).
+- **Corporate actions**: 57,694 dividend rows reconciled against adj-factor
+  ratios (769 derived from factor, 150 reconciled, 31 non-adjusting share rows
+  ignored — Phase 2 review); research factors/returns use `adj_close`
+  (`raw_close × hfq_factor` as-of date; 1 fallback dividend-factor symbol).
+- **Label buffer**: research panel loads up to 120 calendar days after the
+  analysis end date for forward-return labels; observations whose target date
+  lies beyond loaded data are reported as missing by horizon/year.
+- **Missing forward returns (reversal_20, 2016–2025, full universe, 5-day):**
+  complete_case 0.294% missing (28,723 suspended/missing at target, 1,119
+  delisted/terminal, 10,112,847 valid); delisting_adjusted 0.285% (893
+  delisted settlements); execution_aware 0.069% (4,988 no tradable entry, 1,982
+  entry limit-up, 903 delisted settlement, 23,821 exit marked at last close).
+- **Bars excluded by hygiene in the Phase 2 baseline run**: 10,354,447 rows
+  loaded → 10,333,056 used (21,381 before list_date, 7 non-calendar dates,
+  3 zero-OHL placeholders, 3 invalid prices, 32 zero-volume rows kept for
+  valuation only).
+- Stock-level delistings (341 rows, 1999–2026) are included in the reference
+  universe; forward returns settle terminal delistings at last close with
+  configurable haircut; no future delisting information is used for selection.

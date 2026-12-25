@@ -199,9 +199,9 @@ def test_execution_aware_limit_suspension_delisting_and_costs() -> None:
     reason = calc.reason_matrix(2, "close_to_close", "execution_aware")
     assert np.isnan(ret[1, 0])
     assert reason[1, 0] == REASON_ENTRY_LIMIT_UP
-    # symbol1 next open row2 is normal -> enters row2, exits close of row3 (entry+h-1=3)
-    # exit row3: volume 0 -> not exit_ok; searches backward row2 (entry row) -> exits close row2
-    assert ret[1, 1] == pytest.approx(1.0 * (1.0 - (0.0003 + historical_transfer_fee_rate(dates[2]) + historical_stamp_duty_rates(dates[2])[0] + 0.0005)) / (1.0 + 0.0003 + historical_transfer_fee_rate(dates[2]) + 0.0005) - 1.0, abs=1e-6)
+    # symbol1 next open row2 is normal -> enters row2, marked at close of row3 (entry+h-1=3)
+    # row3 has a carried-close bar (volume 0): mark-to-market at its close, costs on entry/exit dates
+    assert ret[1, 1] == pytest.approx(1.0 * (1.0 - (0.0003 + historical_transfer_fee_rate(dates[3]) + historical_stamp_duty_rates(dates[3])[0] + 0.0005)) / (1.0 + 0.0003 + historical_transfer_fee_rate(dates[2]) + 0.0005) - 1.0, abs=1e-6)
     # symbol0 with a 2-day delay succeeds at row3 open (normal 10.00)
     cfg2 = ForwardReturnConfig(horizons=(2,), max_entry_delay_days=2)
     calc2 = ForwardReturnCalculator(panel, cfg2)
@@ -237,6 +237,41 @@ def test_execution_aware_limit_suspension_delisting_and_costs() -> None:
     # missing analysis records delisting settlement
     ma = calc_d.missing_analysis(3, "delisting_adjusted")
     assert ma["by_reason"].get("delisted_settled_at_last_close", 0) >= 1
+
+
+def test_execution_aware_exit_does_not_look_ahead_past_limit_down_or_suspension() -> None:
+    from quantlab.research.panel import REASON_EXIT_MARKED_AT_LAST_CLOSE
+    from tests.helpers import n_business_days
+
+    full_dates = n_business_days(dt.date(2024, 1, 2), 40)
+    store = DataStore(Settings(data_dir=Path("/tmp/ql_unused_data2"), artifacts_dir=Path("/tmp/ql_unused_art2")))
+    store.init()
+    seed_portfolio_synthetic_store(store)
+    dates = full_dates[20:28]
+    T = len(dates)
+    close = np.full((T, 1), 10.0)
+    open_ = np.full((T, 1), 10.0)
+    # row2 closes at limit-down (9.00 vs prev close 10.00) but opens normally at 9.50
+    close[2, 0] = 9.0
+    open_[2, 0] = 9.5
+    panel = _make_panel(store, base_dates=dates, symbols=["000001"], close=close, open_=open_, list_date=full_dates[0])
+    calc = ForwardReturnCalculator(panel, ForwardReturnConfig(horizons=(2,)))
+    ret = calc.forward_returns(2, "close_to_close", "execution_aware")
+    # signal row0 -> enter row1 open 10 -> mark at row2 close 9.00 (limit-down close, NOT earlier 10)
+    buy_cost = 0.0003 + historical_transfer_fee_rate(dates[1]) + 0.0005
+    sell_cost = 0.0003 + historical_transfer_fee_rate(dates[2]) + historical_stamp_duty_rates(dates[2])[0] + 0.0005
+    expected = (9.0 / 10.0) * (1.0 - sell_cost) / (1.0 + buy_cost) - 1.0
+    assert ret[0, 0] == pytest.approx(expected, abs=1e-6)
+    assert ret[0, 0] < -0.09
+    # target bar missing (suspension at exit): mark at last known close (row1 = 10), flagged, no look-back/forward fill past target
+    close2 = close.copy()
+    close2[2, 0] = np.nan
+    panel2 = _make_panel(store, base_dates=dates, symbols=["000001"], close=close2, open_=open_, list_date=full_dates[0])
+    calc2 = ForwardReturnCalculator(panel2, ForwardReturnConfig(horizons=(2,)))
+    ret2 = calc2.forward_returns(2, "close_to_close", "execution_aware")
+    reason2 = calc2.reason_matrix(2, "close_to_close", "execution_aware")
+    assert ret2[0, 0] == pytest.approx((10.0 / 10.0) * (1.0 - sell_cost) / (1.0 + buy_cost) - 1.0, abs=1e-6)
+    assert reason2[0, 0] == REASON_EXIT_MARKED_AT_LAST_CLOSE
 
 
 def test_research_panel_and_forward_returns_on_synthetic_warehouse(synth_store: DataStore) -> None:

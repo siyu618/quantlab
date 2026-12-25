@@ -281,6 +281,8 @@ def run_portfolio_from_store(
     expected_data_version: str | None = None,
     expected_input_hash: str | None = None,
     generate_report: bool = True,
+    factor_window_mode: str = "valid_observations",
+    factor_max_calendar_span: int | None = None,
 ) -> PortfolioRunResult:
     started_at = now_iso()
     wall_t0 = time.perf_counter()
@@ -318,6 +320,8 @@ def run_portfolio_from_store(
         limit_covered_dates=inputs.limit_covered_dates,
         index_bars=inputs.index_bars,
         all_trade_dates=inputs.all_trade_dates,
+        factor_window_mode=factor_window_mode,
+        factor_max_calendar_span=factor_max_calendar_span,
     )
     created_at = now_iso()
     if run_id is None:

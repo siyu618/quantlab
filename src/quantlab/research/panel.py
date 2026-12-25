@@ -42,6 +42,7 @@ REASON_ENTRY_LIMIT_UP = 6
 REASON_NO_EXIT = 7
 REASON_DELISTED_SETTLED = 8
 REASON_NO_T = 9
+REASON_EXIT_MARKED_AT_LAST_CLOSE = 10
 
 REASON_LABELS = {
     REASON_OK: "ok",
@@ -54,6 +55,7 @@ REASON_LABELS = {
     REASON_NO_EXIT: "no_tradable_exit",
     REASON_DELISTED_SETTLED: "delisted_settled_at_last_close",
     REASON_NO_T: "no_current_bar",
+    REASON_EXIT_MARKED_AT_LAST_CLOSE: "exit_bar_missing_marked_last_close",
 }
 
 
@@ -337,7 +339,7 @@ class ResearchPanel:
                 s = cs - np.vstack([np.zeros((window, self.n_symbols)), cs[:-window]])
                 n = cnt - np.vstack([np.zeros((window, self.n_symbols), dtype=np.int32), cnt[:-window]])
             with np.errstate(invalid="ignore", divide="ignore"):
-                out = np.where(n > 0, s / n, np.nan)
+                out = np.where(n >= window, s / n, np.nan)
             self._cache[key] = out.astype(np.float32)
         return self._cache[key]
 
@@ -362,7 +364,9 @@ class ResearchPanel:
                 s2 = cs2 - np.vstack([pad0, cs2[:-window]])
                 cnt = cn - np.vstack([pad0, cn[:-window]])
             with np.errstate(invalid="ignore", divide="ignore"):
-                var = np.where(cnt > 1, (s2 - s * s / np.maximum(cnt, 1)) / (cnt - 1), np.nan)
+                var = np.where(
+                    cnt >= window, (s2 - s * s / np.maximum(cnt, 1)) / np.maximum(cnt - 1, 1), np.nan
+                )
                 out = np.sqrt(np.maximum(var, 0.0))
             self._cache[key] = out.astype(np.float32)
         return self._cache[key]

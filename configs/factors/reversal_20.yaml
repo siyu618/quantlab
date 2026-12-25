@@ -1,0 +1,24 @@
+# Example Factor Registry YAML export / custom factor definition.
+id: reversal_20
+name: reversal_20
+display_name: 20日反转因子
+description: 20日反转：-(adj_close_t / adj_close_t_minus_20 - 1)
+category: momentum_reversal
+formula: "-(adj_close_t / adj_close_(t-20) - 1)"
+direction: higher_is_better
+frequency: daily
+version: "1.0.0"
+author: quantlab
+source: builtin:quantlab.factors.library
+parameters:
+  window: 20
+  window_mode: valid_observations
+  min_observations: 20
+lookback: 20
+min_observations: 20
+required_fields:
+  - adjusted_close
+hypothesis: 短期超跌股票可能存在均值回归现象，但极端尾部可能集中于高风险股票。
+dependency:
+  - adjusted_close
+implementation_kind: reversal

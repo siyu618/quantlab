@@ -525,6 +525,8 @@ def run_portfolio_backtest(
     limit_covered_dates: list[dt.date] | set[dt.date] | None = None,
     index_bars: pl.DataFrame | None = None,
     all_trade_dates: list[dt.date] | None = None,
+    factor_window_mode: str = "valid_observations",
+    factor_max_calendar_span: int | None = None,
 ) -> PortfolioBacktestResult:
     t_start = time.perf_counter()
     timings: dict[str, float] = {}
@@ -876,7 +878,14 @@ def run_portfolio_backtest(
     factor_by_date: dict[dt.date, tuple[np.ndarray, np.ndarray]] = {}
     factor_version = None
     if spec.requires_factor and plans:
-        factor_panel = compute_factor_panel(prepared, config.factor, config.lookback_days)
+        factor_panel = compute_factor_panel(
+            prepared,
+            config.factor,
+            config.lookback_days,
+            window_mode=factor_window_mode,
+            max_calendar_span=factor_max_calendar_span,
+            calendar=cal_dates,
+        )
         factor_version = f"{config.factor}_w{config.lookback_days}_v{spec.version}"
         if factor_panel.height:
             fp_sel = (

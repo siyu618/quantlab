@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import json
 import time
 from typing import Any
 
@@ -83,6 +85,8 @@ def quick_analysis(
     include_stability: bool = True,
     include_turnover: bool = True,
     include_quantile_median: bool = True,
+    include_forward_sample_comparison: bool = True,
+    include_turnover_compare: bool = True,
     top_n: int = 30,
     min_obs: int = 20,
     bootstrap: int = 0,
@@ -128,6 +132,8 @@ def quick_analysis(
         include_stability=include_stability,
         include_turnover=include_turnover,
         include_quantile_median=include_quantile_median,
+        include_forward_sample_comparison=include_forward_sample_comparison,
+        include_turnover_compare=include_turnover_compare,
         bootstrap=bootstrap,
     )
     res = run_factor_analysis(panel, calc, acfg)
@@ -160,6 +166,11 @@ def compute_all_factors(
         boards=boards,
     )
     factor_store = FactorStore(store.settings.artifacts_dir)
+    universe_blob = json.dumps(
+        {"markets": list(markets), "boards": list(boards), "warmup_calendar_days": warmup_calendar_days},
+        sort_keys=True,
+    )
+    universe_hash = "uh_" + hashlib.sha256(universe_blob.encode("utf-8")).hexdigest()[:12]
     names = factors or ALL_BUILTIN_FACTORS
     window_dates = set(panel.window_dates)
     rows: list[dict[str, Any]] = []
@@ -181,7 +192,7 @@ def compute_all_factors(
                 layer="raw", factor_id=defn.factor_id,
                 implementation_hash=defn.implementation_hash, parameters=defn.params_dict(),
                 window_config=wcfg.to_dict(), data_version=panel.data_version,
-                start=start, end=end, universe_hash="",
+                start=start, end=end, universe_hash=universe_hash,
                 dependencies=deps,
             )
             cache_hit = frame is not None
@@ -193,7 +204,7 @@ def compute_all_factors(
                     frame, layer="raw", factor_id=defn.factor_id,
                     implementation_hash=defn.implementation_hash, parameters=defn.params_dict(),
                     window_config=wcfg.to_dict(), data_version=panel.data_version,
-                    start=start, end=end, universe_hash="", dependencies=deps,
+                    start=start, end=end, universe_hash=universe_hash, dependencies=deps,
                     factor_version=defn.version,
                 )
         elapsed = round(time.perf_counter() - t, 4)

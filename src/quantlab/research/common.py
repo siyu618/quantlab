@@ -27,7 +27,7 @@ def rank_rows(a: np.ndarray) -> np.ndarray:
         return np.full(a.shape, np.nan, dtype=np.float64)
     valid = np.isfinite(a)
     xf = np.where(valid, a, np.inf).astype(np.float64, copy=False)
-    order = np.argsort(xf, axis=1, kind="stable")
+    order = np.argsort(xf, axis=1, kind="quicksort")
     sv = np.take_along_axis(xf, order, axis=1)
     same = np.zeros((T, S), dtype=bool)
     if S > 1:

@@ -110,3 +110,48 @@ date) except amount/volume factors which use raw CNY amount / share volume.
 - [ ] Diagnostics interpreted with survivorship/horizon caveats; never used to
       tune out-of-sample strategy parameters.
 - [ ] `ruff check .` and all tests pass; docs updated.
+
+---
+
+# Phase 3 factor platform additions
+
+The Phase 2 registry/API above is preserved unchanged. Phase 3 adds:
+
+- **39-factor library** (`quantlab.factors.library`, 6 categories) with full
+  metadata (`factor_id, name, display_name, description, category, formula,
+  required_fields, parameters, lookback, min_observations, direction,
+  frequency, version, author, created_at, source, hypothesis, dependency,
+  implementation_hash`). `list_factors()` still returns the 8 legacy factors;
+  `list_all_factors()` / `quantlab factor list` return all 39+custom.
+- **FactorRegistry**: register / YAML load / export / list / show / aliases /
+  disable / enable / parameter overrides / implementation hash
+  (`src/quantlab/factors/base.py`; sample YAML `configs/factors/reversal_20.yaml`).
+- **Two window modes** (`FactorWindowConfig`): `valid_observations` (Phase 2
+  semantics) and `trading_days` (exact exchange calendar lag, `missing_policy
+  drop|carry`, `max_staleness`, `max_calendar_span`, `min_observations`);
+  output diagnostics columns `window_mode, window_start_date,
+  window_span_days, stale_flag`. Research default `max_calendar_span =
+  ceil(1.6*w)+20` days; `-1` disables.
+- **FactorPreprocessor** (`PreprocessConfig` / `preprocess_panel`):
+  winsorize MAD/std/quantile, standardize zscore/robust_zscore/rank/
+  percentile_rank, missing drop/keep/median/industry_median, neutralisation
+  market_cap/industry/industry_market_cap (requires historical aux; advertised
+  unavailable in the current warehouse — never backfill current snapshots),
+  validity stats. Per-date only (no full-sample statistics).
+- **FactorStore** (`artifacts/factors/store/`): raw & preprocessed layers,
+  SQLite index, cache key = factor_id + implementation_hash + parameters +
+  window_config + data_version + preprocessing_hash + universe_hash +
+  dependency fields + date range; `factor cache status|clear`.
+- **CLI**: `factor list/show/compute [--window-mode ...]/compute-all/analyze
+  [full positional]/analyze-all/compare/correlation/decay/quantile/extreme/cache`.
+- **ForwardReturnCalculator** and research analytics live under
+  `src/quantlab/research/` (see `quant-research` and `quant-diagnostics` skills).
+- Tests: `tests/unit/test_factors_v3.py`,
+  `tests/unit/test_windows_preprocessing_v3.py`,
+  `tests/unit/test_research_stats_v3.py`,
+  `tests/integration/test_research_pipeline.py`.
+
+When adding a Phase 3 factor: define in `factors/library/<module>.py` (or YAML),
+add a handler branch in `compute_engine.py`, add a formula reference test and
+include it in the all-factor prefix-invariance test; bump `version` on formula
+changes (implementation_hash changes automatically).

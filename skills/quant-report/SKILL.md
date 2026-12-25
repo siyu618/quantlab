@@ -105,3 +105,32 @@ Use the numbers from `metrics.json`/`show --json` (or the report), quote units
 and formulas (annualisation 252, rf 0, etc.), state in/out-of-sample windows
 exactly, and distinguish strategy vs benchmark vs equal-weight universe. Mention
 that the report opens locally in any browser and requires no network.
+
+---
+
+# Phase 3 factor report additions
+
+```bash
+uv run quantlab research report --id <research_id> [--output PATH] [--json]            # report.html
+uv run quantlab research report --id <research_id> --overview [--output PATH] --json   # factor_library_overview.html
+uv run quantlab research overview --id <research_id> --json
+```
+
+- `report.html` (self-contained Chinese Plotly, offline): 24 sections — summary
+  cards, definition/formula, data coverage, IC/RankIC time series, cumulative
+  IC, histograms, monthly IC heatmaps, quantile bars + non-overlapping NAV,
+  theoretical long-short, decay/turnover/cost, extreme rank tables & charts
+  (cumulative vs exclusive absolute/percentile), Top-N curve, rank×year
+  heatmap, value bins/scatter, nonlinearity classification, yearly & stability/
+  regime breakdowns (market_cap/industry listed unavailable), correlation
+  heatmap, missing-return & delisting bias, conclusions, limitations, next
+  steps, reproducibility info. Deterministic `div_id`s → byte-identical
+  regeneration from saved artifacts.
+- `factor_library_overview.html`: static interactive overview over all factors —
+  search, category filter, FDR filter, tail-failure / monotonic filters,
+  sortable columns, row detail with definition, formula, hypothesis, metrics
+  and 10-group bar chart (inline HTML, no server).
+- Verify visually in a browser that charts render, no blank panels, tables
+  scroll instead of overflowing, Chinese text displays; check the report footer
+  disclaimer and data version/research id.
+- Never hand-edit report numbers; regenerate from artifacts.

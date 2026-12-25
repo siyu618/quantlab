@@ -1,0 +1,40 @@
+research_id: res_reversal_20_baseline
+title: reversal_20 基线复现与极端尾部研究
+hypothesis: >
+  20日反转因子在整体截面 IC 为正，但其极端排名（Top 1-30）可能暴露于高波动、低价、
+  流动性不足、ST/退市风险等尾部股票，导致等权 Top30 组合显著亏损。本实验不预设结论，
+  同时记录 IC、分组收益、极端排名、衰减、换手、稳定性与三种未来收益样本口径。
+research_type: factor_research
+research_stage: exploratory
+factors:
+  - reversal_20
+start: "2016-01-01"
+end: "2025-12-31"
+universe:
+  markets: [SH, SZ, BJ]
+  benchmark: "000905"
+window:
+  window_mode: valid_observations
+  max_calendar_span: -1   # Phase 2 replication: no calendar-span cap
+  missing_policy: drop
+preprocess: {}
+analysis:
+  primary_horizon: 5
+  decay_horizons: [1, 2, 3, 5, 10, 20, 40, 60]
+  quantile_horizons: [1, 5, 20]
+  extreme_horizons: [1, 5, 10, 20]
+  quantiles: 10
+  quantile_group_sets: [5, 10]
+  sample: complete_case
+  return_mode: close_to_close
+  min_obs: 20
+  top_n: 30
+  turnover_frequency: weekly
+  include_extreme: true
+  include_stability: true
+  include_turnover: true
+  include_correlation: false
+  include_quantile_median: true
+  include_characteristics: true
+  bootstrap: 500
+use_cache: true

@@ -115,3 +115,39 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
 * Make small logical commits after `ruff` + `pytest`; update docs when coverage,
   gaps or observed results change. Before reporting results, run the checklist at
   the bottom of `AGENTS.md`.
+
+## Phase 3 (factor research platform) quick reference
+
+* Docs: `docs/PHASE3_DESIGN.md`, `docs/FACTOR_LIBRARY.md`,
+  `docs/FACTOR_RESEARCH.md`, `docs/FACTOR_PREPROCESSING.md`,
+  `docs/STATISTICAL_METHODS.md`, `docs/RESEARCH_DISCIPLINE.md`,
+  `docs/REVERSAL_20_RESEARCH.md`, `docs/PHASE3_RESULTS.md`,
+  `docs/PHASE3_REVIEW.md`, `docs/PHASE3_PROGRESS.md`.
+* Code: `src/quantlab/factors/{base,library,compute_engine,cache,preprocessing}.py`,
+  `src/quantlab/research/*` (panel, forward_returns, ic, quantile, extreme,
+  decay, turnover, correlation, stability, diagnostics, engine, manager,
+  report_html, robustness, attribution, neutralization, quick).
+* 39 built-in factors with metadata + implementation hashes; `list_factors()`
+  kept as the legacy 8-factor view, `list_all_factors()` / `factor list` show all.
+* Window modes: `valid_observations` (Phase 2) vs `trading_days` (calendar lag,
+  drop/carry, max_staleness, max_calendar_span, stale_flag). Research default
+  span cap `ceil(1.6*w)+20` days; `-1` disables (Phase 2 replication).
+* Forward returns: 5 return modes × 3 samples (complete_case,
+  delisting_adjusted, execution_aware); evaluation only; never look back to
+  exit on limit-down/suspension (mark at target/last close; delisted settled
+  with haircut). Overlap-aware inference: HAC Newey-West, non-overlap t, block
+  bootstrap; BH-FDR across factors; purge/embargo splits; DSR.
+* Neutralisation market-cap/industry is UNAVAILABLE (no historical exposures);
+  never backfill current snapshots. ST tri-state (SZ covered; SH/BJ unknown).
+* Commands:
+  `uv run quantlab factor list|show|compute|compute-all|analyze|analyze-all|compare|correlation|decay|quantile|extreme|cache [--json]`
+  `uv run quantlab research run --config configs/research/*.yaml [--background]|list|show|compare|replay|report|overview|search [--json]`
+  `uv run python scripts/verify_phase2_reference.py --run-id p3_rev20_baseline`
+  `uv run python scripts/run_phase3_research_experiments.py`
+  `uv run python scripts/run_phase3_portfolio_variants.py`
+  `uv run python scripts/example_factor_api.py`
+* Skills: `quant-research` (unified entry), `quant-diagnostics`, updated
+  `quant-factor`, `quant-review`, `quant-report`.
+* Research discipline: 2016–2025 (incl. 2023–2025) was already viewed in Phase 2
+  → new studies are exploratory unless a holdout was pre-registered; all
+  attempts/failures retained under `artifacts/research/`.

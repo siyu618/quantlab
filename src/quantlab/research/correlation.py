@@ -147,14 +147,15 @@ def correlation_analysis(
     ls_returns: dict[str, np.ndarray] = {}
     for name in names:
         f = factors[name]
-        score = f if direction.get(name, True) else -f
-        asc = rank_rows(score)
+        # reuse the ascending full-cross-section average ranks computed above
+        asc = ranks[name]
         n_valid = np.isfinite(asc).sum(axis=1, keepdims=True).astype(np.float64)
         with np.errstate(invalid="ignore"):
-            frac = (asc - 1.0) / np.maximum(n_valid, 1.0)
+            frac_asc = (asc - 1.0) / np.maximum(n_valid, 1.0)
+        frac = frac_asc if direction.get(name, True) else 1.0 - frac_asc
         top_m = np.isfinite(frac) & (frac >= 1.0 - cfg.top_fraction)
         bot_m = np.isfinite(frac) & (frac < cfg.top_fraction)
-        rv = np.isfinite(forward) & np.isfinite(score)
+        rv = np.isfinite(forward) & np.isfinite(f)
         top_m &= rv
         bot_m &= rv
         n_top = top_m.sum(axis=1)

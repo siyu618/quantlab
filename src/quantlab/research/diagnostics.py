@@ -80,6 +80,8 @@ class FactorAnalysisConfig:
     include_turnover: bool = True
     include_quantile_median: bool = True
     include_characteristics: bool = True
+    include_forward_sample_comparison: bool = True
+    include_turnover_compare: bool = True
     bootstrap: int = 0
     higher_is_better: bool | None = None
     ic_hac_lag: int | None = None
@@ -129,6 +131,8 @@ class FactorAnalysisConfig:
             "include_turnover": self.include_turnover,
             "include_quantile_median": self.include_quantile_median,
             "include_characteristics": self.include_characteristics,
+            "include_forward_sample_comparison": self.include_forward_sample_comparison,
+            "include_turnover_compare": self.include_turnover_compare,
             "bootstrap": self.bootstrap,
             "higher_is_better": self.higher_is_better,
             "ic_hac_lag": self.ic_hac_lag,
@@ -463,9 +467,10 @@ def run_factor_analysis(
             higher_is_better=higher_is_better,
             config=tcfg,
         )
-        turnover_compare = compare_rebalance_frequencies(
-            F, dates, higher_is_better=higher_is_better, config=tcfg
-        )
+        if config.include_turnover_compare:
+            turnover_compare = compare_rebalance_frequencies(
+                F, dates, higher_is_better=higher_is_better, config=tcfg
+            )
 
     # stability
     stability_res = None
@@ -483,7 +488,12 @@ def run_factor_analysis(
     # forward-return sample comparison at primary horizon (all three samples)
     sample_comparison: dict[str, Any] = {}
     sample_frames: list[pl.DataFrame] = []
-    for smp in ("complete_case", "delisting_adjusted", "execution_aware"):
+    sample_list = (
+        ("complete_case", "delisting_adjusted", "execution_aware")
+        if config.include_forward_sample_comparison
+        else ()
+    )
+    for smp in sample_list:
         r_s = calc.forward_returns(primary_h, config.return_mode, smp)[wr]
         res_s = cross_sectional_ic(F, r_s, min_obs=config.min_obs, compute_rank_ic=True)
         ic_s = summarize_ic(res_s["ic"], dates, horizon=primary_h, config=IcConfig(min_obs=config.min_obs))
@@ -528,7 +538,9 @@ def run_factor_analysis(
         "forward_return_missing": missing_by_horizon,
         "forward_return_samples_primary_horizon": {
             k: v["missing_analysis"] for k, v in sample_comparison.items()
-        },
+        }
+        if sample_comparison
+        else None,
         "panel": panel.metadata(),
     }
 

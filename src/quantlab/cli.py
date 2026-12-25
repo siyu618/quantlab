@@ -2413,6 +2413,8 @@ def _quick_research_config(
         include_correlation=include_correlation,
         include_quantile_median=not quick,
         include_characteristics=not quick,
+        include_forward_sample_comparison=not quick,
+        include_turnover_compare=not quick,
         bootstrap=bootstrap,
     )
 

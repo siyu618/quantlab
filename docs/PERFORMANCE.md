@@ -127,3 +127,32 @@ Headline `pf_rev20_10y` internal timing breakdown (seconds):
   float32 matrices (memory is already well below target; float64 preserves
   cent-level NAV identity). Re-evaluate if the universe or history grows by an
   order of magnitude, e.g. minute bars.
+
+## Phase 3 — Factor Research Platform performance
+
+Environment: Apple M3 Max, 36 GB RAM; warehouse 12,037,296 stock daily bars
+(5,842 symbols), ~5,900 reference symbols; data version `dv_aa0f5ec7e4e8`.
+Sequential execution only (no unbounded concurrency).
+
+| Workload | Command / run | Wall / internal time | Peak RSS |
+|---|---|---:|---:|
+| Warehouse panel load (full 2015–2026, SH+SZ, warmup + label buffer) | `load_research_panel` | ~4.6 s (includes `prepare_bars` ~2.3 s) | ~? (part of run) |
+| Single factor compute (reversal_20, 10y, cold) | `compute_factor_panel_ex` over 12M bars | ~2–3 s | — |
+| Single factor full research (2016–2025, SH/SZ/BJ; daily IC 8 horizons, quantile 1/5/20 & 5/10 groups, extreme 1/5/10/20 with characteristics, decay, turnover compare, stability, bootstrap 500) | `res_reversal_20_baseline` | 123.3 s (foreground; concurrent load existed), earlier clean run 108.0 s | 6.70 GB (clean run 5.25 GB) |
+| Single factor quick/batch analysis (10 horizons decay + 5/10 groups at h=5, turnover; no extreme/stability/sample comparison) | per factor in `res_factor_library_2016_2025` | ~20–21 s per factor (cache-hit raw panel); see batch metadata | see batch |
+| 39-factor batch evaluation + correlation + overview (cold raw cache) | `configs/research/factor_library.yaml` | see `res_factor_library_2016_2025/metadata.json` | see metadata |
+| Portfolio 10y full-market backtest (unchanged Phase 2) | `p3_rev20_baseline` | ~10–12 s | ~5.4 GB |
+| Phase 2 independent reference check (real artifacts) | `scripts/verify_phase2_reference.py` | ~? s (reads artifacts + sampled warehouse symbols) | small |
+
+Caching:
+
+- Raw factor panels are cached by `FactorStore`; a cache hit reuses the parsed
+  window frame and skips factor computation (~2–3 s per factor saved; in the
+  batch rerun cache hits were ~20–21 s total per factor vs ~30 s cold analysis
+  path before optimisations; most remaining time is exact daily Rank IC across
+  8 horizons, 2430 × ~5,500 cross-sections).
+- Correlation stage loads factor matrices one pair at a time from cached
+  Parquet and reuses full-cross-section ranks (peak memory stays within the
+  ~6–8 GB range rather than holding all 39 dense rank matrices).
+- Research interruptions are resumable per factor via checkpoints; completed
+  factors are skipped on rerun.

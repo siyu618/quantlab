@@ -141,3 +141,52 @@ future reviews don't repeat it.
       and/or independent return check).
 - [ ] Results/report updated with exact commands, data version and observed
       numbers; residual risks listed.
+
+---
+
+# Phase 3 review additions (factor research platform)
+
+Additional checks before reporting factor research results:
+
+```bash
+# full suite (135 Phase 1/1.5/2 tests preserved + Phase 3 tests)
+uv run ruff check .
+uv run pytest -q
+
+# independent Phase 2 engine reference check on real artifacts (no engine imports)
+uv run python scripts/verify_phase2_reference.py --run-id p3_rev20_baseline --json
+# -> all_passed; checks factor values, no-lookahead perturbation, timing, fees,
+#    cash/share ledgers, dividends/bonus, delisting settlement, NAV identity,
+#    benchmark ratios, suspension/missing-bar honesty
+
+# research reproducibility & report determinism
+uv run quantlab research replay --id <research_id> --json     # core artifacts byte-identical
+uv run quantlab research report --id <research_id> --json     # report.html byte-identical
+uv run python scripts/run_phase3_research_experiments.py      # exp2/4/5/7 structured comparisons
+uv run python scripts/run_phase3_portfolio_variants.py        # exp3/4/5 engine backtests
+```
+
+Phase 3 checklist:
+- [ ] Forward returns are evaluation-only (never in factor inputs/universe);
+      three samples (complete_case / delisting_adjusted / execution_aware)
+      clearly distinguished; missing ratios by horizon/year reported.
+- [ ] Execution-aware exit is mark-to-market at the target (no looking back to
+      sell earlier on limit-down/suspension — regression test exists); entry
+      delay, limit-up, suspension, delisting haircut and cost schedules checked.
+- [ ] Overlapping-label significance: naive t not used alone; HAC (lag H−1),
+      non-overlap t and optional block bootstrap reported; BH-FDR for batch.
+- [ ] Quantile NAV uses non-overlapping rebalancing; overlapping means never
+      compounded; theoretical long-short vs long-only non-overlap separated.
+- [ ] Extreme rank bands labelled cumulative vs exclusive; percentile bands
+      correct; future delisting/ST attribution only (never used as filters).
+- [ ] Preprocessing per-date only (prefix invariance); neutralisation reports
+      unavailable without historical aux; no current-status backfill.
+- [ ] Window conventions stated (valid_observations vs trading_days), span cap
+      & stale rows reported; trading_days missing bars not silently filled.
+- [ ] Survivorship / delisting: delisted holdings settled, not frozen; complete
+      case bias quantified; no future delist exclusion filters.
+- [ ] Reproducibility: config_hash/input_hash/data_version recorded; replay and
+      report regeneration byte-identical; failed experiments retained.
+- [ ] Honesty: exploratory vs confirmatory labelled; 2023–2025 contamination
+      disclosed; no parameter tuning on OOS; costs/lots/cash drag noted when
+      comparing research labels to engine backtests.

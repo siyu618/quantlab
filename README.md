@@ -412,3 +412,78 @@ every report. Highlights (details in [`docs/DATA_COVERAGE.md`](docs/DATA_COVERAG
 * [`docs/PHASE2_REVIEW.md`](docs/PHASE2_REVIEW.md) — adversarial review findings (P0/P1/P2), fixes, regression tests and cross-validation.
 * [`AGENTS.md`](AGENTS.md) / [`CLAUDE.md`](CLAUDE.md) — agent conventions and
   research constraints; skills: `skills/quant-data`, `quant-backtest`, `quant-factor`, `quant-review`, `quant-report`.
+
+## Phase 3 — Factor Research Platform
+
+Phase 3 adds a generic factor research platform on top of the Phase 2 engine
+(all Phase 1/1.5/2 commands, hashes and tests remain backward compatible).
+
+- **39-factor library** (`src/quantlab/factors/library/`), full metadata
+  (formula, hypothesis, inputs, parameters, lookback, min_observations,
+  direction, version, implementation_hash) and `FactorRegistry` (register / YAML
+  load/export / list / show / disable / parameter overrides).
+- **Two window conventions**: `valid_observations` (Phase 2) and
+  `trading_days` (exchange calendar, missing-policy drop|carry, max staleness,
+  max calendar span, stale flag diagnostics).
+- **FactorPreprocessor**: per-date winsorise (MAD/std/quantile), standardise
+  (zscore/robust/rank/percentile), missing handling, validity stats, optional
+  neutralisation only with historical aux (unavailable in this warehouse —
+  never backfilled).
+- **FactorStore**: Parquet + SQLite cache with raw/preprocessed layers,
+  data-version + implementation + parameter + window + preprocessing + universe
+  + date-range keys, covering-range reuse, invalidation/status.
+- **Forward returns**: horizons 1..60, return modes close_to_close /
+  next_open_to_open / next_open_to_close / excess_return /
+  market_adjusted_return; samples complete_case / delisting_adjusted /
+  execution_aware; missing-reason and per-year missing analysis.
+- **Analytics**: IC/RankIC (HAC Newey-West, non-overlap, block bootstrap),
+  quantile groups with non-overlapping NAV, extreme absolute/percentile
+  cumulative & exclusive bands + nonlinearity/tail-failure diagnostics, decay
+  & half-life, turnover/cost, stability/regimes, correlation/clustering/
+  orthogonalisation/incremental prediction, BH-FDR, purge/embargo splits, DSR.
+- **Research experiments**: resumable/background runs under
+  `artifacts/research/<research_id>/` with hypothesis, config, hashes,
+  metadata, all Parquet frames, data_quality, summary.md and two HTML reports
+  (`report.html` 24 sections; `factor_library_overview.html` interactive static
+  overview). Manager: list/show/compare/replay/report/overview/search.
+- **CLI** (all support `--json`):
+  ```bash
+  uv run quantlab factor list|show|compute|compute-all|analyze|analyze-all|compare|correlation|decay|quantile|extreme|cache
+  uv run quantlab research run --config configs/research/reversal_20_baseline.yaml
+  uv run quantlab research list|show --id ID|compare A B|replay --id ID|report --id ID|overview --id ID|search --query TEXT
+  ```
+- **Skills**: `skills/quant-research` (unified entry), `quant-diagnostics`,
+  plus updated `quant-factor`, `quant-review`, `quant-report`.
+- **Docs**: `docs/PHASE3_DESIGN.md`, `docs/FACTOR_LIBRARY.md`,
+  `docs/FACTOR_RESEARCH.md`, `docs/FACTOR_PREPROCESSING.md`,
+  `docs/STATISTICAL_METHODS.md`, `docs/RESEARCH_DISCIPLINE.md`,
+  `docs/REVERSAL_20_RESEARCH.md`, `docs/PHASE3_RESULTS.md`,
+  `docs/PHASE3_REVIEW.md`, `docs/PHASE3_PROGRESS.md`.
+- **Real experiments** (details/numbers in `docs/PHASE3_RESULTS.md`):
+  1. reversal_20 baseline replication (exact Phase 2 weekly IC and portfolio
+     reproduction, −97.89% / −32.99% ann / Sharpe −1.512 unchanged);
+  2. tail buckets & extreme nonlinearity;
+  3. rebalance frequency (daily/weekly/biweekly/monthly);
+  4. one-variable PIT risk filters (ST, price, amount, volatility, suspension,
+     listing, data quality);
+  5. `trading_days` vs `valid_observations` factor values/IC/groups/backtest;
+  6. 39-factor batch evaluation with FDR & correlation;
+  7. stepwise return attribution + engine cost/lot/delisting decomposition.
+- **Independent checks**: `scripts/verify_phase2_reference.py` (no engine
+  imports; all 11 real-data checks passed), replay/report byte-identical tests,
+  and an independent review (`docs/PHASE3_REVIEW.md`).
+- **Key finding**: `reversal_20` has positive broad IC but an inverted-U /
+  extreme-tail failure: Top 1–30 loses while the broad top decile is positive;
+  distressed/suspended-resume/cheap/high-volatility names and turnover/costs/
+  lot constraints drive the −97.89% Top30 portfolio. See
+  `docs/REVERSAL_20_RESEARCH.md`.
+
+## Phase 3 open-research discipline (read before new hypotheses)
+
+- 2016–2025 (including 2023–2025) has already been viewed in Phase 2; new
+  Phase 3 results are labelled `exploratory` unless a holdout was pre-registered.
+- No historical market cap/industry in the warehouse → neutralisation reported
+  unavailable, no current snapshots backfilled; ST history only Shenzhen;
+  limit pools only recent dates.
+- No future-delisting/ST exclusion; no tuning on out-of-sample; all attempts
+  (including failed) are kept under `artifacts/research/`.

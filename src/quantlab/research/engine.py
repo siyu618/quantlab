@@ -141,6 +141,8 @@ class ResearchConfig:
     include_correlation: bool = True
     include_quantile_median: bool = True
     include_characteristics: bool = True
+    include_forward_sample_comparison: bool = True
+    include_turnover_compare: bool = True
     bootstrap: int = 0
     delisted_haircut: float = 0.0
     max_entry_delay_days: int = 5
@@ -193,6 +195,8 @@ class ResearchConfig:
                 "include_correlation": self.include_correlation,
                 "include_quantile_median": self.include_quantile_median,
                 "include_characteristics": self.include_characteristics,
+                "include_forward_sample_comparison": self.include_forward_sample_comparison,
+                "include_turnover_compare": self.include_turnover_compare,
                 "bootstrap": self.bootstrap,
             },
             "forward": {
@@ -311,6 +315,8 @@ def research_config_from_mapping(data: dict[str, Any]) -> ResearchConfig:
         include_correlation=bool(analysis.get("include_correlation", True)),
         include_quantile_median=bool(analysis.get("include_quantile_median", True)),
         include_characteristics=bool(analysis.get("include_characteristics", True)),
+        include_forward_sample_comparison=bool(analysis.get("include_forward_sample_comparison", True)),
+        include_turnover_compare=bool(analysis.get("include_turnover_compare", True)),
         bootstrap=int(analysis.get("bootstrap", 0)),
         delisted_haircut=float(forward.get("delisted_haircut", 0.0)),
         max_entry_delay_days=int(forward.get("max_entry_delay_days", 5)),
@@ -360,6 +366,8 @@ def _analysis_config_for(cfg: ResearchConfig, fcfg: FactorSpecConfig) -> tuple[F
         include_turnover=cfg.include_turnover,
         include_quantile_median=cfg.include_quantile_median,
         include_characteristics=cfg.include_characteristics,
+        include_forward_sample_comparison=cfg.include_forward_sample_comparison,
+        include_turnover_compare=cfg.include_turnover_compare,
         bootstrap=cfg.bootstrap,
     )
     defn = get_default_registry().get(fcfg.factor_id)
@@ -908,9 +916,26 @@ def run_research(
                 fid = spec.factor_id
                 ck = json.loads((checkpoints_dir / f"{fid}.json").read_text(encoding="utf-8"))
                 path_str = ck.get("preprocessed_cache_path") or ck.get("raw_cache_path")
-                if not path_str or not Path(path_str).exists():
-                    continue
-                frame = pl.read_parquet(path_str)
+                frame = None
+                if path_str and Path(path_str).exists():
+                    frame = pl.read_parquet(path_str)
+                else:
+                    # fallback when caching is disabled: recompute the window panel
+                    acfg_corr = factor_analysis_cfgs[fid]
+                    reg = get_default_registry()
+                    base_defn = reg.get(fid)
+                    defn_c = resolve_definition(
+                        base_defn,
+                        parameters=acfg_corr.parameters or None,
+                        window=acfg_corr.window,
+                        min_observations=acfg_corr.min_observations,
+                    )
+                    wcfg_c = acfg_corr.effective_window_config(defn_c)
+                    frame = compute_factor_panel_ex(
+                        panel.bars, defn_c, window_config=wcfg_c, calendar=panel.calendar
+                    ).filter(pl.col("date").is_in(panel.window_dates))
+                    if not _is_identity(acfg_corr.preprocess):
+                        frame = preprocess_panel(frame, acfg_corr.preprocess).frame
                 mat = panel.matrix_from_long(frame, "factor_value")[panel.window_rows]
                 factor_matrices[fid] = mat.astype(np.float32)
             if len(factor_matrices) >= 2:

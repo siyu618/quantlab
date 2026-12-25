@@ -1,0 +1,40 @@
+research_id: res_reversal_20_trading_days
+title: reversal_20 交易日历窗口 vs 有效观测窗口
+hypothesis: >
+  比较 trading_days（严格 20 个市场交易日，缺失 bar 不填充）与 valid_observations
+  （最近 20 条有效交易记录）两种窗口定义对 reversal_20 因子值、IC、分组收益与
+  组合回测的影响，特别关注长期停牌复牌股票。
+research_type: factor_research
+research_stage: exploratory
+factors:
+  - reversal_20
+start: "2016-01-01"
+end: "2025-12-31"
+universe:
+  markets: [SH, SZ, BJ]
+  benchmark: "000905"
+window:
+  window_mode: trading_days
+  max_calendar_span: -1
+  missing_policy: drop
+preprocess: {}
+analysis:
+  primary_horizon: 5
+  decay_horizons: [1, 2, 3, 5, 10, 20, 40, 60]
+  quantile_horizons: [1, 5, 20]
+  extreme_horizons: [1, 5, 10, 20]
+  quantiles: 10
+  quantile_group_sets: [5, 10]
+  sample: complete_case
+  return_mode: close_to_close
+  min_obs: 20
+  top_n: 30
+  turnover_frequency: weekly
+  include_extreme: true
+  include_stability: true
+  include_turnover: true
+  include_correlation: false
+  include_quantile_median: true
+  include_characteristics: true
+  bootstrap: 300
+use_cache: true

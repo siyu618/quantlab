@@ -49,6 +49,7 @@ from quantlab.research.panel import (
     REASON_DELISTED_SETTLED,
     REASON_DELISTED_TERMINAL,
     REASON_ENTRY_LIMIT_UP,
+    REASON_EXIT_MARKED_AT_LAST_CLOSE,
     REASON_NO_BAR_IN_WINDOW,
     REASON_NO_ENTRY,
     REASON_NO_EXIT,
@@ -293,22 +294,13 @@ class ForwardReturnCalculator:
         tradable = panel.tradable
         raw_open = panel.raw_open
         entry_ok = has_bar & tradable & (raw_open > 0) & ~limits["limit_up_open"]
-        if exit_kind == "close":
-            exit_ok = has_bar & tradable & ~limits["limit_down_close"]
-            exit_price_mat = adj_close
-        else:
-            exit_ok = has_bar & tradable & ~limits["limit_down_open"]
-            exit_price_mat = adj_open
+        exit_price_mat = adj_close if exit_kind == "close" else adj_open
         if "_ffill_close" not in self._cache:
             filled, last = _ffill_gather(adj_close)
             self._cache[("_ffill_close",)] = filled
             self._cache[("_ffill_close_row",)] = last
         filled_close = self._cache[("_ffill_close",)]
         last_bar_row = panel.last_bar_row
-        if "_ffill_close_row" not in self._cache:
-            _, last_valid_row = _ffill_gather(adj_close)
-            self._cache[("_ffill_close_row",)] = last_valid_row
-        last_valid_row = self._cache[("_ffill_close_row",)]
         max_delay = max(0, min(int(self.config.max_entry_delay_days), h))
         cal = panel.calendar
         stamp_row = np.array(
@@ -365,71 +357,63 @@ class ForwardReturnCalculator:
             e_r = e_rows[live]
             x_r = exit_rows[live]
             denom = adj_open[e_r, sel_l]
-            # direct exit at x_r
-            direct_ok = exit_ok[x_r, sel_l] & np.isfinite(adj_open[e_r, sel_l])
-            exit_r = np.where(direct_ok, x_r, -1).astype(np.int32)
+            # Exit is a mark-to-market at the horizon target: we do NOT look backward to
+            # sell at an earlier, higher price when the target day is limit-down or
+            # suspended (that would use future information).  If the target bar exists,
+            # mark at its close/open even if limit-down; if it is missing, carry the last
+            # known adjusted close forward; if the stock delisted, settle at the last
+            # close with the configured haircut.
             exit_px = np.full(sel_l.shape, np.nan, dtype=np.float64)
-            exit_px[direct_ok] = exit_price_mat[x_r[direct_ok], sel_l[direct_ok]]
-            # delayed exit: search backward within [e_r, x_r - 1]
-            pending = np.flatnonzero(~direct_ok & np.isfinite(denom))
-            if pending.size:
-                p_sel = sel_l[pending]
-                p_e = e_r[pending]
-                p_x = x_r[pending]
-                remaining = np.ones(pending.size, dtype=bool)
-                for back in range(1, h + 1):
-                    if not remaining.any():
-                        break
-                    cand_r = p_x - back
-                    in_range = remaining & (cand_r >= p_e)
-                    if not in_range.any():
-                        break
-                    ci = np.flatnonzero(in_range)
-                    cr = cand_r[ci]
-                    okc = exit_ok[cr, p_sel[ci]]
-                    if okc.any():
-                        good = ci[okc]
-                        exit_r[pending[good]] = cr[okc]
-                        exit_px[pending[good]] = exit_price_mat[cr[okc], p_sel[good]]
-                        remaining[good] = False
-                # delisting / terminal settlement at last available close
-                still = np.flatnonzero(remaining)
-                if still.size:
-                    s_sel = p_sel[still]
-                    s_e = p_e[still]
-                    s_x = p_x[still]
-                    lv = last_bar_row[s_sel]
-                    settle = (lv < s_x) & (lv >= s_e)
-                    if settle.any():
-                        si = still[settle]
-                        g_sel = p_sel[si]
-                        g_lv = np.minimum(lv[settle], T - 1)
-                        settle_px = filled_close[g_lv, g_sel] * (1.0 - haircut)
-                        good = np.isfinite(settle_px)
-                        gi = si[good]
-                        exit_r[pending[gi]] = g_lv[good]
-                        exit_px[pending[gi]] = settle_px[good]
-                        reason[t, sel_l[pending[gi]]] = REASON_DELISTED_SETTLED
+            exit_rows_used = x_r.copy()
+            exit_reason = np.zeros(sel_l.shape, dtype=np.int8)
+            bar_at_exit = has_bar[x_r, sel_l] & np.isfinite(exit_price_mat[x_r, sel_l])
+            exit_px[bar_at_exit] = exit_price_mat[x_r[bar_at_exit], sel_l[bar_at_exit]]
+            need_fallback = np.flatnonzero(~bar_at_exit)
+            if need_fallback.size:
+                fb_sel = sel_l[need_fallback]
+                fb_x = x_r[need_fallback]
+                fb_lv = last_bar_row[fb_sel]
+                terminal = fb_lv < fb_x
+                # delisted / terminal: settle at last known close inside [entry, exit]
+                settle_ok = terminal & (fb_lv >= e_r[need_fallback])
+                if settle_ok.any():
+                    gi = need_fallback[settle_ok]
+                    g_lv = np.minimum(fb_lv[settle_ok], T - 1)
+                    exit_px[gi] = filled_close[g_lv, sel_l[gi]] * (1.0 - haircut)
+                    exit_rows_used[gi] = g_lv
+                    exit_reason[gi] = REASON_DELISTED_SETTLED
+                # suspended at target but resumes later: mark at last known close <= x
+                suspended = ~terminal
+                if suspended.any():
+                    gi = need_fallback[suspended]
+                    g_x = x_r[gi]
+                    exit_px[gi] = filled_close[g_x, sel_l[gi]]
+                    exit_reason[gi] = REASON_EXIT_MARKED_AT_LAST_CLOSE
+                bad = terminal & ~settle_ok
+                if bad.any():
+                    gi = need_fallback[bad]
+                    exit_reason[gi] = REASON_NO_EXIT
+                    exit_px[gi] = np.nan
             # compute returns where exit price finite and denom finite
             have_exit = np.isfinite(exit_px) & np.isfinite(denom) & (denom > 0)
             if not have_exit.any():
-                reason[t, sel_l[np.isfinite(denom)]] = REASON_NO_EXIT
+                no_cells = sel_l[np.isfinite(denom)]
+                reason[t, no_cells] = REASON_NO_EXIT
                 continue
             hi = np.flatnonzero(have_exit)
             d = denom[hi]
             px = exit_px[hi]
             er = e_r[hi]
-            xr_sell = np.where(exit_r[hi] >= 0, exit_r[hi], x_r[hi])
-            stamp = stamp_row[np.clip(xr_sell, 0, T - 1)]
+            xr_sell = np.clip(exit_rows_used[hi], 0, T - 1)
+            stamp = stamp_row[xr_sell]
             buy_fee = transfer_row[er] + buy_cost_fixed
-            sell_fee = transfer_row[np.clip(xr_sell, 0, T - 1)] + sell_cost_fixed + stamp
+            sell_fee = transfer_row[xr_sell] + sell_cost_fixed + stamp
             net = (px / d) * (1.0 - sell_fee) / (1.0 + buy_fee) - 1.0
             ok_finite = np.isfinite(net)
             cells = sel_l[hi[ok_finite]]
             out[t, cells] = net[ok_finite].astype(np.float32)
-            # keep DELISTED_SETTLED reason where already set, else OK
-            already = reason[t, cells] == REASON_DELISTED_SETTLED
-            reason[t, cells[~already]] = REASON_OK
+            rs = exit_reason[hi[ok_finite]]
+            reason[t, cells] = np.where(rs != 0, rs, REASON_OK)
             bad_cells = sel_l[hi[~ok_finite]]
             reason[t, bad_cells] = REASON_NO_EXIT
         return out, reason
