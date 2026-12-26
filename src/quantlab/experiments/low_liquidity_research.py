@@ -48,7 +48,11 @@ def _write_json(path: Path, payload: Any) -> None:
 
 def _write_parquet(path: Path, rows: list[dict[str, Any]] | pl.DataFrame) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    frame = rows if isinstance(rows, pl.DataFrame) else pl.DataFrame(rows)
+    frame = (
+        rows
+        if isinstance(rows, pl.DataFrame)
+        else pl.DataFrame(rows, infer_schema_length=None)
+    )
     tmp = path.with_suffix(path.suffix + ".tmp")
     frame.write_parquet(tmp)
     tmp.replace(path)

@@ -765,13 +765,21 @@ def run_factor_analysis_from_store(
     if prepared.height == 0:
         raise BacktestError("no usable stock bars in the factor analysis window/warm-up")
     factor_reference = None
-    if config.factor in ("market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap"):
+    _fa_ref_kinds = {
+        "market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap",
+        "float_ratio", "restricted_ratio", "share_change_60d", "listing_age",
+    }
+    _fa_float_kinds = {
+        "float_market_cap", "log_float_market_cap", "float_ratio", "restricted_ratio",
+        "share_change_60d",
+    }
+    if config.factor in _fa_ref_kinds:
         ref_symbols = inputs["universe"]["symbol"].to_list()
         factor_reference = {
             "share_capital": portal.share_capital(ref_symbols),
             "float_shares_daily": (
                 portal.float_shares_daily(ref_symbols, config.start_date - dt.timedelta(days=config.effective_warmup_calendar_days), config.end_date)
-                if config.factor in ("float_market_cap", "log_float_market_cap")
+                if config.factor in _fa_float_kinds
                 else pl.DataFrame()
             ),
             "list_dates": inputs["universe"].select("symbol", "list_date"),

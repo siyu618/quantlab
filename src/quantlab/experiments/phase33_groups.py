@@ -643,7 +643,7 @@ def run_exp3(
                     }
                 )
         for k, rs in bucket_rows.items():
-            df = pl.DataFrame(rs)
+            df = pl.DataFrame(rs, infer_schema_length=None)
             if df.height == 0:
                 continue
             n_dates = int(df.height)
@@ -748,7 +748,7 @@ def run_exp4(
             except Exception:  # noqa: BLE001
                 continue
             sina_rows.extend(df.to_dicts())
-    sina_df = pl.DataFrame(sina_rows) if sina_rows else pl.DataFrame()
+    sina_df = pl.DataFrame(sina_rows, infer_schema_length=None) if sina_rows else pl.DataFrame()
 
     def _event_metrics(symbol: str, event_date: dt.date) -> dict[str, Any] | None:
         c = scol.get(symbol)
@@ -872,7 +872,7 @@ def run_exp4(
     def _agg(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not rows:
             return []
-        df = pl.DataFrame(rows)
+        df = pl.DataFrame(rows, infer_schema_length=None)
         out_rows = []
         keys = ["pre60_to_0", "pre20_to_0", "pre5_to_0", "event_day_to_post1", "post_0_to_5", "post_0_to_20", "post_0_to_60",
                 "volume_20d_after_over_before", "amount_20d_after_over_before"]
@@ -971,9 +971,9 @@ def run_exp4(
 
     event_out = out / "exp4"
     event_out.mkdir(parents=True, exist_ok=True)
-    _write_parquet(event_out / "events.parquet", pl.DataFrame(event_rows) if event_rows else pl.DataFrame())
-    _write_parquet(event_out / "event_stats.parquet", pl.DataFrame(stats) if stats else pl.DataFrame())
-    _write_parquet(event_out / "c_before_after_unlock.parquet", pl.DataFrame(before_after) if before_after else pl.DataFrame())
+    _write_parquet(event_out / "events.parquet", pl.DataFrame(event_rows, infer_schema_length=None) if event_rows else pl.DataFrame())
+    _write_parquet(event_out / "event_stats.parquet", pl.DataFrame(stats, infer_schema_length=None) if stats else pl.DataFrame())
+    _write_parquet(event_out / "c_before_after_unlock.parquet", pl.DataFrame(before_after, infer_schema_length=None) if before_after else pl.DataFrame())
     if sina_df.height:
         _write_parquet(event_out / "sina_unlocks_raw.parquet", sina_df)
     payload = {

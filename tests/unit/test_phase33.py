@@ -289,3 +289,12 @@ def test_validation_sample_includes_delisted_symbols_absent_from_stock_list() ->
     s = select_validation_sample(frames, random_n=10)
     assert len(s["categories"]["delisted"]) == 2
     assert "600999" in s["symbols"] and "000999" in s["symbols"]
+
+
+def test_batch_context_reference_kinds_cover_share_structure_factors() -> None:
+    from quantlab.experiments.batch import FLOAT_DAILY_FACTOR_KINDS, REFERENCE_FACTOR_KINDS
+
+    for f in ("float_ratio", "restricted_ratio", "share_change_60d", "float_market_cap"):
+        assert f in REFERENCE_FACTOR_KINDS
+    for f in ("float_ratio", "restricted_ratio", "share_change_60d"):
+        assert f in FLOAT_DAILY_FACTOR_KINDS

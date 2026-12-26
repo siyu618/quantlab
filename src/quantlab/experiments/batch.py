@@ -100,6 +100,18 @@ def _round_floats(obj: Any) -> Any:
     return obj
 
 
+# Factor names that need the point-in-time share reference bundle.  Keep in sync
+# with runner._portal_factor_reference (Phase 3.3 share-structure factors included).
+REFERENCE_FACTOR_KINDS: frozenset[str] = frozenset({
+    "market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap",
+    "float_ratio", "restricted_ratio", "share_change_60d", "listing_age",
+})
+FLOAT_DAILY_FACTOR_KINDS: frozenset[str] = frozenset({
+    "float_market_cap", "log_float_market_cap", "float_ratio",
+    "restricted_ratio", "share_change_60d",
+})
+
+
 class BatchContext:
     """Shared read-only warehouse inputs + engine caches for one window."""
 
@@ -221,11 +233,8 @@ class BatchContext:
             _names += [
                 config.double_sort_primary_factor, config.double_sort_secondary_factor
             ]
-        _ref_kinds = {
-            "market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap",
-            "listing_age",
-        }
-        _float_kinds = {"float_market_cap", "log_float_market_cap"}
+        _ref_kinds = REFERENCE_FACTOR_KINDS
+        _float_kinds = FLOAT_DAILY_FACTOR_KINDS
         need_ref = any(n in _ref_kinds for n in _names)
         need_float = any(n in _float_kinds for n in _names)
         need_industry = (
