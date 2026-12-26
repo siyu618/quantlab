@@ -570,24 +570,32 @@ def run_exp3(
     # age buckets
     for lo, hi in e3.get("age_buckets_days") or []:
         btag = f"{lo}_{hi}"
+        # The theoretical limit model intentionally skips price-limit checks for
+        # listing_days < 10 (STAR/ChiNext have no limit in the first 5 days and
+        # the main-board first-day 44% cap is not modelled).  Allowing a 0-trading
+        # day lower bound lets the strategy buy at limit-up opens during that
+        # window, which produced absurd returns (e.g. 655,431,296% for the 0-250
+        # bucket).  Enforce listing_days >= 10 so every bucket uses the limit
+        # model; the 0-10 day window is excluded and reported as a rule gap.
+        eff_lo = max(int(lo), 10)
         variants = [
             ("float_cap", {"strategy": "single_factor_bottom", "factor": "float_market_cap"}),
             ("total_cap", {"strategy": "single_factor_bottom", "factor": "market_cap"}),
             ("low_amount", {"strategy": "low_liquidity", "factor": "amount_mean_20"}),
         ]
         for vtag, kw in variants:
-            cfg = _base(exp, min_listing_days=int(lo), max_listing_days=int(hi), **kw)
+            cfg = _base(exp, min_listing_days=eff_lo, max_listing_days=int(hi), **kw)
             rid = f"p33_exp3_age_{btag}_{vtag}"
-            tasks.append(_task(rid, cfg, tags={"kind": "age_bucket", "lo": int(lo), "hi": int(hi), "variant": vtag}))
-            desc[rid] = {"kind": "age_bucket", "age_lo": int(lo), "age_hi": int(hi), "variant": vtag}
+            tasks.append(_task(rid, cfg, tags={"kind": "age_bucket", "lo": int(lo), "hi": int(hi), "variant": vtag, "min_listing_days_effective": eff_lo}))
+            desc[rid] = {"kind": "age_bucket", "age_lo": int(lo), "age_hi": int(hi), "variant": vtag, "min_listing_days_effective": eff_lo}
         for seed in (e3.get("random_seeds") or [0, 1, 2, 3, 4]):
             cfg = _base(
-                exp, min_listing_days=int(lo), max_listing_days=int(hi),
+                exp, min_listing_days=eff_lo, max_listing_days=int(hi),
                 strategy="random_selection", random_seed=int(seed), top_n=30,
             )
             rid = f"p33_exp3_age_{btag}_random_s{int(seed)}"
-            tasks.append(_task(rid, cfg, seed=int(seed), tags={"kind": "age_bucket", "lo": int(lo), "hi": int(hi), "variant": "random_same_age", "seed": int(seed)}))
-            desc[rid] = {"kind": "age_bucket", "age_lo": int(lo), "age_hi": int(hi), "variant": "random_same_age", "seed": int(seed)}
+            tasks.append(_task(rid, cfg, seed=int(seed), tags={"kind": "age_bucket", "lo": int(lo), "hi": int(hi), "variant": "random_same_age", "seed": int(seed), "min_listing_days_effective": eff_lo}))
+            desc[rid] = {"kind": "age_bucket", "age_lo": int(lo), "age_hi": int(hi), "variant": "random_same_age", "seed": int(seed), "min_listing_days_effective": eff_lo}
     _, job_name = _run_tasks(
         store, exp, "exp3_ipo_age", tasks, force=force, shard=shard,
         spec_extra="age_buckets_v1", job_prefix="exp3_ipo_age", progress_every=10,
@@ -673,6 +681,7 @@ def run_exp3(
         "notes": [
             "Listing age = trading-day age since list_date (engine convention sig_list_pos - list_pos).",
             "Age buckets slice the PIT universe with min_listing_days/max_listing_days; all strategies share engine/cost rules.",
+            "The 0-250 bucket uses min_listing_days_effective=10 because the theoretical price-limit model skips limit checks for listing_days < 10; including day 0-9 allowed buying at limit-up opens and produced non-credible returns (655,431,296% before the fix; preserved in docs/PHASE3_3_REVIEW.md). The 0-10 day window is a known rule gap.",
             "C holding-share/contribution uses the exp0 C selected names and theoretical equal-weight 5-day execution-aware forward returns (gross, no costs).",
         ],
         **_fp_meta(),
