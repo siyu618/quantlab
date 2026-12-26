@@ -139,3 +139,23 @@ Key findings so far (from artifacts under fingerprint `9cde6780eca359d2`):
   fingerprint.
 - Drafted `docs/MICRO_CAP_RESEARCH.md` and `docs/LOW_LIQUIDITY_RESEARCH.md`
   (Exp 3/7/8 sections pending the final rerun).
+
+## Session 2 finalization (2026-12-26, 18:00)
+
+- Independent fresh-context review completed; findings and fixes recorded in
+  `docs/PHASE3_2_REVIEW.md` (P0: shared factor-date cache ignored override
+  panels; P1: exp3 pre-window signal residuals, exp10 stale/partial shard
+  summary, research-panel PIT boundary mismatch, ADV20 missing-ADV rejection,
+  shadow write-once provenance; P2 fixes/documented).
+- Code fixes committed (`e8e5a38`, `a09e854`, `6898eaf`); exp3 config now uses
+  `amount_mean_20` primary (bottom-30) + `amihud_20` alt (`exp3_alt/`).
+- Full test suite passes; ruff clean.
+- Pre-fix artifacts archived under `artifacts/experiments/phase3_2_pre_fix_9cde6780`,
+  `artifacts/backtests_pre_fix_9cde6780`, `artifacts/research/phase3_2/shadow_pre_fix_9cde6780`.
+- Full regeneration launched (`/tmp/rerun_p32.sh`): exp0 done (exact match,
+  fingerprint `00971235acd51cdf`); wave 2 running (exp3 + exp10 4 shards);
+  then exp1/2/4/5/6/7/8/9; then summarize exp10, exp11 (fresh shadow ledger),
+  report.
+- Remaining: inspect report in Chrome, write PHASE3_2_RESULTS.md and update
+  LOW_LIQUIDITY_RESEARCH/MICRO_CAP/EXECUTION_REALISM/STRATEGY_CAPACITY/
+  FORWARD_VALIDATION/PERFORMANCE, final full tests + commit + push.
