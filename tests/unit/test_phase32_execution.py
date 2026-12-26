@@ -1017,3 +1017,117 @@ def test_batch_context_shared_caches_pin_custom_universe(tmp_path) -> None:
     for key in ("cumulative_return", "annualized_return", "sharpe", "max_drawdown", "final_nav"):
         assert r_warm.metrics[key] == pytest.approx(r_fresh.metrics[key], rel=1e-12, abs=1e-12)
     assert "000001" not in set(r_warm.signals["symbol"].to_list())
+
+
+def test_adv20_cap_zero_fills_missing_days_instead_of_rejecting() -> None:
+    """A stock suspended on some prior days still has a (conservative) ADV20:
+    missing days count as zero turnover; the order is capped, never rejected
+    merely because the trailing window had missing bars."""
+    n = 120
+    closes = [10.0] * n
+    amounts = [1e8] * n
+    # two missing bars inside the 20-day window before the first execution (row 35)
+    bars = _bars(["000001"], DATES, {"000001": closes}, amounts={"000001": amounts}, skip={"000001": {28, 29}})
+    cfg = _cfg(
+        start_idx=35,
+        fill_model="adv20_amount_cap",
+        max_participation=0.001,
+        rebalance="every_n",
+        rebalance_every_n=60,
+    )
+    res = _run(bars, ["000001"], cfg)
+    trades = res.trades.to_dicts()
+    first_day = [t for t in trades if t["date"] == DATES[35]]
+    assert first_day, "buy on the first valid bar must not be rejected as liquidity"
+    filled = sum(int(t["shares"]) for t in first_day if t["side"] == "BUY")
+    # ADV = 18 valid days x 1e8 / 20 = 9e7 -> cap 0.1% = 90,000 CNY -> 9,000 shares
+    assert 0 < filled <= 9_100
+    em = res.info["execution_model"]
+    assert em["adv_cap_rejected_orders"] == 0
+    assert em["adv_cap_reduced_orders"] >= 1
+
+
+def test_conservative_open_and_adv20_cap_take_tighter_cap() -> None:
+    n = 120
+    closes = [10.0] * n
+    amounts = [1e8] * n
+    volumes = [1e8] * n  # prior-day volume huge -> prev-volume cap not binding
+    volumes[34] = 1_000  # prior-day volume on execution day = 1,000 shares -> cap = 1 share -> 0 lots
+    volumes[35] = 1e8
+    bars = _bars(
+        ["000001"], DATES, {"000001": closes}, amounts={"000001": amounts}, volumes={"000001": volumes}
+    )
+    cfg = _cfg(
+        start_idx=35,
+        conservative_open=True,
+        fill_model="adv20_amount_cap",
+        max_participation=0.001,
+        rebalance="every_n",
+        rebalance_every_n=60,
+    )
+    res = _run(bars, ["000001"], cfg)
+    first_day = [t for t in res.trades.to_dicts() if t["date"] == DATES[35]]
+    # prior-day volume 1,000 x 0.1% = 1 share < 1 lot -> buy rejected; ADV cap (9,000 shares) is looser
+    assert not first_day
+    em = res.info["execution_model"]
+    assert em["conservative_open"] is True
+
+
+def test_shared_factor_date_cache_isolates_override_panels() -> None:
+    """Two tasks with different override panels sharing a BatchContext-style
+    factor_date_cache must select according to their own override, not reuse
+    the first task's cached raw/override factor values (exp3 regression)."""
+    n = 120
+    closes = [10.0] * n
+    bars = _bars(["000001", "000002"], DATES, {"000001": closes, "000002": closes})
+    stock_list, delistings = _universe(["000001", "000002"])
+    cfg = _cfg(
+        start_idx=30,
+        strategy="single_factor_bottom",
+        factor="amount_mean_20",
+        top_n=1,
+        rebalance="every_n",
+        rebalance_every_n=60,
+    )
+    dates = DATES
+    panel_a = pl.DataFrame(
+        {
+            "symbol": ["000001"] * len(dates) + ["000002"] * len(dates),
+            "date": dates + dates,
+            "factor_value": [1.0] * len(dates) + [10.0] * len(dates),
+        }
+    )
+    panel_b = pl.DataFrame(
+        {
+            "symbol": ["000001"] * len(dates) + ["000002"] * len(dates),
+            "date": dates + dates,
+            "factor_value": [10.0] * len(dates) + [1.0] * len(dates),
+        }
+    )
+    factor_cache: dict = {}
+    factor_date_cache: dict = {}
+
+    def _run_override(panel: pl.DataFrame):
+        return run_portfolio_backtest(
+            bars,
+            dates,
+            cfg,
+            stock_list=stock_list,
+            delistings=delistings,
+            all_trade_dates=dates,
+            factor_cache=factor_cache,
+            factor_date_cache=factor_date_cache,
+            factor_panel_override=panel,
+        )
+
+    ra = _run_override(panel_a)
+    rb = _run_override(panel_b)
+    sel_a = set(ra.signals.filter(pl.col("selected"))["symbol"].unique().to_list())
+    sel_b = set(rb.signals.filter(pl.col("selected"))["symbol"].unique().to_list())
+    assert sel_a == {"000001"}
+    assert sel_b == {"000002"}
+
+    # Different reference bundles must not share cached factor panels either.
+    from quantlab.portfolio.engine import _reference_signature
+
+    assert _reference_signature(None) != _reference_signature({"a": pl.DataFrame({"x": [1]})})

@@ -222,7 +222,8 @@ class BatchContext:
                 config.double_sort_primary_factor, config.double_sort_secondary_factor
             ]
         _ref_kinds = {
-            "market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap"
+            "market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap",
+            "listing_age",
         }
         _float_kinds = {"float_market_cap", "log_float_market_cap"}
         need_ref = any(n in _ref_kinds for n in _names)
@@ -302,6 +303,7 @@ def _compact_info(info: dict[str, Any]) -> dict[str, Any]:
         "factor_window_mode",
         "factor_max_calendar_span",
         "universe",
+        "matched_random",
     )
     out: dict[str, Any] = {}
     for k in keep:

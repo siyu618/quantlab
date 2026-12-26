@@ -300,7 +300,10 @@ def _config_factor_names(config: PortfolioConfig) -> list[str]:
 
 
 def _portal_factor_reference(portal: DataPortal, inputs: Any, config: PortfolioConfig) -> dict[str, Any] | None:
-    ref_kinds = {"market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap"}
+    ref_kinds = {
+        "market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap",
+        "listing_age",
+    }
     float_kinds = {"float_market_cap", "log_float_market_cap"}
     from quantlab.strategies.registry import strategy_spec as _strategy_spec
 

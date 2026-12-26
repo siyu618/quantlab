@@ -462,8 +462,14 @@ def _filter_candidates(
 
 
 
-def _prev_rolling_mean(mat: np.ndarray, window: int) -> np.ndarray:
-    """Mean of rows [r-window, r-1] per column (NaN unless full window valid)."""
+def _prev_rolling_amount_mean(mat: np.ndarray, window: int) -> np.ndarray:
+    """Trailing 20-day average traded amount over rows [r-window, r-1].
+
+    Missing bars (suspension / no quote) count as zero turnover so the average
+    stays defined for a stock that was suspended on some of the prior days and
+    simply yields a lower, more conservative ADV.  NaN only when the window has
+    no valid observation at all (no known liquidity -> order cannot be sized).
+    """
     n_rows, n_cols = mat.shape
     out = np.full((n_rows, n_cols), np.nan, dtype=np.float64)
     if n_rows <= window:
@@ -476,13 +482,19 @@ def _prev_rolling_mean(mat: np.ndarray, window: int) -> np.ndarray:
     lo = np.maximum(rows - window, 0)
     s = csum[rows] - csum[lo]
     c = ccnt[rows] - ccnt[lo]
-    ok = (rows[:, None] >= window) & (c == window)
+    ok = (rows[:, None] >= window) & (c > 0)
     out[ok] = s[ok] / float(window)
     return out
 
 
-def _prev_rolling_std(mat: np.ndarray, window: int) -> np.ndarray:
-    """Std (ddof=1) of rows [r-window, r-1] per column (NaN unless full & >1 valid)."""
+def _prev_rolling_std(mat: np.ndarray, window: int, min_obs: int | None = None) -> np.ndarray:
+    """Std (ddof=1) of rows [r-window, r-1] per column.
+
+    When ``min_obs`` is None the full window must be valid (Phase 2/3
+    behaviour).  With ``min_obs`` set, the std is computed over the available
+    observations in the window provided at least ``min_obs`` (>1) exist; this
+    keeps volatility defined for stocks that were suspended on some days.
+    """
     n_rows, n_cols = mat.shape
     out = np.full((n_rows, n_cols), np.nan, dtype=np.float64)
     if n_rows <= window:
@@ -497,7 +509,8 @@ def _prev_rolling_std(mat: np.ndarray, window: int) -> np.ndarray:
     s = csum[rows] - csum[lo]
     s2 = csum2[rows] - csum2[lo]
     c = ccnt[rows] - ccnt[lo]
-    ok = (rows[:, None] >= window) & (c == window) & (window > 1)
+    c_ok = c == window if min_obs is None else (c >= int(min_obs)) & (c > 1)
+    ok = (rows[:, None] >= window) & c_ok & (window > 1)
     if not ok.any():
         return out
     n = c.astype(np.float64)
@@ -505,6 +518,31 @@ def _prev_rolling_std(mat: np.ndarray, window: int) -> np.ndarray:
     var = (s2 - n * mean * mean) / np.maximum(n - 1.0, 1.0)
     out[ok] = np.sqrt(np.maximum(var[ok], 0.0))
     return out
+
+
+def _reference_signature(reference: dict[str, Any] | None) -> str:
+    """Cheap deterministic signature of the factor reference bundle.
+
+    Factor-panel caches are shared across runs in a batch context; a run that
+    computed a reference-dependent factor without reference data must not
+    poison a later run that has the reference (or vice versa).
+    """
+    if not reference:
+        return "none"
+    parts: list[str] = []
+    for key in sorted(reference.keys()):
+        val = reference[key]
+        if isinstance(val, pl.DataFrame):
+            parts.append(f"{key}:df:{val.height}:{val.width}:{tuple(val.columns)}")
+        else:
+            try:
+                seq = list(val)
+                parts.append(
+                    f"{key}:seq:{len(seq)}:{seq[0] if seq else None}:{seq[-1] if seq else None}"
+                )
+            except TypeError:
+                parts.append(f"{key}:{type(val).__name__}")
+    return hashlib.sha1("|".join(parts).encode("utf-8")).hexdigest()[:12]
 
 
 def _check_order(
@@ -561,7 +599,8 @@ def _check_order(
         return None
     if limit_model == "recorded":
         if row in covered_rows:
-            limit_counters["checked"] += 1
+            if not conservative_open:
+                limit_counters["checked"] += 1
             if side == "BUY" and col in limit_up_by_row.get(row, ()):
                 return RejectionReason.LIMIT_UP
             if side == "SELL" and col in limit_down_by_row.get(row, ()):
@@ -1069,6 +1108,30 @@ def run_portfolio_backtest(
         if snapshot_cache is not None:
             snapshot_cache[lookup_key] = snapshot_by_date
 
+    # Override / reference identities are part of every factor-cache key so a
+    # shared BatchContext cache can never leak one task's panel/override into
+    # another task (e.g. raw factor vs neutralised residual override panels in
+    # exp3, or a reference-less panel into a later reference-aware run).
+    override_sig: str | None = None
+    if (
+        factor_panel_override is not None
+        and {"symbol", "date", "factor_value"} <= set(factor_panel_override.columns)
+    ):
+        _ov_hash = (
+            factor_panel_override.select(
+                pl.col("symbol").cast(pl.String),
+                pl.col("date").cast(pl.Date),
+                pl.col("factor_value").cast(pl.Float64),
+            )
+            .sort(["symbol", "date"])
+            .hash_rows(seed=0)
+            .to_numpy()
+        )
+        override_sig = hashlib.sha1(
+            _ov_hash.tobytes() + str(factor_panel_override.height).encode("utf-8")
+        ).hexdigest()[:16]
+    reference_sig = _reference_signature(factor_reference)
+
     def _get_factor_panel(factor_name: str, lookback: int) -> pl.DataFrame:
         if (
             factor_panel_override is not None
@@ -1088,6 +1151,8 @@ def run_portfolio_backtest(
             factor_max_calendar_span,
             cal_dates[0],
             cal_dates[-1],
+            override_sig if factor_name == config.factor else None,
+            reference_sig,
         )
         if factor_cache is not None and key in factor_cache:
             return factor_cache[key]
@@ -1114,6 +1179,8 @@ def run_portfolio_backtest(
             factor_max_calendar_span,
             cal_dates[0],
             tuple(signal_dates),
+            override_sig if factor_name == config.factor else None,
+            reference_sig,
         )
         if factor_date_cache is not None and dkey in factor_date_cache:
             return factor_date_cache[dkey]
@@ -1331,7 +1398,9 @@ def run_portfolio_backtest(
             )
             filter_reason_counts.update(breasons)
             st_excluded_true_plan = int(breasons.get("st", 0))
-            st_excluded_unknown_plan = int(breasons.get("st_unknown_strict", 0))
+            st_excluded_unknown_plan = int(breasons.get("st_unknown_strict", 0)) + int(
+                breasons.get("st_unknown_filter", 0)
+            )
             universe_cols = np.sort(cols[bkeep])
         candidates_plan = len(universe_cols)
 
@@ -1992,13 +2061,21 @@ def run_portfolio_backtest(
         _ext_amt[_eri, _eci] = _ext["amount"].to_numpy().astype(np.float64)
         _ext_adj[_eri, _eci] = _ext["adj_close"].to_numpy().astype(np.float64)
         _ext_ok[_eri, _eci] = True
-        _adv_full = _prev_rolling_mean(np.where(_ext_ok, _ext_amt, np.nan), 20)
+        # Trailing 20-trading-day average amount; missing/suspended days count
+        # as zero turnover (conservative), never NaN just for a gap.
+        _adv_full = _prev_rolling_amount_mean(
+            np.where(_ext_ok, _ext_amt, np.nan), 20
+        )
         _e_ret = np.full_like(_ext_adj, np.nan)
         if _n_ext > 1:
             with np.errstate(divide="ignore", invalid="ignore"):
                 _e_ret[1:] = _ext_adj[1:] / _ext_adj[:-1] - 1.0
         _e_ret[~np.isfinite(_e_ret)] = np.nan
-        _sig_full = _prev_rolling_std(_e_ret, int(config.impact_sigma_window))
+        _sig_full = _prev_rolling_std(
+            _e_ret,
+            int(config.impact_sigma_window),
+            min_obs=min(5, int(config.impact_sigma_window)),
+        )
         _cal_pos = {d: i for i, d in enumerate(cal_dates)}
         _w_rows = np.asarray([_cal_pos.get(d, -1) for d in window], dtype=np.int64)
         if (_w_rows >= 0).all():
@@ -2036,52 +2113,66 @@ def run_portfolio_backtest(
     def _liquidity_cap_qty(
         col: int, side: str, requested_qty: int, open_price: float, row_i: int
     ) -> tuple[int, str]:
-        """Return (allowed_qty, status) for the configured participation model."""
+        """Return (allowed_qty, status) for the configured participation model.
+
+        ``open_full``: no size cap.  ``prev_volume_cap`` / ``conservative_open``:
+        cap by prior-day volume x max_participation (opening-auction volume is
+        unavailable, so full-day volume/amount is never treated as open
+        capacity).  ``adv20_amount_cap``: cap by trailing 20-trading-day
+        average amount x max_participation, known strictly before the open;
+        missing/suspended days count as zero turnover in that average.  When
+        both conservative_open and adv20_amount_cap are enabled, the tighter of
+        the two caps applies.
+        """
         mode = config.fill_model
-        if config.conservative_open:
+        rule = lot_rules[col]
+        caps: list[int] = []
+        adv_cap: int | None = None
+        if config.conservative_open or mode == "prev_volume_cap":
             # No opening-auction volume data exists: never treat full-day volume /
             # amount as open capacity; cap by prior-day volume only.
-            mode = "prev_volume_cap"
+            caps.append(
+                int(math.floor(float(last_volume[col]) * config.max_participation + 1e-9))
+            )
         if mode == "open_full":
-            return requested_qty, "ok"
-        rule = lot_rules[col]
-        if mode == "prev_volume_cap":
-            cap = int(math.floor(float(last_volume[col]) * config.max_participation + 1e-9))
-            if cap >= requested_qty:
+            if not config.conservative_open:
                 return requested_qty, "ok"
-            if side == "SELL":
-                allowed = rule.align_sell_reduce(cap) if cap > 0 else 0
-            else:
-                allowed = rule.align_buy(cap)
-            if config.conservative_open and allowed > 0 and allowed < requested_qty:
-                exec_stats["conservative_capped_orders"] += 1.0
-            return (allowed if allowed > 0 else 0), ("reduced" if allowed > 0 else "rejected")
-        # adv20_amount_cap: cap by trailing 20-trading-day average amount known
-        # strictly before today's open.
-        if adv20_mat is None:
-            return 0, "rejected"
-        adv = float(adv20_mat[row_i, col])
-        if (
-            not np.isfinite(adv)
-            or adv <= 0
-            or not np.isfinite(open_price)
-            or open_price <= 0
-        ):
-            return 0, "rejected"
-        cap_shares = int(
-            math.floor(float(config.max_participation) * adv / float(open_price) + 1e-9)
-        )
-        if cap_shares >= requested_qty:
+        elif mode == "adv20_amount_cap":
+            # Cap by trailing 20-trading-day average amount known strictly
+            # before today's open.
+            adv = float("nan") if adv20_mat is None else float(adv20_mat[row_i, col])
+            if (
+                not np.isfinite(adv)
+                or adv <= 0
+                or not np.isfinite(open_price)
+                or open_price <= 0
+            ):
+                exec_stats["adv_cap_rejected_orders"] += 1.0
+                return 0, "rejected"
+            adv_cap = int(
+                math.floor(float(config.max_participation) * adv / float(open_price) + 1e-9)
+            )
+            caps.append(adv_cap)
+        elif mode != "prev_volume_cap":
+            return requested_qty, "ok"
+        if not caps:
+            return requested_qty, "ok"
+        cap = min(caps)
+        if cap >= requested_qty:
             return requested_qty, "ok"
         if side == "SELL":
-            allowed = rule.align_sell_reduce(cap_shares) if cap_shares > 0 else 0
+            allowed = rule.align_sell_reduce(cap) if cap > 0 else 0
         else:
-            allowed = rule.align_buy(cap_shares)
+            allowed = rule.align_buy(cap)
         if allowed <= 0:
-            exec_stats["adv_cap_rejected_orders"] += 1.0
-        else:
+            if adv_cap is not None and cap == adv_cap:
+                exec_stats["adv_cap_rejected_orders"] += 1.0
+            return 0, "rejected"
+        if adv_cap is not None and cap == adv_cap:
             exec_stats["adv_cap_reduced_orders"] += 1.0
-        return (allowed if allowed > 0 else 0), ("reduced" if allowed > 0 else "rejected")
+        if config.conservative_open:
+            exec_stats["conservative_capped_orders"] += 1.0
+        return allowed, "reduced"
 
     def add_order(
         *,

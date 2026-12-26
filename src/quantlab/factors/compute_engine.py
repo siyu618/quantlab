@@ -629,7 +629,9 @@ def _compute_calendar_kind(
         )
     else:  # pragma: no cover - guarded by caller
         return _empty_panel()
-    lag = w
+    # rolling_sum/mean at row r covers rows [r-w+1, r] (inclusive of the signal
+    # row), so the window start date is shift(w-1), not shift(w).
+    lag = max(int(w) - 1, 0)
     src_date = pl.col("date").shift(lag).over("symbol")
     span = (pl.col("date") - src_date).dt.total_days().cast(pl.Int32)
     frame = frame.with_columns(
