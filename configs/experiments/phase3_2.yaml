@@ -70,8 +70,13 @@ exp2:
     - {id: S4, primary: volatility_20, secondary: amount_mean_20, label: "波动率 × 成交额"}
 
 exp3:
-  factor: amihud_20
-  alt_factor: amount_mean_20
+  # Primary factor = the strategy's original low-liquidity factor (low amount;
+  # bottom-30).  amihud_20 is run as a complementary illiquidity robustness
+  # factor (top-30).  Both are reported; direction is explained in the report.
+  factor: amount_mean_20
+  strategy: single_factor_bottom
+  alt_factor: amihud_20
+  alt_strategy: single_factor_top
   horizon_days: 5
   variants: [raw, cap_neutral, industry_neutral, cap_industry_neutral, cap_industry_price_neutral, cap_industry_price_vol_neutral]
   robust_methods: [ols, rank_ols, huber_irls]

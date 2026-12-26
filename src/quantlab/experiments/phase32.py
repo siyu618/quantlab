@@ -20,6 +20,7 @@ import hashlib
 import json
 import math
 import time
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -932,6 +933,83 @@ def run_exp2(
 
 
 # ------------------------------------------------------------------ Exp 3
+def _exp3_engine_backtests(
+    store: DataStore,
+    exp: dict[str, Any],
+    *,
+    factor: str,
+    strategy: str,
+    variants: list[str],
+    top_n: int,
+    resid_dir: Path,
+    out_dir: Path,
+    job_group: str,
+    run_prefix: str,
+    override_prefix: str,
+    force: bool,
+) -> list[dict[str, Any]]:
+    """Run the weekly engine backtest for each neutralised-residual variant."""
+    engine_rows: list[dict[str, Any]] = []
+    if not resid_dir.exists():
+        return engine_rows
+    tasks = []
+    for variant in variants:
+        path = resid_dir / f"residual_{variant}.parquet"
+        if not path.exists():
+            continue
+        cfg = base_config(exp, strategy=strategy, factor=factor, top_n=int(top_n))
+        rid = f"{run_prefix}_{variant}"
+        if variant == "raw":
+            # raw variant = un-neutralised factor values from the warehouse
+            tasks.append(_task(rid, cfg, tags={"variant": variant, "factor": factor}))
+            continue
+        tasks.append(
+            _task(
+                rid,
+                cfg,
+                tags={"variant": variant, "factor": factor},
+                override_panel=pl.read_parquet(path),
+                override_id=f"{override_prefix}_{variant}",
+            )
+        )
+    if tasks:
+        recs = run_batch_group(
+            store,
+            exp,
+            job_group,
+            tasks,
+            force=force,
+            spec_extra=f"factor={factor}",
+            progress_every=1,
+        )
+        for r in recs:
+            if r.get("status") != "ok":
+                continue
+            m = r["metrics"]
+            engine_rows.append(
+                {
+                    "variant": (r.get("tags") or {}).get("variant"),
+                    "run_id": r["run_id"],
+                    "override_id": r.get("override_id"),
+                    "cumulative_return": m.get("cumulative_return"),
+                    "annualized_return": m.get("annualized_return"),
+                    "annualized_volatility": m.get("annualized_volatility"),
+                    "sharpe": m.get("sharpe"),
+                    "max_drawdown": m.get("max_drawdown"),
+                    "turnover_annualized": m.get("turnover_annualized"),
+                    "total_costs": m.get("total_costs"),
+                    "avg_position_count": m.get("avg_position_count"),
+                    "avg_cash_weight": m.get("avg_cash_weight"),
+                    "yearly_returns": r.get("yearly_returns", {}).get("strategy"),
+                }
+            )
+    _write_parquet(
+        out_dir / "neutralization_engine.parquet",
+        [{k: v for k, v in row.items() if not isinstance(v, (dict, list))} for row in engine_rows],
+    )
+    return engine_rows
+
+
 def run_exp3(
     store: DataStore,
     exp: dict[str, Any],
@@ -943,6 +1021,7 @@ def run_exp3(
     out = exp_out(store, exp)
     e3 = exp.get("exp3", {})
     factor = str(e3.get("factor", "amihud_20"))
+    strategy = str(e3.get("strategy", "single_factor_top"))
     horizon = int(e3.get("horizon_days", 5))
     panel = load_research_panel(
         store,
@@ -952,6 +1031,8 @@ def run_exp3(
         label_buffer_days=int(horizon) + 30,
         progress=progress,
     )
+    variants = list(e3.get("variants") or [])
+    top_n = int(e3.get("top_n", 30))
     resid_dir = out / "exp3" / "residual_panels"
     summary = run_exp3_neutralization(
         panel,
@@ -961,66 +1042,85 @@ def run_exp3(
         residual_weekly_dir=resid_dir,
         progress=progress,
     )
-    engine_rows: list[dict[str, Any]] = []
-    if with_engine and resid_dir.exists():
-        tasks = []
-        for variant in e3.get("variants") or []:
-            path = resid_dir / f"residual_{variant}.parquet"
-            if not path.exists():
-                continue
-            panel_df = pl.read_parquet(path)
-            cfg = base_config(
-                exp,
-                strategy="single_factor_top",
-                factor=factor,
-                top_n=int(e3.get("top_n", 30)),
-            )
-            rid = f"p32_exp3_{variant}"
-            if variant == "raw":
-                # raw variant = un-neutralised factor values from the warehouse
-                tasks.append(_task(rid, cfg, tags={"variant": variant}))
-                continue
-            tasks.append(
-                _task(
-                    rid, cfg, tags={"variant": variant},
-                    override_panel=panel_df, override_id=f"neutralized_{variant}",
-                )
-            )
-        if tasks:
-            recs = run_batch_group(
-                store, exp, "exp3_engine", tasks, force=force, spec_extra=f"factor={factor}",
-                progress_every=1,
-            )
-            for r in recs:
-                if r.get("status") != "ok":
-                    continue
-                m = r["metrics"]
-                engine_rows.append(
-                    {
-                        "variant": (r.get("tags") or {}).get("variant"),
-                        "run_id": r["run_id"],
-                        "override_id": r.get("override_id"),
-                        "cumulative_return": m.get("cumulative_return"),
-                        "annualized_return": m.get("annualized_return"),
-                        "annualized_volatility": m.get("annualized_volatility"),
-                        "sharpe": m.get("sharpe"),
-                        "max_drawdown": m.get("max_drawdown"),
-                        "turnover_annualized": m.get("turnover_annualized"),
-                        "total_costs": m.get("total_costs"),
-                        "avg_position_count": m.get("avg_position_count"),
-                        "avg_cash_weight": m.get("avg_cash_weight"),
-                        "yearly_returns": r.get("yearly_returns", {}).get("strategy"),
-                    }
-                )
-    _write_parquet(out / "exp3" / "neutralization_engine.parquet", [
-        {k: v for k, v in row.items() if not isinstance(v, (dict, list))} for row in engine_rows
-    ])
+    engine_rows = (
+        _exp3_engine_backtests(
+            store,
+            exp,
+            factor=factor,
+            strategy=strategy,
+            variants=variants,
+            top_n=top_n,
+            resid_dir=resid_dir,
+            out_dir=out / "exp3",
+            job_group="exp3_engine",
+            run_prefix="p32_exp3",
+            override_prefix="neutralized",
+            force=force,
+        )
+        if with_engine
+        else []
+    )
+    summary["strategy"] = strategy
     summary["portfolio_backtest"] = engine_rows
     summary["engine_note"] = (
-        "Engine backtests use single_factor_top on amihud_20 (raw) or the weekly neutralised residual "
-        "panel override (same universe/costs/lots/limits, top 30 equal weight weekly)."
+        f"Engine backtests use {strategy} on {factor} (raw) or the weekly OLS-level neutralised "
+        "residual panel override (rank-OLS/Huber residuals are IC diagnostics only; same "
+        "universe/costs/lots/limits, top 30 equal weight weekly)."
     )
     _write_json(out / "exp3" / "neutralization_with_engine.json", _clean(summary))
+    # Complementary liquidity factor (e.g. Amihud illiquidity for the
+    # low-amount strategy): same diagnostics, separate output dir, never mixed
+    # into the primary summary.
+    alt_factor = str(e3.get("alt_factor") or "").strip()
+    if alt_factor and alt_factor != factor:
+        alt_strategy = str(e3.get("alt_strategy", "single_factor_top"))
+        alt_out = out / "exp3_alt"
+        alt_resid = alt_out / "residual_panels"
+        alt_summary = run_exp3_neutralization(
+            panel,
+            factor=alt_factor,
+            horizon=horizon,
+            out_dir=alt_out,
+            residual_weekly_dir=alt_resid,
+            progress=progress,
+        )
+        alt_rows = (
+            _exp3_engine_backtests(
+                store,
+                exp,
+                factor=alt_factor,
+                strategy=alt_strategy,
+                variants=variants,
+                top_n=top_n,
+                resid_dir=alt_resid,
+                out_dir=alt_out,
+                job_group="exp3_alt_engine",
+                run_prefix=f"p32_exp3_alt_{alt_factor}",
+                override_prefix=f"neutralized_{alt_factor}",
+                force=force,
+            )
+            if with_engine
+            else []
+        )
+        alt_summary["strategy"] = alt_strategy
+        alt_summary["portfolio_backtest"] = alt_rows
+        alt_summary["engine_note"] = (
+            f"Complementary factor {alt_factor}; engine backtests use {alt_strategy} on raw or "
+            "weekly OLS-level neutralised residual panels (same universe/costs/limits, top 30 "
+            "equal weight weekly)."
+        )
+        _write_json(alt_out / "neutralization_with_engine.json", _clean(alt_summary))
+        summary["alt_factor"] = alt_factor
+        summary["alt_strategy"] = alt_strategy
+        summary["alt_model_summary"] = {
+            "factor": alt_factor,
+            "strategy": alt_strategy,
+            "ic": alt_summary.get("ic"),
+            "fama_macbeth": alt_summary.get("fama_macbeth"),
+            "collinearity": alt_summary.get("collinearity"),
+            "portfolio_backtest": alt_rows,
+        }
+        _write_json(out / "exp3" / "neutralization_with_engine.json", _clean(summary))
     return _clean(summary)
 
 
@@ -2042,6 +2142,27 @@ def run_exp6(
     for s in held_syms:
         f = stock_flags[s]
         flags_out.append({"symbol": s, **f})
+    _tsh_all = store.read_dataset("trading_status_history")
+    _failed_path = (
+        Path(store.settings.artifacts_dir)
+        / "research"
+        / "phase3_2"
+        / "data_build"
+        / "status_failed_symbols.json"
+    )
+    _failed_prefix_bias: dict[str, Any] | None = None
+    if _failed_path.exists():
+        try:
+            _failed = json.loads(_failed_path.read_text(encoding="utf-8"))
+            _failed_list = _failed if isinstance(_failed, list) else []
+            _prefix_counts = Counter(str(x)[:3] for x in _failed_list)
+            _failed_prefix_bias = {
+                "n_failed_symbols": len(_failed_list),
+                "prefix_counts": dict(sorted(_prefix_counts.items())),
+                "note": "BaoStock IP-blacklist failures are a code-prefix tail, not a random sample.",
+            }
+        except Exception:  # noqa: BLE001
+            _failed_prefix_bias = None
     payload = {
         "held_stocks_summary": {
             "n_distinct_held_symbols": len(held_syms),
@@ -2065,14 +2186,19 @@ def run_exp6(
         },
         "delisting_settlements_artifact": (rec0.get("info") or {}).get("corporate_actions"),
         "delist_info_pit_check": delist_pit,
+        "bao_failed_prefix_bias": _failed_prefix_bias,
         "controls": control_rows,
         "delisting_haircut_stress": haircut_rows,
         "notes": [
             "Held stock risk statistics are post-hoc diagnostics on the actual Phase 3.1 holdings; "
             "'future delisted' uses the known delist list only after the fact.",
-            "ST coverage: legacy = SZSE name-change only (SH unknown); BaoStock = per-symbol daily "
-            "isST coverage (3930/5842 queried symbols succeeded before the provider blacklisted the IP; "
-            "the 1912 failed symbols are treated as ST-unknown, never as non-ST).",
+            f"ST coverage: legacy = SZSE name-change only (SH unknown); BaoStock = per-symbol daily "
+            f"isST coverage ({int(_tsh_all['symbol'].n_unique()) if _tsh_all.height else 0} covered symbols, "
+            f"{int(_tsh_all.height)} interval/coverage rows; failed/blacklisted symbols are ST-unknown, "
+            "never non-ST).",
+            "Coverage-failure bias: BaoStock IP-blacklist failures are concentrated in specific code "
+            "prefixes (601/603/605/688/689/920 ...), so control C (exclude ST-unknown) systematically "
+            "drops STAR/late-SH symbols; this is a data-source bias, not a random unknown subset.",
             "D and F coincide for candidates trading at the signal date (any missing bar in the last "
             "20 trading days); E additionally targets long suspension runs within 60 days.",
         ],
@@ -2273,6 +2399,8 @@ def run_exp8(
     shard: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Capital capacity sweep under ADV participation / impact / slippage scenarios."""
+    if shard is not None:
+        raise QuantlabError("run_exp8 does not support sharding (artifact would be partial)")
     out = exp_out(store, exp)
     e8 = exp.get("exp8", {})
     capitals = [float(x) for x in (e8.get("capitals") or [1e5, 1e7, 1e9])]
@@ -2423,6 +2551,8 @@ def run_exp9(
     shard: tuple[int, int] | None = None,
 ) -> dict[str, Any]:
     """Holdings count / rebalance frequency / percentile / buffer / min-hold / turnover grid."""
+    if shard is not None:
+        raise QuantlabError("run_exp9 does not support sharding (artifact would be partial)")
     out = exp_out(store, exp)
     e9 = exp.get("exp9", {})
     positions = [int(x) for x in (e9.get("positions") or [10, 20, 30, 50, 100])]
@@ -2638,20 +2768,42 @@ def summarize_exp10(store: DataStore, exp: dict[str, Any]) -> dict[str, Any]:
     """Aggregate all matched-random shards into distribution comparisons vs low liquidity."""
     out = exp_out(store, exp)
     raw_records = _load_group_records(out, ["exp10_matched"])
-    fps = {r.get("implementation_fingerprint") for r in raw_records if r.get("status") == "ok" and r.get("implementation_fingerprint")}
+    ok_records = [r for r in raw_records if r.get("status") == "ok"]
+    fps = {r.get("implementation_fingerprint") for r in ok_records if r.get("implementation_fingerprint")}
     if len(fps) > 1:
         raise QuantlabError(
             f"exp10 matched-random shards mix implementation fingerprints: {sorted(str(x) for x in fps)}"
         )
-    dvs = {r.get("data_version") for r in raw_records if r.get("status") == "ok" and r.get("data_version")}
+    dvs = {r.get("data_version") for r in ok_records if r.get("data_version")}
     if len(dvs) > 1:
         raise QuantlabError(f"exp10 matched-random shards mix data versions: {sorted(str(x) for x in dvs)}")
-    by_id = {str(r["run_id"]): r for r in raw_records if r.get("status") == "ok"}
-    # baseline low-liquidity reference from the exp0 sidecar
-    side = out / "runs" / "p32_exp0_repro_low_liquidity_td.json"
-    if not side.exists():
-        run_exp0(store, exp, force=False)
-    rec0 = json.loads(side.read_text(encoding="utf-8"))
+    cur_fp = _fp_meta()["implementation_fingerprint"]
+    cur_dv = store.compute_data_version(record=False)
+    if not ok_records:
+        raise QuantlabError(
+            "exp10 matched-random: no completed records; run the shards before summarizing"
+        )
+    if fps != {cur_fp}:
+        raise QuantlabError(
+            f"exp10 matched-random records are stale: fingerprints {sorted(str(x) for x in fps)} "
+            f"!= current implementation fingerprint {cur_fp}; rerun the shards with --force"
+        )
+    if dvs != {cur_dv}:
+        raise QuantlabError(
+            f"exp10 matched-random records data_version {sorted(str(x) for x in dvs)} "
+            f"!= current data version {cur_dv}; rerun the shards with --force"
+        )
+    expected_tasks = build_exp10_tasks(exp)
+    expected_by_variant = Counter(str(t.tags.get("variant")) for t in expected_tasks)
+    by_id = {str(r["run_id"]): r for r in ok_records}
+    if len(by_id) != len(expected_tasks):
+        raise QuantlabError(
+            f"exp10 matched-random incomplete: {len(by_id)} unique completed records, "
+            f"expected {len(expected_tasks)}; finish all shards first"
+        )
+    # baseline low-liquidity reference: reuse the current-fingerprint exp0 record
+    # (reruns exp0 when absent/stale) instead of reading an unchecked sidecar.
+    rec0 = _load_exp0_record(store, exp, force=False)
     m0 = rec0.get("metrics") or {}
     baseline = {
         "run_id": rec0.get("run_id"),
@@ -2673,6 +2825,11 @@ def summarize_exp10(store: DataStore, exp: dict[str, Any]) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     for vname in sorted(by_variant):
         recs = by_variant[vname]
+        if len(recs) != expected_by_variant.get(vname, len(recs)):
+            raise QuantlabError(
+                f"exp10 matched-random variant {vname}: {len(recs)} completed runs, "
+                f"expected {expected_by_variant.get(vname)}"
+            )
         rows_v = []
         for r in recs:
             m = r["metrics"]
@@ -2690,6 +2847,9 @@ def summarize_exp10(store: DataStore, exp: dict[str, Any]) -> dict[str, Any]:
                 "turnover_annualized": m.get("turnover_annualized"),
                 "avg_position_count": m.get("avg_position_count"),
                 "avg_cash_weight": m.get("avg_cash_weight"),
+                "matched_exact": int(((r.get("info") or {}).get("matched_random") or {}).get("exact") or 0),
+                "matched_fallback_first_var": int(((r.get("info") or {}).get("matched_random") or {}).get("fallback_first_var") or 0),
+                "matched_fallback_uniform": int(((r.get("info") or {}).get("matched_random") or {}).get("fallback_uniform") or 0),
             }
             rows_v.append(row)
             rows.append(row)
@@ -2704,10 +2864,22 @@ def summarize_exp10(store: DataStore, exp: dict[str, Any]) -> dict[str, Any]:
                 else None
             )
             exp_stats[metric] = stats
+        match_stats = {
+            "rebalances": 0,
+            "targets": 0,
+            "exact": 0,
+            "fallback_first_var": 0,
+            "fallback_uniform": 0,
+        }
+        for r in recs:
+            mst = (r.get("info") or {}).get("matched_random") or {}
+            for k in match_stats:
+                match_stats[k] += int(mst.get(k) or 0)
         variants_out[vname] = {
             "n_runs": len(rows_v),
             "variables": recs[0].get("tags", {}).get("variables"),
             "metrics": exp_stats,
+            "matching_stats": match_stats,
             "low_liquidity": baseline,
         }
     # full-market random reference from Phase 3.1 (kept separate from style-matched)
@@ -2742,6 +2914,13 @@ def summarize_exp10(store: DataStore, exp: dict[str, Any]) -> dict[str, Any]:
             "trailing amount/turnover/volatility); no future data is used.",
             "Empirical p-value (one-sided) = (1 + #{random >= low liquidity}) / (N + 1); empirical "
             "percentile = share of random runs strictly below low liquidity.",
+            "Matching granularity: profiles are 5-quantile buckets of each matching variable over the "
+            "eligible universe; for the liquidity variant the peers are the rest of the bottom-20% "
+            "amount bucket (median amount far above the extreme bottom-30 targets), so the comparison "
+            "measures the extreme-tail dose-response as well as the bucket profile.",
+            "Per-run matching fallback diagnostics (matched_exact / fallback_first_var / fallback_uniform) "
+            "and per-variant aggregates are recorded in exp10_matched_random_runs.parquet and "
+            "exp10_matched_random.json (matching_stats).",
             "Full-market random benchmark (Phase 3.1) is reported separately and is not style-matched.",
         ],
     }
@@ -2919,10 +3098,9 @@ def run_exp11(
             "validation": val,
             "status": shadow_status(store),
         }
-        # consistency vs exp0 weekly engine signals
-        side = out / "runs" / "p32_exp0_repro_low_liquidity_td.json"
-        if side.exists():
-            rec0 = json.loads(side.read_text(encoding="utf-8"))
+        # consistency vs exp0 weekly engine signals (validated exp0 record)
+        rec0 = _load_exp0_record(store, exp, force=False)
+        if rec0:
             art = rec0.get("artifacts_dir")
             sig_path = Path(str(art)) / "signals.parquet" if art else None
             if sig_path and sig_path.exists():
@@ -2966,10 +3144,15 @@ def run_exp11(
     evidence: dict[str, Any] = {}
     for key, fname in (
         ("exp0", "exp0_reproduction.json"),
+        ("exp1", "exp1_decomposition.json"),
+        ("exp2", "exp2/double_sort_summary.json"),
+        ("exp3", "exp3/neutralization_with_engine.json"),
         ("exp4", "exp4_attribution.json"),
+        ("exp5", "exp5_yearly.json"),
         ("exp6", "exp6_risk.json"),
         ("exp7", "exp7_execution.json"),
         ("exp8", "exp8_capacity.json"),
+        ("exp9", "exp9_grid.json"),
         ("exp10", "exp10_matched_random.json"),
     ):
         fp = out / fname
@@ -3089,6 +3272,10 @@ def run_experiment(
                 if p.is_dir() and (p / "results.jsonl").exists()
             )
             if existing_jobs and not force:
+                # Shard outputs already exist: summarize validates that every
+                # record matches the current implementation fingerprint and
+                # data version and that the full grid is present; stale or
+                # partial shards raise instead of being silently summarized.
                 detail["resumed_from_jobs"] = [p.name for p in existing_jobs]
                 detail["n_runs"] = None
             else:

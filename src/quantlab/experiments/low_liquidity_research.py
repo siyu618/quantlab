@@ -186,14 +186,19 @@ class LLResearchPanel:
             dtype=np.int64,
         )
         day_ord = cal_ord[:, None]
+        # Match the engine's PIT selection boundaries: a signal on row r is
+        # executed at the next trading row r+1, so delisting is excluded at the
+        # execution date and ST is checked on both the signal and execution
+        # dates; listing-day age is sig_list_pos - list_pos (inclusive of the
+        # signal day), i.e. day_idx + 1 - listing_pos.
+        day_idx = np.arange(self.n_days, dtype=np.int64)
+        exec_ord = cal_ord[np.minimum(day_idx + 1, self.n_days - 1)][:, None]
         listed = (self.list_date_ord[None, :] <= day_ord) & (self.list_date_ord[None, :] < 10**9)
-        delisted = (self.delist_date_ord[None, :] <= day_ord)
+        delisted = (self.delist_date_ord[None, :] <= exec_ord)
         mask = self.tradable if require_tradable else self.valid
         mask = mask & listed & (~delisted)
         if min_listing_days > 0:
-            # trading-day age per (day, symbol): day_index - listing calendar index
-            day_idx = np.arange(self.n_days, dtype=np.int64)[:, None]
-            age = day_idx - listing_pos[None, :]
+            age = (day_idx[:, None] + 1) - listing_pos[None, :]
             mask &= age >= int(min_listing_days)
         if exclude_st:
             if st_source == "legacy":
@@ -207,7 +212,12 @@ class LLResearchPanel:
                 unknown = ~(self.st_known_legacy | self.st_known_bao)[None, :]
             else:
                 raise ValueError(f"unknown st_source {st_source!r}")
-            mask &= ~st_true
+            if st_true.shape[0] > 1:
+                st_eff = st_true.copy()
+                st_eff[:-1] |= st_true[1:]
+            else:
+                st_eff = st_true
+            mask &= ~st_eff
             # research mode keeps unknown ST (only SH/BJ legacy); strict mode would exclude
             _ = unknown
         return mask
@@ -651,9 +661,14 @@ def run_exp2_theoretical(
                         priced_rec.setdefault(key, []).append(int(good.sum()))
                         cur_set = set(int(c) for c in cell_cols)
                         if key in prev_sets and prev_sets[key]:
-                            overlap = len(cur_set & prev_sets[key])
+                            prev_set = prev_sets[key]
+                            overlap = len(cur_set & prev_set)
+                            # equal-weight one-way turnover = mean(sold fraction,
+                            # bought fraction) of the two rebalance sets
+                            sell_frac = 1.0 - overlap / max(len(prev_set), 1)
+                            buy_frac = 1.0 - overlap / max(len(cur_set), 1)
                             turnover_rec.setdefault(key, []).append(
-                                1.0 - overlap / max(len(cur_set | prev_sets[key]), 1)
+                                0.5 * (sell_frac + buy_frac)
                             )
                         prev_sets[key] = cur_set
                 group_dates.append(str(exec_dates[pi]))
@@ -664,14 +679,15 @@ def run_exp2_theoretical(
                 n_periods = len(rets_p)
                 if n_periods > 0:
                     cum = float(arr[-1] / arr[0] - 1.0)
-                    years = n_periods / 52.0
+                    periods_per_year = 252.0 / 5.0  # weekly rebalance on trading days
+                    years = n_periods / periods_per_year
                     ann = float((arr[-1] / arr[0]) ** (1.0 / years) - 1.0) if years > 0 else float("nan")
-                    vol = float(np.std(rets_p, ddof=1) * np.sqrt(52.0)) if n_periods > 1 else float("nan")
+                    vol = float(np.std(rets_p, ddof=1) * np.sqrt(periods_per_year)) if n_periods > 1 else float("nan")
                     sharpe = float(ann / vol) if vol and np.isfinite(vol) and vol > 0 else float("nan")
                     peak = np.maximum.accumulate(arr)
                     mdd = float(np.min(arr / peak - 1.0))
                     to = float(np.mean(turnover_rec.get((bi, bj), [0.0]))) if turnover_rec.get((bi, bj)) else 0.0
-                    est_cost = to * round_trip_cost * 52.0
+                    est_cost = to * round_trip_cost * periods_per_year
                     row = {
                         "pair_id": pid,
                         "primary": pair["primary"],
@@ -780,9 +796,41 @@ def _rank01(x: np.ndarray) -> np.ndarray:
     return ranks
 
 
+def _gram_solve(X: np.ndarray, y: np.ndarray, w: np.ndarray | None = None) -> np.ndarray:
+    """Solve weighted least squares via the Cholesky factor of X' W X.
+
+    Falls back to ``np.linalg.lstsq`` when the Gram matrix is not positive
+    definite (rank-deficient design, e.g. a zero industry dummy or a variable
+    constant within a date).  Numerically this matches lstsq on the
+    standardized per-date designs used here (verified in tests) and is ~10x
+    faster, which matters for ~2,400 cross-sectional dates x 18 regressions.
+    """
+    if w is None:
+        XtX = X.T @ X
+        Xty = X.T @ y
+    else:
+        Xw = X * w[:, None]
+        XtX = X.T @ Xw
+        Xty = Xw.T @ y
+    try:
+        L = np.linalg.cholesky(XtX)
+        z = np.linalg.solve(L, Xty)
+        beta = np.linalg.solve(L.T, z)
+        if np.isfinite(beta).all():
+            return beta
+    except np.linalg.LinAlgError:
+        pass
+    if w is None:
+        beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    else:
+        sw = np.sqrt(np.maximum(w, 0.0))
+        beta, *_ = np.linalg.lstsq(X * sw[:, None], y * sw, rcond=None)
+    return beta
+
+
 def _ols_fit(y: np.ndarray, X: np.ndarray) -> tuple[np.ndarray, np.ndarray, float]:
-    """OLS via normal equations with lstsq fallback; returns (beta, resid, r2)."""
-    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    """OLS (Cholesky normal equations with lstsq fallback); returns (beta, resid, r2)."""
+    beta = _gram_solve(X, y)
     resid = y - X @ beta
     ss_res = float(np.dot(resid, resid))
     yc = y - y.mean()
@@ -792,7 +840,7 @@ def _ols_fit(y: np.ndarray, X: np.ndarray) -> tuple[np.ndarray, np.ndarray, floa
 
 
 def _huber_resid(y: np.ndarray, X: np.ndarray, *, c: float = 1.345, iters: int = 6) -> np.ndarray:
-    beta, *_ = np.linalg.lstsq(X, y, rcond=None)
+    beta = _gram_solve(X, y)
     for _ in range(iters):
         resid = y - X @ beta
         mad = float(np.median(np.abs(resid - np.median(resid))))
@@ -801,10 +849,7 @@ def _huber_resid(y: np.ndarray, X: np.ndarray, *, c: float = 1.345, iters: int =
             break
         u = resid / scale
         w = np.where(np.abs(u) <= c, 1.0, c / np.maximum(np.abs(u), 1e-12))
-        sw = np.sqrt(w)
-        Xw = X * sw[:, None]
-        yw = y * sw
-        beta, *_ = np.linalg.lstsq(Xw, yw, rcond=None)
+        beta = _gram_solve(X, y, w)
     return y - X @ beta
 
 
@@ -907,8 +952,9 @@ def run_exp3_neutralization(
     weekly_residual_rows: dict[str, list[tuple[int, int, float]]] = {
         _v: [] for _v in variants
     }
-    for di in days:
-        base_ok = (
+
+    def _base_ok_row(di: int) -> np.ndarray:
+        return (
             elig[di]
             & np.isfinite(a_liq[di])
             & np.isfinite(cap[di])
@@ -917,6 +963,49 @@ def run_exp3_neutralization(
             & np.isfinite(fwd[di])
             & (ind[di] > 0)
         )
+
+    # The engine's first rebalance uses the signal date immediately before the
+    # window (e.g. 2015-12-31 -> execution 2016-01-04).  Compute OLS-level
+    # weekly residuals for those pre-window signal rows so the neutralised
+    # override panels cover the first rebalance; they are excluded from the
+    # in-window IC / Fama-MacBeth statistics.
+    for di in sorted(r for r in sig_rows_set if r < start_row and 0 <= r < panel.n_days):
+        cols = np.flatnonzero(_base_ok_row(di))
+        if len(cols) < 60:
+            continue
+        liq = a_liq[di, cols].astype(np.float64)
+        x_cap = cap[di, cols].astype(np.float64)
+        x_price = p_price[di, cols].astype(np.float64)
+        x_vol = vol[di, cols].astype(np.float64)
+        codes = ind[di, cols]
+        uniq_codes = np.unique(codes)
+        dummy = np.zeros((len(cols), len(uniq_codes) - 1), dtype=np.float64)
+        for j, c in enumerate(uniq_codes[1:]):
+            dummy[:, j] = (codes == c).astype(np.float64)
+        _ones = np.ones((len(cols), 1), dtype=np.float64)
+        z_liq = _standardize_cols(liq)
+        z_cap = _standardize_cols(x_cap)
+        z_price = _standardize_cols(x_price)
+        z_vol = _standardize_cols(x_vol)
+        for vname, exposures in variants.items():
+            if vname == "raw":
+                resid_levels = z_liq[:, 0]
+            else:
+                parts = [_ones]
+                if "cap" in exposures:
+                    parts.append(z_cap)
+                if "price" in exposures:
+                    parts.append(z_price)
+                if "vol" in exposures:
+                    parts.append(z_vol)
+                if "industry" in exposures and dummy.shape[1] > 0:
+                    parts.append(dummy)
+                _, resid_levels, _ = _ols_fit(z_liq[:, 0], np.hstack(parts))
+            for _j, _c in enumerate(cols):
+                weekly_residual_rows[vname].append((di, int(_c), float(resid_levels[_j])))
+
+    for di in days:
+        base_ok = _base_ok_row(di)
         cols = np.flatnonzero(base_ok)
         if len(cols) < 60:
             continue
@@ -1106,7 +1195,10 @@ def run_exp3_neutralization(
             )
     for (vname, meth), es in sorted(extreme_series.items()):
         arr = np.asarray(es, dtype=np.float64)
-        for label, idx in (("top30_most_illiquid", 0), ("bottom30_most_liquid", 1)):
+        # Direction-neutral labels: group 0 = top-30 highest residual of the
+        # analysed factor, group 1 = bottom-30 lowest residual (for low-amount
+        # factors high residual = more liquid; for Amihud high = more illiquid).
+        for label, idx in (("top30_high_residual", 0), ("bottom30_low_residual", 1)):
             s = arr[:, idx]
             nw = newey_west_tstat(s, lag=horizon - 1)
             extreme_records.append(

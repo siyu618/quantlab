@@ -293,29 +293,96 @@ def _write_exp10_job(out: Path, name: str, records: list[dict]) -> None:
             fh.write(json.dumps(r) + "\n")
 
 
-def test_exp10_summary_refuses_mixed_fingerprints(tmp_path: Path) -> None:
+def _exp10_synthetic_env(tmp_path: Path, *, n_seeds: int = 1):
+    from quantlab.experiments.fingerprint import compute_implementation_fingerprint
+
     store = DataStore(Settings(data_dir=tmp_path / "data", artifacts_dir=tmp_path / "artifacts"))
+    store.init()
     out = tmp_path / "artifacts" / "experiments" / "phase3_2"
     (out / "runs").mkdir(parents=True, exist_ok=True)
+    fp = compute_implementation_fingerprint().fingerprint
+    dv = store.compute_data_version(record=False)
     (out / "runs" / "p32_exp0_repro_low_liquidity_td.json").write_text(
-        json.dumps({"run_id": "exp0", "metrics": {"cumulative_return": 0.5, "annualized_return": 0.1, "sharpe": 0.8, "max_drawdown": -0.2}})
+        json.dumps(
+            {
+                "run_id": "exp0",
+                "status": "ok",
+                "implementation_fingerprint": fp,
+                "data_version": dv,
+                "metrics": {
+                    "cumulative_return": 0.5,
+                    "annualized_return": 0.1,
+                    "sharpe": 0.8,
+                    "max_drawdown": -0.2,
+                },
+            }
+        )
     )
-    exp = {"config_hash": "cfg", "start": "2024-01-01", "end": "2024-12-31"}
-    base = {
+    exp = {
+        "config_hash": "cfg",
+        "start": "2024-01-01",
+        "end": "2024-12-31",
+        "exp10": {"seeds": n_seeds, "buckets": 5, "variants": {"cap": {"variables": ["market_cap"]}}},
+    }
+    rec = {
         "status": "ok",
-        "data_version": "dv_test",
+        "implementation_fingerprint": fp,
+        "data_version": dv,
         "config": {"strategy": "matched_random"},
         "tags": {"variant": "cap", "seed": 0, "variables": ["market_cap"]},
-        "metrics": {"cumulative_return": 0.1, "annualized_return": 0.02, "sharpe": 0.3, "max_drawdown": -0.1},
+        "metrics": {
+            "cumulative_return": 0.1,
+            "annualized_return": 0.02,
+            "sharpe": 0.3,
+            "max_drawdown": -0.1,
+        },
+        "info": {"matched_random": {"rebalances": 1, "targets": 30, "exact": 28, "fallback_first_var": 2, "fallback_uniform": 0}},
     }
-    _write_exp10_job(out, "exp10_matched_s0of2", [{**base, "run_id": "a", "implementation_fingerprint": "fp1"}])
+    return store, out, exp, rec, fp, dv
+
+
+def test_exp10_summary_refuses_mixed_fingerprints(tmp_path: Path) -> None:
+    store, out, exp, rec, fp, dv = _exp10_synthetic_env(tmp_path)
+    _write_exp10_job(out, "exp10_matched_s0of2", [{**rec, "run_id": "p32_exp10_cap_s000"}])
     summ = summarize_exp10(store, exp)
     assert summ["variants"]["cap"]["n_runs"] == 1
+    assert summ["variants"]["cap"]["matching_stats"]["exact"] == 28
+    assert summ["variants"]["cap"]["matching_stats"]["fallback_first_var"] == 2
     assert summ["variants"]["cap"]["metrics"]["cumulative_return"]["empirical_percentile_of_low_liquidity"] == pytest.approx(100.0)
     # empirical p one-sided = (1 + #{random >= 0.5})/(1+1) = 0.5 (LL outperforms random)
     assert summ["variants"]["cap"]["metrics"]["cumulative_return"]["empirical_p_value_outperform"] == pytest.approx(0.5)
-    _write_exp10_job(out, "exp10_matched_s1of2", [{**base, "run_id": "b", "implementation_fingerprint": "fp2"}])
+    # a record from another implementation fingerprint in a second shard is rejected
+    _write_exp10_job(
+        out,
+        "exp10_matched_s1of2",
+        [{**rec, "run_id": "p32_exp10_cap_s001", "implementation_fingerprint": "fp_other"}],
+    )
     with pytest.raises(QuantlabError, match="mix implementation fingerprints"):
+        summarize_exp10(store, exp)
+
+
+def test_exp10_summary_rejects_stale_and_incomplete_shards(tmp_path: Path) -> None:
+    store, out, exp, rec, fp, dv = _exp10_synthetic_env(tmp_path, n_seeds=2)
+    # only 1 of 2 expected runs -> incomplete
+    _write_exp10_job(out, "exp10_matched_s0of2", [{**rec, "run_id": "p32_exp10_cap_s000"}])
+    with pytest.raises(QuantlabError, match="incomplete"):
+        summarize_exp10(store, exp)
+    # second run added but old implementation fingerprint -> stale (not silently reused)
+    _write_exp10_job(
+        out,
+        "exp10_matched_s1of2",
+        [{**rec, "run_id": "p32_exp10_cap_s001", "implementation_fingerprint": "fp_old"}],
+    )
+    with pytest.raises(QuantlabError, match="mix implementation fingerprints"):
+        summarize_exp10(store, exp)
+    # both runs with the old fingerprint -> rejected as stale
+    (out / "jobs" / "exp10_matched_s0of2" / "results.jsonl").write_text(
+        json.dumps({**rec, "run_id": "p32_exp10_cap_s000", "implementation_fingerprint": "fp_old"}) + "\n"
+    )
+    (out / "jobs" / "exp10_matched_s1of2" / "results.jsonl").write_text(
+        json.dumps({**rec, "run_id": "p32_exp10_cap_s001", "implementation_fingerprint": "fp_old"}) + "\n"
+    )
+    with pytest.raises(QuantlabError, match="stale"):
         summarize_exp10(store, exp)
 
 
@@ -411,12 +478,64 @@ def test_research_panel_eligibility_min_listing_days() -> None:
         date_to_row={d: i for i, d in enumerate(dates)},
     )
     elig = panel.eligibility(st_source="legacy", min_listing_days=10)
-    # first eligible row has calendar age 10 (row index 10)
-    assert not elig[:10].any()
-    assert elig[10:].all()
+    # Engine convention: listing_days = sig_list_pos - list_pos = row + 1 - 0
+    # (the signal day itself counts), so the first eligible row is index 9.
+    assert not elig[:9].any()
+    assert elig[9:].all()
     assert el_ok(panel, min_listing_days=0)
 
 
 def el_ok(panel, **kwargs):
     e = panel.eligibility(st_source="legacy", **kwargs)
     return bool(e.all())
+
+
+def test_exp3_solvers_match_lstsq_and_handle_rank_deficiency() -> None:
+    from quantlab.experiments.low_liquidity_research import _huber_resid, _ols_fit
+
+    rng = np.random.default_rng(0)
+    X = np.column_stack([np.ones(200), rng.normal(size=(200, 4))])
+    beta_true = np.array([1.0, 2.0, -1.0, 0.5, 0.0])
+    y = X @ beta_true + rng.normal(scale=0.1, size=200)
+    beta, resid, r2 = _ols_fit(y, X)
+    beta_ref, *_ = np.linalg.lstsq(X, y, rcond=None)
+    assert np.allclose(beta, beta_ref, atol=1e-9)
+    assert np.allclose(resid, y - X @ beta_ref, atol=1e-9)
+    assert 0.0 < r2 <= 1.0
+    # rank-deficient design (zero column, as with an empty industry dummy)
+    Xz = np.column_stack([X, np.zeros(200)])
+    bz, rz, _ = _ols_fit(y, Xz)
+    assert np.isfinite(bz).all() and np.isfinite(rz).all()
+    # Huber IRLS residuals: finite, non-zero spread; outliers keep large residuals
+    # (down-weighted) while the inlier fit stays close to the uncorrupted fit
+    y_out = y.copy()
+    y_out[:5] += 100.0
+    hr = _huber_resid(y_out, X)
+    assert np.isfinite(hr).all() and float(np.std(hr)) > 0
+    assert float(np.max(np.abs(hr[:5]))) > 90.0
+    assert float(np.std(hr[5:])) < 1.0
+
+
+def test_shadow_provenance_change_is_identical_content_not_overwrite(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import quantlab.experiments.shadow as shadow_mod
+
+    store, seed = _synth_store(tmp_path)
+    dates = seed["provider"].dates[40:42]
+    res = generate_predictions(store, dates=dates, top_n=2, min_listing_days=0)
+    assert res["created"] == len(dates)
+    before = {p["signal_date"]: p for p in list_predictions(store)}
+    # Simulate a code-fingerprint change: same PIT prediction content, new provenance.
+    orig = shadow_mod._impl_meta
+    monkeypatch.setattr(
+        shadow_mod,
+        "_impl_meta",
+        lambda: {**orig(), "implementation_fingerprint": "fingerprint_new", "git_commit": "deadbeef"},
+    )
+    res2 = generate_predictions(store, dates=dates, top_n=2, min_listing_days=0)
+    assert res2["created"] == 0
+    assert res2["already_identical_content"] == len(dates)
+    after = {p["signal_date"]: p for p in list_predictions(store)}
+    for d in before:
+        assert after[d]["implementation_fingerprint"] == before[d]["implementation_fingerprint"]
+        assert after[d]["symbols"] == before[d]["symbols"]
+        assert after[d]["factor_values"] == before[d]["factor_values"]
