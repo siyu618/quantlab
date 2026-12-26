@@ -572,27 +572,45 @@ def build_answers(store: DataStore, exp: dict[str, Any], d: dict[str, Any] | Non
     def _fm(model: str, tr: str = "raw") -> dict[str, Any]:
         return next((x for x in fm if x.get("model") == model and x.get("transform") == tr), {})
     fm1, fm2 = _fm("M1_liq"), _fm("M2_liq_cap")
+    factor_name = str(e3.get("factor") or "amihud_20")
+    low_amount_factor = factor_name.startswith(("amount", "turnover", "volume"))
+    direction_note = (
+        "方向说明：低成交额因子数值越小越不流动，负 Rank IC/负斜率表示低成交额→更高前瞻收益；"
+        if low_amount_factor
+        else "方向说明：Amihud 数值越大越不流动，正 Rank IC/正斜率表示越不流动→更高前瞻收益；"
+    )
+    alt_model = e3.get("alt_model_summary") or {}
+    alt_ic = alt_model.get("ic") or []
+    def _alt_ic(variant: str, method: str = "ols") -> dict[str, Any]:
+        return next((x for x in alt_ic if x.get("variant") == variant and x.get("method") == method), {})
     if rA or rB:
         add(
             "收益来自低流动性还是小市值？",
             f"同期同口径：A 低成交额累计 {_pct((rA or {}).get('cumulative_return'))}（年化 {_pct((rA or {}).get('annualized_return'))}，Sharpe {_ratio((rA or {}).get('sharpe'))}）；"
             f"B 最小总市值累计 {_pct((rB or {}).get('cumulative_return'))}（年化 {_pct((rB or {}).get('annualized_return'))}，Sharpe {_ratio((rB or {}).get('sharpe'))}）；"
             f"C 最小流通市值累计 {_pct((rC or {}).get('cumulative_return'))}（若为 - 则数据不可得）。"
-            f"未中性化 IC(amihud_20)={_ratio(ic_raw.get('rank_ic_mean'), 4)}（HAC t={_ratio(ic_raw.get('rank_ic_hac_t'), 2)}）；"
+            f"未中性化 IC({factor_name})={_ratio(ic_raw.get('rank_ic_mean'), 4)}（HAC t={_ratio(ic_raw.get('rank_ic_hac_t'), 2)}）；"
             f"控制市值后 cap_neutral Rank IC={_ratio(ic_cap.get('rank_ic_mean'), 4)}（HAC t={_ratio(ic_cap.get('rank_ic_hac_t'), 2)}）。"
-            f"看双重排序热力图（第8节）可判别同市值桶内低流动性是否仍单调。",
+            f"{direction_note}看双重排序热力图（第8节）可判别同市值桶内低流动性是否仍单调。",
         )
     else:
         add("收益来自低流动性还是小市值？", "实验1/3尚未运行。")
     # 4
+    alt_txt = ""
+    if alt_model:
+        _ar, _ac = _alt_ic("raw"), _alt_ic("cap_neutral")
+        alt_txt = (
+            f"补充因子 {alt_model.get('factor')}：未中性化 Rank IC={_ratio(_ar.get('rank_ic_mean'), 4)}（HAC t={_ratio(_ar.get('rank_ic_hac_t'), 2)}），"
+            f"市值中性化 Rank IC={_ratio(_ac.get('rank_ic_mean'), 4)}（HAC t={_ratio(_ac.get('rank_ic_hac_t'), 2)}）。"
+        )
     add(
         "控制市值后是否存在独立预测能力？",
-        f"中性化（逐日截面回归，不使用未来参数）：cap_neutral Rank IC={_ratio(ic_cap.get('rank_ic_mean'), 4)}，HAC t={_ratio(ic_cap.get('rank_ic_hac_t'), 2)}，p={_ratio(ic_cap.get('rank_ic_hac_p'), 4)}；"
-        f"cap+industry+price+vol 联合中性化 Rank IC={_ratio(ic_cipv.get('rank_ic_mean'), 4)}，HAC t={_ratio(ic_cipv.get('rank_ic_hac_t'), 2)}；"
+        f"主因子 {factor_name}。中性化（逐日截面回归，不使用未来参数）：cap_neutral Rank IC={_ratio(ic_cap.get('rank_ic_mean'), 4)}，HAC t={_ratio(ic_cap.get('rank_ic_hac_t'), 2)}，p={_ratio(ic_cap.get('rank_ic_hac_p'), 4)}；"
+        f"cap+industry+price+vol 联合中性化 Rank IC={_ratio(ic_cipv.get('rank_ic_mean'), 4)}，HAC t={_ratio(ic_cipv.get('rank_ic_hac_t'), 2)}，p={_ratio(ic_cipv.get('rank_ic_hac_p'), 4)}；"
         f"Fama-MacBeth 流动性斜率：仅流动性模型 {_ratio(fm1.get('liq_slope_mean'), 4)}（HAC t={_ratio(fm1.get('liq_slope_hac_t'), 2)}），"
         f"加入 log 市值后 {_ratio(fm2.get('liq_slope_mean'), 4)}（HAC t={_ratio(fm2.get('liq_slope_hac_t'), 2)}）；"
         f"cap_industry_neutral IC={_ratio(ic_ci.get('rank_ic_mean'), 4)}（t={_ratio(ic_ci.get('rank_ic_hac_t'), 2)}）。"
-        f"独立预测能力以统计显著性为准，不预设方向。",
+        f"{direction_note}{alt_txt}独立预测能力以统计显著性为准，不预设方向。",
     )
     # 5
     e5 = d.get("exp5") or {}
@@ -669,7 +687,14 @@ def build_answers(store: DataStore, exp: dict[str, Any], d: dict[str, Any] | Non
             + " / ".join(
                 _pct(r.get("cumulative_return")) for r in (e6.get("delisting_haircut_stress") or []) if float(r.get("delisting_haircut", -1)) in (0.25, 0.5, 0.75, 1.0)
             )
-            + "。",
+            + "。"
+            + (
+                "注意：BaoStock 覆盖失败集中在特定代码段（"
+                + "、".join(f"{k}:{v}" for k, v in ((e6.get("bao_failed_prefix_bias") or {}).get("prefix_counts") or {}).items())
+                + "），对照 C 的“ST 未知”排除集带有代码段偏差，不是随机未知样本。"
+                if (e6.get("bao_failed_prefix_bias") or {}).get("prefix_counts")
+                else ""
+            ),
         )
     else:
         add("排除历史ST和停复牌风险后表现如何？", "实验6尚未运行。")
@@ -766,7 +791,8 @@ def build_answers(store: DataStore, exp: dict[str, Any], d: dict[str, Any] | Non
         add(
             "是否能够跑赢同市值匹配随机组合？",
             "按风格匹配变量的经验分位/单侧 p 值（越大/越小越支持跑赢）：" + "；".join(parts) + "。"
-            "同市值匹配随机与全市场随机基准严格区分；完整分布见第21节。",
+            "同市值匹配随机与全市场随机基准严格区分；匹配粒度是按匹配变量的全市场五分位桶（如流动性桶=成交额最低20%），"
+            "目标为桶内最低30名，因此对照包含“桶内极端尾部”效应而非精确同排名匹配；完整分布与匹配回退统计见第21节。",
         )
     else:
         add("是否能够跑赢同市值匹配随机组合？", "实验10尚未运行。")
@@ -780,10 +806,15 @@ def build_answers(store: DataStore, exp: dict[str, Any], d: dict[str, Any] | Non
     cons = ((d.get("exp11") or {}).get("shadow") or {}).get("consistency_vs_exp0_signals") or {}
     if cons:
         parts.append(f"shadow 日度预测在共有信号日与 exp0 引擎选股完全一致比例={_ratio(cons.get('exact_match_ratio'), 4)}")
-    parts.append("前视/截断、双重排序 PIT、中性化逐日回归、成交约束与账本独立测试均通过（见 tests/ 与独立审查）")
+    parts.append("前视/截断、双重排序 PIT、中性化逐日回归、成交约束与账本独立测试均通过（见 tests/ 与 docs/PHASE3_2_REVIEW.md）")
     add(
         "是否发现任何回测逻辑错误？",
-        "；".join(parts) + "。未发现导致原始收益虚增的会计/撮合/前视错误；但发现固定滑点明显低估低流动性成交成本（见第16–18节），这是模型假设而非代码错误。",
+        "；".join(parts)
+        + f"。独立审查未发现导致原始 {_pct(obs.get('cumulative_return'))} 收益虚增的会计/撮合/前视错误（exp0 与 Phase 3.1 artifact 逐项一致）；"
+        "审查发现并已修复：exp3 残差面板在批处理因共享因子缓存键未含 override 身份而可能全部复用 raw 结果（已加 override/reference 缓存键与回归测试）、"
+        "exp3 残差面板遗漏窗口前首个信号日、研究层股票池年龄/退市/ST 边界与引擎不一致、exp10 汇总未校验实现指纹/数据版本/完整性、"
+        "ADV20 参与率上限对近期有停牌的股票误拒单（已改为缺失日按零成交额计入 20 日均值）。"
+        "仍存在的是模型假设问题：固定滑点低估低流动性成交成本、无开盘集合竞价量、冲击模型未校准（见第16–18节）。",
     )
     # 16
     add(
@@ -861,8 +892,9 @@ def _hero_html(store: DataStore, exp: dict[str, Any], d: dict[str, Any]) -> str:
                 f"{retained:.1f}%" if retained is not None else "-",
             ]
         )
+    hero_base = _pct(obs.get("cumulative_return")) if obs else "318.73%"
     intro = (
-        f"<div class='hero'><div class='hero-q'>318.73% 的历史累计收益，在不同现实约束下还能保留多少？</div>"
+        f"<div class='hero'><div class='hero-q'>{_esc(hero_base)} 的历史累计收益，在不同现实约束下还能保留多少？</div>"
         f"<p>原始冻结配置复现累计 <b>{_pct(obs.get('cumulative_return'))}</b>（年化 {_pct(obs.get('annualized_return'))}，Sharpe {_ratio(obs.get('sharpe'))}，"
         f"最大回撤 {_pct(obs.get('max_drawdown'))}）。下表把同一策略置于滑点、成交参与率、市场冲击、保守成交、延迟/分批、资金规模、"
         f"ST/停复牌/低价过滤、退市折价、事后剔除高贡献股票、调仓频率/持仓数量、匹配随机等现实约束下的实测结果并列；"
@@ -1285,6 +1317,7 @@ def _sec_neutralization(store: DataStore, exp: dict[str, Any], d: dict[str, Any]
     e3 = d.get("exp3")
     if not e3:
         return MISSING
+    factor_name = str(e3.get("factor") or "amihud_20")
     ic = e3.get("ic") or []
     rows = []
     for r in ic:
@@ -1297,8 +1330,9 @@ def _sec_neutralization(store: DataStore, exp: dict[str, Any], d: dict[str, Any]
             ]
         )
     parts = [
-        "<p>逐日横截面中性化回归（不使用任何未来收益或全样本参数）：先对流动性因子做水平/秩变换，再对当时已公开的暴露（log 市值、CSRC 行业哑变量、log 价格、20日波动率）回归取残差；"
-        "IC 为残差与执行感知前瞻5日收益（次日开盘→t+5收盘，停牌按最后有效收盘标记）的 Pearson/Rank 相关；HAC 滞后阶数=h-1=4，另给 block bootstrap 显著性。</p>",
+        f"<p>逐日横截面中性化回归（不使用任何未来收益或全样本参数）：先对流动性因子 <b>{_esc(factor_name)}</b> 做水平/秩变换，再对当时已公开的暴露（log 市值、CSRC 行业哑变量、log 价格、20日波动率）回归取残差；"
+        "IC 为残差与执行感知前瞻5日收益（次日开盘→t+5收盘，停牌按最后有效收盘标记）的 Pearson/Rank 相关；HAC 滞后阶数=h-1=4，另给 block bootstrap 显著性。"
+        "方向说明：低成交额因子（amount_mean_20）数值越低越不流动，因此负的 IC/斜率表示低成交额→更高的前瞻收益；Amihud 因子（若作为补充因子列示）数值越高越不流动，正的 IC 表示高非流动性→更高收益。</p>",
         _table(["变体", "方法", "样本日", "IC", "Rank IC", "Rank ICIR", "HAC t", "HAC p", "Bootstrap t", "平均 R²", "残差 std"], rows),
     ]
     # bar chart rank_ic by variant for ols
@@ -1309,7 +1343,7 @@ def _sec_neutralization(store: DataStore, exp: dict[str, Any], d: dict[str, Any]
             xs = [str(r.get("variant")) for r in ols if r.get("method") == meth]
             ys = [_f(r.get("rank_ic_mean")) for r in ols if r.get("method") == meth]
             fig.add_trace(go.Bar(x=xs, y=ys, name=meth, marker_color=color))
-        fig = _set_style(fig, "中性化前后 Rank IC 对比（amihud_20，5日执行感知前瞻收益）", height=400)
+        fig = _set_style(fig, f"中性化前后 Rank IC 对比（{factor_name}，5日执行感知前瞻收益）", height=400)
         fig.update_layout(barmode="group")
         parts.append(_fig_html(fig, "p32-ic-bar"))
     # group returns
@@ -1328,8 +1362,20 @@ def _sec_neutralization(store: DataStore, exp: dict[str, Any], d: dict[str, Any]
             parts.append(_fig_html(fig, f"p32-ic-group-{meth}"))
     ext = _rows_of(d.get("exp3_extreme"))
     if ext:
-        rows = [[str(r.get("variant")), str(r.get("method")), str(r.get("tail")), _pct(r.get("mean_5d_return"), 3), _ratio(r.get("hac_t"), 2), _ratio(r.get("hac_p"), 4)] for r in ext if r.get("method") == "ols"]
-        parts.append("<h3>极端排名收益（Top30 最不流动 vs Bottom30 最流动）</h3>" + _table(["变体", "方法", "尾端", "平均5日收益", "HAC t", "HAC p"], rows))
+        def _tail_label(tail: Any) -> str:
+            t = str(tail)
+            low_amount = factor_name.startswith(("amount", "turnover", "volume"))
+            if t == "top30_high_residual":
+                return "Top30 高残差（更流动）" if low_amount else "Top30 高残差（更不流动）"
+            if t == "bottom30_low_residual":
+                return "Bottom30 低残差（更不流动）" if low_amount else "Bottom30 低残差（更流动）"
+            if t == "top30_most_illiquid":
+                return "Top30 最不流动"
+            if t == "bottom30_most_liquid":
+                return "Bottom30 最流动"
+            return t
+        rows = [[str(r.get("variant")), str(r.get("method")), _tail_label(r.get("tail")), _pct(r.get("mean_5d_return"), 3), _ratio(r.get("hac_t"), 2), _ratio(r.get("hac_p"), 4)] for r in ext if r.get("method") == "ols"]
+        parts.append("<h3>极端排名收益（残差最高30 vs 最低30）</h3>" + _table(["变体", "方法", "尾端", "平均5日收益", "HAC t", "HAC p"], rows))
     coll = e3.get("collinearity") or {}
     if coll.get("mean_vif"):
         vif_rows = [[k, _ratio(v, 2)] for k, v in (coll.get("mean_vif") or {}).items()]
@@ -1376,8 +1422,24 @@ def _sec_incremental(store: DataStore, exp: dict[str, Any], d: dict[str, Any]) -
     bt = e3.get("portfolio_backtest") or []
     if bt:
         rows = [[str(r.get("variant")), _pct(r.get("cumulative_return")), _pct(r.get("annualized_return")), _ratio(r.get("sharpe")), _pct(r.get("max_drawdown")), _ratio(r.get("turnover_annualized"), 1), _num(r.get("total_costs"), 0), _ratio(r.get("avg_position_count"), 1)] for r in bt]
-        parts.append("<h3>中性化因子组合回测（top30 等权、周频、同一引擎）</h3>" + _table(["变体", "累计", "年化", "Sharpe", "最大回撤", "年化换手", "总成本", "平均持仓数"], rows))
+        parts.append("<h3>中性化因子组合回测（top30 等权、周频、同一引擎；OLS 水平残差）</h3>" + _table(["变体", "累计", "年化", "Sharpe", "最大回撤", "年化换手", "总成本", "平均持仓数"], rows))
         parts.append(f"<p class='muted'>{_esc(e3.get('engine_note') or '')}</p>")
+    alt = e3.get("alt_model_summary") or {}
+    if alt:
+        alt_ic = alt.get("ic") or []
+        alt_rows = [
+            [str(r.get("variant")), str(r.get("method")), str(r.get("n_dates")), _ratio(r.get("rank_ic_mean"), 4), _ratio(r.get("rank_ic_hac_t"), 2), _ratio(r.get("rank_ic_hac_p"), 4)]
+            for r in alt_ic if r.get("method") in ("ols", "rank_ols")
+        ]
+        alt_bt = alt.get("portfolio_backtest") or []
+        alt_bt_rows = [[str(r.get("variant")), _pct(r.get("cumulative_return")), _pct(r.get("annualized_return")), _ratio(r.get("sharpe")), _pct(r.get("max_drawdown")), _ratio(r.get("turnover_annualized"), 1)] for r in alt_bt]
+        parts.append(
+            f"<h3>补充流动性因子：{_esc(str(alt.get('factor')))}（{_esc(str(alt.get('strategy')))}）</h3>"
+            + "<p>作为稳健性补充：同一套逐日横截面中性化与 Fama-MacBeth 检验，单独存放于 <code>exp3_alt/</code>，不与主因子混合。"
+            "Amihud 因子数值越高越不流动，正 Rank IC / 正斜率表示越不流动→越高前瞻收益。</p>"
+            + _table(["变体", "方法", "样本日", "Rank IC", "HAC t", "HAC p"], alt_rows)
+            + ("<h3>补充因子中性化组合回测</h3>" + _table(["变体", "累计", "年化", "Sharpe", "最大回撤", "年化换手"], alt_bt_rows) if alt_bt_rows else "")
+        )
     return "".join(parts)
 
 
@@ -1982,7 +2044,9 @@ def _sec_limitations(store: DataStore, exp: dict[str, Any], d: dict[str, Any]) -
         "无历史开盘集合竞价成交量：保守开盘模型只能以“使用前日成交量参与率上限、且开盘理论涨跌停不可成交”实现，不能精确估计开盘可成交额度。",
         "市场冲击模型为压力测试假设（Y 为情景参数），没有可靠校准数据；资金容量结果不代表真实容量。",
         "无退市公告精确披露日、壳价值/重组事件标注、逐日证券简称变更（仅 SH/SZ 部分），无法直接判定收益是否来自壳价值或重组。",
-        "2016–2025 已被反复研究；2026 行情已入库并有覆盖报告，不能宣称任何已加载区间为独立保留集。前瞻验证从下一未入库交易日起算，目前仅有 1 条待验证预测。",
+        "2016–2025 已被反复研究；2026 行情已入库并有覆盖报告，不能宣称任何已加载区间为独立保留集。"
+        f"前瞻验证从下一未入库交易日起算，当前待验证预测 {((gov.get('shadow') or {}).get('validation') or {}).get('n_pending')} 条"
+        f"（仓库最新行情 {(gov.get('prospective_validation') or {}).get('latest_available_bar_date')}）。",
     ]
     audit = gov.get("data_audit") or {}
     if audit:
@@ -2036,7 +2100,7 @@ def build_report_html(store: DataStore, exp: dict[str, Any], d: dict[str, Any] |
     d["_answers"] = answers
     sections: list[tuple[str, str]] = [
         ("1. 核心研究结论", _sec_summary(store, exp, d, answers)),
-        ("2. 原始318.73%收益复现", _sec_exp0(store, exp, d)),
+        (f"2. 原始{_pct(_exp0_observed(d).get('cumulative_return'))}收益复现" if _exp0_observed(d) else "2. 原始318.73%收益复现", _sec_exp0(store, exp, d)),
         ("3. 数据质量与覆盖情况", _sec_data_quality(store, exp, d)),
         ("4. 历史市值数据质量", _sec_market_cap_quality(store, exp, d)),
         ("5. 流动性和市值相关性", _sec_corr(store, exp, d)),
@@ -2103,7 +2167,7 @@ def build_summary_md(store: DataStore, exp: dict[str, Any], d: dict[str, Any] | 
         f"- 原始低流动性策略复现：累计 **{_pct(obs.get('cumulative_return'))}**，年化 **{_pct(obs.get('annualized_return'))}**，"
         f"Sharpe **{_ratio(obs.get('sharpe'))}**，最大回撤 **{_pct(obs.get('max_drawdown'))}**。",
         "",
-        "## 核心问题：318.73% 在不同现实约束下还能保留多少？",
+        f"## 核心问题：{_pct(obs.get('cumulative_return')) if obs else '318.73%'} 在不同现实约束下还能保留多少？",
         "",
         "| 现实约束 / 情景 | 累计收益 | 年化收益 | Sharpe | 最大回撤 | 累计保留比例 |",
         "|---|---:|---:|---:|---:|---:|",

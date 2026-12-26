@@ -60,8 +60,32 @@ def _canonical(payload: dict[str, Any]) -> str:
     return json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
 
 
+# Prediction content is immutable.  Provenance metadata (implementation
+# fingerprint / git commit and the volatile generation timestamp or snapshot
+# marker) may legitimately differ when the same PIT signal is regenerated under
+# a newer code version; in that case the historical file is left untouched and
+# reported as "identical_content" (never overwritten).
+_PREDICTION_CONTENT_KEYS: tuple[str, ...] = (
+    "schema",
+    "signal_date",
+    "target_date",
+    "strategy",
+    "factor",
+    "params",
+    "symbols",
+    "factor_values",
+    "n_eligible",
+    "eligible_universe_sha256",
+    "data_version",
+    "mode",
+)
+_VOLATILE_KEYS: frozenset[str] = frozenset(
+    {"generated_at", "universe_snapshot_status", "universe_snapshot_file"}
+)
+
+
 def _write_once(path: Path, payload: dict[str, Any], *, allow_identical: bool = True) -> str:
-    """Write JSON write-once. Returns 'created' | 'identical'."""
+    """Write JSON write-once. Returns 'created' | 'identical' | 'identical_content'."""
     text = json.dumps(payload, ensure_ascii=False, sort_keys=True, indent=2, default=str)
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
@@ -69,13 +93,22 @@ def _write_once(path: Path, payload: dict[str, Any], *, allow_identical: bool = 
             old = json.loads(path.read_text(encoding="utf-8"))
         except Exception as exc:  # noqa: BLE001
             raise ShadowImmutabilityError(f"existing shadow file is unreadable: {path}") from exc
-        _volatile = {"generated_at", "universe_snapshot_status"}
-        a = {k: v for k, v in old.items() if k not in _volatile}
-        b = {k: v for k, v in payload.items() if k not in _volatile}
-        if _canonical(a) != _canonical(b):
+        old_content = {k: old.get(k) for k in _PREDICTION_CONTENT_KEYS}
+        new_content = {k: payload.get(k) for k in _PREDICTION_CONTENT_KEYS}
+        if _canonical(old_content) != _canonical(new_content):
             raise ShadowImmutabilityError(
                 f"refusing to overwrite existing shadow prediction {path.name}: content differs "
                 f"(old signal_date={old.get('signal_date')}, data_version={old.get('data_version')})"
+            )
+        a = {k: v for k, v in old.items() if k not in _VOLATILE_KEYS}
+        b = {k: v for k, v in payload.items() if k not in _VOLATILE_KEYS}
+        if _canonical(a) != _canonical(b):
+            # Same prediction content, different provenance (e.g. newer code
+            # fingerprint).  Keep the historical record as-is.
+            if allow_identical:
+                return "identical_content"
+            raise ShadowImmutabilityError(
+                f"shadow prediction already exists with different provenance: {path.name}"
             )
         if allow_identical:
             return "identical"
@@ -191,7 +224,7 @@ def generate_predictions(
         signal_dates = list(dates)
     signal_dates = sorted(set(signal_dates))
 
-    created = identical = 0
+    created = identical = identical_content = 0
     skipped: list[str] = []
     n_files = len(signal_dates)
     for idx, sd in enumerate(signal_dates):
@@ -255,10 +288,15 @@ def generate_predictions(
         status = _write_once(_prediction_path(store, sd), payload)
         if status == "created":
             created += 1
-        else:
+        elif status == "identical":
             identical += 1
+        else:
+            identical_content += 1
         if progress is not None and (idx % 200 == 0 or idx == n_files - 1):
-            progress(f"shadow predictions: {idx + 1}/{n_files} (created={created}, identical={identical})")
+            progress(
+                f"shadow predictions: {idx + 1}/{n_files} (created={created}, "
+                f"identical={identical}, identical_content={identical_content})"
+            )
     summary = {
         "status": "completed",
         "schema": SCHEMA,
@@ -266,6 +304,7 @@ def generate_predictions(
         "signal_dates_requested": n_files,
         "created": created,
         "already_identical": identical,
+        "already_identical_content": identical_content,
         "skipped": skipped[:50],
         "n_skipped": len(skipped),
         "data_version": data_version,
