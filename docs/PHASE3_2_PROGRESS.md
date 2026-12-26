@@ -159,3 +159,25 @@ Key findings so far (from artifacts under fingerprint `9cde6780eca359d2`):
 - Remaining: inspect report in Chrome, write PHASE3_2_RESULTS.md and update
   LOW_LIQUIDITY_RESEARCH/MICRO_CAP/EXECUTION_REALISM/STRATEGY_CAPACITY/
   FORWARD_VALIDATION/PERFORMANCE, final full tests + commit + push.
+
+## Session 2 completion (2026-12-26)
+
+- Final implementation fingerprint: see `run_meta.json`
+  (`implementation_fingerprint`, `git_clean_fingerprint`).
+- All experiments exp0–exp11 were regenerated from scratch under the final
+  fingerprint after archiving session-1 artifacts
+  (`artifacts/experiments/phase3_2_pre_fix_9cde6780/`,
+  `artifacts/backtests_pre_fix_9cde6780/`,
+  `artifacts/research/phase3_2/shadow_pre_fix_9cde6780/`).
+- Experiment 3 now runs both primary `amount_mean_20` and complementary
+  `amihud_20` neutralisation (IC/FM/VIF/groups/extremes + 12 engine runs);
+  primary results: raw rank IC −0.0572 (HAC t −10.27), cap-neutral −0.0531
+  (t −10.19), full-control OLS-level +0.0179 vs rank-OLS −0.0185 (Huber
+  insignificant); neutralised long-only residual portfolios lose money except
+  cap-neutral (+26.4% vs raw +318.7%).
+- Shadow ledger regenerated with engine-aligned PIT eligibility; known
+  boundary mismatch dates now match (consistency check in
+  `exp11_governance.json`); write-once protects prediction content.
+- Final verification: ruff clean, full pytest suite pass, report regenerated
+  from artifacts and inspected with headless Chrome, docs updated, branch
+  pushed.
