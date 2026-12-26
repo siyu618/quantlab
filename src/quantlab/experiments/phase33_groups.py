@@ -732,7 +732,7 @@ def run_exp4(
         ev_m = ev_m.with_columns(
             pl.col("date").cast(pl.Date).alias("event_date"),
             pl.col("chg").alias("float_change_pct"),
-        ).filter(pl.col("event_date") >= pl.date(2016, 1, 1) & (pl.col("event_date") <= pl.date(2025, 12, 31)))
+        ).filter((pl.col("event_date") >= pl.date(2016, 1, 1)) & (pl.col("event_date") <= pl.date(2025, 12, 31)))
         ev_m = ev_m.with_columns(
             pl.col("cn_reason").map_elements(_classify_reason, return_dtype=pl.String).alias("event_category")
             if "cn_reason" in ev_m.columns
@@ -845,7 +845,7 @@ def run_exp4(
             pl.col("event_date").cast(pl.Date, strict=False),
             pl.col("announcement_date").cast(pl.Date, strict=False),
         ).drop_nulls("event_date")
-        sdf = sdf.filter(pl.col("event_date") >= pl.date(2016, 1, 1) & (pl.col("event_date") <= pl.date(2025, 12, 31)))
+        sdf = sdf.filter((pl.col("event_date") >= pl.date(2016, 1, 1)) & (pl.col("event_date") <= pl.date(2025, 12, 31)))
         sdf = sdf.unique(subset=["symbol", "event_date"], keep="first")
         sina_event_count = int(sdf.height)
         for rec in sdf.to_dicts():
