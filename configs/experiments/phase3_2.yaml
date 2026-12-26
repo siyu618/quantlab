@@ -1,0 +1,142 @@
+# Phase 3.2 — Low Liquidity & Micro-Cap Alpha Research
+# Pre-registered exploratory research plan (2016–2025; 2016–2025 already viewed
+# in Phase 2/3.1; 2026 is not certified pristine — no holdout claim).
+experiment_id: phase3_2_low_liquidity
+title: "A股低流动性与小微盘效应专项研究 2016—2025"
+research_stage: exploratory
+start: "2016-01-01"
+end: "2025-12-31"
+warmup_calendar_days: 400          # >=250 trading days for 250-day risk factors
+base_warmup_calendar_days: 250     # frozen Phase 3.1 baseline (Exp 0 reproduction)
+benchmark: "000905"
+markets: [SH, SZ]
+artifacts_subdir: phase3_2
+
+# Frozen Phase 3.1 Low Liquidity conditions (Exp 0 reference; never hard-code
+# results — metrics are always measured from the real engine run).
+base_config:
+  initial_capital: 1000000
+  min_listing_days: 250
+  top_n: 30
+  rebalance: weekly
+  rebalance_every_n: 5
+  max_weight: 0.10
+  cash_buffer: 0.01
+  commission_rate: 0.0003
+  min_commission: 5
+  stamp_duty_mode: historical
+  transfer_fee_mode: historical
+  slippage_mode: bps
+  slippage_bps: 5
+  lot_size: 100
+  board_lot_rules: true
+  fill_model: open_full
+  max_participation: 0.10
+  limit_price_model: theoretical
+  enforce_limit_status: true
+  exclude_st: true
+  exclude_suspended: true
+  exclude_zero_volume: true
+  universe_mode: research
+  st_covered_exchanges: [SZ]
+  st_data_source: legacy
+  delisted_policy: settle_last_close
+  delisted_haircut: 0.0
+  stale_valuation_days: 0
+  random_seed: 0
+
+exp0:
+  reference_artifact: "artifacts/backtests/p31_low_liquidity_trading_days"
+  expected:
+    cumulative_return: 3.1873
+    annualized_return: 0.1601
+    sharpe: 0.798
+    max_drawdown: -0.4609833342
+
+exp1:
+  top_n: 30
+  strategies: [A, B, C, D, E, F, G, H, I, J, K, L, M]
+  correlation_factors:
+    [amount_mean_20, market_cap, float_market_cap, raw_close, turnover_mean_20,
+     amihud_20, volatility_20]
+
+exp2:
+  buckets: [5, 10]
+  engine_buckets: [5]
+  sort_pairs:
+    - {id: S1, primary: market_cap, secondary: amount_mean_20, label: "市值 × 成交额"}
+    - {id: S2, primary: amount_mean_20, secondary: market_cap, label: "成交额 × 市值"}
+    - {id: S3, primary: raw_close, secondary: amount_mean_20, label: "股价 × 成交额"}
+    - {id: S4, primary: volatility_20, secondary: amount_mean_20, label: "波动率 × 成交额"}
+
+exp3:
+  factor: amihud_20
+  alt_factor: amount_mean_20
+  horizon_days: 5
+  variants: [raw, cap_neutral, industry_neutral, cap_industry_neutral, cap_industry_price_neutral, cap_industry_price_vol_neutral]
+  robust_methods: [ols, rank_ols, huber_irls]
+  top_n: 30
+
+exp4:
+  exclude_top_ns: [1, 5, 10, 20, 50]
+
+exp5:
+  index_symbols: ["000905", "000852", "932000", "000300"]
+
+exp6:
+  controls:
+    A: "original"
+    B: "exclude_known_st_bao"
+    C: "exclude_st_unknown"
+    D: "exclude_recent_20d_missing"
+    E: "exclude_long_suspension_60d"
+    F: "exclude_resumed_lt_20d"
+    G: "exclude_price_below_2"
+    H: "exclude_price_below_5"
+    I: "min_listing_500"
+    J: "min_listing_750"
+  delist_haircuts: [0.0, 0.25, 0.5, 0.75, 1.0]
+
+exp7:
+  slippage_bps: [0, 5, 10, 20, 30, 50, 100, 200]
+  breakeven_extra_bps: [300, 500, 800, 1200, 2000]
+  participation: [0.001, 0.005, 0.01, 0.02, 0.05, 0.10]
+  impact_y: [0.0, 0.1, 0.25, 0.5, 1.0, 2.0]
+  schedules: [delay_1, delay_2, split_2, split_3, split_5]
+
+exp8:
+  capitals: [100000, 300000, 500000, 1000000, 3000000, 5000000, 10000000,
+             30000000, 50000000, 100000000, 300000000, 500000000, 1000000000]
+  participation: [0.10, 0.01]
+  slippage_bps: 5
+  impact_y_stress: 0.25
+
+exp9:
+  positions: [10, 20, 30, 50, 100, 150, 200, 300, 500]
+  frequencies: [daily, weekly, biweekly, monthly, quarterly, semiannual, annual]
+  percentiles: [0.5, 1.0, 2.0]
+  buffer_multiples: [2]
+  min_hold_days: [20, 60, 120]
+  max_turnover: [0.10, 0.25, 0.50]
+
+exp10:
+  seeds: 100
+  buckets: 5
+  variants:
+    cap: {variables: [market_cap]}
+    industry: {variables: [industry]}
+    price: {variables: [raw_close]}
+    cap_industry: {variables: [market_cap, industry]}
+    cap_volatility: {variables: [market_cap, volatility_20]}
+    liquidity: {variables: [amount_mean_20]}
+    turnover: {variables: [turnover_mean_20]}
+
+exp11:
+  viewed_intervals:
+    - {start: "2015-01-01", end: "2025-12-31", source: "Phase 2/3/3.1 (exploratory; not holdout)"}
+  unverified_pristine: ["2016-2025", "2026 (data loaded in warehouse; coverage reports only)"]
+  forward_validation_start: "2026-12-24"
+  shadow:
+    top_n: 30
+    start: "2016-01-01"
+    end: "2025-12-31"

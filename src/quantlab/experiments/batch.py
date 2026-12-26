@@ -21,6 +21,7 @@ selected representative/extreme runs (via the normal single-run runner).
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import math
 import time
@@ -53,6 +54,24 @@ class BatchTask:
     factor_max_calendar_span: int | None = None
     seed: int | None = None
     tags: dict[str, Any] = field(default_factory=dict)
+    factor_override_panel: pl.DataFrame | None = None
+    override_id: str = ""
+
+    @property
+    def override_hash(self) -> str:
+        if self.factor_override_panel is None:
+            return ""
+        frame = self.factor_override_panel.select(
+            pl.col("symbol").cast(pl.String),
+            pl.col("date").cast(pl.Date),
+            pl.col("factor_value").cast(pl.Float64),
+        ).sort(["symbol", "date"])
+        h = hashlib.sha256()
+        h.update(str(frame.height).encode("utf-8"))
+        if frame.height:
+            row_hashes = frame.hash_rows(seed=0)
+            h.update(row_hashes.to_numpy().tobytes())
+        return h.hexdigest()[:16]
 
     @property
     def config_hash(self) -> str:
@@ -185,6 +204,7 @@ class BatchContext:
         *,
         factor_window_mode: str = "trading_days",
         factor_max_calendar_span: int | None = None,
+        factor_override_panel: pl.DataFrame | None = None,
     ):
         """Run one backtest using shared caches; returns the engine result."""
         prepared, prep_stats, prep_notes = self._prepared(config)
@@ -245,6 +265,7 @@ class BatchContext:
             presence_cache=self.presence_cache,
             factor_reference=factor_reference,
             trading_status_history=trading_status,
+            factor_panel_override=factor_override_panel,
         )
 
 
@@ -473,6 +494,8 @@ class BatchJobRunner:
                 and prev.get("implementation_fingerprint")
                 == self.implementation.fingerprint
                 and prev.get("data_version") == self.context.data_version
+                and prev.get("override_id", "") == task.override_id
+                and prev.get("override_hash", "") == task.override_hash
                 and not force
             ):
                 skipped += 1
@@ -489,6 +512,7 @@ class BatchJobRunner:
                         task.config,
                         factor_window_mode=task.factor_window_mode,
                         factor_max_calendar_span=task.factor_max_calendar_span,
+                        factor_override_panel=task.factor_override_panel,
                     )
                     elapsed = time.perf_counter() - t0
                     err = None
@@ -509,6 +533,8 @@ class BatchJobRunner:
                     "config": task.config.to_dict(),
                     "factor_window_mode": task.factor_window_mode,
                     "factor_max_calendar_span": task.factor_max_calendar_span,
+                    "override_id": task.override_id,
+                    "override_hash": task.override_hash,
                     "metrics": _round_floats(result.metrics),
                     "benchmark_metrics": _round_floats(_compact_benchmark(result.benchmark_metrics)),
                     "comparison": _round_floats(_compact_comparison(result.comparison)),

@@ -616,6 +616,7 @@ def run_portfolio_backtest(
     presence_cache: dict[Any, tuple[np.ndarray, dict[dt.date, int]]] | None = None,
     factor_reference: dict[str, Any] | None = None,
     trading_status_history: pl.DataFrame | None = None,
+    factor_panel_override: pl.DataFrame | None = None,
 ) -> PortfolioBacktestResult:
     t_start = time.perf_counter()
     timings: dict[str, float] = {}
@@ -1047,6 +1048,16 @@ def run_portfolio_backtest(
             snapshot_cache[lookup_key] = snapshot_by_date
 
     def _get_factor_panel(factor_name: str, lookback: int) -> pl.DataFrame:
+        if (
+            factor_panel_override is not None
+            and factor_name == config.factor
+        ):
+            required = {"symbol", "date", "factor_value"}
+            if not required <= set(factor_panel_override.columns):
+                raise BacktestError(
+                    "factor_panel_override must contain symbol, date, factor_value"
+                )
+            return factor_panel_override
         key = (
             factor_name,
             int(lookback),
