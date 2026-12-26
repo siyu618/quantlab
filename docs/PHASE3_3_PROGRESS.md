@@ -1,7 +1,9 @@
 # Phase 3.3 Progress — Float Market Cap Strategy Validation
 
-**Status:** implementation complete; experiments in progress (exp0/audit/exp1/exp2 done; exp3–exp14 running).
-**Branch:** `siyu618/phase3-3-float-cap` (base `44857db`; commits `eb84a36`, `e07a429`, `9366e9b`, `689fb86`+).
+**Status (2026-12-26 23:15 CST):** all code + docs implemented; exp0–exp14 complete except
+exp12 (matched random, 3 shards running ~30% at 23:13; ETA ~25 min) and exp12 summary;
+report regeneration + independent review + final push pending.
+**Branch:** `siyu618/phase3-3-float-cap` (base `44857db`, commits through `21b5cff`+).
 **Data:** `/Users/zhiyutian/quantlab/data`, `dv_2718f96460ed`; artifacts
 `/Users/zhiyutian/quantlab/artifacts`.
 
@@ -9,82 +11,89 @@
 
 | # | Milestone | State | Notes |
 |---|---|---|---|
-| 0 | Read docs/code/tests, baseline `pytest` | done | 309 passed incl. new tests; ruff clean |
+| 0 | Read docs/code/tests, baseline `pytest` | done | baseline 309 passed (with new tests 311+); ruff clean |
 | 1 | Freeze plan: design doc + progress + config | done | `docs/PHASE3_3_DESIGN.md`, `configs/experiments/phase3_3.yaml` |
-| 2 | P0 float-share audit & PIT checks | done (v1) / rerun after delisted-gap edit | exp0 + audit artifacts exist; audit rerun pending |
-| 3 | Experiment 0 exact reproduction | done | A/B/C exact vs Phase 3.2 (diff ≤1e-9); `reference_exact_match=true` |
-| 4 | Experiments 1–13 | running | exp1/exp2 v1 done; exp1 rerun with delisted-gap block; exp3–13 in progress |
-| 5 | Shadow / prospective (exp14) | running | candidate portfolios, generated_at provenance |
-| 6 | Chinese HTML report + summary | pending | 30 sections + 22 questions; update narrative for delisted gap |
-| 7 | Independent review + reference recalculation (≥100 rebalance dates) | pending | fresh-context reviewer |
-| 8 | Docs, skills, push & `git ls-remote` verify | pending | — |
+| 2 | P0 float-share audit & PIT checks | done (clean 79e4) | `audit.json`, `float_shares_audit.json`; delisted coverage gap documented; truncation fixed & verified identical |
+| 3 | Experiment 0 exact reproduction | done (clean 79e4) | A/B/C diff ≤1e-9; `reference_exact_match=true`; preserved `preserved/exp0_reproduction_fingerprint_388a.json` |
+| 4 | Experiments 1–13 | exp1–11,13 done (clean 79e4); exp12 running | exp12 1900 tasks / 3 shards; summary pending |
+| 5 | Shadow / prospective (exp14) | done (clean 79e4) | 30 predictions; 24 historical_replay, 6 backfilled_post_target, 0 true_prospective |
+| 6 | Chinese HTML report + summary | grep pending | report code updated (core conclusions section, delisted gap, Q&A); regenerate after exp12 |
+| 7 | Independent review + reference recalculation | reference done; reviewer running | `scripts/verify_phase33_reference.py`: 511/511 Top30 exact, 10,875/10,875 trades exact, NAV diff 2e-9; `independent_reference_check.json` exists |
+| 8 | Docs, skills, push & `git ls-remote` verify | docs mostly written; pending final updates/push | remaining: RESULTS, REVIEW, PERF append, report inspect, push |
 
-## Key empirical findings so far (all exploratory)
+## Fingerprints & cache hygiene
 
-1. **Exact reproduction**: exp0 reproduces Phase 3.2: A +318.73%, B −27.30%,
-   C +756.57% with zero difference on all metrics (`artifacts/experiments/phase3_3/exp0_reproduction.json`).
-2. **Sina `outstanding_share` semantics**: historical A-share circulating share
-   count in shares (raw 万股 ×10,000), effective-date series; not total, not
-   free-float. Validated vs cninfo effective-date (1% within rate ~85%? full
-   universe 84.8%, sample see audit) and Tencent turnover-implied float
-   (92.7% within 1%, median abs rel error 0.11%, 328k obs, 162 symbols).
-3. **P0 CRITICAL — delisted-symbol coverage gap**: all 253 SH/SZ symbols that
-   delisted on/after 2016-01-01 have bars (437,906 rows) and Baidu-implied
-   total shares, but **zero rows in `float_shares_daily` and zero cninfo float
-   shares**. Therefore `float_market_cap` / `float_ratio` are identically
-   missing for them: C can never select them (0 selected rows), while B selects
-   170 such symbols (4,608 rows) and A also holds them. B's total P&L −272,993
-   CNY splits into non-delisted +1,240,0xx vs delisted −1,513,0xx (delisting
-   settlements −1.524M). C has 0 delisting settlements. This is a structural
-   survivorship asymmetry of the smallest-float-cap universe, not an
-   intentional exclusion.
-   - Lower bound: on 300/511 C rebalances at least one invisible delisted name
-     had total_cap ≤ C's 30th-smallest selected float_cap (mean 2.57 names/date,
-     max 27); since float_cap ≤ total_cap it would necessarily have ranked in
-     the top 30 if float shares existed.
-   - Same-universe B/A/C runs and detailed pnl split are produced by
-     `exp1_delisted_gap.json` (in progress).
-   - Repair path: live Tencent probe returns daily bars + turnover for delisted
-     names (sh600656 60 bars 2015-03-31..2016-05-11; sz000033 30 bars to
-     2017-07-06). Not bulk-merged in Phase 3.3 (warehouse frozen; coverage
-     partial); recorded as gap and Phase 3.5 repair item.
-4. **PIT timing**: Sina share-change date equals cninfo effective_date (68.5%
-   exact, median diff 0d) and is ~3 days earlier than announcement_date;
-   delay sensitivity runs (0/1/5/20 trading days) stored in `audit.json`.
-   Full vs truncated (2020-12-31) engine runs: trades identical; signals
-   identical up to the last fillable signal date (truncated run correctly omits
-   the cutoff-day signal, which fills outside the window).
-5. **B vs C**: Jaccard B–C ~0.026; B median listing age 1,393 td vs C 494 td;
-   C median float ratio 0.295; B ~30% selected rows use estimated total shares
-   and 30% later delist; C 0% later delist by construction (gap above).
-6. **Float ratio / exp2**: float_ratio rank IC 5d 0.0092 (HAC t 3.08), 20d
-   0.0139; coverage ~95.4% mean (lower because delisted names missing).
-7. **exp3 shard 0-3**: 60 tasks; results will be summarized after clean rerun.
-8. **exp11 fix**: Fama-MacBeth regressors now masked by `ok5` (forward-return
-   availability); earlier run crashed with shape mismatch; fix committed.
+- Clean implementation fingerprint (current commits, docs-only commits do not change it):
+  `79e428202ad212e5` (engine_hash `4a82820aa24ff7e1`).
+- Earlier fingerprints: `388a784d865582d4` (through `9366e9b`), `74f36c5d5db99605`
+  (truncation-comparison edit dirty), `1ed111a9f69243be`/`7755d5319289af52` (dirty during
+  scripts/audit edits), `bd68440a40abecb9` (pre-e07a429 exp2 invalid rows).
+- All final artifacts listed below were regenerated under `79e428202ad212e5`
+  (exp0, audit, exp1, exp2, exp3, exp4, exp5, exp6, exp7, exp8, exp9, exp10,
+  exp11, exp13, exp14). exp3/exp4/audit were re-run after their fixes.
+
+## Key findings (final)
+
+1. **Exact reproduction**: A +318.73%, B −27.30%, C +756.57%; zero diff vs Phase 3.2.
+2. **P0 delisted-symbol coverage gap**: 253 SH/SZ delisted 2016+ all have bars
+   (437,906 rows) + Baidu-implied total shares, zero float shares (daily 0, cninfo 0);
+   C holds 0 delisted, B holds 167 (selected rows 30%) with delisted P&L −1,512,969
+   and non-delisted +1,239,976; common float-covered universe rerun:
+   A +456.3%, **B +1194.8%**, C +756.6%. Lower bound: 281/511 rebalances had ≥1
+   invisible delisted name with total_cap ≤ C cutoff (mean 1.96/period, max 27, 1,004 slots).
+3. **Audit**: Sina outstanding_share = historical A-share circulating shares (shares,
+   effective date). cninfo effective-date full universe 1% match 92.2% / 10% 94.4%
+   (2,199,583 obs); Tencent 1% 92.7% (162 symbols, 328,150 obs). Quality labels
+   verified 4,955 / unknown 610 (incl. 341 delisted); validation sample 793 (40 delisted).
+   PIT delay C: 758.5% / 683.4% / 502.5% (1/5/20d). Truncation: trades 4,555 identical,
+   signals 7,650 identical up to 2020-12-25 (cutoff 2020-12-31 day signal unfillable).
+4. **Float ratio (exp2)**: low ratio 30 −9.0%, high ratio 30 +11.2%, low 10% +23.8%,
+   high 10% +35.5%; Rank IC +0.0092 (t=3.08); FR2 within smallest float cap: high
+   ratio bucket best (25.8% vs 9.1%). H5 falsified.
+5. **IPO age (exp3)**: min listing 750/1000/1250 → +1557%/+1822%/+1766% > baseline
+   +757%; 0–250 bucket fixed to +53.0% (bug: listing<10 no limit check gave
+   +655,431,296%; fixed via min_listing_days_effective=10).
+6. **Unlock events (exp4)**: 77,051 float-change events + 766 Sina unlocks (171/436
+   symbols cached); Sina unlock pre20 excess CAR −1.97% (t=−5.11), post20 +1.58%;
+   C selected rows 27.3% pre-60d window (contrib ~33.5%), 51.7% outside.
+7. **Attribution (exp5)**: 436 symbols, 285 win/151 loss; Top10 25.7% of P&L, Top50
+   69.9%; exclude Top20 rerun +542%; HHI pos 0.00997. Top contributor 603280 南方路机 +264,440.
+8. **Yearly / 2024 (exp6)**: 2016 +28.0%, 2017 −24.5%, 2018 +7.3%, 2019 +49.2%,
+   2020 +37.8%, 2021 +33.3%, 2022 +0.6%, 2023 +53.9%, 2024 +13.8%, 2025 +71.1%;
+   2024-01-02..02-07 −47.67% (min day −15.35%); stress no-sell 10d MDD −80.4%.
+9. **Risk filters (exp7)**: exclude ST+ST unknown +680.2%; min_listing 750 +1557.1%;
+   delist haircut 0–100% unchanged (C no delisted holdings); M/N +762.2%.
+10. **Costs (exp8)**: 50bps +418.1%; breakeven ~203.2 bps/side; 200bps +2.1%;
+    ADV cap negligible at 1M; sqrt impact Y=2 +560.7%; delay/split retain 708–948%.
+11. **Capacity (exp9)**: 10万 +627.9% (28.4 positions, 20.2% idle cash), 30万 +707.2%,
+    50万 +728.6%, 100万 +756.3%; 1亿 ADV1% +340.5%; positions 10 +889%, 5 +175%.
+12. **Frequency (exp10)**: daily +1012%, weekly +756.6%, biweekly +609%, monthly
+    +525.0%, quarterly +274%; offsets +757–1127%; buffer2x +401%; min-hold 20/60 +588/398%.
+13. **Neutralisation (exp11)**: raw residual +775.9%; total_cap neutral −1.3%;
+    total_cap+industry +2.0%; full control −25.8%; listing_age neutral +1193.7%.
+    Rank IC raw −0.0184 → total_cap +0.0091 (t=2.86); FM slope rank −0.0035 → +0.0023.
+14. **Multifactor (exp13)**: A Sharpe .898 best; E +669.7% MDD −47.4%; C +438.3% MDD
+    −42.6%; I +239.6% MDD −42.9%; low-vol composites +136–193% MDD −55.1%.
+15. **Shadow (exp14)**: true prospective 0; legacy 2026-12-23 record backfilled_post_target.
+16. **Independent recalculation**: 511/511 exact Top30, factor value diff 0.0, 10,875
+    trades exact (shares/notional/fees), NAV max rel diff 4e-16, final NAV diff 2e-9.
+    Run: `uv run python scripts/verify_phase33_reference.py` → `passed=true`.
+
+## Pending / next actions
+
+1. Finish exp12 (3 shards), run `uv run quantlab phase33 run --groups exp12` summary;
+   inspect matching quality (failure rate, SMD) and answer Q17/Q24.
+2. Regenerate report + summary after exp12; inspect with headless Chrome; verify
+   byte-identical regeneration.
+3. Incorporate independent reviewer findings; fix P0/P1 and rerun affected experiments.
+4. Write `PHASE3_3_RESULTS.md`, `PHASE3_3_REVIEW.md`; append PERFORMANCE; update docs with
+   exp12 numbers; final full `pytest -q` + `ruff check .`; commit; push; `git ls-remote`.
 
 ## Known blockers / gaps
 
-- Eastmoney endpoints rate-limited; Tencent live fetch partially failed
-  (163/436 cached) due to throttling; Tencent coverage partial.
-- Historical free-float shares unavailable (Phase 3.2 gap).
-- Historical float shares for delisted symbols unavailable in warehouse (P0
-  finding above); approximate lower-bound and same-universe diagnostics used.
-- No pristine holdout; all 2016–2025 work is exploratory.
-- No true prospective predictions possible yet (warehouse latest bar
-  2026-12-23; generation 2026-12-26 after 2026-12-24 open).
-
-## Next actions
-
-1. Finish exp3–exp14 clean-fingerprint runs; verify all artifacts.
-2. Run audit group again (delisted_coverage_gap + fixed truncation comparison).
-3. Update report narrative/sections for delisted gap; generate report + summary;
-   inspect with headless Chrome.
-4. Write all Phase 3.3 docs (RESULTS, REVIEW, FLOAT_MARKET_CAP_RESEARCH,
-   FLOAT_SHARES_DATA_AUDIT, FLOAT_RATIO_RESEARCH, IPO_AGE_RESEARCH,
-   UNLOCK_EVENT_RESEARCH, FLOAT_CAP_EXECUTION_REALISM, FLOAT_CAP_ATTRIBUTION,
-   MULTIFACTOR_PRELIMINARY) + README/AGENTS/CLAUDE/DATA_COVERAGE/PERFORMANCE/
-   FORWARD_VALIDATION/skills.
-5. Independent fresh-context review + independent reference recalculation on
-   ≥100 rebalance dates; fix P0/P1 and rerun affected experiments.
-6. Full tests + ruff; commit; push branch; verify with `git ls-remote`.
+- 2016+ delisted stocks have no float shares (P0; repair path via Tencent partial).
+- Free-float shares unavailable; historical unlock announcements incomplete
+  (171/436 symbols); Eastmoney rate-limited; no opening-auction volume / tick data /
+  historical limit pool; ST coverage incomplete (1,912 BaoStock failures).
+- No pristine holdout; all 2016–2025 exploratory; true prospective = 0.
+- Rule gap: listing_days <10 skips theoretical limit checks (0–9 day window excluded in exp3).

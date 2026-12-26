@@ -1788,8 +1788,9 @@ def run_exp7(
     for cid in sorted(controls):
         cfg_over: dict[str, Any] = {}
         if cid == "A":
-            pass
-        elif cid == "B":
+            # baseline A is taken from the exp0 C artifact; do not duplicate it
+            continue
+        if cid == "B":
             cfg_over.update(st_data_source="merged")
         elif cid == "C":
             cfg_over.update(st_data_source="merged", filter_exclude_st_unknown=True)
