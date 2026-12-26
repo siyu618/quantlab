@@ -176,10 +176,11 @@ class LLResearchPanel:
     ) -> np.ndarray:
         """PIT eligibility [n_days, n_syms]: SH+SZ, listed, not delisted, bar present."""
         cal_ord = np.array([d.toordinal() for d in self.calendar], dtype=np.int64)
-        # listing_days per day/symbol via searchsorted on ordinals
+        # listing_days per day/symbol: calendar index of the listing date
+        cal_ord_list = [d.toordinal() for d in self.calendar]
         listing_pos = np.array(
             [
-                bisect.bisect_left(self.calendar, d) if d != 10**9 else 10**9
+                bisect.bisect_left(cal_ord_list, int(d)) if int(d) < 10**9 else 10**9
                 for d in self.list_date_ord
             ],
             dtype=np.int64,
@@ -605,6 +606,8 @@ def run_exp2_theoretical(
                     group_navs[(bi, bj)] = [1.0]
             prev_sets: dict[tuple[int, int], set[int]] = {}
             turnover_rec: dict[tuple[int, int], list[float]] = {}
+            names_rec: dict[tuple[int, int], list[int]] = {}
+            priced_rec: dict[tuple[int, int], list[int]] = {}
             for pi in range(len(exec_rows_i) - 1):
                 sr = sig_rows[pi]
                 if sr is None:
@@ -640,6 +643,8 @@ def run_exp2_theoretical(
                         gr = float(np.mean(ret_cell[good])) if good.any() else 0.0
                         key = (bi, bj)
                         group_navs[key].append(group_navs[key][-1] * (1.0 + gr))
+                        names_rec.setdefault(key, []).append(int(len(cell_cols)))
+                        priced_rec.setdefault(key, []).append(int(good.sum()))
                         cur_set = set(int(c) for c in cell_cols)
                         if key in prev_sets and prev_sets[key]:
                             overlap = len(cur_set & prev_sets[key])
@@ -677,6 +682,9 @@ def run_exp2_theoretical(
                         "sharpe_gross": sharpe,
                         "max_drawdown_gross": mdd,
                         "mean_one_way_turnover_per_rebalance": to,
+                        "avg_names_per_rebalance": float(np.mean(names_rec.get((bi, bj), [0.0]))),
+                        "avg_priced_names_per_rebalance": float(np.mean(priced_rec.get((bi, bj), [0.0]))),
+                        "mean_period_return": float(np.mean(rets_p)),
                         "estimated_annual_cost_ratio": est_cost,
                         "annualized_return_net_estimated": float(
                             (1.0 + ann) * (1.0 - min(est_cost, 0.99)) - 1.0

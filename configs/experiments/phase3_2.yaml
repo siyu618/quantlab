@@ -109,13 +109,14 @@ exp8:
              30000000, 50000000, 100000000, 300000000, 500000000, 1000000000]
   participation: [0.10, 0.01]
   slippage_bps: 5
+  slippage_stress_bps: 20
   impact_y_stress: 0.25
 
 exp9:
   positions: [10, 20, 30, 50, 100, 150, 200, 300, 500]
   frequencies: [daily, weekly, biweekly, monthly, quarterly, semiannual, annual]
   percentiles: [0.5, 1.0, 2.0]
-  buffer_multiples: [2]
+  buffer_multiples: [1.5, 2, 3]
   min_hold_days: [20, 60, 120]
   max_turnover: [0.10, 0.25, 0.50]
 

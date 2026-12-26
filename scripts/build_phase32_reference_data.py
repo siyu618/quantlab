@@ -109,23 +109,90 @@ def _trade_dates(store: DataStore, start: dt.date, end: dt.date) -> list[dt.date
 
 # ---------------------------------------------------------------- workers
 def _share_worker(sym: str) -> tuple[str, FetchResult]:
-    import os
-
-    # The local HTTP proxy stalls concurrent TLS handshakes to cninfo; direct
-    # public access is reachable, so clear proxy env vars inside the worker.
-    for _k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
-        os.environ.pop(_k, None)
+    _configure_direct_http()
     from quantlab.providers.akshare_provider import AKShareProvider
 
+    provider = AKShareProvider(retry=RetryConfig(max_attempts=1, base_delay=0.5))
+    try:
+        return sym, _hard_timeout(lambda: provider.get_share_capital(sym), 90, f"share_capital:{sym}")
+    except Exception as exc:  # noqa: BLE001
+        return sym, _error_result("share_capital", "stock_share_change_cninfo", sym, exc)
+
+
+def _error_result(dataset: str, function: str, sym: str, exc: BaseException) -> FetchResult:
+    return FetchResult(
+        dataset=dataset,
+        standard=schemas.empty_frame(dataset),
+        raws=[],
+        calls=[
+            SourceCall(
+                dataset=dataset,
+                function=function,
+                params={"symbol": sym},
+                fetched_at=now_iso(),
+                status="error",
+                error_type=type(exc).__name__,
+                error_message=str(exc)[:500],
+            )
+        ],
+        complete=False,
+        provider_name="akshare",
+        provider_id="akshare",
+    )
+
+
+def _configure_direct_http(timeout: tuple[float, float] = (8, 25)) -> None:
+    """Force direct (no system/env proxy) requests with finite timeouts.
+
+    On macOS ``requests`` reads the system HTTP proxy via ``urllib`` even after
+    env proxy vars are removed, and AKShare's ``proxies={}`` does not override
+    it; TLS handshakes through that proxy can stall indefinitely. Disabling
+    ``trust_env`` and setting explicit timeouts makes every call bounded.
+    """
+    import os
+
+    for _k in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        os.environ.pop(_k, None)
     try:
         from akshare.utils.context import config as ak_config
 
-        ak_config.set_timeout((8, 30))
-        ak_config.set_proxies({})
+        ak_config.set_timeout(timeout)
+        ak_config.set_proxies({"http": None, "https": None, "http_proxy": None, "https_proxy": None})
     except Exception:
         pass
-    provider = AKShareProvider(retry=RetryConfig(max_attempts=1, base_delay=0.5))
-    return sym, provider.get_share_capital(sym)
+    try:
+        import requests
+
+        if not getattr(requests.Session.request, "_ql_no_trust_env", False):
+            _orig_request = requests.Session.request
+
+            def _request(self, method, url, **kwargs):  # type: ignore[no-untyped-def]
+                self.trust_env = False
+                kwargs.setdefault("timeout", timeout)
+                if kwargs.get("proxies") is None:
+                    kwargs["proxies"] = {"http": None, "https": None}
+                return _orig_request(self, method, url, **kwargs)
+
+            _request._ql_no_trust_env = True  # type: ignore[attr-defined]
+            requests.Session.request = _request  # type: ignore[method-assign]
+    except Exception:
+        pass
+
+
+def _hard_timeout(fn, seconds: int, label: str):
+    """Run ``fn`` with a SIGALRM hard ceiling so one stalled socket cannot block the pool."""
+    import signal
+
+    def _handler(signum, frame):  # type: ignore[no-untyped-def]
+        raise TimeoutError(f"{label} exceeded {seconds}s hard timeout")
+
+    old = signal.signal(signal.SIGALRM, _handler)
+    signal.alarm(seconds)
+    try:
+        return fn()
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, old)
 
 
 _STATUS_RANGE = (dt.date(2015, 1, 1), dt.date(2026, 12, 31))
@@ -138,23 +205,32 @@ def _status_worker(sym: str) -> tuple[str, FetchResult]:
         from quantlab.providers.baostock_provider import BaoStockProvider
 
         _BS_worker_provider = BaoStockProvider()
-    return sym, _BS_worker_provider.get_trading_status_history(sym, *_STATUS_RANGE)
+    try:
+        return sym, _hard_timeout(
+            lambda: _BS_worker_provider.get_trading_status_history(sym, *_STATUS_RANGE),
+            120,
+            f"status:{sym}",
+        )
+    except Exception as exc:  # noqa: BLE001
+        return sym, _error_result("trading_status_history", "query_stock_tradestatus", sym, exc)
 
 
 def _baidu_worker(sym: str) -> tuple[str, FetchResult]:
+    _configure_direct_http()
     from quantlab.providers.akshare_provider import AKShareProvider
 
     provider = AKShareProvider(retry=RetryConfig(max_attempts=2, base_delay=1.0))
-    return sym, provider.get_baidu_market_cap(sym)
+    try:
+        return sym, _hard_timeout(lambda: provider.get_baidu_market_cap(sym), 60, f"baidu:{sym}")
+    except Exception as exc:  # noqa: BLE001
+        return sym, _error_result("share_capital", "stock_zh_valuation_baidu", sym, exc)
 
 
-def _run_pool(worker, symbols: list[str], *, processes: int) -> list[tuple[str, FetchResult]]:
+def _run_pool(worker, symbols: list[str], *, processes: int):
+    """Yield ``(symbol, FetchResult)`` as workers finish (incremental checkpointing)."""
     ctx = mp.get_context("spawn")
-    results: list[tuple[str, FetchResult]] = []
     with ctx.Pool(processes=max(1, processes)) as pool:
-        for item in pool.imap_unordered(worker, symbols, chunksize=1):
-            results.append(item)
-    return results
+        yield from pool.imap_unordered(worker, symbols, chunksize=1)
 
 
 # ----------------------------------------------------------- float shares
@@ -403,19 +479,34 @@ def _implied_shares_rows(
 def build_share_estimates(
     store: DataStore, *, processes: int = 4, force: bool = False, validate: bool = True
 ) -> dict[str, Any]:
-    """Estimated total shares for symbols without cninfo records + validation."""
-    all_syms = _universe_symbols(store)
+    """Estimated total shares for symbols without cninfo records + validation.
+
+    Only symbols with at least one stock bar in the 2015-01-01..2025-12-31
+    research window are considered (older names delisted before the window
+    cannot enter any ranking).  Empty cninfo partitions (rows=0, delisted names)
+    are NOT counted as having cninfo history; they fall back to Baidu-implied
+    estimated shares (``is_estimated=true``).
+    """
+    bars_files = store.db.list_dataset_files("stock_bars")
+    research_bars: set[str] = set()
+    for r in bars_files:
+        sym = r["partition_key"].split("=", 1)[-1]
+        mx = str(r.get("max_date") or "")
+        mn = str(r.get("min_date") or "")
+        if mx >= "2015-01-01" and mn <= "2025-12-31":
+            research_bars.add(sym)
+    sc_rows = store.db.list_dataset_files("share_capital")
     has_cninfo = {
         r["partition_key"].split("=", 1)[-1]
-        for r in store.db.list_dataset_files("share_capital")
-        if "cninfo" in str(r.get("source_function") or "")
+        for r in sc_rows
+        if "cninfo" in str(r.get("source_function") or "") and int(r.get("rows") or 0) > 0
     }
-    missing = [s for s in all_syms if s not in has_cninfo]
-    # Existing estimated rows already present -> skip
     existing_est = {
         r["partition_key"].split("=", 1)[-1]
-        for r in store.db.list_dataset_files("share_capital")
+        for r in sc_rows
+        if "baidu" in str(r.get("source_function") or "") and int(r.get("rows") or 0) > 0
     }
+    missing = sorted(s for s in research_bars if s not in has_cninfo)
     todo = [s for s in missing if force or s not in existing_est]
     t0 = time.perf_counter()
     _write_status(

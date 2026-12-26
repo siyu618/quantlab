@@ -3513,6 +3513,309 @@ def experiment_report_cmd(
     console.print(f"  markdown summary: {res['summary_path']}")
 
 
+# ---------------------------------------------------- Phase 3.2 experiment commands
+phase32_app = typer.Typer(
+    help="Phase 3.2 low-liquidity & micro-cap research (run/status/resume/summarize/report/shadow).",
+    no_args_is_help=True,
+)
+app.add_typer(phase32_app, name="phase32")
+
+_P32_DEFAULT_CONFIG = Path("configs/experiments/phase3_2.yaml")
+
+
+def _p32_load(ctx: typer.Context, config: Path) -> tuple[Any, Any, Any]:
+    from quantlab.experiments.phase32 import exp_out, load_phase32_config
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        exp = load_phase32_config(config)
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]phase32 config error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    exp_out(store, exp)
+    return state, store, exp
+
+
+def _p32_launch_background(state: Any, exp: dict[str, Any], subargs: list[str], log_name: str) -> dict[str, Any]:
+    out = state.settings.artifacts_dir / "experiments" / "phase3_2"
+    jobs_dir = state.settings.artifacts_dir / "jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    log_path = jobs_dir / f"{log_name}.log"
+    cmd = [
+        sys.executable,
+        "-m",
+        "quantlab",
+        "--data-dir",
+        str(state.settings.data_dir),
+        "--artifacts-dir",
+        str(state.settings.artifacts_dir),
+        *subargs,
+    ]
+    env = dict(os.environ)
+    env["QUANTLAB_DATA_DIR"] = str(state.settings.data_dir)
+    env["QUANTLAB_ARTIFACTS_DIR"] = str(state.settings.artifacts_dir)
+    with log_path.open("a", encoding="utf-8") as lf:
+        proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+    return {"status": "running", "pid": proc.pid, "log_path": str(log_path), "artifacts_dir": str(out)}
+
+
+@phase32_app.command("run")
+def phase32_run_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P32_DEFAULT_CONFIG, "--config", "-c", help="Phase 3.2 experiment YAML config."),
+    groups: str | None = typer.Option(
+        None, "--groups",
+        help="Comma-separated subset: exp0..exp11,report (default: all in order).",
+    ),
+    force: bool = typer.Option(False, "--force", help="Rerun completed tasks/groups."),
+    background: bool = typer.Option(False, "--background", help="Run detached in a background process."),
+    shards: int = typer.Option(1, "--shards", help="Number of shards (matched-random exp10 only)."),
+    shard: int = typer.Option(0, "--shard", help="Shard index 0..shards-1 (matched-random exp10 only)."),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
+) -> None:
+    """Run (or resume) Phase 3.2 experiment groups with checkpointed resume."""
+    from quantlab.experiments.phase32 import GROUP_ORDER, run_exp10, run_experiment
+
+    state, store, exp = _p32_load(ctx, config)
+    selected = [g.strip() for g in groups.split(",") if g.strip()] if groups else list(GROUP_ORDER)
+    unknown = [g for g in selected if g not in GROUP_ORDER]
+    if unknown:
+        raise typer.BadParameter(f"unknown Phase 3.2 experiment group(s): {unknown}")
+    if shards > 1 or shard != 0:
+        if len(selected) != 1 or selected[0] != "exp10":
+            raise typer.BadParameter("--shards/--shard only apply to --groups exp10")
+        if not (0 <= shard < shards):
+            raise typer.BadParameter("shard must satisfy 0 <= shard < shards")
+        if background:
+            sub = ["phase32", "run", "--config", str(config), "--groups", "exp10", "--shards", str(shards), "--shard", str(shard)]
+            if force:
+                sub.append("--force")
+            payload = _p32_launch_background(state, exp, sub, f"phase32_exp10_s{shard}of{shards}")
+            if as_json:
+                _print_json(payload)
+            else:
+                console.print(f"[bold]phase32 exp10 shard (background)[/bold] pid={payload['pid']} log={payload['log_path']}")
+            return
+        try:
+            payload = run_exp10(store, exp, shard=(shard, shards), force=force)
+        except QuantlabError as exc:
+            err_console.print(f"[red]phase32 run error:[/red] {exc}")
+            raise typer.Exit(code=1) from exc
+        if as_json:
+            _print_json(payload)
+        else:
+            console.print(
+                f"[bold]phase32 exp10 shard {shard}/{shards}[/bold] {payload.get('n_ok')}/{payload.get('n_tasks')} ok, "
+                f"failed={payload.get('n_failed')}"
+            )
+        return
+    if background:
+        sub = ["phase32", "run", "--config", str(config)]
+        if groups:
+            sub += ["--groups", groups]
+        if force:
+            sub.append("--force")
+        payload = _p32_launch_background(state, exp, sub, "phase32_run")
+        if as_json:
+            _print_json(payload)
+        else:
+            console.print(f"[bold]phase32 run (background)[/bold] pid={payload['pid']} log={payload['log_path']}")
+        return
+    try:
+        payload = run_experiment(store, exp, groups=selected, force=force)
+    except QuantlabError as exc:
+        err_console.print(f"[red]phase32 run error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]Phase 3.2 run finished[/bold] groups={payload.get('groups')} elapsed={payload.get('elapsed_seconds')}s")
+
+
+@phase32_app.command("resume")
+def phase32_resume_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P32_DEFAULT_CONFIG, "--config", "-c"),
+    groups: str | None = typer.Option(None, "--groups"),
+    background: bool = typer.Option(False, "--background"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Resume an interrupted Phase 3.2 run (reuses completed tasks/checkpoints)."""
+    phase32_run_cmd(
+        ctx, config=config, groups=groups, force=False, background=background,
+        shards=1, shard=0, as_json=as_json,
+    )
+
+
+@phase32_app.command("status")
+def phase32_status_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P32_DEFAULT_CONFIG, "--config", "-c"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show Phase 3.2 job progress, ETA and completed groups."""
+    from quantlab.experiments.phase32 import experiment_status
+
+    state, store, exp = _p32_load(ctx, config)
+    payload = experiment_status(store, exp)
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]Phase 3.2[/bold] {payload['experiment_id']}  artifacts={payload['artifacts_dir']}")
+    for j in payload["jobs"]:
+        console.print(
+            f"  job {j['job_name']}: {j['completed_now']}/{j['total']} done, failed={j['failed']}, "
+            f"remaining={j['remaining']}, elapsed={j['elapsed_seconds']}s, eta={j['eta_seconds']}s, {j['status']}"
+        )
+    for g, v in payload["groups"].items():
+        console.print(f"  group {g}: {'done' if v.get('exists') else 'pending'}")
+    if payload["report_path"]:
+        console.print(f"  report: {payload['report_path']}")
+
+
+@phase32_app.command("summarize")
+def phase32_summarize_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P32_DEFAULT_CONFIG, "--config", "-c"),
+    group: str = typer.Option("exp10", "--group", help="Group to summarize (currently exp10)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Summarize sharded Phase 3.2 results (exp10 matched-random)."""
+    from quantlab.experiments.phase32 import summarize_exp10
+
+    state, store, exp = _p32_load(ctx, config)
+    if group != "exp10":
+        raise typer.BadParameter("only --group exp10 is supported")
+    try:
+        payload = summarize_exp10(store, exp)
+    except QuantlabError as exc:
+        err_console.print(f"[red]phase32 summarize error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]exp10 matched-random[/bold] records={payload.get('n_records')} variants={len(payload.get('variants') or {})}")
+
+
+@phase32_app.command("report")
+def phase32_report_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P32_DEFAULT_CONFIG, "--config", "-c"),
+    output: Path | None = typer.Option(None, "--output", "-o", help="HTML output path."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate the Phase 3.2 Chinese interactive HTML report and Markdown summary."""
+    from quantlab.report.phase32_html import generate_phase32_report
+
+    state, store, exp = _p32_load(ctx, config)
+    try:
+        res = generate_phase32_report(store, exp, output_path=output)
+    except QuantlabError as exc:
+        err_console.print(f"[red]phase32 report error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(res)
+        return
+    console.print(f"[bold]Phase 3.2 report[/bold] -> {res['report_path']}")
+    console.print(f"  markdown summary: {res['summary_path']}")
+
+
+phase32_shadow_app = typer.Typer(
+    help="Local simulated shadow portfolio (generate immutable PIT predictions / validate).",
+    no_args_is_help=True,
+)
+phase32_app.add_typer(phase32_shadow_app, name="shadow")
+
+
+@phase32_shadow_app.command("generate")
+def phase32_shadow_generate_cmd(
+    ctx: typer.Context,
+    start: str | None = typer.Option(None, "--start", help="Start signal date (YYYY-MM-DD)."),
+    end: str | None = typer.Option(None, "--end", help="End signal date (YYYY-MM-DD)."),
+    date: str | None = typer.Option(None, "--date", help="Single signal date (YYYY-MM-DD)."),
+    latest: bool = typer.Option(False, "--latest", help="Use the latest trading day with warehouse bars."),
+    top_n: int = typer.Option(30, "--top-n"),
+    mode: str = typer.Option("historical_replay", "--mode", help="historical_replay | prospective_snapshot"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate write-once shadow predictions from PIT close data."""
+    from quantlab.experiments.shadow import generate_predictions
+    from quantlab.timeutil import parse_date
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        if latest:
+            res = generate_predictions(store, latest=True, top_n=top_n, mode=mode)
+        elif date:
+            d = parse_date(date)
+            res = generate_predictions(store, dates=[d], top_n=top_n, mode=mode)
+        elif start and end:
+            res = generate_predictions(
+                store, start_date=parse_date(start), end_date=parse_date(end), top_n=top_n, mode=mode
+            )
+        else:
+            raise typer.BadParameter("provide --latest, --date, or --start and --end")
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]shadow generate error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(res)
+        return
+    console.print(
+        f"[bold]shadow generate[/bold] created={res.get('created')} identical={res.get('already_identical')} "
+        f"skipped={res.get('n_skipped')} mode={res.get('mode')}"
+    )
+
+
+@phase32_shadow_app.command("validate")
+def phase32_shadow_validate_cmd(
+    ctx: typer.Context,
+    start: str | None = typer.Option(None, "--start"),
+    end: str | None = typer.Option(None, "--end"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Validate saved shadow predictions against actual subsequent bars."""
+    from quantlab.experiments.shadow import validate_predictions
+    from quantlab.timeutil import parse_date
+
+    state = _state(ctx)
+    store = state.store()
+    res = validate_predictions(
+        store,
+        start_date=parse_date(start) if start else None,
+        end_date=parse_date(end) if end else None,
+    )
+    if as_json:
+        _print_json(res)
+        return
+    console.print(
+        f"[bold]shadow validate[/bold] validated={res.get('n_validated')} pending={res.get('n_pending')} "
+        f"status={res.get('status')}"
+    )
+
+
+@phase32_shadow_app.command("status")
+def phase32_shadow_status_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show shadow prediction counts, date range and validation status."""
+    from quantlab.experiments.shadow import shadow_status
+
+    state = _state(ctx)
+    store = state.store()
+    res = shadow_status(store)
+    if as_json:
+        _print_json(res)
+        return
+    console.print(
+        f"[bold]shadow status[/bold] predictions={res.get('n_predictions')} range={res.get('first_signal_date')}.."
+        f"{res.get('last_signal_date')} validated={res.get('n_validated')}"
+    )
+
+
 __all__ = ["app"]
 
 

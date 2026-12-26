@@ -19,7 +19,6 @@ import datetime as dt
 import hashlib
 import json
 import math
-import re
 import time
 from pathlib import Path
 from typing import Any
@@ -28,12 +27,10 @@ import numpy as np
 import polars as pl
 import yaml
 
-from quantlab.config import Settings
 from quantlab.errors import QuantlabError
 from quantlab.experiments.batch import BatchContext, BatchJobRunner, BatchTask
 from quantlab.experiments.fingerprint import (
     compute_implementation_fingerprint,
-    merge_shard_records,
 )
 from quantlab.experiments.low_liquidity_research import (
     LLResearchPanel,
@@ -41,7 +38,6 @@ from quantlab.experiments.low_liquidity_research import (
     _write_json,
     _write_parquet,
     load_research_panel,
-    newey_west_tstat,
     run_exp2_theoretical,
     run_exp3_neutralization,
     weekly_rebalance_pairs,
@@ -523,7 +519,6 @@ def run_exp1_runs(store: DataStore, exp: dict[str, Any], *, force: bool = False)
             )
             continue
         m = rec["metrics"]
-        bm = rec.get("benchmark_metrics") or {}
         cmp_ = rec.get("comparison") or {}
         summary_rows.append(
             {
@@ -1277,7 +1272,6 @@ def _index_yearly_returns(store: DataStore, symbols: list[str], dates: list[dt.d
         by_year_last: dict[int, float] = {}
         for r in df:
             by_year_last[int(r["date"].year)] = float(r["close"])
-        years = sorted(by_year_last)
         yr: dict[str, float] = {}
         prev_close = None
         # base close: last close before 2016
@@ -1443,10 +1437,7 @@ def run_exp5(
         mask = np.array([d.year == y for d in dates], dtype=bool)
         if not mask.any():
             continue
-        y_dates = [d for d in dates if d.year == y]
         y_nav = nav[mask]
-        y_ew = ew_nav[mask]
-        start_nav = float(y_nav[0])
         end_nav = float(y_nav[-1])
         # year return measured from previous year-end NAV (first nav of year is after first day)
         base_nav = prev_nav if y > 2016 else float(y_nav[0])
@@ -1752,9 +1743,7 @@ def run_exp6(
     rec0 = exp0_rec or run_exp0(store, exp, force=False)
     art = Path(str(rec0["artifacts_dir"]))
     positions = pl.read_parquet(art / "positions.parquet")
-    trades = pl.read_parquet(art / "trades.parquet")
     signals = pl.read_parquet(art / "signals.parquet")
-    ca = pl.read_parquet(art / "corporate_actions.parquet")
     held = positions.filter(pl.col("shares") > 0)
     held_syms = sorted(held["symbol"].unique().to_list())
     dates = sorted(positions["date"].unique().to_list())
@@ -1834,7 +1823,6 @@ def run_exp6(
     n_held_rows = len(held_rows)
     st_true_bao_days = st_true_legacy_days = st_unknown_legacy_days = 0
     suspended_days = resumed_days = 0
-    limit_up_days = limit_down_days = 0
     stock_flags: dict[str, dict[str, Any]] = {}
     for s in held_syms:
         stock_flags[s] = {
@@ -1945,7 +1933,6 @@ def run_exp6(
         ),
     }
     # controls A-J
-    controls = exp.get("exp6", {}).get("controls") or {}
     cfg_specs: list[tuple[str, dict[str, Any], str]] = [
         ("A", {}, "original baseline (legacy SZ-only ST excluded)"),
         ("B", {"st_data_source": "merged", "st_covered_exchanges": ("SH", "SZ")},
@@ -2221,3 +2208,933 @@ def run_exp7(
         }} for r in rows
     ])
     return _clean(payload)
+
+
+# ------------------------------------------------------------------ Exp 8
+def _job_nav_arrays(out: Path, job_name: str, run_id: str) -> tuple[np.ndarray | None, np.ndarray | None]:
+    """Load saved strategy NAV and EW benchmark NAV arrays for one batch run."""
+    nav_path = out / "jobs" / job_name / "nav" / f"{run_id}.npy"
+    bench_path = out / "jobs" / job_name / "nav_bench" / f"{run_id}.npz"
+    nav = np.load(nav_path).astype(np.float64) if nav_path.exists() else None
+    ew = None
+    if bench_path.exists():
+        z = np.load(bench_path)
+        if "equal_weight" in z:
+            ew = z["equal_weight"].astype(np.float64)
+    return nav, ew
+
+
+def _nav_risk_stats(nav: np.ndarray | None, ew: np.ndarray | None) -> dict[str, Any]:
+    if nav is None or len(nav) < 3:
+        return {"nav_beta_vs_ew": None, "nav_return_corr_vs_ew": None, "nav_realized_vol": None}
+    r = nav[1:] / nav[:-1] - 1.0
+    r = r[np.isfinite(r)]
+    vol = float(np.std(r, ddof=1) * np.sqrt(252.0)) if len(r) > 1 else None
+    beta = corr = None
+    if ew is not None and len(ew) >= len(nav):
+        re = ew[1:len(nav)] / ew[: len(nav) - 1] - 1.0
+        ok = np.isfinite(r) & np.isfinite(re[: len(r)])
+        if ok.sum() > 2 and np.var(re[: len(r)][ok]) > 0:
+            beta = float(np.cov(r[ok], re[: len(r)][ok], ddof=1)[0, 1] / np.var(re[: len(r)][ok], ddof=1))
+            corr = float(np.corrcoef(r[ok], re[: len(r)][ok])[0, 1])
+    return {"nav_beta_vs_ew": beta, "nav_return_corr_vs_ew": corr, "nav_realized_vol": vol}
+
+
+def run_exp8(
+    store: DataStore,
+    exp: dict[str, Any],
+    *,
+    force: bool = False,
+    shard: tuple[int, int] | None = None,
+) -> dict[str, Any]:
+    """Capital capacity sweep under ADV participation / impact / slippage scenarios."""
+    out = exp_out(store, exp)
+    e8 = exp.get("exp8", {})
+    capitals = [float(x) for x in (e8.get("capitals") or [1e5, 1e7, 1e9])]
+    participation = [float(x) for x in (e8.get("participation") or [0.10, 0.01])]
+    slip_base = float(e8.get("slippage_bps", 5))
+    slip_stress = float(e8.get("slippage_stress_bps", 20))
+    impact_y = float(e8.get("impact_y_stress", 0.25))
+    scenarios: list[dict[str, Any]] = []
+    for p in participation:
+        scenarios.append(
+            {
+                "scenario": f"adv20_cap_{p:g}",
+                "label": f"ADV20 participation cap {p * 100:g}%",
+                "fill_model": "adv20_amount_cap",
+                "max_participation": p,
+                "slippage_bps": slip_base,
+                "impact_model": "none",
+                "impact_y": 0.0,
+            }
+        )
+    scenarios.append(
+        {
+            "scenario": "adv20_cap_0.1_impact_y0.25",
+            "label": "ADV20 cap 10% + sqrt impact stress Y=0.25",
+            "fill_model": "adv20_amount_cap",
+            "max_participation": 0.10,
+            "slippage_bps": slip_base,
+            "impact_model": "sqrt",
+            "impact_y": impact_y,
+            "impact_sigma_window": 20,
+        }
+    )
+    if slip_stress != slip_base:
+        scenarios.append(
+            {
+                "scenario": f"adv20_cap_0.1_slip{int(slip_stress)}bps",
+                "label": f"ADV20 cap 10% + {slip_stress:g}bps fixed slippage",
+                "fill_model": "adv20_amount_cap",
+                "max_participation": 0.10,
+                "slippage_bps": slip_stress,
+                "impact_model": "none",
+                "impact_y": 0.0,
+            }
+        )
+    tasks: list[BatchTask] = []
+    for sc in scenarios:
+        for cap in capitals:
+            cfg = base_config(
+                exp,
+                initial_capital=cap,
+                fill_model=sc["fill_model"],
+                max_participation=sc["max_participation"],
+                slippage_bps=sc["slippage_bps"],
+                impact_model=sc["impact_model"],
+                impact_y=sc["impact_y"],
+                impact_sigma_window=int(sc.get("impact_sigma_window", 20)),
+            )
+            rid = f"p32_exp8_{sc['scenario']}_cap{int(cap)}"
+            tasks.append(
+                _task(rid, cfg, tags={"scenario": sc["scenario"], "capital": cap, "label": sc["label"]})
+            )
+    if shard is not None:
+        k, n = shard
+        tasks = [t for idx, t in enumerate(tasks) if idx % n == k]
+        job_name = f"exp8_capacity_s{k}of{n}"
+    else:
+        job_name = "exp8_capacity"
+    records = run_batch_group(
+        store, exp, "exp8_capacity", tasks, force=force, job_name=job_name,
+        spec_extra="capacity_v1", progress_every=5,
+    )
+    rows = []
+    for r in records:
+        if r.get("status") != "ok":
+            continue
+        m = r["metrics"]
+        em = (r.get("info") or {}).get("execution_model") or {}
+        tags = r.get("tags") or {}
+        nav, ew = _job_nav_arrays(out, job_name, r["run_id"])
+        risk = _nav_risk_stats(nav, ew)
+        util = m.get("avg_position_weight")
+        ann = m.get("annualized_return")
+        per_unit = (
+            float(ann) / float(util)
+            if ann is not None and util is not None and float(util) > 1e-9
+            else None
+        )
+        rows.append(
+            {
+                "run_id": r["run_id"],
+                "scenario": tags.get("scenario"),
+                "label": tags.get("label"),
+                "initial_capital": tags.get("capital"),
+                "cumulative_return": m.get("cumulative_return"),
+                "annualized_return": m.get("annualized_return"),
+                "annualized_volatility": m.get("annualized_volatility"),
+                "sharpe": m.get("sharpe"),
+                "max_drawdown": m.get("max_drawdown"),
+                "final_nav": m.get("final_nav"),
+                "avg_position_count": m.get("avg_position_count"),
+                "avg_cash_weight": m.get("avg_cash_weight"),
+                "avg_position_weight": util,
+                "capital_utilization": util,
+                "annualized_return_per_invested_unit_approx": per_unit,
+                "turnover_annualized": m.get("turnover_annualized"),
+                "total_costs": m.get("total_costs"),
+                "total_cost_ratio_of_avg_nav": m.get("total_cost_ratio_of_avg_nav"),
+                "order_fill_rate_shares": em.get("order_fill_rate_shares"),
+                "partial_fill_rate": em.get("partial_fill_rate"),
+                "reject_rate": em.get("reject_rate"),
+                "orders_total": em.get("orders_total"),
+                "avg_order_adv_ratio": em.get("avg_order_adv_ratio"),
+                "adv_cap_reduced_orders": em.get("adv_cap_reduced_orders"),
+                "adv_cap_rejected_orders": em.get("adv_cap_rejected_orders"),
+                "avg_execution_lag_trading_days": em.get("avg_execution_lag_trading_days"),
+                "impact_cost_total": em.get("impact_cost_total"),
+                "impact_model": em.get("impact_model"),
+                "impact_y": em.get("impact_y"),
+                "fill_model": em.get("fill_model"),
+                "max_participation": em.get("max_participation"),
+                **risk,
+            }
+        )
+    payload = {
+        "rows": rows,
+        "scenarios": scenarios,
+        "notes": [
+            "All capacity results are model-conditional estimates, NOT real capacity.",
+            "Initial capital is applied to the full strategy NAV; cash left idle is included in the return denominator.",
+            "capital_utilization = average position weight (1 - cash weight); annualized_return_per_invested_unit_approx = "
+            "annualized return / avg position weight (linear approximation, not a separate portfolio).",
+            "ADV20 participation cap limits each order to max_participation x trailing 20-day average amount known before the open;"
+            " unfilled residual remains as order rejection / reduced fill and is tracked.",
+            "Sqrt impact is a stress-test assumption: impact = Y * sigma20 * sqrt(order_value / ADV20), not calibrated.",
+        ],
+    }
+    _write_json(out / "exp8_capacity.json", _clean(payload))
+    _write_parquet(out / "exp8_capacity.parquet", rows)
+    return _clean(payload)
+
+
+# ------------------------------------------------------------------ Exp 9
+def run_exp9(
+    store: DataStore,
+    exp: dict[str, Any],
+    *,
+    force: bool = False,
+    shard: tuple[int, int] | None = None,
+) -> dict[str, Any]:
+    """Holdings count / rebalance frequency / percentile / buffer / min-hold / turnover grid."""
+    out = exp_out(store, exp)
+    e9 = exp.get("exp9", {})
+    positions = [int(x) for x in (e9.get("positions") or [10, 20, 30, 50, 100])]
+    frequencies = list(e9.get("frequencies") or ["daily", "weekly", "monthly"])
+    percentiles = [float(x) for x in (e9.get("percentiles") or [0.5, 1.0, 2.0])]
+    buffer_multiples = [float(x) for x in (e9.get("buffer_multiples") or [2.0])]
+    min_holds = [int(x) for x in (e9.get("min_hold_days") or [20, 60, 120])]
+    max_turnovers = [float(x) for x in (e9.get("max_turnover") or [0.10, 0.25, 0.50])]
+    specs: list[tuple[str, str, dict[str, Any], PortfolioConfig]] = []
+    # Full positions x frequency grid (covers the single-dimension slices too)
+    for n in positions:
+        for f in frequencies:
+            cfg = base_config(exp, top_n=n, rebalance=str(f))
+            specs.append(
+                (
+                    "positions_x_frequency",
+                    f"pos{n}_{f}",
+                    {"top_n": n, "rebalance": str(f)},
+                    cfg,
+                )
+            )
+    for p in percentiles:
+        cfg = base_config(exp, strategy="low_liquidity", top_n=0, top_percentile=p)
+        specs.append(("top_percentile", f"{p:g}pct", {"top_percentile": p, "top_n": 0}, cfg))
+    for m in buffer_multiples:
+        exit_rank = int(round(30 * m))
+        cfg = base_config(exp, top_n=30, buffer_exit_rank=exit_rank)
+        specs.append(("buffer", f"buffer_{m:g}x", {"top_n": 30, "buffer_exit_rank": exit_rank, "buffer_multiple": m}, cfg))
+    for d in min_holds:
+        cfg = base_config(exp, top_n=30, min_hold_days=d)
+        specs.append(("min_hold_days", f"{d}d", {"top_n": 30, "min_hold_days": d}, cfg))
+    for t in max_turnovers:
+        cfg = base_config(exp, top_n=30, max_turnover_per_rebalance=t)
+        specs.append(("max_turnover", f"{t:g}", {"top_n": 30, "max_turnover_per_rebalance": t}, cfg))
+    tasks = []
+    for cat, pname, params, cfg in specs:
+        rid = f"p32_exp9_{cat}_{pname}".replace(".", "p")
+        tasks.append(_task(rid, cfg, tags={"category": cat, "param": pname, **params}))
+    if shard is not None:
+        k, n = shard
+        tasks = [t for idx, t in enumerate(tasks) if idx % n == k]
+        job_name = f"exp9_grid_s{k}of{n}"
+    else:
+        job_name = "exp9_grid"
+    records = run_batch_group(
+        store, exp, "exp9_grid", tasks, force=force, job_name=job_name,
+        spec_extra="holdings_rebalance_v1", progress_every=5,
+    )
+    rows = []
+    for r in records:
+        if r.get("status") != "ok":
+            continue
+        m = r["metrics"]
+        em = (r.get("info") or {}).get("execution_model") or {}
+        tags = r.get("tags") or {}
+        rows.append(
+            {
+                "run_id": r["run_id"],
+                "category": tags.get("category"),
+                "param": tags.get("param"),
+                "top_n": tags.get("top_n"),
+                "rebalance": tags.get("rebalance"),
+                "top_percentile": tags.get("top_percentile"),
+                "buffer_exit_rank": tags.get("buffer_exit_rank"),
+                "buffer_multiple": tags.get("buffer_multiple"),
+                "min_hold_days": tags.get("min_hold_days"),
+                "max_turnover_per_rebalance": tags.get("max_turnover_per_rebalance"),
+                "cumulative_return": m.get("cumulative_return"),
+                "annualized_return": m.get("annualized_return"),
+                "annualized_volatility": m.get("annualized_volatility"),
+                "sharpe": m.get("sharpe"),
+                "max_drawdown": m.get("max_drawdown"),
+                "turnover_annualized": m.get("turnover_annualized"),
+                "total_costs": m.get("total_costs"),
+                "total_cost_ratio_of_avg_nav": m.get("total_cost_ratio_of_avg_nav"),
+                "avg_position_count": m.get("avg_position_count"),
+                "avg_cash_weight": m.get("avg_cash_weight"),
+                "avg_holding_period_days": m.get("avg_holding_period_days"),
+                "trade_count": m.get("trade_count"),
+                "min_hold_protected_sells": em.get("min_hold_protected_sells"),
+                "buffer_active_rebalances": em.get("buffer_active_rebalances"),
+                "yearly_returns": r.get("yearly_returns", {}).get("strategy"),
+            }
+        )
+    payload = {
+        "rows": rows,
+        "parameter_space": {
+            "positions": positions,
+            "frequencies": frequencies,
+            "positions_x_frequency": len(positions) * len(frequencies),
+            "percentiles": percentiles,
+            "buffer_multiples": buffer_multiples,
+            "min_hold_days": min_holds,
+            "max_turnover": max_turnovers,
+        },
+        "notes": [
+            "Full parameter grid retained; every cell is reported (no best-only table).",
+            "positions/frequency/percentile/buffer/min-hold/turnover variants are all exploratory on 2016-2025.",
+            "Buffer: buy when rank enters top_n, keep an existing holding while rank <= buffer_exit_rank "
+            "(e.g. top 30 entry / top 60 exit = 2x); ranks are recomputed each rebalance on the same PIT universe.",
+            "Percentile selection holds the bottom p% of the eligible universe equal-weight at each rebalance.",
+        ],
+    }
+    _write_json(out / "exp9_grid.json", _clean(payload))
+    _write_parquet(out / "exp9_grid.parquet", [
+        {k: v for k, v in row.items() if not isinstance(v, (dict, list))} for row in rows
+    ])
+    return _clean(payload)
+
+
+# ------------------------------------------------------------------ Exp 10
+EXP10_DEFAULT_VARIANTS: dict[str, dict[str, list[str]]] = {
+    "cap": {"variables": ["market_cap"]},
+    "industry": {"variables": ["industry"]},
+    "price": {"variables": ["raw_close"]},
+    "cap_industry": {"variables": ["market_cap", "industry"]},
+    "cap_volatility": {"variables": ["market_cap", "volatility_20"]},
+    "liquidity": {"variables": ["amount_mean_20"]},
+    "turnover": {"variables": ["turnover_mean_20"]},
+}
+
+
+def build_exp10_tasks(
+    exp: dict[str, Any], *, seeds: list[int] | None = None, variants: list[str] | None = None
+) -> list[BatchTask]:
+    e10 = exp.get("exp10", {})
+    n_seeds = int(e10.get("seeds", 100))
+    seed_list = list(range(n_seeds)) if seeds is None else [int(s) for s in seeds]
+    var_specs = e10.get("variants") or EXP10_DEFAULT_VARIANTS
+    buckets = int(e10.get("buckets", 5))
+    tasks: list[BatchTask] = []
+    for vname in sorted(var_specs):
+        if variants and vname not in variants:
+            continue
+        variables = list(var_specs[vname].get("variables") or [])
+        for seed in seed_list:
+            cfg = base_config(
+                exp,
+                strategy="matched_random",
+                top_n=30,
+                match_variables=tuple(variables),
+                match_buckets=buckets,
+                random_seed=seed,
+            )
+            tasks.append(
+                _task(
+                    f"p32_exp10_{vname}_s{seed:03d}",
+                    cfg,
+                    seed=seed,
+                    tags={"variant": vname, "seed": seed, "variables": variables},
+                )
+            )
+    return tasks
+
+
+def run_exp10(
+    store: DataStore,
+    exp: dict[str, Any],
+    *,
+    shard: tuple[int, int] | None = None,
+    seeds: list[int] | None = None,
+    variants: list[str] | None = None,
+    force: bool = False,
+) -> dict[str, Any]:
+    """Run matched-random benchmark tasks (optionally one shard of the grid)."""
+    tasks = build_exp10_tasks(exp, seeds=seeds, variants=variants)
+    if shard is not None:
+        k, n = shard
+        tasks = [t for idx, t in enumerate(tasks) if idx % n == k]
+        job_name = f"exp10_matched_s{k}of{n}"
+    else:
+        job_name = "exp10_matched"
+    records = run_batch_group(
+        store, exp, "exp10_matched", tasks, force=force, job_name=job_name,
+        spec_extra="matched_random_v1", progress_every=10,
+    )
+    return {
+        "job_name": job_name,
+        "n_tasks": len(tasks),
+        "n_ok": sum(1 for r in records if r.get("status") == "ok"),
+        "n_failed": sum(1 for r in records if r.get("status") != "ok"),
+    }
+
+
+def _empirical_stats(values: np.ndarray, ref: float | None) -> dict[str, Any]:
+    v = values[np.isfinite(values)]
+    out: dict[str, Any] = {"n": int(len(v))}
+    if len(v) == 0:
+        return out
+    out.update(
+        {
+            "mean": float(np.mean(v)),
+            "median": float(np.median(v)),
+            "std": float(np.std(v, ddof=1)) if len(v) > 1 else None,
+            "min": float(np.min(v)),
+            "max": float(np.max(v)),
+            "p05": float(np.quantile(v, 0.05)),
+            "p25": float(np.quantile(v, 0.25)),
+            "p75": float(np.quantile(v, 0.75)),
+            "p95": float(np.quantile(v, 0.95)),
+        }
+    )
+    if ref is not None and np.isfinite(ref):
+        out["low_liquidity_value"] = float(ref)
+        out["empirical_percentile_of_low_liquidity"] = float((v < ref).mean() * 100.0)
+        out["empirical_p_value_outperform"] = float((1.0 + (v >= ref).sum()) / (len(v) + 1.0))
+        out["excess_vs_random_mean"] = float(ref - np.mean(v))
+        out["excess_vs_random_median"] = float(ref - np.median(v))
+    return out
+
+
+def summarize_exp10(store: DataStore, exp: dict[str, Any]) -> dict[str, Any]:
+    """Aggregate all matched-random shards into distribution comparisons vs low liquidity."""
+    out = exp_out(store, exp)
+    raw_records = _load_group_records(out, ["exp10_matched"])
+    fps = {r.get("implementation_fingerprint") for r in raw_records if r.get("status") == "ok" and r.get("implementation_fingerprint")}
+    if len(fps) > 1:
+        raise QuantlabError(
+            f"exp10 matched-random shards mix implementation fingerprints: {sorted(str(x) for x in fps)}"
+        )
+    dvs = {r.get("data_version") for r in raw_records if r.get("status") == "ok" and r.get("data_version")}
+    if len(dvs) > 1:
+        raise QuantlabError(f"exp10 matched-random shards mix data versions: {sorted(str(x) for x in dvs)}")
+    by_id = {str(r["run_id"]): r for r in raw_records if r.get("status") == "ok"}
+    # baseline low-liquidity reference from the exp0 sidecar
+    side = out / "runs" / "p32_exp0_repro_low_liquidity_td.json"
+    if not side.exists():
+        run_exp0(store, exp, force=False)
+    rec0 = json.loads(side.read_text(encoding="utf-8"))
+    m0 = rec0.get("metrics") or {}
+    baseline = {
+        "run_id": rec0.get("run_id"),
+        "cumulative_return": m0.get("cumulative_return"),
+        "annualized_return": m0.get("annualized_return"),
+        "sharpe": m0.get("sharpe"),
+        "max_drawdown": m0.get("max_drawdown"),
+        "annualized_volatility": m0.get("annualized_volatility"),
+        "turnover_annualized": m0.get("turnover_annualized"),
+    }
+    by_variant: dict[str, list[dict[str, Any]]] = {}
+    for r in by_id.values():
+        if (r.get("config") or {}).get("strategy") != "matched_random":
+            continue
+        tags = r.get("tags") or {}
+        v = str(tags.get("variant") or "unknown")
+        by_variant.setdefault(v, []).append(r)
+    variants_out: dict[str, Any] = {}
+    rows: list[dict[str, Any]] = []
+    for vname in sorted(by_variant):
+        recs = by_variant[vname]
+        rows_v = []
+        for r in recs:
+            m = r["metrics"]
+            tags = r.get("tags") or {}
+            row = {
+                "variant": vname,
+                "seed": tags.get("seed"),
+                "run_id": r["run_id"],
+                "variables": ",".join(tags.get("variables") or []),
+                "cumulative_return": m.get("cumulative_return"),
+                "annualized_return": m.get("annualized_return"),
+                "annualized_volatility": m.get("annualized_volatility"),
+                "sharpe": m.get("sharpe"),
+                "max_drawdown": m.get("max_drawdown"),
+                "turnover_annualized": m.get("turnover_annualized"),
+                "avg_position_count": m.get("avg_position_count"),
+                "avg_cash_weight": m.get("avg_cash_weight"),
+            }
+            rows_v.append(row)
+            rows.append(row)
+        def _arr(key: str, _rows: list[dict[str, Any]] = rows_v) -> np.ndarray:
+            return np.array([r[key] for r in _rows if r.get(key) is not None], dtype=np.float64)
+        exp_stats = {}
+        for metric in ("cumulative_return", "annualized_return", "sharpe", "max_drawdown"):
+            stats = _empirical_stats(_arr(metric), baseline.get(metric))
+            stats["mean_excess_of_low_liquidity"] = (
+                float(baseline[metric] - stats["mean"])
+                if baseline.get(metric) is not None and stats.get("mean") is not None
+                else None
+            )
+            exp_stats[metric] = stats
+        variants_out[vname] = {
+            "n_runs": len(rows_v),
+            "variables": recs[0].get("tags", {}).get("variables"),
+            "metrics": exp_stats,
+            "low_liquidity": baseline,
+        }
+    # full-market random reference from Phase 3.1 (kept separate from style-matched)
+    full_ref = None
+    mc_path = Path(store.settings.artifacts_dir) / "experiments" / "phase3_1" / "mc_summary_1000.json"
+    if mc_path.exists():
+        try:
+            mc = json.loads(mc_path.read_text(encoding="utf-8"))
+            full_ref = {
+                "source": str(mc_path),
+                "note": "Phase 3.1 full-market random selection (1000 seeds, same 2016-2025 path); NOT style-matched.",
+                "mean_cumulative_return": mc.get("mean_cumulative_return"),
+                "median_cumulative_return": mc.get("median_cumulative_return"),
+                "quantiles_cumulative_return": mc.get("quantiles_cumulative_return"),
+                "probability_profit": mc.get("probability_profit"),
+            }
+        except Exception:  # noqa: BLE001
+            full_ref = None
+    payload = {
+        "baseline_low_liquidity": baseline,
+        "variants": variants_out,
+        "full_market_random_reference": full_ref,
+        "n_records": len(by_id),
+        "implementation_fingerprint": sorted(str(x) for x in fps)[0] if fps else None,
+        "data_version": sorted(str(x) for x in dvs)[0] if dvs else None,
+        "notes": [
+            "Style-matched random: at each weekly rebalance, profile the low-liquidity top-30 selections "
+            "into PIT quantile buckets (5) of the matching variables and draw the same number of eligible "
+            "stocks from the matching cells with a deterministic seed; fallbacks (first variable, then "
+            "uniform) are recorded per run in matched_random stats.",
+            "All matching variables are point-in-time (share capital, PIT industry snapshot, raw close, "
+            "trailing amount/turnover/volatility); no future data is used.",
+            "Empirical p-value (one-sided) = (1 + #{random >= low liquidity}) / (N + 1); empirical "
+            "percentile = share of random runs strictly below low liquidity.",
+            "Full-market random benchmark (Phase 3.1) is reported separately and is not style-matched.",
+        ],
+    }
+    _write_json(out / "exp10_matched_random.json", _clean(payload))
+    _write_parquet(out / "exp10_matched_random_runs.parquet", rows)
+    return _clean(payload)
+
+
+# ------------------------------------------------------------------ Exp 11
+def _artifact_inventory(root: Path, *, limit: int = 100) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    if not root.exists():
+        return out
+    for p in sorted(root.iterdir())[:limit]:
+        if p.is_dir():
+            n = sum(1 for _ in p.rglob("*"))
+            newest = max((f.stat().st_mtime for f in p.rglob("*") if f.is_file()), default=None)
+            out.append(
+                {
+                    "name": p.name,
+                    "kind": "dir",
+                    "files": n,
+                    "last_modified": dt.datetime.fromtimestamp(newest, dt.UTC).date().isoformat() if newest else None,
+                }
+            )
+        else:
+            out.append({"name": p.name, "kind": "file"})
+    return out
+
+
+def run_exp11(
+    store: DataStore,
+    exp: dict[str, Any],
+    *,
+    force: bool = False,
+    generate_shadow: bool = True,
+    progress: Any = None,
+) -> dict[str, Any]:
+    """Governance: data usage audit, hypothesis registry, frozen params, shadow validation."""
+    from quantlab.experiments.shadow import (
+        generate_predictions,
+        shadow_status,
+        validate_predictions,
+    )
+
+    out = exp_out(store, exp)
+    e11 = exp.get("exp11", {})
+    artifacts_root = Path(store.settings.artifacts_dir)
+    # ---- 2026 data audit
+    bars_2026 = store.read_dataset(
+        "stock_bars", start=dt.date(2026, 1, 1), end=dt.date(2026, 12, 31)
+    )
+    max_bar_date = bars_2026["date"].max() if bars_2026.height else None
+    bars_all = store.read_dataset("stock_bars")
+    all_max = bars_all["date"].max() if bars_all.height else None
+    n_2026_syms = bars_2026["symbol"].n_unique() if bars_2026.height else 0
+    # 2026 mentions in saved reports/artifacts (evidence of exposure)
+    exposed_2026: list[str] = []
+    for sub in ("data_reports", "research", "experiments", "backtests"):
+        rdir = artifacts_root / sub
+        if not rdir.exists():
+            continue
+        for p in sorted(rdir.rglob("*"))[:20000]:
+            if p.is_file() and p.name.endswith((".json", ".md", ".html")) and "2026" in p.name:
+                exposed_2026.append(str(p.relative_to(artifacts_root)))
+    # ---- artifact inventory (what has already been viewed in earlier phases)
+    inventory = {
+        "backtests": _artifact_inventory(artifacts_root / "backtests", limit=200),
+        "experiments": _artifact_inventory(artifacts_root / "experiments"),
+        "research": _artifact_inventory(artifacts_root / "research"),
+        "data_reports": _artifact_inventory(artifacts_root / "data_reports"),
+    }
+    # ---- config freeze
+    cfg0 = base_config(exp, warmup=int(exp.get("base_warmup_calendar_days", 250)))
+    frozen_params = {
+        "base_config": cfg0.to_dict(),
+        "config_hash": cfg0.config_hash(),
+        "experiment_config_hash": exp.get("config_hash"),
+        "start": str(exp.get("start")),
+        "end": str(exp.get("end")),
+        "benchmark": exp.get("benchmark"),
+        "factor_window_mode": "trading_days",
+        "strategy": "low_liquidity",
+        "factor": "amount_mean_20",
+        "top_n": int(cfg0.top_n),
+        "rebalance": cfg0.rebalance,
+        "initial_capital": float(cfg0.initial_capital),
+        "data_version": store.compute_data_version(record=False),
+        "implementation_fingerprint": compute_implementation_fingerprint().fingerprint,
+    }
+    viewed_intervals = list(e11.get("viewed_intervals") or [])
+    unverified = list(e11.get("unverified_pristine") or [])
+    forward_start = str(e11.get("forward_validation_start") or "2026-12-24")
+    # next trading day after the last available bar
+    from quantlab.universe.calendar import TradingCalendar
+
+    cal = TradingCalendar(
+        tuple(store.read_dataset("trade_calendar")["trade_date"].to_list())
+    )
+    next_trading_days = [
+        d for d in cal.dates if all_max is not None and d > all_max
+    ] if all_max is not None else []
+    next_trading_day = next_trading_days[0] if next_trading_days else None
+    governance = {
+        "research_stage": "exploratory",
+        "no_pristine_holdout_claim": True,
+        "viewed_intervals": viewed_intervals,
+        "unverified_pristine": unverified,
+        "data_audit": {
+            "warehouse_data_version": store.compute_data_version(record=False),
+            "latest_stock_bar_date": str(all_max) if all_max else None,
+            "bars_2026_rows": int(bars_2026.height),
+            "symbols_with_2026_bars": int(n_2026_syms),
+            "max_2026_bar_date": str(max_bar_date) if max_bar_date else None,
+            "count_2026_related_artifact_files": len(exposed_2026),
+            "examples_2026_related_artifacts": exposed_2026[:20],
+            "statement": (
+                "2016-2025 has been viewed repeatedly in Phase 2/3/3.1 and is exploratory only. "
+                "2026 bars are already present in the warehouse (and coverage reports exist); "
+                "loading data availability does not make 2026 a certified pristine holdout. "
+                "No past interval is claimed as untouched out-of-sample."
+            ),
+        },
+        "artifact_inventory": inventory,
+        "frozen_params": frozen_params,
+        "prospective_validation": {
+            "latest_available_bar_date": str(all_max) if all_max else None,
+            "next_trading_day_after_latest_bar": str(next_trading_day) if next_trading_day else None,
+            "configured_forward_validation_start": forward_start,
+            "statement": (
+                "Independent prospective validation starts from the next forward trading day whose "
+                "data is not yet in the warehouse; historical shadow replay is labelled historical_replay "
+                "and is not independent out-of-sample evidence."
+            ),
+        },
+        "hypotheses_register": [
+            {"id": "H1", "hypothesis": "低流动性溢价主要来自小市值（规模效应）", "tested_in": ["exp1", "exp2", "exp3"], "pre_direction": None},
+            {"id": "H2", "hypothesis": "控制市值后低流动性仍有独立预测能力", "tested_in": ["exp2", "exp3"], "pre_direction": None},
+            {"id": "H3", "hypothesis": "收益主要来自低价股效应", "tested_in": ["exp1", "exp2", "exp3"], "pre_direction": None},
+            {"id": "H4", "hypothesis": "收益主要来自历史壳价值/重组等特殊事件", "tested_in": ["exp4", "exp5", "exp6"], "pre_direction": None},
+            {"id": "H5", "hypothesis": "收益集中于少数极端盈利股票", "tested_in": ["exp4"], "pre_direction": None},
+            {"id": "H6", "hypothesis": "收益集中于特定年份（2016-2020）", "tested_in": ["exp5"], "pre_direction": None},
+            {"id": "H7", "hypothesis": "ST/退市/停牌数据缺失或处理错误造成虚假收益", "tested_in": ["exp6"], "pre_direction": None},
+            {"id": "H8", "hypothesis": "固定滑点高估可成交收益，提高成本后策略失效", "tested_in": ["exp7", "exp8"], "pre_direction": None},
+            {"id": "H9", "hypothesis": "资金容量受限，大资金下收益显著衰减", "tested_in": ["exp8"], "pre_direction": None},
+            {"id": "H10", "hypothesis": "降低换手/延长持有可改善风险调整收益", "tested_in": ["exp9"], "pre_direction": None},
+            {"id": "H11", "hypothesis": "策略可跑赢同市值等风格匹配随机组合", "tested_in": ["exp10"], "pre_direction": None},
+        ],
+    }
+    # ---- shadow portfolio generation & validation
+    shadow_out: dict[str, Any] = {}
+    if generate_shadow:
+        scfg = e11.get("shadow") or {}
+        s_start = parse_date(str(scfg.get("start", exp["start"])))
+        s_end = parse_date(str(scfg.get("end", exp["end"])))
+        gen_hist = generate_predictions(
+            store,
+            start_date=s_start,
+            end_date=s_end,
+            top_n=int(scfg.get("top_n", 30)),
+            mode="historical_replay",
+            progress=progress,
+        )
+        gen_latest = generate_predictions(
+            store,
+            latest=True,
+            top_n=int(scfg.get("top_n", 30)),
+            mode="prospective_snapshot",
+            progress=progress,
+        )
+        val = validate_predictions(store, progress=progress)
+        shadow_out = {
+            "generate_historical": gen_hist,
+            "generate_latest": gen_latest,
+            "validation": val,
+            "status": shadow_status(store),
+        }
+        # consistency vs exp0 weekly engine signals
+        side = out / "runs" / "p32_exp0_repro_low_liquidity_td.json"
+        if side.exists():
+            rec0 = json.loads(side.read_text(encoding="utf-8"))
+            art = rec0.get("artifacts_dir")
+            sig_path = Path(str(art)) / "signals.parquet" if art else None
+            if sig_path and sig_path.exists():
+                sig_df = pl.read_parquet(sig_path)
+                if "selected" in sig_df.columns:
+                    sig_df = sig_df.filter(pl.col("selected"))
+                sig = sig_df
+                by_date: dict[dt.date, set[str]] = {}
+                for r in sig.select("date", "symbol").unique().to_dicts():
+                    by_date.setdefault(r["date"], set()).add(r["symbol"])
+                from quantlab.experiments.shadow import list_predictions
+
+                preds = {parse_date(p["signal_date"]): set(p["symbols"]) for p in list_predictions(store)}
+                shared = sorted(set(by_date) & set(preds))
+                exact = sum(1 for d in shared if by_date[d] == preds[d])
+                mismatches = []
+                for d in shared:
+                    if by_date[d] != preds[d]:
+                        mismatches.append(
+                            {
+                                "signal_date": str(d),
+                                "engine_only": sorted(by_date[d] - preds[d])[:10],
+                                "shadow_only": sorted(preds[d] - by_date[d])[:10],
+                                "n_engine": len(by_date[d]),
+                                "n_shadow": len(preds[d]),
+                            }
+                        )
+                shadow_out["consistency_vs_exp0_signals"] = {
+                    "engine_signal_dates": len(by_date),
+                    "shadow_prediction_dates": len(preds),
+                    "shared_signal_dates": len(shared),
+                    "exact_match_dates": exact,
+                    "exact_match_ratio": float(exact / len(shared)) if shared else None,
+                    "mismatch_examples": mismatches[:5],
+                    "note": (
+                        "Engine weekly signals vs shadow daily predictions on the same signal dates; "
+                        "2015-12-31 engine signal is outside the 2016-2025 shadow replay range."
+                    ),
+                }
+    # ---- evidence summary gathered from available artifacts
+    evidence: dict[str, Any] = {}
+    for key, fname in (
+        ("exp0", "exp0_reproduction.json"),
+        ("exp4", "exp4_attribution.json"),
+        ("exp6", "exp6_risk.json"),
+        ("exp7", "exp7_execution.json"),
+        ("exp8", "exp8_capacity.json"),
+        ("exp10", "exp10_matched_random.json"),
+    ):
+        fp = out / fname
+        if fp.exists():
+            evidence[key] = {"artifact": str(fp)}
+    governance["evidence_artifacts_present"] = sorted(evidence)
+    governance["shadow"] = shadow_out
+    _write_json(out / "exp11_governance.json", _clean(governance))
+    return _clean(governance)
+
+
+# ------------------------------------------------------------ orchestration
+GROUP_ORDER = [
+    "exp0", "exp1", "exp2", "exp3", "exp4", "exp5", "exp6", "exp7",
+    "exp8", "exp9", "exp10", "exp11", "report",
+]
+GROUP_ARTIFACTS: dict[str, str] = {
+    "exp0": "exp0_reproduction.json",
+    "exp1": "exp1_decomposition.json",
+    "exp2": "exp2/double_sort_summary.json",
+    "exp3": "exp3/neutralization_with_engine.json",
+    "exp4": "exp4_attribution.json",
+    "exp5": "exp5_yearly.json",
+    "exp6": "exp6_risk.json",
+    "exp7": "exp7_execution.json",
+    "exp8": "exp8_capacity.json",
+    "exp9": "exp9_grid.json",
+    "exp10": "exp10_matched_random.json",
+    "exp11": "exp11_governance.json",
+    "report": "report.html",
+}
+
+
+def _load_exp0_record(store: DataStore, exp: dict[str, Any], *, force: bool = False) -> dict[str, Any]:
+    out = exp_out(store, exp)
+    side = out / "runs" / "p32_exp0_repro_low_liquidity_td.json"
+    if not force and side.exists():
+        rec = json.loads(side.read_text(encoding="utf-8"))
+        dv = store.compute_data_version(record=False)
+        fp = _fp_meta()["implementation_fingerprint"]
+        if (
+            rec.get("status") == "ok"
+            and rec.get("data_version") == dv
+            and rec.get("implementation_fingerprint") == fp
+        ):
+            return rec
+    run_exp0(store, exp, force=force)
+    return json.loads(side.read_text(encoding="utf-8"))
+
+
+def run_experiment(
+    store: DataStore,
+    exp: dict[str, Any],
+    *,
+    groups: list[str] | None = None,
+    force: bool = False,
+    progress: Any = None,
+) -> dict[str, Any]:
+    """Run (or resume) Phase 3.2 experiment groups in dependency order."""
+    out = exp_out(store, exp)
+    selected = list(groups) if groups else list(GROUP_ORDER)
+    unknown = [g for g in selected if g not in GROUP_ORDER]
+    if unknown:
+        raise QuantlabError(f"unknown Phase 3.2 experiment group(s): {unknown}")
+    t0 = time.perf_counter()
+    results: dict[str, Any] = {}
+
+    def _log(msg: str) -> None:
+        if progress is not None:
+            progress(msg)
+
+    for g in GROUP_ORDER:
+        if g not in selected:
+            continue
+        tg = time.perf_counter()
+        _log(f"[phase3_2] starting {g}")
+        detail: dict[str, Any] = {"status": "ok"}
+        if g == "exp0":
+            r = run_exp0(store, exp, force=force)
+            detail["all_expected_match"] = r.get("all_expected_match")
+            detail["reference_exact_match"] = r.get("reference_exact_match")
+            detail["observed"] = r.get("observed")
+        elif g == "exp1":
+            r1 = run_exp1_runs(store, exp, force=force)
+            run_exp1_analysis(store, exp, exp1_result=r1, progress=progress)
+            detail["n_rows"] = len(r1.get("rows") or [])
+        elif g == "exp2":
+            r = run_exp2(store, exp, force=force, progress=progress)
+            detail["n_engine_rows"] = len(r.get("engine_rows") or [])
+        elif g == "exp3":
+            r = run_exp3(store, exp, force=force, progress=progress)
+            detail["n_ic_rows"] = len(r.get("ic") or [])
+        elif g == "exp4":
+            rec0 = _load_exp0_record(store, exp, force=False)
+            r = run_exp4(store, exp, force=force, exp0_rec=rec0)
+            detail["reconciliation_diff"] = r.get("reconciliation_diff")
+        elif g == "exp5":
+            rec0 = _load_exp0_record(store, exp, force=False)
+            r = run_exp5(store, exp, force=force, exp0_rec=rec0)
+            detail["n_years"] = len(r.get("yearly") or [])
+        elif g == "exp6":
+            rec0 = _load_exp0_record(store, exp, force=False)
+            r = run_exp6(store, exp, force=force, exp0_rec=rec0)
+            detail["n_controls"] = len(r.get("controls") or [])
+        elif g == "exp7":
+            r = run_exp7(store, exp, force=force)
+            detail["n_rows"] = len(r.get("rows") or [])
+        elif g == "exp8":
+            r = run_exp8(store, exp, force=force)
+            detail["n_rows"] = len(r.get("rows") or [])
+        elif g == "exp9":
+            r = run_exp9(store, exp, force=force)
+            detail["n_rows"] = len(r.get("rows") or [])
+        elif g == "exp10":
+            existing_jobs = sorted(
+                p for p in (out / "jobs").glob("exp10_matched*")
+                if p.is_dir() and (p / "results.jsonl").exists()
+            )
+            if existing_jobs and not force:
+                detail["resumed_from_jobs"] = [p.name for p in existing_jobs]
+                detail["n_runs"] = None
+            else:
+                r = run_exp10(store, exp, force=force)
+                detail["n_runs"] = r.get("n_ok")
+            summ = summarize_exp10(store, exp)
+            detail["n_summary_records"] = summ.get("n_records")
+            detail["n_variants"] = len(summ.get("variants") or {})
+        elif g == "exp11":
+            r = run_exp11(store, exp, force=force, progress=progress)
+            detail["n_shadow_predictions"] = ((r.get("shadow") or {}).get("status") or {}).get("n_predictions")
+        elif g == "report":
+            from quantlab.report.phase32_html import generate_phase32_report
+
+            r = generate_phase32_report(store, exp)
+            detail["report_path"] = r.get("report_path")
+        detail["elapsed_seconds"] = round(time.perf_counter() - tg, 2)
+        results[g] = detail
+        _log(f"[phase3_2] finished {g} in {detail['elapsed_seconds']}s")
+    payload = {
+        "experiment_id": exp.get("experiment_id"),
+        "config_hash": exp.get("config_hash"),
+        "groups": selected,
+        "results": results,
+        "elapsed_seconds": round(time.perf_counter() - t0, 2),
+        "data_version": store.compute_data_version(record=False),
+        **_fp_meta(),
+    }
+    _write_json(out / "run_meta.json", _clean(payload))
+    return _clean(payload)
+
+
+def experiment_status(store: DataStore, exp: dict[str, Any]) -> dict[str, Any]:
+    out = exp_out(store, exp)
+    jobs = []
+    for sp in sorted((out / "jobs").glob("*/status.json")):
+        try:
+            st = json.loads(sp.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            continue
+        jobs.append(
+            {
+                "job_name": st.get("job_name") or sp.parent.name,
+                "status": st.get("status"),
+                "total": st.get("total"),
+                "completed_now": st.get("completed_now"),
+                "skipped_existing": st.get("skipped_existing"),
+                "failed": st.get("failed"),
+                "remaining": st.get("remaining"),
+                "elapsed_seconds": st.get("elapsed_seconds"),
+                "avg_seconds_per_run": st.get("avg_seconds_per_run"),
+                "eta_seconds": st.get("eta_seconds"),
+                "last_run_id": st.get("last_run_id"),
+                "last_status": st.get("last_status"),
+                "updated_at": st.get("updated_at"),
+                "implementation_fingerprint": st.get("implementation_fingerprint"),
+            }
+        )
+    groups = {}
+    for g, rel in GROUP_ARTIFACTS.items():
+        fp = out / rel
+        groups[g] = {"exists": fp.exists(), "path": str(fp) if fp.exists() else None}
+    meta = json.loads((out / "run_meta.json").read_text(encoding="utf-8")) if (out / "run_meta.json").exists() else {}
+    report = out / "report.html"
+    return {
+        "experiment_id": exp.get("experiment_id"),
+        "config_hash": exp.get("config_hash"),
+        "artifacts_dir": str(out),
+        "data_version": store.compute_data_version(record=False),
+        "jobs": jobs,
+        "groups": groups,
+        "last_run": {k: meta.get(k) for k in ("groups", "elapsed_seconds", "data_version", "implementation_fingerprint")},
+        "report_path": str(report) if report.exists() else None,
+    }
