@@ -568,6 +568,8 @@ def build_answers(store: DataStore, exp: dict[str, Any], d: dict[str, Any] | Non
     ic_cap = _ic("cap_neutral")
     ic_ci = _ic("cap_industry_neutral")
     ic_cipv = _ic("cap_industry_price_vol_neutral")
+    ic_cipv_rank = _ic("cap_industry_price_vol_neutral", "rank_ols")
+    ic_cipv_huber = _ic("cap_industry_price_vol_neutral", "huber_irls")
     fm = e3.get("fama_macbeth") or []
     def _fm(model: str, tr: str = "raw") -> dict[str, Any]:
         return next((x for x in fm if x.get("model") == model and x.get("transform") == tr), {})
@@ -606,7 +608,8 @@ def build_answers(store: DataStore, exp: dict[str, Any], d: dict[str, Any] | Non
     add(
         "控制市值后是否存在独立预测能力？",
         f"主因子 {factor_name}。中性化（逐日截面回归，不使用未来参数）：cap_neutral Rank IC={_ratio(ic_cap.get('rank_ic_mean'), 4)}，HAC t={_ratio(ic_cap.get('rank_ic_hac_t'), 2)}，p={_ratio(ic_cap.get('rank_ic_hac_p'), 4)}；"
-        f"cap+industry+price+vol 联合中性化 Rank IC={_ratio(ic_cipv.get('rank_ic_mean'), 4)}，HAC t={_ratio(ic_cipv.get('rank_ic_hac_t'), 2)}，p={_ratio(ic_cipv.get('rank_ic_hac_p'), 4)}；"
+        f"cap+industry+price+vol 联合中性化：OLS 水平 Rank IC={_ratio(ic_cipv.get('rank_ic_mean'), 4)}（HAC t={_ratio(ic_cipv.get('rank_ic_hac_t'), 2)}，p={_ratio(ic_cipv.get('rank_ic_hac_p'), 4)}）、"
+        f"rank-OLS Rank IC={_ratio(ic_cipv_rank.get('rank_ic_mean'), 4)}（t={_ratio(ic_cipv_rank.get('rank_ic_hac_t'), 2)}）、Huber Rank IC={_ratio(ic_cipv_huber.get('rank_ic_mean'), 4)}（t={_ratio(ic_cipv_huber.get('rank_ic_hac_t'), 2)}，p={_ratio(ic_cipv_huber.get('rank_ic_hac_p'), 4)}）；"
         f"Fama-MacBeth 流动性斜率：仅流动性模型 {_ratio(fm1.get('liq_slope_mean'), 4)}（HAC t={_ratio(fm1.get('liq_slope_hac_t'), 2)}），"
         f"加入 log 市值后 {_ratio(fm2.get('liq_slope_mean'), 4)}（HAC t={_ratio(fm2.get('liq_slope_hac_t'), 2)}）；"
         f"cap_industry_neutral IC={_ratio(ic_ci.get('rank_ic_mean'), 4)}（t={_ratio(ic_ci.get('rank_ic_hac_t'), 2)}）。"

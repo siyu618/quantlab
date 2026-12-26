@@ -93,11 +93,18 @@ For every signal date *t* (after close, using data ≤ *t* only):
 - `artifacts/research/phase3_2/shadow/universe_snapshots/{t}.parquet` — the
   full eligible universe with factor values and the `selected` flag.
 
-Write-once rule (`_write_once`): regenerating an identical payload is
-idempotent (`already_identical`); a differing payload (symbols, factor values,
-params or data version) raises `ShadowImmutabilityError` and nothing is
-overwritten. Observed payloads are compared ignoring only the volatile fields
-`generated_at` and `universe_snapshot_status`.
+Write-once rule (`_write_once`): the immutable unit is the prediction
+**content** — `schema`, `signal_date`, `target_date`, `strategy`, `factor`,
+`params`, `symbols`, `factor_values`, `n_eligible`, `eligible_universe_sha256`,
+`data_version`, `mode`. Regenerating identical content is idempotent
+(`already_identical`). A provenance-only difference (same content, e.g. a newer
+implementation fingerprint/git commit after a code fix) returns
+`identical_content`, is counted in the summary (`already_identical_content`)
+and leaves the historical file untouched (the old provenance stays recorded).
+Any content difference raises `ShadowImmutabilityError` — nothing is ever
+overwritten. The eligible universe in the prediction uses the same PIT
+eligibility boundaries as the engine (execution-date delisting, ST checked on
+signal and execution dates, listing age = `day_idx + 1 - listing_pos`).
 
 ### 4.2 Commands
 
@@ -117,7 +124,14 @@ sync) for the new trading day(s), then `shadow validate`, then
 `shadow generate --latest` for the next target date. No automatic scheduler is
 installed.
 
-### 4.3 Observed state (2026-12-26)
+### 4.3 Observed state (2026-12-26; ledger regenerated after review fixes)
+
+**Ledger versions:** session-1 predictions (fingerprint `9cde6780eca359d2`,
+504/510 shared signal dates identical to the engine, 6 boundary mismatches due to
+the off-by-one listing-age / signal-date delisting / ST-date discrepancies) were
+archived to `artifacts/research/phase3_2/shadow_pre_fix_9cde6780/`; the current
+ledger was generated under the fixed code/fingerprint in `exp11` (see
+`exp11_governance.json` for the exact match ratio).
 
 - 2,431 predictions saved: 2,430 `historical_replay` (2016-01-04 .. 2025-12-31)
   and 1 `prospective_snapshot` (2026-12-23 → target 2026-12-24), all under
