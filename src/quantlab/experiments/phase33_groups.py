@@ -915,10 +915,23 @@ def run_exp4(
             for v in ev_dates.values():
                 v.sort()
             fwd5 = execution_aware_forward_returns(panel, 5).astype(np.float64)
+            cal_ord_arr = np.array([d.toordinal() for d in panel.calendar], dtype=np.int64)
+
+            def _row_of_ord(ordinal: int) -> int:
+                pos = int(np.searchsorted(cal_ord_arr, ordinal))
+                if pos < len(panel.calendar) and cal_ord_arr[pos] == ordinal:
+                    return pos
+                return min(pos, len(panel.calendar) - 1)
+
+            # Windows are trading-day distances to the nearest event; each
+            # selected row is assigned to exactly one bucket (pre if the next
+            # event is closer, else post), so shares sum to 1.
+            pre_buckets = ((0, 5, "pre_unlock_5_to_0"), (5, 20, "pre_unlock_20_to_5"), (20, 60, "pre_unlock_60_to_20"))
+            post_buckets = ((0, 5, "post_unlock_0_to_5"), (5, 20, "post_unlock_5_to_20"), (20, 60, "post_unlock_20_to_60"))
             buckets = {
-                "pre_unlock_60_to_20": (-60, -20),
-                "pre_unlock_20_to_5": (-20, -5),
-                "pre_unlock_5_to_0": (-5, 0),
+                "pre_unlock_60_to_20": (20, 60),
+                "pre_unlock_20_to_5": (5, 20),
+                "pre_unlock_5_to_0": (0, 5),
                 "post_unlock_0_to_5": (0, 5),
                 "post_unlock_5_to_20": (5, 20),
                 "post_unlock_20_to_60": (20, 60),
@@ -941,17 +954,19 @@ def run_exp4(
                 ord_d = dd.toordinal()
                 dates = ev_dates.get(sym, [])
                 pos = bisect.bisect_left(dates, ord_d)
+                d_next = (_row_of_ord(dates[pos]) - di) if pos < len(dates) else None
+                d_prev = (di - _row_of_ord(dates[pos - 1])) if pos > 0 else None
+                # use the nearest event only (if tied, prefer pre)
                 bucket = "other_no_near_event"
-                if pos < len(dates):
-                    nxt = dates[pos]
-                    # trading-day distance approx via calendar index difference
-                    # convert ord to calendar row
-                    drow = di
-                    target = int(np.searchsorted(np.array([d.toordinal() for d in panel.calendar]), nxt))
-                    delta = target - drow
-                    for k, rng in buckets.items():
-                        if rng and rng[0] <= delta < rng[1]:
-                            bucket = k
+                if d_next is not None and (d_prev is None or d_next <= d_prev):
+                    for lo, hi, name in pre_buckets:
+                        if lo <= d_next < hi:
+                            bucket = name
+                            break
+                elif d_prev is not None:
+                    for lo, hi, name in post_buckets:
+                        if lo <= d_prev < hi:
+                            bucket = name
                             break
                 acc[bucket].append(float(val))
                 acc_w[bucket] += float(val)
