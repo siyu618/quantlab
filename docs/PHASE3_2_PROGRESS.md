@@ -181,3 +181,21 @@ Key findings so far (from artifacts under fingerprint `9cde6780eca359d2`):
 - Final verification: ruff clean, full pytest suite pass, report regenerated
   from artifacts and inspected with headless Chrome, docs updated, branch
   pushed.
+
+
+## Final coordinator verification (2026-12-26)
+
+- Final implementation fingerprint `00971235acd51cdf`, data version
+  `dv_2718f96460ed`. All experiment jobs (exp1_benchmarks, exp2_engine,
+  exp3_engine/alt, exp4_exclusions, exp6_controls, exp7_execution,
+  exp8_capacity, exp9_grid, exp10 4 shards) are under the final fingerprint
+  after detached reruns; exp0/exp5/exp11/exp10 summary and report were also
+  regenerated.
+- Filled all remaining result placeholders (exp7 M3-M6 tables, exp8 capacity,
+  exp11 governance/shadow, Q11 answer) from final artifacts; refreshed
+  `EXECUTION_REALISM.md`, `STRATEGY_CAPACITY.md` and
+  `LOW_LIQUIDITY_RESEARCH.md` to the post-fix ADV20 results.
+- `uv run pytest -o addopts="" -q` -> **308 passed, 1 skipped**;
+  `uv run ruff check .` -> All checks passed.
+- Final report: `artifacts/experiments/phase3_2/report.html` (26 sections) +
+  `summary.md` + `answers.json`.

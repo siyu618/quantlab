@@ -244,11 +244,102 @@ Full tables in `EXECUTION_REALISM.md`; artifacts `exp7_execution.json`,
 Breakeven additional fixed slippage ≈ **80.95 bps/side** (cumulative) /
 75.28 bps (annualized), bracket 50–100 bps. M3 ADV20 participation cap, M4
 square-root impact stress, M5 conservative open and M6 delay/split:
-{{EXP7_TABLES}}
+### M3 — 基于过去 20 日日均成交额的参与率上限（ADV20 amount cap）
+
+| 参与率上限 | 累计 | 年化 | Sharpe | 最大回撤 | 成交率(股数) | 部分成交率 | 拒单率 | 平均订单/ADV | 平均现金权重 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0.1% | 252.18% | 13.95% | 0.829 | -39.46% | 28.01% | 63.20% | 5.20% | 0.0008 | 20.90% |
+| 0.5% | 442.46% | 19.17% | 0.931 | -46.10% | 66.61% | 22.96% | 5.85% | 0.0021 | 3.37% |
+| 1% | 397.17% | 18.09% | 0.881 | -46.01% | 80.83% | 5.36% | 6.72% | 0.0027 | 1.49% |
+| 2% | 357.26% | 17.07% | 0.840 | -45.87% | 83.02% | 1.77% | 6.80% | 0.0027 | 1.24% |
+| 5% | 342.36% | 16.67% | 0.824 | -45.97% | 83.21% | 1.63% | 7.07% | 0.0027 | 1.23% |
+| 10% | 333.11% | 16.42% | 0.814 | -46.04% | 83.06% | 1.60% | 6.92% | 0.0027 | 1.25% |
+
+### M4 — 平方根市场冲击压力模型（impact = Y × σ × sqrt(order_value / ADV20)）
+
+| Y | 累计 | 年化 | Sharpe | 最大回撤 | 平均订单/ADV | 冲击成本合计(元) | 平均现金权重 |
+|---:|---:|---:|---:|---:|---:|---:|---:|
+| 0 | 318.73% | 16.01% | 0.798 | -46.10% | — | 0 | 1.26% |
+| 0.1 | 308.27% | 15.71% | 0.786 | -46.20% | 0.0032 | 44,437 | 1.26% |
+| 0.25 | 294.57% | 15.30% | 0.770 | -46.40% | 0.0031 | 107,849 | 1.26% |
+| 0.5 | 271.71% | 14.59% | 0.741 | -46.78% | 0.0030 | 204,163 | 1.28% |
+| 1.0 | 228.80% | 13.14% | 0.683 | -47.67% | 0.0029 | 365,250 | 1.32% |
+| 2.0 | 165.56% | 10.66% | 0.580 | -49.29% | 0.0026 | 604,668 | 1.36% |
+
+### M5 — 保守开盘成交模型（涨停不可买 / 跌停不可卖 / 无有效开盘价不可成交 / 无集合竞价量不假设全天量为开盘可成交量）
+
+| 变体 | 累计 | 年化 | Sharpe | 最大回撤 | 保守受限订单数 | 成交率(股数) | 拒单率 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| conservative_open + open_full | 330.80% | 16.35% | 0.812 | -46.10% | 10 | 83.44% | 7.06% |
+| conservative_open + ADV20 10% | 337.91% | 16.55% | 0.820 | -46.04% | 12 | 83.23% | 6.89% |
+
+### M6 — 延迟执行及分批执行
+
+| 变体 | 平均执行滞后(交易日) | 累计 | 年化 | Sharpe | 最大回撤 | 成交率(股数) | 部分成交率 | 拒单率 | 平均现金权重 |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 延迟 1 个交易日 | 2.00 | 337.78% | 16.55% | 0.820 | -47.88% | 88.55% | 1.15% | 5.95% | 1.46% |
+| 延迟 2 个交易日 | 3.00 | 278.67% | 14.81% | 0.752 | -50.14% | 88.80% | 1.23% | 5.59% | 1.58% |
+| 分 2 日成交 | 1.48 | 311.42% | 15.80% | 0.793 | -47.18% | 81.07% | 1.47% | 7.73% | 1.31% |
+| 分 3 日成交 | 1.96 | 284.80% | 15.00% | 0.762 | -48.42% | 77.74% | 1.39% | 8.42% | 1.36% |
+| 分 5 日成交 | 2.91 | 263.01% | 14.31% | 0.735 | -49.69% | 74.70% | 1.38% | 9.68% | 1.26% |
+
+模型假设说明（JSON `notes`）：Model 1: original fixed 5bps adverse slippage, full open fill. Model 2: fixed adverse slippage per side (0..200bps + extra points to locate breakeven). Model 3: participation cap on trailing 20-day average amount known before the open (adv20 cap). Model 4: sqrt impact = Y * sigma20 * sqrt(order_value / ADV20): STRESS-TEST ASSUMPTION, not a calibrated market-impact estimate. Model 5: conservative open — opening-auction volume is unavailable, so full-day volume/amount is never treated as open capacity; buys at theoretical limit-up / sells at limit-down are unfillable. Model 6: delay 1/2 trading days and split into 2/3/5 daily tranches; later signals supersede unfinished tranches; unfilled residuals at expiry are recorded.
+
 
 ## 9. Experiment 8 — capital capacity
 
-{{EXP8_SECTION}}
+### 情景定义
+
+- `adv20_cap_0.1`: ADV20 participation cap 10%（fill_model=adv20_amount_cap, impact=none, Y=0.0, slippage=5.0 bps, max_participation=0.1）
+- `adv20_cap_0.01`: ADV20 participation cap 1%（fill_model=adv20_amount_cap, impact=none, Y=0.0, slippage=5.0 bps, max_participation=0.01）
+- `adv20_cap_0.1_impact_y0.25`: ADV20 cap 10% + sqrt impact stress Y=0.25（fill_model=adv20_amount_cap, impact=sqrt, Y=0.25, slippage=5.0 bps, max_participation=0.1）
+- `adv20_cap_0.1_slip20bps`: ADV20 cap 10% + 20bps fixed slippage（fill_model=adv20_amount_cap, impact=none, Y=0.0, slippage=20.0 bps, max_participation=0.1）
+
+### 主情景：ADV20 参与率上限 10% + 双边 5 bps 滑点（全资金规模）
+
+| 初始资金 | 累计 | 年化 | Sharpe | 最大回撤 | 平均持仓数 | 平均现金权重 | 成交率(股数) | 平均订单/ADV | 流动性受限订单 | 冲击成本(元) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 10万 | 235.0% | 13.36% | 0.774 | -43.27% | 29.3 | 13.86% | 85.23% | 0.0372% | 1 | 0 |
+| 30万 | 295.5% | 15.33% | 0.783 | -45.81% | 30.8 | 3.07% | 84.49% | 0.1010% | 2 | 0 |
+| 50万 | 320.1% | 16.05% | 0.805 | -45.91% | 30.7 | 1.96% | 83.75% | 0.1547% | 2 | 0 |
+| 100万 | 333.1% | 16.42% | 0.814 | -46.04% | 30.5 | 1.25% | 83.06% | 0.2714% | 5 | 0 |
+| 300万 | 343.9% | 16.72% | 0.822 | -46.47% | 30.5 | 0.82% | 82.78% | 0.6942% | 16 | 0 |
+| 500万 | 357.5% | 17.08% | 0.836 | -46.49% | 30.5 | 0.75% | 82.52% | 1.1186% | 28 | 0 |
+| 1000万 | 399.5% | 18.15% | 0.878 | -46.52% | 30.8 | 0.94% | 80.33% | 2.1450% | 565 | 0 |
+| 3000万 | 430.8% | 18.90% | 0.928 | -45.55% | 34.7 | 4.78% | 55.27% | 4.5606% | 5914 | 0 |
+| 5000万 | 354.0% | 16.99% | 0.876 | -44.50% | 36.9 | 8.68% | 43.16% | 5.8003% | 8961 | 0 |
+| 1亿 | 271.8% | 14.59% | 0.833 | -40.62% | 40.1 | 17.99% | 28.23% | 7.3358% | 13607 | 0 |
+| 3亿 | 180.2% | 11.27% | 0.844 | -30.28% | 44.1 | 40.62% | 11.93% | 8.9729% | 19636 | 0 |
+| 5亿 | 143.4% | 9.66% | 0.883 | -25.16% | 45.2 | 52.97% | 7.58% | 9.3346% | 21359 | 0 |
+| 10亿 | 92.4% | 7.02% | 0.961 | -15.95% | 45.8 | 70.04% | 3.99% | 9.5300% | 22367 | 0 |
+
+### 关键资金规模 × 参与率 / 滑点 / 冲击情景对比
+
+| 情景 | 资金 | 累计 | 年化 | 年化/投入单位(近似) | Sharpe | 最大回撤 | 平均现金权重 | 成交率(股数) | 平均订单/ADV | 冲击成本(元) |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| ADV20 participation cap 10% | 10万 | 235.0% | 13.36% | 15.5% | 0.774 | -43.27% | 13.86% | 85.23% | 0.0372% | 0 |
+| ADV20 participation cap 10% | 100万 | 333.1% | 16.42% | 16.6% | 0.814 | -46.04% | 1.25% | 83.06% | 0.2714% | 0 |
+| ADV20 participation cap 10% | 1000万 | 399.5% | 18.15% | 18.3% | 0.878 | -46.52% | 0.94% | 80.33% | 2.1450% | 0 |
+| ADV20 participation cap 10% | 1亿 | 271.8% | 14.59% | 17.8% | 0.833 | -40.62% | 17.99% | 28.23% | 7.3358% | 0 |
+| ADV20 participation cap 10% | 10亿 | 92.4% | 7.02% | 23.4% | 0.961 | -15.95% | 70.04% | 3.99% | 9.5300% | 0 |
+| ADV20 participation cap 1% | 10万 | 239.4% | 13.51% | 15.6% | 0.779 | -43.43% | 13.61% | 84.83% | 0.0359% | 0 |
+| ADV20 participation cap 1% | 100万 | 397.2% | 18.09% | 18.4% | 0.881 | -46.01% | 1.49% | 80.83% | 0.2657% | 0 |
+| ADV20 participation cap 1% | 1000万 | 271.1% | 14.57% | 17.8% | 0.833 | -40.49% | 18.14% | 28.21% | 0.7395% | 0 |
+| ADV20 participation cap 1% | 1亿 | 92.3% | 7.01% | 23.5% | 0.962 | -15.86% | 70.15% | 3.98% | 0.9493% | 0 |
+| ADV20 participation cap 1% | 10亿 | 10.2% | 1.01% | 23.9% | 1.000 | -2.34% | 95.76% | 0.50% | 0.9538% | 0 |
+| ADV20 cap 10% + sqrt impact stress Y=0.25 | 10万 | 229.3% | 13.16% | 15.3% | 0.766 | -43.32% | 13.95% | 85.26% | 0.0371% | 2,440 |
+| ADV20 cap 10% + sqrt impact stress Y=0.25 | 100万 | 305.6% | 15.63% | 15.8% | 0.783 | -46.51% | 1.25% | 83.03% | 0.2639% | 111,476 |
+| ADV20 cap 10% + sqrt impact stress Y=0.25 | 1000万 | 298.1% | 15.40% | 15.5% | 0.769 | -47.90% | 0.80% | 80.96% | 1.9523% | 3,318,776 |
+| ADV20 cap 10% + sqrt impact stress Y=0.25 | 1亿 | 222.4% | 12.91% | 15.4% | 0.740 | -42.82% | 16.11% | 30.73% | 7.1258% | 26,339,632 |
+| ADV20 cap 10% + sqrt impact stress Y=0.25 | 10亿 | 86.5% | 6.67% | 21.9% | 0.905 | -16.59% | 69.51% | 4.09% | 9.5286% | 55,438,454 |
+| ADV20 cap 10% + 20bps fixed slippage | 10万 | 122.0% | 8.62% | 10.5% | 0.566 | -47.70% | 17.52% | 85.21% | 0.0316% | 0 |
+| ADV20 cap 10% + 20bps fixed slippage | 100万 | 217.8% | 12.74% | 12.9% | 0.666 | -49.01% | 1.33% | 82.98% | 0.2327% | 0 |
+| ADV20 cap 10% + 20bps fixed slippage | 1000万 | 253.0% | 13.97% | 14.1% | 0.711 | -49.47% | 0.75% | 81.27% | 1.8140% | 0 |
+| ADV20 cap 10% + 20bps fixed slippage | 1亿 | 221.5% | 12.87% | 15.3% | 0.738 | -43.19% | 15.99% | 30.89% | 7.1144% | 0 |
+| ADV20 cap 10% + 20bps fixed slippage | 10亿 | 87.2% | 6.72% | 22.1% | 0.912 | -16.60% | 69.58% | 4.08% | 9.5293% | 0 |
+
+模型说明（JSON `notes`）：All capacity results are model-conditional estimates, NOT real capacity. Initial capital is applied to the full strategy NAV; cash left idle is included in the return denominator. capital_utilization = average position weight (1 - cash weight); annualized_return_per_invested_unit_approx = annualized return / avg position weight (linear approximation, not a separate portfolio). ADV20 participation cap limits each order to max_participation x trailing 20-day average amount known before the open; unfilled residual remains as order rejection / reduced fill and is tracked. Sqrt impact is a stress-test assumption: impact = Y * sigma20 * sqrt(order_value / ADV20), not calibrated.
+
 
 ## 10. Experiment 9 — positions, frequency, buffers, turnover
 
@@ -297,7 +388,34 @@ contrast partly measures the extreme-tail dose-response.
 
 ## 12. Experiment 11 — governance, sample audit and shadow portfolio
 
-{{EXP11_SECTION}}
+- **研究阶段**：`exploratory`（探索性）；`no_pristine_holdout_claim=True`。已查看区间登记：`[{"end": "2025-12-31", "source": "Phase 2/3/3.1 (exploratory; not holdout)", "start": "2015-01-01"}]`；无法确认纯净的区间：`["2016-2025", "2026 (data loaded in warehouse; coverage reports only)"]`。
+- **前瞻验证起点**：最新仓库行情日 `2026-12-23`；下一交易日 `2026-12-24` 起作为真正前瞻验证。Independent prospective validation starts from the next forward trading day whose data is not yet in the warehouse; historical shadow replay is labelled historical_replay and is not independent out-of-sample evidence.
+- **数据使用审计**：仓库数据版本 `dv_2718f96460ed`，最新股票日线 `2026-12-23`，2026 年行情行数 `1302618`、覆盖股票 `5611` 只、2026 相关产物文件 `31` 个。2016-2025 has been viewed repeatedly in Phase 2/3/3.1 and is exploratory only. 2026 bars are already present in the warehouse (and coverage reports exist); loading data availability does not make 2026 a certified pristine holdout. No past interval is claimed as untouched out-of-sample.
+- **冻结参数**：config_hash `69dd840eb7ac633d`、experiment_config_hash `ba3444abd9dac20b`、data_version `dv_2718f96460ed`、factor=`amount_mean_20`、window_mode=`trading_days`、初始资金 `1000000.0`、区间 `2016-01-01..2025-12-31`、基准 `000905`。
+
+### 研究假设登记（事前）
+
+| 编号 | 研究假设 | 检验实验 | 预设方向 |
+|---|---|---|---|
+| H1 | 低流动性溢价主要来自小市值（规模效应） | exp1, exp2, exp3 | 未预设 |
+| H2 | 控制市值后低流动性仍有独立预测能力 | exp2, exp3 | 未预设 |
+| H3 | 收益主要来自低价股效应 | exp1, exp2, exp3 | 未预设 |
+| H4 | 收益主要来自历史壳价值/重组等特殊事件 | exp4, exp5, exp6 | 未预设 |
+| H5 | 收益集中于少数极端盈利股票 | exp4 | 未预设 |
+| H6 | 收益集中于特定年份（2016-2020） | exp5 | 未预设 |
+| H7 | ST/退市/停牌数据缺失或处理错误造成虚假收益 | exp6 | 未预设 |
+| H8 | 固定滑点高估可成交收益，提高成本后策略失效 | exp7, exp8 | 未预设 |
+| H9 | 资金容量受限，大资金下收益显著衰减 | exp8 | 未预设 |
+| H10 | 降低换手/延长持有可改善风险调整收益 | exp9 | 未预设 |
+| H11 | 策略可跑赢同市值等风格匹配随机组合 | exp10 | 未预设 |
+
+### Shadow Portfolio（本地模拟前瞻）
+
+- 预测账本：`2431` 条（`historical_replay`=2430，`prospective_snapshot`=1），signal 日期 `2016-01-04..2026-12-23`，最近 target 日期 `2026-12-24`；已验证 `2430` 条，待验证 `1` 条。
+- 历史回放验证：`2016-01-05..2026-01-05`，平均目标股数 `30.0`、平均有价目标 `30.0`，日均单边换手 `11.44%`，单边成本假设 `0.11%`，平均日超额 `0.0556%`（t=3.98），与等权基准日收益相关 `0.906`，年化跟踪误差 `10.93%`，相对等权胜率 `53.54%`。
+- 与引擎信号一致性：共享信号日 `510` 个，精确一致 `510` 个（`100.00%`）；Engine weekly signals vs shadow daily predictions on the same signal dates; 2015-12-31 engine signal is outside the 2016-2025 shadow replay range.
+- 预测记录写入后不可覆盖（write-once；内容相同重复生成幂等，内容冲突抛出错误）；历史回放仅用于账本与引擎一致性校验，不作为独立样本外证据。
+
 
 ## 13. Known limitations
 
@@ -344,7 +462,7 @@ contrast partly measures the extreme-tail dose-response.
 8. **排除历史 ST 和停复牌风险后表现如何？** 原策略持仓期间 26.1% 交易日实际为 BaoStock ST（legacy 仅覆盖 SZ，ST 未知占 75.9%）；排除已知 ST（BaoStock/merged）反而提升至 +475.0%（年化 19.9%、Sharpe 0.897）；排除 ST 未知（偏向 601/603/605/688/689/920 代码段）+457.6%；排除近 20 日缺失/停牌（D）与 A 完全相同 +318.7%；排除长期停牌（E）+333.8%；<2 元（G）+346.5%、<5 元（H）+306.8%；上市≥500 日（I）+451.9%、≥750 日（J）+399.6%。退市折价 25%/50%/75%/100% → 累计 +239.9%/+174.1%/+118.0%/+72.9%；89 只持仓股票最终退市（9.05%），26 次退市结算。ST/退市风险不造成虚假高收益，但 0% 折价假设与 ST 暴露是脆弱点。
 9. **滑点提高到 10、20、50、100 bps 后表现如何？** 固定每边不利滑点：0/5/10/20/30/50/100/200 bps 累计 +366.3%/+318.7%/+279.8%/+208.8%/+152.3%/+66.4%/−40.9%/−90.2%；年化 17.3%/16.0%/14.8%/12.4%/10.1%/5.4%/−5.3%/−21.4%；Sharpe 0.85/0.80/0.75/0.65/0.55/0.35/−0.15/−1.22。
 10. **盈利临界交易成本是多少？** 额外固定滑点盈亏平衡约 **81.0 bps/边**（累计口径线性插值，区间 50–100 bps），年化口径约 75.3 bps/边。50 bps 时年化仍有 5.4%，100 bps 转为负收益。这是固定滑点情景临界值，不等同真实市场冲击或容量。
-11. **100 万元、500 万元、1000 万元分别表现如何？** {{A11}}
+11. **100 万元、500 万元、1000 万元分别表现如何？** ADV20 参与率上限 10%、5bps 滑点情景下：100万: 累计 333.11%、年化 16.42%、Sharpe 0.814、成交率 83.06%、平均现金权重 1.25%；500万: 累计 357.46%、年化 17.08%、Sharpe 0.836、成交率 82.52%、平均现金权重 0.75%；1000万: 累计 399.47%、年化 18.15%、Sharpe 0.878、成交率 80.33%、平均现金权重 0.94%。所有容量结果均为模型条件下估计，不代表真实容量；不同参与率/冲击/滑点情景见第18节。
 12. **每周和每月调仓有什么差异？** 30 只等权：周频累计 +318.7%、年化 16.0%、Sharpe 0.798、换手 20.3×、成本 45.2 万元；月频 +300.6%、年化 15.5%、Sharpe 0.758、换手 12.0×；日频 +287.4%、Sharpe 0.761、换手 30.8×；季度 +498.5%（仅单一样本路径，不作为最优参数选定）。月频降换手但风险调整略逊，周频–季频 × 20–50 只形成稳定区域。
 13. **持有 30 只、50 只和 100 只有什么差异？** 周频等权：30 只 +318.7%/年化 16.0%/Sharpe 0.798/MDD −46.1%/换手 20.3×；50 只 +347.5%/16.8%/0.819/−43.5%/19.3×；100 只 +275.1%/14.7%/0.736/−40.4%/17.7×。30–50 只是稳定区域，100 只以上收益与换手同时下降。
 14. **是否能够跑赢同市值匹配随机组合？** 在测试的 7 种风格匹配画像下均跑赢 100/100 个随机种子（单侧经验 p=0.0099，为 100 次下的最小值）：同市值匹配随机中位数累计 −4.36%（均值 −2.43%）、同市值+行业 +4.58%、同市值+波动率 +35.60%、同行业 −49.91%、同价格 −48.29%、同成交额分位 +56.59%、同换手 −23.39%，低流动性 +318.73%。注意匹配按 5 分位桶（如成交额最低 20%），目标为桶内最低 30 名，因此对照也度量了“极端尾部”效应；全市场随机（Phase 3.1，1000 次）均值 −57.69% 单独列示、不混淆。

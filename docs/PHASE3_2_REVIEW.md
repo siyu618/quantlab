@@ -147,7 +147,7 @@ applies (previously `conservative_open` silently replaced the ADV cap).
 *Regression tests:* `test_adv20_cap_zero_fills_missing_days_instead_of_rejecting`,
 `test_conservative_open_and_adv20_cap_take_tighter_cap`.
 *Impact:* exp7 and exp8 rerun; M3/ADV and capacity results changed
-substantially and are now monotone in capital (see `EXECUTION_REALISM.md`,
+substantially and no longer carry the spurious missing-ADV rejection channel (see `EXECUTION_REALISM.md`,
 `STRATEGY_CAPACITY.md`).
 
 **P1-5. Shadow ledger write-once compared provenance as part of content

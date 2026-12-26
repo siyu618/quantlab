@@ -459,7 +459,7 @@ Full tables and model descriptions are in `EXECUTION_REALISM.md`; artifacts
   tradable size instead of rejecting the order).
 - **Square-root impact stress (M4)**: `impact = Y × sigma20 ×
   sqrt(order_value / ADV20)`; Y = 0/0.1/0.25/0.5/1/2 → cumulative
-  +318.7%/+308.4%/+295.5%/+272.9%/+231.1%/+169.1% (at 1M CNY). Stress-test
+  +318.7%/+308.3%/+294.6%/+271.7%/+228.8%/+165.6% (at 1M CNY). Stress-test
   assumption only; no calibration data.
 - **Conservative open (M5)**: prior-day volume cap 10%, theoretical limit-up
   buys / limit-down sells unfillable; essentially the baseline at 1M CNY
@@ -477,11 +477,11 @@ Full tables in `STRATEGY_CAPACITY.md`; artifacts `exp8_capacity.json`,
 `exp8_capacity.parquet`. Capitals 100k..1B CNY × 4 scenarios (ADV20 cap 10% /
 1%, cap 10% + sqrt impact Y=0.25, cap 10% + 20 bps slippage), 52 runs.
 
-- Order/ADV grows linearly with capital: ~0.04% at 100k, ~0.27% at 1M, ~2.2%
+- Order/ADV grows linearly with capital: ~0.04% at 100k, ~0.27% at 1M, ~2.1%
   at 10M, ~7.3% at 100M, ~9.5% at 1B (capped at 10%). Fill rate falls from
-  ~76% (100k) to ~72% (1M) to ~28% (100M) to ~4% (1B).
+  ~85% (100k) to ~83% (1M) to ~28% (100M) to ~4% (1B).
 - Return decays with capital as the cap binds; idle cash rises sharply above
-  100M (e.g. 15% at 100M, 66% at 1B under 10% cap; 85–95% at 300M–1B under 1%
+  100M (e.g. 18% at 100M, 70% at 1B under 10% cap; 85–95% at 300M–1B under 1%
   cap). Sharpe can stay high because idle cash lowers volatility — this is
   **not** improved capacity; read annualized return per invested unit and cash
   weight together.
