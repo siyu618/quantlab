@@ -171,3 +171,32 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
   `p31_rev20_frozen_valid_observations` under `artifacts/backtests/`.
 * All 2016–2025 experiments are exploratory; Monte Carlo shares one market path;
   capital/liquidity results are not real capacity; report byte-identical.
+
+## Phase 3.2 (low liquidity & micro-cap alpha) quick reference
+
+* Docs: `docs/PHASE3_2_DESIGN.md`, `docs/PHASE3_2_PROGRESS.md`,
+  `docs/PHASE3_2_RESULTS.md`, `docs/PHASE3_2_REVIEW.md`,
+  `docs/LOW_LIQUIDITY_RESEARCH.md`, `docs/MICRO_CAP_RESEARCH.md`,
+  `docs/MARKET_CAP_DATA.md`, `docs/EXECUTION_REALISM.md`,
+  `docs/STRATEGY_CAPACITY.md`, `docs/FORWARD_VALIDATION.md`; skill
+  `skills/quant-low-liquidity/`.
+* Code: `src/quantlab/experiments/{fingerprint,phase32,low_liquidity_research,shadow}.py`,
+  `src/quantlab/portfolio/{engine,config,selection}.py`,
+  `src/quantlab/factors/library/{market_cap,risk_liquidity}.py`,
+  `src/quantlab/factors/compute_engine.py`, `src/quantlab/providers/baostock_provider.py`,
+  `src/quantlab/report/phase32_html.py`, `scripts/build_phase32_reference_data.py`,
+  `configs/experiments/phase3_2.yaml`.
+* Commands:
+  `uv run quantlab phase32 status|run|resume|summarize|report [--json]`
+  `uv run quantlab phase32 run --groups exp10 --shards 4 --shard 0`
+  `uv run quantlab phase32 shadow generate|validate|status`
+* Data version `dv_2718f96460ed`: adds PIT `share_capital`, `float_shares_daily`,
+  `trading_status_history`, `industry_csrc`, `industry_sw`, `name_changes`,
+  `index_bars` (CSI 2000 932000), `index_constituents`; legacy partitions
+  unchanged. Gaps: free-float shares, historical limit prices, opening-auction
+  volume, delisting announcement dates, calibrated impact, BJ ST.
+* Fingerprints invalidate batch caches on code/config change; docs edits do
+  not; groups and exp10 shards refuse mixed fingerprints/data versions.
+* All 2016–2025 experiments are exploratory; exp0 reproduces Phase 3.1 exactly;
+  execution/capacity numbers are model-conditional stress tests; report
+  regeneration is byte-identical.

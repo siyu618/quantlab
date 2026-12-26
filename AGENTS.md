@@ -422,3 +422,59 @@ Phase 3.1 rules:
 7. Commands: `uv run quantlab experiment status|run|resume|compare|monte-carlo|
    sensitivity|attribution|report [--json]`, `uv run python scripts/summarize_phase31.py`,
    `uv run python scripts/verify_phase2_reference.py --run-id p31_rev20_frozen_valid_observations`.
+
+## Phase 3.2 additions — low-liquidity & micro-cap alpha research
+
+Design & docs: `docs/PHASE3_2_DESIGN.md`, `docs/PHASE3_2_PROGRESS.md`,
+`docs/PHASE3_2_RESULTS.md`, `docs/PHASE3_2_REVIEW.md`,
+`docs/LOW_LIQUIDITY_RESEARCH.md`, `docs/MICRO_CAP_RESEARCH.md`,
+`docs/MARKET_CAP_DATA.md`, `docs/EXECUTION_REALISM.md`,
+`docs/STRATEGY_CAPACITY.md`, `docs/FORWARD_VALIDATION.md`; skill
+`skills/quant-low-liquidity/`.
+
+Key modules:
+
+```text
+scripts/build_phase32_reference_data.py   resumable PIT data build (cninfo/Baidu/Sina/BaoStock/CSIndex)
+src/quantlab/providers/baostock_provider.py  BaoStock isST/tradestatus, industry, constituents
+src/quantlab/experiments/fingerprint.py   unified implementation fingerprint (engine/strategy/factor/execution/data/deps)
+src/quantlab/experiments/batch.py         fingerprint-aware cache invalidation, shard guard
+src/quantlab/factors/library/market_cap.py, risk_liquidity.py   22 new factors (61 total)
+src/quantlab/portfolio/engine.py          ADV20 cap, sqrt impact, conservative open, delay/split,
+                                          buffer/min-hold/turnover controls, ST source, risk filters
+src/quantlab/portfolio/selection.py       double_sort, matched_random_pick
+src/quantlab/experiments/low_liquidity_research.py  PIT panel, forward returns, neutralisation, Fama-MacBeth
+src/quantlab/experiments/phase32.py       exp0–exp11 orchestration
+src/quantlab/experiments/shadow.py        write-once local shadow predictions + validation
+src/quantlab/report/phase32_html.py       25-section Chinese interactive report + summary.md
+configs/experiments/phase3_2.yaml         pre-registered exploratory plan
+```
+
+Phase 3.2 rules:
+
+1. Data version `dv_2718f96460ed` extends legacy `dv_aa0f5ec7e4e8`; legacy
+   partitions unchanged (exp0 verifies 0.0 diff vs Phase 3.1 artifact).
+2. PIT reference joins on `available_date <= signal_date`; Baidu-implied total
+   shares (`is_estimated=true`) are never official; free-float shares are a
+   recorded gap (`free_float_market_cap` unavailable); industry is quarterly
+   as-of; index constituents are not used for selection.
+3. ST: legacy = SZ name-change only; BaoStock = per-symbol SH+SZ (1,912 failed
+   → UNKNOWN); suspension = BaoStock intervals + missing bars; delist only
+   on/after `delist_date`; limits use the theoretical model.
+4. Execution model fixes (reviewed): ADV20 = trailing 20-trading-day average
+   amount with missing days as zero turnover (never reject a tradable name just
+   for a prior suspension); sqrt impact is a stress assumption only;
+   conservative open caps by prior-day volume and can combine with ADV20 cap.
+5. Every batch record carries the implementation fingerprint (git commit, dirty
+   code hash, engine/strategy/factor/execution/data/dependency hashes);
+   implementation or config changes automatically invalidate old results; docs
+   edits do not; groups/shards refuse mixed fingerprints or data versions.
+6. Shadow predictions are write-once on content; provenance-only changes
+   (fingerprint/commit) are recorded as `identical_content`; historical replay
+   is not out-of-sample; no broker/live orders/external schedules.
+7. All 2016–2025 results are exploratory; no pristine holdout; full grids and
+   failures retained; fixed-slippage/impact/capacity results are
+   model-conditional.
+8. Commands: `uv run quantlab phase32 status|run|resume|summarize|report|shadow
+   [--json]`; artifacts under `artifacts/experiments/phase3_2/` and
+   `artifacts/research/phase3_2/shadow/`.

@@ -529,3 +529,53 @@ Phase 2; none of it is presented as pristine out-of-sample. Monte Carlo draws
 share the same market history. Large-capital results use prior-day-volume
 participation caps only and must not be interpreted as real strategy capacity.
 Not investment advice.
+
+## Phase 3.2 — Low Liquidity & Micro-Cap Alpha Research
+
+Real-data falsification study of the Phase 3.1 Low Liquidity strategy
+(+318.73% cumulative 2016–2025, exploratory): exact frozen-config
+reproduction (exp0), liquidity vs size/price/turnover/volatility decomposition
+(exp1), 5×5/10×10 double sorts (exp2), PIT share-capital / float-share / ST /
+industry / index reference data, per-date neutralisation with OLS/rank-OLS/
+Huber IRLS + Fama-MacBeth + HAC/bootstrap IC (exp3), per-symbol attribution &
+concentration (exp4), yearly/rolling/event analysis (exp5), ST/delisting/
+suspension controls and haircut stress (exp6), execution realism with fixed
+slippage, ADV20 participation cap, sqrt impact stress, conservative open and
+delay/split schedules (exp7), capital capacity 10万–10亿 (exp8), positions ×
+frequency grid with buffers/min-hold/turnover caps (exp9), style-matched random
+benchmarks (exp10), and governance + write-once local shadow portfolio (exp11).
+Additionally: unified implementation fingerprint with automatic experiment
+cache invalidation and shard-mixing guard, and a 25-section Chinese
+interactive HTML report + independent summary.
+
+```bash
+export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+uv run quantlab phase32 status [--json]
+uv run quantlab phase32 run --config configs/experiments/phase3_2.yaml
+uv run quantlab phase32 run --groups exp10 --shards 4 --shard 0 [--background]   # 4 shards
+uv run quantlab phase32 summarize --group exp10
+uv run quantlab phase32 report            # artifacts/experiments/phase3_2/report.html + summary.md
+uv run quantlab phase32 shadow generate --latest | validate | status [--json]
+```
+
+New code: PIT reference providers/build (`providers/baostock_provider.py`,
+`scripts/build_phase32_reference_data.py`), 22 new factors
+(`factors/library/{market_cap,risk_liquidity}.py`, 61 total), execution models
+and risk controls in `portfolio/engine.py`, `double_sort` / `matched_random`
+selection, `experiments/{fingerprint,phase32,low_liquidity_research,shadow}.py`,
+`report/phase32_html.py`. Data version `dv_2718f96460ed` (extends legacy
+`dv_aa0f5ec7e4e8`, base partitions unchanged). Full documentation:
+`docs/PHASE3_2_DESIGN.md`, `docs/PHASE3_2_RESULTS.md`, `docs/PHASE3_2_REVIEW.md`,
+`docs/LOW_LIQUIDITY_RESEARCH.md`, `docs/MICRO_CAP_RESEARCH.md`,
+`docs/MARKET_CAP_DATA.md`, `docs/EXECUTION_REALISM.md`,
+`docs/STRATEGY_CAPACITY.md`, `docs/FORWARD_VALIDATION.md`; skill
+`skills/quant-low-liquidity/`.
+
+**Exploratory disclosure:** all 2016–2025 results are exploratory (the period
+incl. 2023–2025 was already viewed; 2026 bars are loaded in the warehouse). No
+pristine holdout is claimed; forward validation starts with data after
+2026-12-23. Free-float shares, historical limit prices, opening-auction volume,
+delisting announcement dates and calibrated market-impact data are unavailable
+and recorded as gaps. Execution/capacity results are model-conditional stress
+tests, not real capacity; not investment advice.
