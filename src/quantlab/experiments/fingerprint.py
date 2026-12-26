@@ -52,6 +52,7 @@ CODE_GROUPS: dict[str, tuple[str, ...]] = {
         "src/quantlab/backtest/engine.py",
         "src/quantlab/backtest/metrics.py",
         "src/quantlab/backtest/runner.py",
+        "src/quantlab/experiments/batch.py",
     ),
     "strategy_hash": (
         "src/quantlab/strategies/registry.py",

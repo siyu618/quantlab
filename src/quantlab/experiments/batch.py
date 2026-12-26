@@ -284,6 +284,7 @@ def _compact_info(info: dict[str, Any]) -> dict[str, Any]:
     keep = (
         "selection",
         "execution_capacity",
+        "execution_model",
         "corporate_actions",
         "delisted_policy",
         "delisted_haircut",
