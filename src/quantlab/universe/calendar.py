@@ -61,6 +61,9 @@ class TradingCalendar:
         end: dt.date,
         frequency: str,
         every_n: int = 5,
+        day_offset: int = 0,
+        anchor: str = "first",
+        months: tuple[int, ...] = (),
     ) -> list[tuple[dt.date, dt.date | None]]:
         """Return (execution_date, previous_trading_day) pairs inside the window.
 
@@ -75,7 +78,14 @@ class TradingCalendar:
         out: list[tuple[dt.date, dt.date | None]] = []
         for row, d in enumerate(window):
             prev = self.previous_trading_day(d)
-            if row == 0 or frequency == "daily":
+            months_start = (
+                bool(months)
+                and frequency in ("quarterly", "semiannual", "annual", "monthly")
+                and prev is not None
+                and (d.year, d.month) != (prev.year, prev.month)
+                and d.month in months
+            )
+            if months_start or row == 0 or frequency == "daily":
                 is_reb = True
             elif frequency == "every_n":
                 is_reb = row % max(1, every_n) == 0
@@ -95,8 +105,54 @@ class TradingCalendar:
                 is_reb = d.year != prev.year
             else:
                 raise ValueError(f"unsupported rebalance frequency {frequency!r}")
-            if is_reb:
-                out.append((d, prev))
+            if not is_reb:
+                continue
+            # --- Phase 3.3 schedule offsets: keep signal = previous trading day
+            # of the (possibly shifted) execution date; never rebalance across
+            # period boundary for weekly / month-phase schedules.
+            target = d
+            if frequency != "daily" and frequency != "every_n":
+                cal_all = self.dates
+                idx = bisect.bisect_left(cal_all, d)
+                if months and not months_start and frequency in ("quarterly", "semiannual", "annual", "monthly"):
+                    continue
+                if frequency == "monthly":
+                    # all trading days of d's month
+                    month_days = [x for x in cal_all if x.year == d.year and x.month == d.month]
+                    if month_days:
+                        if anchor == "middle":
+                            target = min(month_days, key=lambda x: abs(x.day - 15))
+                        elif anchor == "last":
+                            target = month_days[-1]
+                        else:
+                            target = month_days[0]
+                        if day_offset:
+                            ti = month_days.index(target)
+                            target = month_days[min(len(month_days) - 1, ti + day_offset)]
+                elif frequency == "weekly":
+                    if day_offset:
+                        week_days = [x for x in cal_all if self._iso_week_key(x) == self._iso_week_key(d)]
+                        target = week_days[min(len(week_days) - 1, day_offset)]
+                else:
+                    if anchor == "middle":
+                        # period start month: trading day closest to the 15th
+                        month_days = [x for x in cal_all if x.year == d.year and x.month == d.month]
+                        if month_days:
+                            target = min(month_days, key=lambda x: abs(x.day - 15))
+                    elif anchor == "last":
+                        month_days = [x for x in cal_all if x.year == d.year and x.month == d.month]
+                        if month_days:
+                            target = month_days[-1]
+                    if day_offset:
+                        target = cal_all[min(len(cal_all) - 1, idx + day_offset)]
+                        # keep within the same month for monthly-clamped phases
+                        if (target.year, target.month) != (d.year, d.month):
+                            month_days = [x for x in cal_all if x.year == d.year and x.month == d.month]
+                            target = month_days[-1]
+                prev_t = self.previous_trading_day(target)
+            else:
+                prev_t = prev
+            out.append((target, prev_t))
         return out
 
     def period_end_dates(

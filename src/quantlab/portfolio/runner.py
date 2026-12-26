@@ -294,6 +294,7 @@ def _config_factor_names(config: PortfolioConfig) -> list[str]:
     if spec.selection_mode == "matched_random":
         names += [v for v in config.match_variables if v != "industry"]
         names.append("amount_mean_20")
+        names.append(config.match_target_factor or "amount_mean_20")
     elif spec.selection_mode == "double_sort":
         names += [config.double_sort_primary_factor, config.double_sort_secondary_factor]
     return names
@@ -302,9 +303,9 @@ def _config_factor_names(config: PortfolioConfig) -> list[str]:
 def _portal_factor_reference(portal: DataPortal, inputs: Any, config: PortfolioConfig) -> dict[str, Any] | None:
     ref_kinds = {
         "market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap",
-        "listing_age",
+        "float_ratio", "restricted_ratio", "share_change_60d", "listing_age",
     }
-    float_kinds = {"float_market_cap", "log_float_market_cap"}
+    float_kinds = {"float_market_cap", "log_float_market_cap", "float_ratio", "restricted_ratio", "share_change_60d"}
     from quantlab.strategies.registry import strategy_spec as _strategy_spec
 
     spec = _strategy_spec(config.strategy)
@@ -328,6 +329,11 @@ def _portal_factor_reference(portal: DataPortal, inputs: Any, config: PortfolioC
     }
     if need_industry:
         ref["industry_csrc"] = portal.industry_csrc()
+    delay = int(getattr(config, "float_share_delay_days", 0) or 0)
+    if delay > 0:
+        from quantlab.factors.share_pit import delay_share_reference
+
+        ref = delay_share_reference(ref, delay, inputs.all_trade_dates) or ref
     return ref
 
 
@@ -341,6 +347,7 @@ def run_portfolio_from_store(
     generate_report: bool = True,
     factor_window_mode: str = "valid_observations",
     factor_max_calendar_span: int | None = None,
+    factor_override_panel: pl.DataFrame | None = None,
 ) -> PortfolioRunResult:
     started_at = now_iso()
     wall_t0 = time.perf_counter()
@@ -394,6 +401,7 @@ def run_portfolio_from_store(
         factor_max_calendar_span=factor_max_calendar_span,
         factor_reference=factor_reference,
         trading_status_history=trading_status,
+        factor_panel_override=factor_override_panel,
     )
     created_at = now_iso()
     if run_id is None:

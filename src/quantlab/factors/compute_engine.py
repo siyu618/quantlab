@@ -90,6 +90,9 @@ _LAG_OVERRIDES = {
     "log_market_cap": lambda w, p: 0,
     "float_market_cap": lambda w, p: 0,
     "log_float_market_cap": lambda w, p: 0,
+    "float_ratio": lambda w, p: 0,
+    "restricted_ratio": lambda w, p: 0,
+    "share_change_60d": lambda w, p: w,
     "amount_median": lambda w, p: max(w - 1, 0),
     "turnover_mean": lambda w, p: max(w - 1, 0),
     "volume_mean": lambda w, p: max(w - 1, 0),
@@ -100,7 +103,10 @@ _LAG_OVERRIDES = {
 }
 
 # Factor kinds that need point-in-time reference joins (share capital).
-_REFERENCE_KINDS = {"market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap"}
+_REFERENCE_KINDS = {
+    "market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap",
+    "float_ratio", "restricted_ratio", "share_change_60d",
+}
 # Factor kinds computed on a dense trading-calendar presence grid regardless of mode.
 _CALENDAR_KINDS = {"suspension_days", "days_since_resume", "recent_missing_ratio"}
 
@@ -580,6 +586,17 @@ def _reference_value_expr(kind: str) -> pl.Expr:
         return cap_float
     if kind == "log_float_market_cap":
         return pl.when(cap_float.is_not_null() & (cap_float > 0)).then(cap_float.log()).otherwise(None)
+    ratio = pl.when(
+        valid_close.is_not_null()
+        & (total > 0)
+        & (flt > 0)
+        & (flt.is_not_null())
+        & (total.is_not_null())
+    ).then(flt / total).otherwise(None)
+    if kind == "float_ratio":
+        return ratio
+    if kind == "restricted_ratio":
+        return pl.when(ratio.is_not_null()).then(1.0 - ratio).otherwise(None)
     raise BacktestError(f"unsupported reference factor kind {kind!r}")
 
 
@@ -893,6 +910,17 @@ def compute_factor_panel_ex(
     if kind == "max_drawdown":
         vals = _max_drawdown_column(frame, w, min_obs)
         frame = frame.with_columns(vals.alias("_value"))
+    elif kind in ("float_ratio", "restricted_ratio"):
+        frame = frame.with_columns(_reference_value_expr(kind).alias("_value"))
+    elif kind == "share_change_60d":
+        fs = pl.col("_float_shares_daily")
+        prev = fs.shift(int(w)).over("symbol")
+        frame = frame.with_columns(
+            pl.when(fs.is_not_null() & (fs > 0) & prev.is_not_null() & (prev > 0))
+            .then(fs / prev - 1.0)
+            .otherwise(None)
+            .alias("_value")
+        )
     elif kind in _REFERENCE_KINDS:
         frame = frame.with_columns(_reference_value_expr(kind).alias("_value"))
     elif kind == "price_percentile":

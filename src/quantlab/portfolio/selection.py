@@ -300,3 +300,118 @@ def matched_random_pick(
             stats["fallback_uniform"] += len(take3)
     picked_arr = np.asarray(picked[:n_pick], dtype=np.int64)
     return picked_arr, stats
+
+
+def _rank01_series(values: np.ndarray) -> np.ndarray:
+    out = np.full(len(values), np.nan, dtype=np.float64)
+    ok = np.isfinite(values)
+    n = int(ok.sum())
+    if n == 0:
+        return out
+    order = np.argsort(values[ok], kind="mergesort")
+    ranks = np.empty(n, dtype=np.float64)
+    ranks[order] = (np.arange(n, dtype=np.float64) + 0.5) / n
+    out[ok] = ranks
+    return out
+
+
+def matched_random_pick_nearest(
+    *,
+    target_cols: np.ndarray,
+    candidate_cols: np.ndarray,
+    target_values: list[np.ndarray],
+    candidate_values: list[np.ndarray],
+    target_industry: np.ndarray | None = None,
+    candidate_industry: np.ndarray | None = None,
+    seed: int,
+    signal_date: dt.date,
+    n_pick: int,
+    max_distance: float = 0.0,
+) -> tuple[np.ndarray, dict[str, float]]:
+    """Nearest-neighbour matched random peers in normalized quantile space.
+
+    Each numeric matching variable is mapped to its PIT cross-sectional
+    percentile rank over the candidate universe; the distance between a target
+    and a candidate is the root-mean-square rank difference (0..1).  When an
+    industry is provided, candidates are restricted to the same industry first.
+    If ``max_distance > 0`` and the nearest available candidate exceeds it, the
+    target is marked unmatched and skipped (never silently substituted with a
+    far-away peer).  Targets are excluded from the peer pool.
+    """
+    stats: dict[str, float] = {
+        "exact": 0, "fallback_first_var": 0, "fallback_uniform": 0,
+        "targets": int(len(target_cols)), "unmatched": 0, "nearest_picked": 0,
+        "distance_sum": 0.0, "distance_max": 0.0, "distance_sq_sum": 0.0,
+        "industry_mismatch": 0.0,
+    }
+    if len(target_cols) == 0:
+        return np.array([], dtype=np.int64), stats
+    cand_cols = np.asarray(candidate_cols, dtype=np.int64)
+    target_set = set(int(c) for c in target_cols)
+    keep = np.array([int(c) not in target_set for c in cand_cols], dtype=bool)
+    pool_cols = cand_cols[keep]
+    if len(pool_cols) == 0:
+        stats["unmatched"] = float(len(target_cols))
+        return np.array([], dtype=np.int64), stats
+    # normalized rank values over the *pool* cross-section (PIT per date)
+    pool_ranks: list[np.ndarray] = []
+    for vals in candidate_values:
+        arr = np.asarray(vals, dtype=np.float64)[keep]
+        r = _rank01_series(arr)
+        # missing candidate value -> neutral 0.5 only when the pool lacks data;
+        # prefer excluding such candidates entirely
+        if np.isnan(r).any():
+            r = np.where(np.isnan(r), 0.5, r)
+        pool_ranks.append(r)
+    target_ranks: list[np.ndarray] = []
+    for tvals, cvals in zip(target_values, candidate_values, strict=True):
+        ref = np.asarray(cvals, dtype=np.float64)
+        finite = np.sort(ref[np.isfinite(ref)])
+        tv = np.asarray(tvals, dtype=np.float64)
+        if len(finite) == 0:
+            target_ranks.append(np.full(len(tv), 0.5))
+            continue
+        # percentile position within candidate distribution
+        pos = np.searchsorted(finite, tv, side="left") / max(len(finite), 1)
+        target_ranks.append(np.where(np.isfinite(tv), pos, 0.5))
+    if candidate_industry is not None and target_industry is not None:
+        cand_ind = np.asarray(candidate_industry)[keep].astype(str)
+        tgt_ind = np.asarray(target_industry).astype(str)
+    else:
+        cand_ind = None
+        tgt_ind = None
+    rng = seeded_rng(seed, signal_date)
+    picked: list[int] = []
+    used = np.zeros(len(pool_cols), dtype=bool)
+    for ti, _col in enumerate(target_cols):
+        mask = ~used
+        if cand_ind is not None and tgt_ind is not None:
+            same = cand_ind == tgt_ind[ti]
+            if same.any() and (mask & same).any():
+                mask &= same
+            else:
+                stats["industry_mismatch"] += 1.0
+        if not mask.any():
+            stats["unmatched"] += 1.0
+            continue
+        d2 = np.zeros(len(pool_cols), dtype=np.float64)
+        for tr, pr in zip(target_ranks, pool_ranks, strict=True):
+            diff = pr - float(tr[ti])
+            d2 += diff * diff
+        d2 /= max(len(pool_ranks), 1)
+        dist = np.sqrt(np.maximum(d2, 0.0))
+        dist = np.where(mask, dist, np.inf)
+        # deterministic jitter for ties
+        jitter = rng.random(len(pool_cols)) * 1e-9
+        best = int(np.argmin(dist + jitter))
+        best_d = float(dist[best])
+        if max_distance > 0 and best_d > max_distance:
+            stats["unmatched"] += 1.0
+            continue
+        used[best] = True
+        picked.append(int(pool_cols[best]))
+        stats["nearest_picked"] += 1.0
+        stats["distance_sum"] += best_d
+        stats["distance_max"] = max(float(stats["distance_max"]), best_d)
+        stats["distance_sq_sum"] += best_d * best_d
+    return np.asarray(picked[:n_pick], dtype=np.int64), stats

@@ -45,6 +45,9 @@ class PortfolioConfig:
     custom_weights: tuple[tuple[str, float], ...] = ()
     rebalance: str = "monthly"  # daily | weekly | monthly | every_n
     rebalance_every_n: int = 5
+    rebalance_day_offset: int = 0  # Phase 3.3 offset audit: shift execution date forward N trading rows within the same period
+    rebalance_anchor: str = "first"  # first | middle | last (monthly/period anchor)
+    rebalance_months: tuple[int, ...] = ()  # non-empty: rebalance on first trading day of these calendar months (quarterly/semiannual/annual phase audit)
     max_weight: float = 0.10
     cash_buffer: float = 0.02
     initial_capital: float = 1_000_000.0
@@ -75,6 +78,7 @@ class PortfolioConfig:
     boards: tuple[str, ...] = ()  # optional board subset: main | chinext | star | bse
     universe_symbols: tuple[str, ...] = ()  # optional custom universe subset
     min_listing_days: int = 0
+    max_listing_days: int = 0  # 0 = no upper bound (Phase 3.3 age-bucket research)
     exclude_suspended: bool = True
     exclude_zero_volume: bool = True
     min_price: float = 0.0
@@ -90,6 +94,7 @@ class PortfolioConfig:
     impact_sigma_window: int = 20  # trailing trading days for sigma/ADV20
     conservative_open: bool = False  # never treat full-day volume as open-auction capacity; limit-open blocks
     st_data_source: str = "legacy"  # legacy | bao | merged  (trading_status_history ST intervals)
+    float_share_delay_days: int = 0  # Phase 3.3 PIT sensitivity: delay float/total share availability by N trading days
     filter_exclude_st_unknown: bool = False  # exclude stocks with unknown ST status (risk-filter layer)
     filter_exclude_long_suspension_run: int = 0  # exclude if >= N consecutive missing bars ...
     filter_exclude_long_suspension_lookback: int = 60  # ... within last L trading days
@@ -113,6 +118,9 @@ class PortfolioConfig:
     top_percentile: float = 0.0  # 0 = off; select bottom/top p% of eligible instead of top_n
     match_variables: tuple[str, ...] = ()  # matched_random: PIT matching variables
     match_buckets: int = 5  # quantile buckets per numeric matching variable
+    match_target_factor: str = ""  # matched_random target factor ("" => amount_mean_20 legacy); selects bottom top_n ascending
+    match_method: str = "bucket"  # matched_random method: bucket | nearest
+    match_max_distance: float = 0.0  # nearest matching: max normalized quantile distance (0 = unlimited)
     double_sort_primary_factor: str = ""  # double_sort: first sort factor
     double_sort_secondary_factor: str = ""  # double_sort: second sort factor
     double_sort_buckets: int = 5
@@ -149,6 +157,17 @@ class PortfolioConfig:
             )
         if self.rebalance_every_n < 1:
             raise ValueError("rebalance_every_n must be >= 1")
+        if self.rebalance_day_offset < 0:
+            raise ValueError("rebalance_day_offset must be >= 0")
+        if self.rebalance_anchor not in ("first", "middle", "last"):
+            raise ValueError("rebalance_anchor must be first|middle|last")
+        if isinstance(self.rebalance_months, list):
+            object.__setattr__(self, "rebalance_months", tuple(int(x) for x in self.rebalance_months))
+        if self.rebalance_months:
+            rm = tuple(sorted({int(x) for x in self.rebalance_months}))
+            if any(x < 1 or x > 12 for x in rm):
+                raise ValueError("rebalance_months values must be in 1..12")
+            object.__setattr__(self, "rebalance_months", rm)
         if self.initial_capital <= 0:
             raise ValueError("initial_capital must be > 0")
         if self.lot_size < 1:
@@ -171,6 +190,7 @@ class PortfolioConfig:
             "free_float_market_cap", "raw_close", "log_price", "price_percentile",
             "volatility_20", "downside_volatility_20", "amount_mean_20", "amount_median_20",
             "amihud_20", "amihud_60", "turnover_mean_20", "turnover_mean_60", "industry",
+            "listing_age",
         }
         mv = self.match_variables
         if isinstance(mv, str):
@@ -185,8 +205,17 @@ class PortfolioConfig:
             raise ValueError("strategy matched_random requires match_variables")
         if spec.selection_mode != "matched_random" and mv:
             raise ValueError("match_variables only apply to matched_random")
-        if not (2 <= self.match_buckets <= 20):
-            raise ValueError("match_buckets must be in [2, 20]")
+        if not (2 <= self.match_buckets <= 100):
+            raise ValueError("match_buckets must be in [2, 100]")
+        if self.match_method not in ("bucket", "nearest"):
+            raise ValueError("match_method must be bucket|nearest")
+        if self.match_max_distance < 0:
+            raise ValueError("match_max_distance must be >= 0")
+        if self.match_target_factor:
+            tf = normalize_factor(self.match_target_factor)
+            object.__setattr__(self, "match_target_factor", tf)
+            if tf == "free_float_market_cap":
+                raise ValueError("free_float_market_cap is unavailable")
         pf = self.double_sort_primary_factor
         sf = self.double_sort_secondary_factor
         if pf:
@@ -280,6 +309,8 @@ class PortfolioConfig:
             raise ValueError("impact_y must be >= 0")
         if self.impact_sigma_window < 2:
             raise ValueError("impact_sigma_window must be >= 2")
+        if self.float_share_delay_days < 0:
+            raise ValueError("float_share_delay_days must be >= 0")
         if self.st_data_source not in ("legacy", "bao", "merged"):
             raise ValueError("st_data_source must be legacy|bao|merged")
         if self.filter_exclude_long_suspension_run < 0:
@@ -345,6 +376,10 @@ class PortfolioConfig:
             raise ValueError("stale_haircut must be in [0, 1]")
         if self.min_listing_days < 0:
             raise ValueError("min_listing_days must be >= 0")
+        if self.max_listing_days < 0:
+            raise ValueError("max_listing_days must be >= 0")
+        if self.max_listing_days > 0 and self.max_listing_days < self.min_listing_days:
+            raise ValueError("max_listing_days must be >= min_listing_days")
         if self.min_price < 0 or self.min_avg_amount_20 < 0:
             raise ValueError("min_price and min_avg_amount_20 must be >= 0")
         if self.filter_exclude_reversal_top_n < 0:

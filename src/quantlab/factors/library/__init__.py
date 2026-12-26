@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from quantlab.factors.base import FactorDefinition
 from quantlab.factors.library import (
+    float_structure,
     liquidity,
     market_cap,
     momentum,
@@ -25,6 +26,7 @@ def builtin_definitions() -> list[FactorDefinition]:
     defs.extend(technical.definitions())
     defs.extend(market_cap.definitions())
     defs.extend(risk_liquidity.definitions())
+    defs.extend(float_structure.definitions())
     seen: set[str] = set()
     for d in defs:
         if d.factor_id in seen:
@@ -39,6 +41,7 @@ __all__ = [
     "market_cap",
     "momentum",
     "price_volume",
+    "float_structure",
     "risk_liquidity",
     "technical",
     "volatility",

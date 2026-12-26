@@ -73,6 +73,7 @@ from quantlab.portfolio.selection import (
     align_values,
     assign_buckets,
     matched_random_pick,
+    matched_random_pick_nearest,
     risk_filter_active,
     risk_filter_exclusions,
     seeded_permutation,
@@ -440,9 +441,12 @@ def _filter_candidates(
     _fail(~market_ok[cols], "market_excluded")
     _fail(~board_ok[cols], "board_excluded")
     _fail(~custom_ok[cols], "custom_symbol_excluded")
-    if config.min_listing_days > 0:
+    if config.min_listing_days > 0 or getattr(config, "max_listing_days", 0) > 0:
         listing_days = sig_list_pos - list_pos[cols]
+    if config.min_listing_days > 0:
         _fail(listing_days < config.min_listing_days, "listing_days_below_min")
+    if getattr(config, "max_listing_days", 0) > 0:
+        _fail(listing_days > config.max_listing_days, "listing_days_above_max")
     if config.exclude_suspended or config.exclude_zero_volume:
         _fail(~tradable, "suspended_or_zero_volume")
     if config.min_price > 0:
@@ -1019,6 +1023,9 @@ def run_portfolio_backtest(
         end=config.end_date,
         frequency=config.rebalance,
         every_n=config.rebalance_every_n,
+        day_offset=int(getattr(config, "rebalance_day_offset", 0) or 0),
+        anchor=str(getattr(config, "rebalance_anchor", "first") or "first"),
+        months=tuple(getattr(config, "rebalance_months", ()) or ()),
     )
     plans: list[_RebalancePlan] = []
     delay_days = {"delay_1": 1, "delay_2": 2}.get(str(config.execution_schedule), 0)
@@ -1219,10 +1226,13 @@ def run_portfolio_backtest(
             if _v != "industry":
                 extra_factor_names.add(_v)
         extra_factor_names.add("amount_mean_20")
+        extra_factor_names.add(config.match_target_factor or "amount_mean_20")
     elif spec.selection_mode == "double_sort" and plans:
         extra_factor_names.add(config.double_sort_primary_factor)
         extra_factor_names.add(config.double_sort_secondary_factor)
     extra_factor_names.discard(config.factor)
+    if spec.selection_mode == "matched_random" and plans:
+        extra_factor_names.add(config.match_target_factor or "amount_mean_20")
     extra_factor_by_date: dict[str, dict[dt.date, tuple[np.ndarray, np.ndarray]]] = {}
     if extra_factor_names and plans:
         from quantlab.factors.registry import factor_spec as _factor_spec_lookup
@@ -1631,8 +1641,9 @@ def run_portfolio_backtest(
         elif spec.selection_mode == "matched_random":
             eligible_plan = int(allowed.sum())
             if candidates_plan:
+                _target_factor = config.match_target_factor or "amount_mean_20"
                 _amt = _aligned_factor(
-                    extra_factor_by_date.get("amount_mean_20", {}), plan.signal_date, universe_cols
+                    extra_factor_by_date.get(_target_factor, {}), plan.signal_date, universe_cols
                 )
                 numeric_vars = [v for v in config.match_variables if v != "industry"]
                 var_vals = [
@@ -1656,37 +1667,80 @@ def run_portfolio_backtest(
                     order_amt = np.lexsort((universe_cols[idx_avail], _amt[idx_avail]))
                     t_idx = idx_avail[order_amt[: min(int(config.top_n), int(idx_avail.size))]]
                     target_cols = universe_cols[t_idx]
-                    bucket_arrays_univ: list[np.ndarray] = []
-                    for arr in var_vals:
-                        b = np.zeros(len(universe_cols), dtype=np.int32)
-                        b[idx_avail] = assign_buckets(
-                            arr[idx_avail],
-                            universe_cols[idx_avail],
-                            int(config.match_buckets),
-                        )
-                        bucket_arrays_univ.append(b)
-                    if ind_vals is not None:
-                        uniq_ind = sorted({str(x) for x in ind_vals if x is not None})
-                        ind_map = {u: i + 1 for i, u in enumerate(uniq_ind)}
-                        b_ind = np.zeros(len(universe_cols), dtype=np.int32)
-                        for _pos_i, _x in enumerate(ind_vals):
-                            if _x is not None:
-                                b_ind[_pos_i] = ind_map[str(_x)]
-                        bucket_arrays_univ.append(b_ind)
                     candidate_cols = universe_cols[idx_avail]
-                    bucket_arrays_cand = [b[idx_avail] for b in bucket_arrays_univ]
-                    picked_cols, mstats = matched_random_pick(
-                        target_cols=target_cols,
-                        candidate_cols=candidate_cols,
-                        bucket_arrays=bucket_arrays_cand,
-                        seed=int(config.random_seed),
-                        signal_date=plan.signal_date,
-                        n_pick=int(config.top_n),
-                    )
+                    if config.match_method == "nearest":
+                        picked_cols, mstats = matched_random_pick_nearest(
+                            target_cols=target_cols,
+                            candidate_cols=candidate_cols,
+                            target_values=[arr[t_idx] for arr in var_vals],
+                            candidate_values=[arr[idx_avail] for arr in var_vals],
+                            target_industry=ind_vals[t_idx] if ind_vals is not None else None,
+                            candidate_industry=ind_vals[idx_avail] if ind_vals is not None else None,
+                            seed=int(config.random_seed),
+                            signal_date=plan.signal_date,
+                            n_pick=int(config.top_n),
+                            max_distance=float(config.match_max_distance),
+                        )
+                    else:
+                        bucket_arrays_univ: list[np.ndarray] = []
+                        for arr in var_vals:
+                            b = np.zeros(len(universe_cols), dtype=np.int32)
+                            b[idx_avail] = assign_buckets(
+                                arr[idx_avail],
+                                universe_cols[idx_avail],
+                                int(config.match_buckets),
+                            )
+                            bucket_arrays_univ.append(b)
+                        if ind_vals is not None:
+                            uniq_ind = sorted({str(x) for x in ind_vals if x is not None})
+                            ind_map = {u: i + 1 for i, u in enumerate(uniq_ind)}
+                            b_ind = np.zeros(len(universe_cols), dtype=np.int32)
+                            for _pos_i, _x in enumerate(ind_vals):
+                                if _x is not None:
+                                    b_ind[_pos_i] = ind_map[str(_x)]
+                            bucket_arrays_univ.append(b_ind)
+                        bucket_arrays_cand = [b[idx_avail] for b in bucket_arrays_univ]
+                        picked_cols, mstats = matched_random_pick(
+                            target_cols=target_cols,
+                            candidate_cols=candidate_cols,
+                            bucket_arrays=bucket_arrays_cand,
+                            seed=int(config.random_seed),
+                            signal_date=plan.signal_date,
+                            n_pick=int(config.top_n),
+                        )
                     sel_cols = picked_cols
                     matched_stats_accum["rebalances"] += 1
-                    for _k in ("targets", "exact", "fallback_first_var", "fallback_uniform"):
-                        matched_stats_accum[_k] += int(mstats.get(_k, 0))
+                    for _k in (
+                        "targets", "exact", "fallback_first_var", "fallback_uniform",
+                        "unmatched", "nearest_picked",
+                    ):
+                        matched_stats_accum[_k] = int(matched_stats_accum.get(_k, 0)) + int(mstats.get(_k, 0))
+                    for _k in ("distance_sum", "distance_max", "distance_sq_sum", "industry_mismatch"):
+                        if _k in mstats:
+                            matched_stats_accum[_k] = float(matched_stats_accum.get(_k, 0.0)) + float(mstats.get(_k, 0.0))
+                    # covariate balance (SMD) between target profile and picked peers
+                    if var_vals:
+                        tset = set(int(c) for c in target_cols)
+                        pset = set(int(c) for c in sel_cols)
+                        for _vi, _vname in enumerate(numeric_vars):
+                            _arr = var_vals[_vi]
+                            _t = _arr[np.array([int(c) in tset for c in universe_cols])]
+                            _p = _arr[np.array([int(c) in pset for c in universe_cols])]
+                            _t = _t[np.isfinite(_t)]
+                            _p = _p[np.isfinite(_p)]
+                            if len(_t) >= 3 and len(_p) >= 3:
+                                _sd = float(np.sqrt((np.var(_t, ddof=1) + np.var(_p, ddof=1)) / 2.0))
+                                if _sd > 0:
+                                    _smd = float(abs(np.mean(_t) - np.mean(_p)) / _sd)
+                                    matched_stats_accum[f"smd_sum_{_vname}"] = float(
+                                        matched_stats_accum.get(f"smd_sum_{_vname}", 0.0)
+                                    ) + _smd
+                                    matched_stats_accum[f"smd_max_{_vname}"] = max(
+                                        float(matched_stats_accum.get(f"smd_max_{_vname}", 0.0)), _smd
+                                    )
+                                    matched_stats_accum[f"smd_n_{_vname}"] = int(
+                                        matched_stats_accum.get(f"smd_n_{_vname}", 0)
+                                    ) + 1
                     n_sel = len(sel_cols)
                     if n_sel:
                         w = min(config.max_weight, (1.0 - config.cash_buffer) / n_sel)

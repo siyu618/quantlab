@@ -3816,6 +3816,155 @@ def phase32_shadow_status_cmd(
     )
 
 
+# ==================================================================== Phase 3.3
+phase33_app = typer.Typer(
+    help="Phase 3.3 float-market-cap strategy validation (run/status/resume/report).",
+    no_args_is_help=True,
+)
+app.add_typer(phase33_app, name="phase33")
+
+_P33_DEFAULT_CONFIG = Path("configs/experiments/phase3_3.yaml")
+
+
+def _p33_load(ctx: typer.Context, config: Path) -> tuple[Any, Any, Any]:
+    from quantlab.experiments.phase33 import exp_out, load_phase33_config
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        exp = load_phase33_config(config)
+    except (QuantlabError, ValueError) as exc:
+        err_console.print(f"[red]phase33 config error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    exp_out(store, exp)
+    return state, store, exp
+
+
+def _p33_launch_background(state: Any, exp: dict[str, Any], subargs: list[str], log_name: str) -> dict[str, Any]:
+    out = state.settings.artifacts_dir / "experiments" / "phase3_3"
+    jobs_dir = state.settings.artifacts_dir / "jobs"
+    jobs_dir.mkdir(parents=True, exist_ok=True)
+    log_path = jobs_dir / f"{log_name}.log"
+    cmd = [
+        sys.executable, "-m", "quantlab",
+        "--data-dir", str(state.settings.data_dir),
+        "--artifacts-dir", str(state.settings.artifacts_dir),
+        *subargs,
+    ]
+    env = dict(os.environ)
+    env["QUANTLAB_DATA_DIR"] = str(state.settings.data_dir)
+    env["QUANTLAB_ARTIFACTS_DIR"] = str(state.settings.artifacts_dir)
+    with log_path.open("a", encoding="utf-8") as lf:
+        proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+    return {"status": "running", "pid": proc.pid, "log_path": str(log_path), "artifacts_dir": str(out)}
+
+
+@phase33_app.command("run")
+def phase33_run_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P33_DEFAULT_CONFIG, "--config", "-c", help="Phase 3.3 experiment YAML config."),
+    groups: str | None = typer.Option(
+        None, "--groups",
+        help="Comma-separated subset: exp0,audit,exp1..exp14,report (default: all in order).",
+    ),
+    force: bool = typer.Option(False, "--force", help="Rerun completed tasks/groups."),
+    background: bool = typer.Option(False, "--background", help="Run detached in a background process."),
+    shards: int = typer.Option(1, "--shards", help="Number of shards (shardable groups exp2/3/7/8/9/10/11/12)."),
+    shard: int = typer.Option(0, "--shard", help="Shard index 0..shards-1."),
+    as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
+) -> None:
+    """Run (or resume) Phase 3.3 experiment groups with checkpointed resume."""
+    from quantlab.experiments.phase33 import GROUP_ORDER, run_experiment
+
+    state, store, exp = _p33_load(ctx, config)
+    selected = [g.strip() for g in groups.split(",") if g.strip()] if groups else list(GROUP_ORDER)
+    unknown = [g for g in selected if g not in GROUP_ORDER]
+    if unknown:
+        raise typer.BadParameter(f"unknown Phase 3.3 experiment group(s): {unknown}")
+    shard_arg = (int(shard), int(shards)) if (shards > 1 or shard != 0) else None
+    if shard_arg is not None:
+        if not (0 <= shard < shards):
+            raise typer.BadParameter("shard must satisfy 0 <= shard < shards")
+        if len(selected) != 1:
+            raise typer.BadParameter("--shards/--shard require exactly one --groups value")
+    if background:
+        sub = ["phase33", "run", "--config", str(config)]
+        if groups:
+            sub += ["--groups", groups]
+        if force:
+            sub.append("--force")
+        if shard_arg is not None:
+            sub += ["--shards", str(shards), "--shard", str(shard)]
+        payload = _p33_launch_background(state, exp, sub, f"phase33_{'_'.join(selected) or 'run'}_s{shard}of{shards}")
+        if as_json:
+            _print_json(payload)
+        else:
+            console.print(f"[bold]phase33 run (background)[/bold] pid={payload['pid']} log={payload['log_path']}")
+        return
+    try:
+        payload = run_experiment(store, exp, groups=selected, force=force, shard=shard_arg)
+    except QuantlabError as exc:
+        err_console.print(f"[red]phase33 run error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(payload)
+        return
+    console.print(f"[bold]Phase 3.3 run finished[/bold] groups={payload.get('groups')} elapsed={payload.get('elapsed_seconds')}s")
+
+
+@phase33_app.command("resume")
+def phase33_resume_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P33_DEFAULT_CONFIG, "--config", "-c"),
+    groups: str | None = typer.Option(None, "--groups"),
+    background: bool = typer.Option(False, "--background"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Resume an interrupted Phase 3.3 run (reuses completed tasks/checkpoints)."""
+    phase33_run_cmd(ctx, config=config, groups=groups, force=False, background=background, shards=1, shard=0, as_json=as_json)
+
+
+@phase33_app.command("status")
+def phase33_status_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P33_DEFAULT_CONFIG, "--config", "-c"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show Phase 3.3 artifact and job status."""
+    from quantlab.experiments.phase33 import experiment_status
+
+    _state_, store, exp = _p33_load(ctx, config)
+    res = experiment_status(store, exp)
+    if as_json:
+        _print_json(res)
+        return
+    console.print(f"[bold]Phase 3.3 status[/bold] out={res.get('artifacts_dir')} jobs={len(res.get('jobs') or [])}")
+
+
+@phase33_app.command("report")
+def phase33_report_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(_P33_DEFAULT_CONFIG, "--config", "-c"),
+    output: Path | None = typer.Option(None, "--output", "-o", help="HTML output path."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate the Phase 3.3 Chinese interactive HTML report and Markdown summary."""
+    from quantlab.report.phase33_html import generate_phase33_report
+
+    _state_, store, exp = _p33_load(ctx, config)
+    try:
+        res = generate_phase33_report(store, exp, output_path=output)
+    except QuantlabError as exc:
+        err_console.print(f"[red]phase33 report error:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+    if as_json:
+        _print_json(res)
+        return
+    console.print(f"[bold]Phase 3.3 report[/bold] -> {res['report_path']}")
+    console.print(f"  markdown summary: {res['summary_path']}")
+
+
+
 __all__ = ["app"]
 
 

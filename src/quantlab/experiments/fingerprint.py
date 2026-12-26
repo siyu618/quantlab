@@ -75,6 +75,8 @@ CODE_GROUPS: dict[str, tuple[str, ...]] = {
         "src/quantlab/factors/library/volume.py",
         "src/quantlab/factors/library/market_cap.py",
         "src/quantlab/factors/library/risk_liquidity.py",
+        "src/quantlab/factors/library/float_structure.py",
+        "src/quantlab/factors/share_pit.py",
     ),
     "execution_hash": (
         "src/quantlab/execution/costs.py",

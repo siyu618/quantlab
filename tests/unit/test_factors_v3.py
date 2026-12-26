@@ -230,7 +230,7 @@ def reference_values(bars: pl.DataFrame, factor: str, symbol: str = "A") -> dict
 
 def test_registry_metadata_and_count() -> None:
     rows = list_all_factors()
-    assert len(rows) == 61
+    assert len(rows) == 64
     ids = {r["factor_id"] for r in rows}
     required = {
         "reversal_5", "reversal_10", "reversal_20", "reversal_60",
@@ -324,7 +324,7 @@ def test_registry_singleton_and_aliases() -> None:
     assert reg.resolve_id("reversal") == "reversal_20"
     assert reg.resolve_id("mom") == "momentum_20"
     assert reg.resolve_id("rsi_14") == "rsi_14"
-    assert reg.count() == 61
+    assert reg.count() == 64
     with pytest.raises(FactorError):
         reg.get("unknown_factor_xyz")
 
