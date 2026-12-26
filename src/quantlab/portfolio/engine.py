@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import bisect
 import datetime as dt
+import hashlib
 import math
 import time
 from collections import Counter
@@ -688,6 +689,10 @@ def run_portfolio_backtest(
         )
     symbols = sorted(prepared["symbol"].unique().to_list())
     n_syms = len(symbols)
+    # Shared in-memory batch caches are reused across runs that can have
+    # different custom universes (e.g. Exp 4 leave-out reruns); every cache key
+    # must therefore pin the exact symbol list (and order) it was built for.
+    universe_sig = hashlib.sha1("|".join(symbols).encode("utf-8")).hexdigest()[:16]
     sym_to_idx = {s: i for i, s in enumerate(symbols)}
     sym_map = pl.DataFrame({"symbol": symbols, "col": np.arange(n_syms, dtype=np.int64)})
 
@@ -1021,7 +1026,7 @@ def run_portfolio_backtest(
 
     # ---------------------------------------- signal-date snapshot & factor
     t0 = time.perf_counter()
-    lookup_key = (cal_dates[0], window[0], window[-1], tuple(signal_dates))
+    lookup_key = (universe_sig, cal_dates[0], window[0], window[-1], tuple(signal_dates))
     if snapshot_cache is not None and lookup_key in snapshot_cache:
         snapshot_by_date = snapshot_cache[lookup_key]
     else:
@@ -1076,6 +1081,7 @@ def run_portfolio_backtest(
                 )
             return factor_panel_override
         key = (
+            universe_sig,
             factor_name,
             int(lookback),
             str(factor_window_mode),
@@ -1100,6 +1106,7 @@ def run_portfolio_backtest(
 
     def _factor_by_date(factor_name: str, lookback: int):
         dkey = (
+            universe_sig,
             "fbd",
             factor_name,
             int(lookback),
@@ -1209,7 +1216,7 @@ def run_portfolio_backtest(
         or config.filter_exclude_recent_resume_gap > 0
         or config.filter_exclude_long_suspension_run > 0
     ):
-        pkey = (cal_dates[0], cal_dates[-1], int(prepared.height), n_syms)
+        pkey = (universe_sig, cal_dates[0], cal_dates[-1], int(prepared.height), n_syms)
         if presence_cache is not None and pkey in presence_cache:
             presence, date_to_cal_row = presence_cache[pkey]
         else:
@@ -1787,6 +1794,7 @@ def run_portfolio_backtest(
     # -------------------------------------------------------- dense matrices
     t0 = time.perf_counter()
     mkey = (
+        universe_sig,
         window[0],
         window[-1],
         n_days,

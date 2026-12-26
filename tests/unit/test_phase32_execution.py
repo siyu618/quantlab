@@ -971,3 +971,49 @@ def test_single_run_from_store_wires_bao_st_history(tmp_path) -> None:
     assert first_buy
     assert first_buy[0]["symbol"] != "000001"  # ST under BaoStock history
     assert first_buy[0]["symbol"] == "000002"
+
+
+def test_batch_context_shared_caches_pin_custom_universe(tmp_path) -> None:
+    """Warm caches from a full-universe run, then run a reduced universe_symbols
+    task on the same BatchContext (Exp 4 leave-out pattern): no stale cache
+    index mismatch and identical metrics to a fresh context."""
+    from quantlab.experiments.batch import BatchContext
+
+    store, prov = _synthetic_phase32_store(tmp_path)
+    start, end = dt.date(2024, 3, 1), dt.date(2024, 6, 25)
+    ctx = BatchContext(store, start_date=start, end_date=end, warmup_calendar_days=90, benchmark_index="000300")
+    common = dict(
+        start_date=start,
+        end_date=end,
+        strategy="low_liquidity",
+        factor="amount_mean_20",
+        top_n=2,
+        rebalance="weekly",
+        max_weight=0.5,
+        cash_buffer=0.01,
+        commission_rate=0.0003,
+        min_commission=5.0,
+        stamp_duty_mode="historical",
+        transfer_fee_mode="historical",
+        slippage_mode="bps",
+        slippage_bps=5.0,
+        benchmark_index="000300",
+        limit_price_model="theoretical",
+        exclude_st=True,
+        exclude_zero_volume=True,
+        filter_exclude_recent_gap_days=5,
+        markets=("SH", "SZ"),
+        warmup_calendar_days=90,
+        delisted_policy="settle_last_close",
+        random_seed=1,
+    )
+    cfg_full = PortfolioConfig(**common)
+    ctx.run_backtest(cfg_full, factor_window_mode="trading_days")  # warm all caches
+    keep = tuple(s for s in prov.symbols if s != "000001")
+    cfg_sub = PortfolioConfig(universe_symbols=keep, **common)
+    r_warm = ctx.run_backtest(cfg_sub, factor_window_mode="trading_days")
+    fresh = BatchContext(store, start_date=start, end_date=end, warmup_calendar_days=90, benchmark_index="000300")
+    r_fresh = fresh.run_backtest(cfg_sub, factor_window_mode="trading_days")
+    for key in ("cumulative_return", "annualized_return", "sharpe", "max_drawdown", "final_nav"):
+        assert r_warm.metrics[key] == pytest.approx(r_fresh.metrics[key], rel=1e-12, abs=1e-12)
+    assert "000001" not in set(r_warm.signals["symbol"].to_list())
