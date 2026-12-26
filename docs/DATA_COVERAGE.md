@@ -456,3 +456,43 @@ missing rows.
 - Stock-level delistings (341 rows, 1999–2026) are included in the reference
   universe; forward returns settle terminal delistings at last close with
   configurable haircut; no future delisting information is used for selection.
+
+## Phase 3.2 — PIT reference data additions (2026-12-26)
+
+New warehouse version **`dv_2718f96460ed`** extends base `dv_aa0f5ec7e4e8`;
+all 17,408 legacy partitions are byte-identical (verified in exp0). 15,400 new
+partitions were added through the same provider → `FetchResult` → version/audit
+pipeline. Full source probes, endpoints/fields, PIT rules and accuracy checks:
+`docs/MARKET_CAP_DATA.md`. Build script:
+`scripts/build_phase32_reference_data.py` (resumable checkpoints under
+`artifacts/research/phase3_2/data_build/`).
+
+| Dataset | Source (observed 2026-12-25/26) | Coverage | PIT / unit notes |
+|---|---|---|---|
+| `share_capital` | AKShare `stock_share_change_cninfo` (cninfo p_stock2215, 总股本/已流通股份 万股 → shares); Baidu `stock_zh_valuation_baidu('总市值')` implied total shares flagged `is_estimated=true` | 5,842 symbols / 339,064 rows: 5,584 official (251,160 rows, effective 1990-12-19..2026-12-26) + 258 estimated (87,904 rows, mostly delisted) | `available_date = max(effective_date, announcement_date)` when announcement known (5.2% null → effective_date); estimated rows available on the Baidu sample date; official wins on same-date ties; estimated accuracy vs cninfo on 40 active symbols: median abs error 0.0, p90 0.0002, 98.7% within 10% |
+| `float_shares_daily` | Extracted from already-stored Sina raw stock-bar payloads (`outstanding_share`, no re-fetch) | 5,572 symbols / 11,575,590 rows, 2015-01-05..2026-12-23 | `effective_date = available_date = trade date`; unit shares (checked 000001 vs cninfo 1.9406e10); preferred for `float_market_cap`, cninfo float shares fallback |
+| `trading_status_history` | BaoStock 0.9.40 `query_history_k_data_plus(date,tradestatus,isST)` | 3,930 covered symbols / 13,603 rows: 2,704 with ST/suspension intervals, 1,226 coverage markers; **1,912 symbols failed** | Compressed `event_type=st/suspension` intervals + `coverage` marker rows; failed symbols are **UNKNOWN**, never FALSE; provider IP-blacklisted during concurrent build (gap `baostock_partial_coverage`); BJ unsupported |
+| `industry_csrc` | BaoStock `query_stock_industry(date=...)` | 49 quarter-end snapshots, 205,948 rows, 2015-01-30..2026-12-23 | Forward carry only between snapshots; never backward-filled; `industry_code` prefix used for neutralisation/matching |
+| `industry_sw` | AKShare `stock_industry_clf_hist_sw()` | 1 partition, 12,950 rows | Change history kept; not the primary neutralisation/matching industry (mapping/coverage not verified) |
+| `name_changes` | AKShare SZSE name-change history | 1 partition, 7,524 rows, 1994-01-03..2026-12-25 | Legacy SZ ST proxy (SH/BJ unknown under legacy) |
+| `index_bars` | Existing + CSIndex `ak.index_hist_csindex` for CSI 2000 `932000` | 6 partitions (000001/000300/000852/000905/399006/932000), 17,216 rows | CSI 2000 daily bars from 2016-01-01 close the benchmark gap |
+| `index_constituents` | BaoStock / CSIndex constituents | 4 partitions, 98,999 rows | **Not fully PIT** (possible current-membership backfill; CSI2000 current only) → not used for selection/benchmark construction |
+
+Remaining gaps (also in `src/quantlab/gaps.py` / `docs/MARKET_CAP_DATA.md`):
+
+- **Historical free-float shares / free-float market cap** (excluding
+  restricted/strategic holdings): not available from probed legal public
+  sources; `free_float_market_cap` factor registered `unavailable` (empty panel).
+- **Historical delisting announcements / effective dates**: only the
+  effective delist list exists; no announcement date (gap).
+- **Historical limit prices / limit pools**: only recent ~20–30 trading days;
+  theoretical limit-price model used.
+- **Opening-auction volume / order-book / tick data**: unavailable; conservative
+  open model can only proxy capacity with prior-day volume.
+- **Full historical suspension announcements**: proxied by missing bars and
+  BaoStock `tradestatus` intervals for covered symbols.
+- **BJ exchange** status/ST history: unsupported by BaoStock; research universe
+  is SH+SZ.
+- **Estimated total shares**: 258 symbols (mostly delisted) rely on sparse
+  Baidu-implied values, explicitly flagged; intra-period share changes are not
+  captured for those symbols.
