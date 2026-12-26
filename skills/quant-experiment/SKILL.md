@@ -3,6 +3,14 @@ name: quant-experiment
 description: Use when running or interpreting Phase 3.1 selection-strategy benchmarks — multi-strategy comparisons (extreme/moderate reversal, momentum, volatility, liquidity, random, buy-and-hold, benchmarks), Monte Carlo random-selection distributions and percentiles, rank–return curves, negative-alpha risk filters, position/frequency/capital sensitivity grids, stepwise cost attribution, market-regime/yearly analysis, and the research-vs-engine execution-gap reconciliation in quantlab.
 ---
 
+> **Phase 3.2:** low-liquidity & micro-cap falsification experiments (exp0–exp11),
+> PIT reference data, execution models, capacity, matched-random and shadow
+> portfolio live in the `quant-low-liquidity` skill and `quantlab phase32 ...`
+> (`configs/experiments/phase3_2.yaml`, `docs/PHASE3_2_RESULTS.md`,
+> `docs/PHASE3_2_REVIEW.md`). Phase 3.1 and Phase 3.2 artifacts are distinct
+> (`artifacts/experiments/phase3_1/` vs `phase3_2/`); do not mix them.
+
+
 # quant-experiment — Phase 3.1 selection benchmark & negative alpha research
 
 Deterministic Python/CLI computes every number; the agent plans, runs resumable

@@ -3,6 +3,20 @@ name: quant-review
 description: Use when reviewing a quantlab backtest or engine change for look-ahead bias, survivorship bias, data leakage, time alignment, adjustment/dividend double counting, false fills, cash/accounting errors, OOS contamination, metric mistakes or reproducibility problems — or before reporting results.
 ---
 
+> **Phase 3.2:** additionally check (see `docs/PHASE3_2_REVIEW.md` for real bugs
+> caught): shared factor/date caches keyed by override-panel content hash and
+> reference-bundle signature; research-panel PIT eligibility matching the
+> engine exactly (execution-date delisting, ST on signal or execution date,
+> listing age `day_idx + 1 - listing_pos`); ADV20 defined as trailing 20-day
+> average with missing days as zero turnover (never reject a tradable stock for
+> a prior suspension), and combined conservative+ADV caps taking the tighter
+> limit; exp10 summaries validating live implementation fingerprint, data
+> version, full grid (7×100) and checked exp0 baseline; shadow ledger
+> write-once on prediction *content* (provenance changes → `identical_content`);
+> theoretical double-sort turnover as equal-weight one-way traded fraction;
+> report numbers/headings derived from artifacts (no hard-coded headline values).
+
+
 # quant-review — adversarial review and acceptance checks
 
 > **Phase 3.1:** additionally check seeded-random determinism/uniformity,

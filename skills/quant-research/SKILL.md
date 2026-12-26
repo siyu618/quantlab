@@ -3,6 +3,16 @@ name: quant-research
 description: Use when the user asks to research a factor hypothesis, compare factors, evaluate a factor library, investigate why a factor's IC and portfolio returns disagree, or check whether a similar experiment was already run in quantlab — the unified Phase 3 factor research entry point (planning, deterministic execution, validation, interpretation, research memory).
 ---
 
+> **Phase 3.2:** for the low-liquidity & micro-cap factorial study (PIT share
+> capital/market cap/ST/industry data, double sorts, PIT neutralisation &
+> Fama-MacBeth, execution realism, capital capacity, matched-random benchmarks,
+> shadow portfolio), use the `quant-low-liquidity` skill and
+> `uv run quantlab phase32 ...` (config `configs/experiments/phase3_2.yaml`,
+> artifacts `artifacts/experiments/phase3_2/`, docs `docs/PHASE3_2_*.md`,
+> `docs/LOW_LIQUIDITY_RESEARCH.md`, `docs/MICRO_CAP_RESEARCH.md`,
+> `docs/MARKET_CAP_DATA.md`).
+
+
 # quant-research — unified factor research entry point
 
 > **Phase 3.1:** for selection-strategy benchmarks, Monte Carlo random-selection
