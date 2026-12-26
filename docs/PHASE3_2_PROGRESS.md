@@ -17,7 +17,7 @@ coverage reports). No holdout claim is made for any already-loaded year.
 | Baseline tests (244 passed, 1 skipped) | done | preserved |
 | Data source probes (AKShare / BaoStock / CSIndex) | done | see `docs/AKSHARE_PROBE.md` Phase 3.2 section |
 | Implementation fingerprint + batch cache invalidation + shard guard | done | `experiments/fingerprint.py`, `batch.py`, tests |
-| Historical PIT data build | in progress | share_capital 5584 cninfo + 258 Baidu-estimated symbols done; float_shares_daily done (5842 partitions); industry/index/name datasets done; BaoStock status build running (1607/~5840 after ~2 min) |
+| Historical PIT data build | done | share_capital 5,584 cninfo + 258 Baidu-estimated; float_shares_daily 5,572 symbols; industry/index/name done; BaoStock status 3,930 covered symbols / 1,912 failed (IP blacklist → UNKNOWN, gap recorded); data version `dv_2718f96460ed` |
 | Factor library expansion (61 factors total; new market cap / price / liquidity / risk) | done | `factors/library/market_cap.py`, `risk_liquidity.py`, tests |
 | Execution models (ADV cap, sqrt impact, conservative open, delay/split, buffer/minhold/turnover) | done | `portfolio/engine.py`, `config.py`, tests |
 | Experiment 0–7 orchestrator | done | `experiments/phase32.py`, `low_liquidity_research.py` (bug fixed: eligibility ordinal bisect) |
