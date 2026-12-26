@@ -1,0 +1,284 @@
+# Phase 3.3 — Float Market Cap Strategy Validation
+# Pre-registered research plan (frozen 2026-12-26 before running Phase 3.3
+# experiments).  Base commit 44857dbc6e2aa61f2dd50152ccd30a863f00215d,
+# data version dv_2718f96460ed, warehouse /Users/zhiyutian/quantlab/data.
+#
+# Research stage: EXPLORATORY.  2016-2025 (including 2023-2025) has been viewed
+# in Phase 2/3/3.1/3.2 and 2026 bars are already in the warehouse; no interval
+# is claimed as a pristine holdout.  Nothing here is investment advice.
+#
+# Acceptance is FALSIFICATION, never higher return or Sharpe.  All cells,
+# including losses, are kept.  No parameter tuning on 2016-2025 returns.
+experiment_id: phase3_3_float_cap
+title: "A股最小流通市值效应与策略真实性研究 2016—2025"
+research_stage: exploratory
+start: "2016-01-01"
+end: "2025-12-31"
+warmup_calendar_days: 400
+base_warmup_calendar_days: 250
+benchmark: "000905"
+markets: [SH, SZ]
+artifacts_subdir: phase3_3
+data_version: "dv_2718f96460ed"
+base_commit: "44857dbc6e2aa61f2dd50152ccd30a863f00215d"
+
+# Frozen base configuration (identical to Phase 3.2 base_config; never tuned).
+base_config:
+  initial_capital: 1000000
+  min_listing_days: 250
+  top_n: 30
+  rebalance: weekly
+  rebalance_every_n: 5
+  max_weight: 0.10
+  cash_buffer: 0.01
+  commission_rate: 0.0003
+  min_commission: 5
+  stamp_duty_mode: historical
+  transfer_fee_mode: historical
+  slippage_mode: bps
+  slippage_bps: 5
+  lot_size: 100
+  board_lot_rules: true
+  fill_model: open_full
+  max_participation: 0.10
+  limit_price_model: theoretical
+  enforce_limit_status: true
+  exclude_st: true
+  exclude_suspended: true
+  exclude_zero_volume: true
+  universe_mode: research
+  st_covered_exchanges: [SZ]
+  st_data_source: legacy
+  delisted_policy: settle_last_close
+  delisted_haircut: 0.0
+  stale_valuation_days: 0
+  random_seed: 0
+
+# Strategies frozen for Experiment 0 exact reproduction.
+exp0:
+  strategies:
+    A: {strategy: low_liquidity, factor: amount_mean_20, reference_run_id: p32_exp1_A_low_liquidity,
+        expected: {cumulative_return: 3.1873, annualized_return: 0.1601, sharpe: 0.798, max_drawdown: -0.4609833342}}
+    B: {strategy: single_factor_bottom, factor: market_cap, reference_run_id: p32_exp1_B_single_factor_bottom,
+        expected: {cumulative_return: -0.2730, annualized_return: -0.0325, sharpe: 0.021, max_drawdown: -0.7503}}
+    C: {strategy: single_factor_bottom, factor: float_market_cap, reference_run_id: p32_exp1_C_single_factor_bottom,
+        expected: {cumulative_return: 7.5657, annualized_return: 0.2495, sharpe: 0.898, max_drawdown: -0.4834}}
+  tolerance: 1e-9
+
+# P0 data audit (float shares truthfulness / PIT).
+audit:
+  random_sample_symbols: 260
+  min_validation_dates: 100
+  coverage_buckets: [main, chinext, star, delisted, different_listing_years]
+  anomaly_thresholds:
+    jump_up_ratio: 10.0
+    jump_down_ratio: 0.10
+    flat_zero_days: 5
+  independent_sources:
+    - cninfo_share_change
+    - tencent_turnover_sample
+  float_share_delay_trading_days: [0, 1, 5, 20]
+  share_quality_labels: [verified, estimated, unknown]
+  perturbation_checks:
+    - truncate_future_bars
+    - modify_future_share_changes
+    - modify_future_delisting
+    - modify_future_dividends
+    - modify_future_unlock_events
+    - modify_future_st
+
+# Experiment 1 — why total cap (B) vs float cap (C) diverge.
+exp1:
+  strategies: [A, B, C]
+  overlap_metrics: [jaccard, overlap_over_smaller]
+  subsets: [common_all, only_A, only_B, only_C, A_B, A_C, B_C]
+  characteristics: [total_cap, float_cap, float_ratio, raw_price, amount20, turnover20,
+                   listing_age, st_ratio, suspension_ratio, future_delist_ratio, industry, exchange, board]
+
+# Experiment 2 — float ratio factor research.
+exp2:
+  new_factors: [float_ratio, restricted_ratio]
+  strategies:
+    A: {factor: float_ratio, strategy: single_factor_bottom, top_n: 30}
+    B: {factor: float_ratio, strategy: single_factor_top, top_n: 30}
+    C: {factor: float_ratio, strategy: single_factor_bottom, top_percentile: 10}
+    D: {factor: float_ratio, strategy: single_factor_top, top_percentile: 10}
+    E: {factor: float_market_cap, strategy: single_factor_bottom, top_n: 30}
+    F: {factor: market_cap, strategy: single_factor_bottom, top_n: 30}
+  double_sorts:
+    - {id: FR1, primary: market_cap, secondary: float_ratio}
+    - {id: FR2, primary: float_market_cap, secondary: float_ratio}
+    - {id: FR3, primary: float_ratio, secondary: listing_age}
+    - {id: FR4, primary: float_ratio, secondary: amount_mean_20}
+    - {id: FR5, primary: float_ratio, secondary: turnover_mean_20}
+    - {id: FR6, primary: float_ratio, secondary: volatility_20}
+  buckets: [5, 10]
+  ic_horizons: [5, 20]
+  ic_methods: [pearson, spearman, hac, block_bootstrap]
+
+# Experiment 3 — IPO / listing age effect.
+exp3:
+  min_listing_days: [60, 120, 250, 500, 750, 1000, 1250, 2500]
+  age_buckets_days: [[0, 250], [250, 500], [500, 750], [750, 1250], [1250, 2500], [2500, 99999]]
+  strategies_per_bucket: [float_market_cap_bottom, market_cap_bottom, amount_mean_20_bottom, random_same_age]
+  random_seeds: [0, 1, 2, 3, 4]
+
+# Experiment 4 — restricted share unlocks and share-capital changes.
+exp4:
+  public_unlock_sources_probed: [akshare_restricted_release]
+  event_definition: "float_shares_daily change event (post-hoc; never used for selection)"
+  event_window_trading_days: [-60, -20, -5, 0, 5, 20, 60]
+  classify_reasons: [限售股份上市, 增发, 送转, 股权激励, 回购注销, 其他]
+  car_benchmark: equal_weight_universe
+  notes: "If historical unlock announcements cannot be obtained PIT, only post-hoc event study is run; no future share change enters selection."
+
+# Experiment 5 — return concentration and per-symbol attribution (strategy C).
+exp5:
+  exclude_top_ns: [1, 5, 10, 20, 50, 100]
+  top_lists: [100, 100]
+  run_rerun_exclusions: [1, 5, 10, 20, 50]
+
+# Experiment 6 — yearly performance and extreme market review (strategy C).
+exp6:
+  index_symbols: ["000905", "000852", "932000", "000300"]
+  phases:
+    - {name: "2016-2018", start: "2016-01-01", end: "2018-12-31"}
+    - {name: "2019-2020", start: "2019-01-01", end: "2020-12-31"}
+    - {name: "2021-2023", start: "2021-01-01", end: "2023-12-31"}
+    - {name: "2024", start: "2024-01-01", end: "2024-12-31"}
+    - {name: "2025", start: "2025-01-01", end: "2025-12-31"}
+  extreme_period: {start: "2024-01-02", end: "2024-02-07"}
+  stress:
+    forced_no_sell_days: [3, 5, 10]
+    liquidity_reduction_pct: [50, 80]
+    slippage_multipliers: [2, 5]
+
+# Experiment 7 — ST / delisting / risk filters on strategy C.
+exp7:
+  controls:
+    A: "original"
+    B: "exclude_known_st_merged"
+    C: "exclude_st_unknown_merged"
+    D: "exclude_recent_20d_missing"
+    E: "exclude_recent_resume_20d"
+    F: "exclude_price_below_2"
+    G: "exclude_price_below_5"
+    H: "exclude_bottom_5pct_20d_return"
+    I: "exclude_top_5pct_volatility"
+    J: "min_listing_500"
+    K: "min_listing_750"
+    L: "exclude_share_capital_anomaly_60d"
+    M: "exclude_unreliable_share_source"
+    N: "only_independently_validated_share_symbols"
+  delist_haircuts: [0.0, 0.25, 0.5, 0.75, 1.0]
+
+# Experiment 8 — realistic trading costs (strategy C).
+exp8:
+  slippage_bps: [0, 5, 10, 20, 30, 50, 80, 100, 150, 200]
+  breakeven_extra_bps: [300, 500, 800, 1200, 2000]
+  participation: [0.001, 0.005, 0.01, 0.02, 0.05, 0.10]
+  impact_y: [0.0, 0.1, 0.25, 0.5, 1.0, 2.0]
+  conservative_open: true
+  schedules: [delay_1, delay_2, split_2, split_3, split_5]
+
+# Experiment 9 — personal / institutional capital scale.
+exp9:
+  capitals: [50000, 100000, 200000, 300000, 500000, 1000000, 2000000, 5000000,
+             10000000, 30000000, 50000000, 100000000, 500000000]
+  positions: [5, 10, 20, 30, 50, 100]
+  participation: [0.10, 0.01]
+  slippage_bps: 5
+  slippage_stress_bps: 20
+  impact_y_stress: 0.25
+
+# Experiment 10 — rebalance frequency, position count, offsets, buffers.
+exp10:
+  positions: [10, 20, 30, 50, 100, 200, 300]
+  frequencies: [daily, weekly, biweekly, monthly, quarterly, semiannual, annual]
+  weekly_offsets: [0, 1, 2, 3, 4]
+  monthly_offsets: [first, middle, last]
+  quarterly_start_months: [1, 2, 3, 4, 7, 10]
+  buffers: [2]
+  min_hold_days: [20, 60]
+  turnover_caps: [0.10, 0.25]
+
+# Experiment 11 — neutralisation and independent alpha (log float cap).
+exp11:
+  factor: log_float_market_cap
+  strategy: single_factor_bottom
+  horizon_days: 5
+  variants:
+    [raw, total_cap_neutral, industry_neutral, listing_age_neutral, price_neutral,
+     liquidity_neutral, volatility_neutral, total_cap_industry_neutral,
+     total_cap_industry_age_neutral,
+     total_cap_industry_price_vol_amount_neutral]
+  robust_methods: [ols, rank_ols, huber_irls]
+  inference: [hac_newey_west, block_bootstrap, fama_macbeth]
+  collinearity_checks: [rank, condition_number, vif, extreme_sensitivity, missing_sample_bias]
+  top_n: 30
+
+# Experiment 12 — matched random controls (upgraded matching quality).
+exp12:
+  seeds: 100
+  bucket_quantiles: [20, 100]
+  nearest_neighbor: true
+  max_match_distance: 0.25  # normalized quantile distance; unmatched flagged
+  balance_checks: [smd, matching_failure_rate, max_distance]
+  variants:
+    full_market: {variables: []}
+    total_cap: {variables: [market_cap]}
+    float_cap: {variables: [float_market_cap]}
+    industry: {variables: [industry]}
+    listing_age: {variables: [listing_age]}
+    price: {variables: [raw_close]}
+    volatility: {variables: [volatility_20]}
+    liquidity: {variables: [amount_mean_20]}
+    total_cap_industry: {variables: [market_cap, industry]}
+    total_cap_listing_age: {variables: [market_cap, listing_age]}
+    total_cap_industry_liquidity: {variables: [market_cap, industry, amount_mean_20]}
+
+# Experiment 13 — multi-factor preliminary (small pre-declared set).
+exp13:
+  top_n: 30
+  candidates: [float_market_cap, amount_mean_20, volatility_20, reversal_20, risk_filter, data_quality_filter]
+  portfolios:
+    A: "pure float market cap bottom 30"
+    B: "float market cap + low volatility rank composite"
+    C: "float market cap + low amount rank composite"
+    D: "float market cap + moderate reversal rank composite"
+    E: "float market cap + extreme risk filter"
+    F: "float market cap + low volatility + extreme risk filter"
+    G: "equal-weight rank composite of float cap, amount, volatility"
+    H: "within smallest 200 float cap: 30 lowest volatility"
+    I: "within smallest 200 float cap: exclude extreme 20d movers, equal-weight 30"
+  extreme_move_threshold_pct: 20.0  # |20d return| >= 20% excluded in I
+
+# Forward validation / shadow portfolio.
+exp14:
+  candidate_portfolios:
+    - {id: low_amount_30, factor: amount_mean_20, strategy: low_liquidity, top_n: 30}
+    - {id: float_cap_30, factor: float_market_cap, strategy: single_factor_bottom, top_n: 30}
+    - {id: float_cap_50, factor: float_market_cap, strategy: single_factor_bottom, top_n: 50}
+    - {id: float_cap_100, factor: float_market_cap, strategy: single_factor_bottom, top_n: 100}
+    - {id: matched_random_benchmark, factor: float_market_cap, strategy: matched_random, top_n: 30}
+    - {id: equal_weight_benchmark, factor: "", strategy: equal_weight, top_n: 0}
+  prospective_start: "2026-12-24"
+  write_once: true
+
+# Pre-declared research hypotheses (verdicts are measured, no preset direction).
+hypotheses:
+  H1: "Phase 3.2 float-cap cumulative +756.57% reproduces exactly on frozen data/config/code."
+  H2: "Sina outstanding_share is PIT float A-share count (shares) and matches independent sources."
+  H3: "No future-data leakage in share counts, delisting, ST, dividends or unlock events."
+  H4: "Total-cap (B) loses because it holds old, delisting-prone shell stocks with estimated shares."
+  H5: "Float-cap (C) profit is mainly low float ratio (recent IPO low-float) exposure."
+  H6: "Float-cap (C) profit concentrates in recent IPO (sub-3-year) names."
+  H7: "Profit occurs before float-expanding unlock events."
+  H8: "Profit is not concentrated in a few extreme winners."
+  H9: "Profit survives ST/delisting risk exclusions and delisting haircuts."
+  H10: "Profit survives realistic trading costs at modest slippage but not at high slippage."
+  H11: "Strategy capacity is limited; personal capital 10-100万 differences are material."
+  H12: "Monthly/quarterly rebalance retains most of the profit (lower turnover)."
+  H13: "Float-cap beats strict style-matched random controls out-of-sample."
+  H14: "Float-cap has independent alpha after controlling total cap and liquidity."
+  H15: "Adding low-volatility / other factors materially improves drawdown."
