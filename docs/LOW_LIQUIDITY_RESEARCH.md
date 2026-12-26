@@ -118,9 +118,151 @@ cells (`exp2/double_sort_engine.parquet`). Detailed matrices are in
 
 ## 4. Experiment 3 — neutralisation and incremental predictability
 
-*(see section 4.1/4.2 below — filled from `exp3/neutralization_with_engine.json`
-and the complementary `amount_mean_20` neutralisation; per-date cross-sectional
-regressions, no full-sample parameter fitting.)*
+Artifacts: `exp3/` (primary factor **`amount_mean_20`**, the strategy's
+original low-amount factor) and `exp3_alt/` (complementary **`amihud_20`**
+illiquidity factor, higher = more illiquid). All regressions are per-date
+cross-sectional (standardization, rank transforms, industry dummies and slopes
+are computed inside each date; no full-sample parameter fitting). Forward
+return: next-open entry → close t+5 (execution-aware; last valid close on
+gaps). IC HAC lag = 4; block bootstrap = 20-day blocks × 300 draws.
+Direction: for `amount_mean_20`, **negative** IC/slope means low amount →
+higher forward return; for `amihud_20`, **positive** means illiquid → higher
+return.
+
+### 4.1 Primary factor `amount_mean_20` — 2,430 dates, 2016-01-04..2025-12-31
+
+Rank IC (Spearman of residual vs forward return; method = regression used to
+build the residual):
+
+| Variant (exposures removed) | OLS level Rank IC (HAC t) | Rank-OLS Rank IC (HAC t) | Huber IRLS Rank IC (HAC t) | OLS-level mean R² | OLS-level extreme bottom-30 5d return (HAC t) |
+|---|---:|---:|---:|---:|---:|
+| raw (no control) | −0.0572 (−10.27) | −0.0572 (−10.27) | −0.0572 (−10.27) | 0.000 | +0.45% (t 3.45) |
+| cap | −0.0242 (−4.23) | −0.0531 (−10.19) | −0.0390 (−7.83) | 0.290 | +0.18% (t 2.25) |
+| industry | −0.0388 (−11.85) | −0.0535 (−11.50) | −0.0481 (−11.22) | 0.117 | +0.27% (t 1.99) |
+| cap + industry | −0.0174 (−4.07) | −0.0482 (−12.65) | −0.0338 (−9.64) | 0.353 | +0.09% (t 0.93) |
+| cap + industry + price | −0.0149 (−3.42) | −0.0472 (−12.78) | −0.0321 (−9.42) | 0.360 | +0.10% (t 0.98) |
+| cap + industry + price + vol | **+0.0179 (+5.01)** | −0.0185 (−8.29) | −0.0014 (−0.68, p=0.50) | 0.439 | +0.00% (t 0.04) |
+
+- Before volatility is added, every method shows the same sign: low-amount
+  residuals earn higher 5-day forward returns (rank IC −0.015 to −0.057,
+  HAC t −3.4 to −12.8; block-bootstrap t −3.2 to −11.1). The effect weakens
+  steadily as exposures are added (raw → cap → cap+industry → +price).
+- **After controlling market cap, industry, price and volatility
+  simultaneously the answer is method-dependent**: rank-OLS still gives a
+  negative rank IC (−0.0185, t −8.29) and Fama-MacBeth rank slope −0.00317
+  (t −4.42), but OLS on standardized levels flips sign (+0.0179, t +5.01) and
+  Huber IRLS on levels is statistically indistinguishable from zero
+  (−0.0014, t −0.68). The OLS-level extreme bottom-30 residual return is 0.00%
+  (t 0.04); rank-OLS bottom-30 is +0.21% (t 1.62, p=0.105).
+- Extreme tails: the raw bottom-30 (lowest amount) earned +0.45%/5d
+  (t 3.45) vs +0.10% (t 0.63) for the top-30; after cap+industry controls the
+  bottom-30 residual is +0.09% (t 0.93); after cap+industry+price+vol it is
+  +0.00% (t 0.04). The *extreme* low-amount tail premium is not robust to
+  joint exposure controls.
+- Decile returns (OLS-level, raw): group 1 (lowest amount) +0.48%/5d →
+  group 10 (highest amount) +0.06%/5d, monotone-ish; after
+  cap+industry+price+vol the OLS-level deciles are non-monotone (group 1
+  +0.16% → group 9 +0.38% → group 10 +0.23%), while rank-OLS deciles decline
+  from +0.27% (g1) to +0.12% (g10).
+
+Fama-MacBeth (daily cross-sectional slope of the standardized factor on
+forward 5-day return, Newey-West lag 4):
+
+| Model | Transform | Liquidity slope | HAC t | p | Cap slope t | Avg R² |
+|---|---|---:|---:|---:|---:|---:|
+| M1 liquidity | level | −0.00077 | −3.52 | 0.0004 | — | 0.010 |
+| M1 liquidity | rank | −0.00495 | −4.98 | <0.0001 | — | 0.017 |
+| M2 + cap | level | −0.00032 | −1.42 | 0.156 | −1.91 | 0.031 |
+| M2 + cap | rank | −0.00339 | −2.78 | 0.0055 | −1.30 | 0.038 |
+| M3 + cap + industry | level | −0.00030 | −1.72 | 0.085 | −2.10 | 0.138 |
+| M3 + cap + industry | rank | −0.00385 | −3.90 | 0.0001 | −1.35 | 0.142 |
+| M4 + cap + industry + price | level | −0.00028 | −1.59 | 0.112 | −1.95 | 0.147 |
+| M4 + cap + industry + price | rank | −0.00373 | −3.84 | 0.0001 | −1.22 | 0.152 |
+| M5 + cap + industry + price + vol | level | +0.00011 | +0.91 | 0.365 | −2.89 | 0.156 |
+| M5 + cap + industry + price + vol | rank | −0.00317 | −4.42 | <0.0001 | −1.56 | 0.156 |
+
+- In **levels**, once market cap is added the low-amount slope is no longer
+  significant (p=0.16) and turns positive/insignificant with volatility
+  control. In **ranks**, the slope stays negative and significant after all
+  controls (t −4.42), i.e. a weak ordinal low-amount effect survives joint
+  controls, but it is not corroborated by level or robust regression.
+- Collinearity is mild: mean VIF liq 1.69, cap 1.68, price 1.17, vol 1.31;
+  mean cross-sectional correlations: liq–cap +0.536, liq–price +0.239,
+  liq–vol +0.267, cap–price +0.230.
+- Residual distribution (OLS-level, sampled dates): mean −0.008, std ~0.70
+  (P1 −1.12, P50 −0.12, P99 +3.34) — right-skewed outliers are why Huber and
+  rank methods matter.
+
+**Neutralised-factor engine backtests** (single-factor bottom-30 on weekly
+OLS-level residual panels; same engine/costs/lots/limits; 6 runs):
+
+| Variant | Cumulative | Annual | Sharpe | MDD | Turnover | Total costs (CNY) | Avg cash |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| raw (un-neutralised amount) | +318.73% | 16.01% | 0.798 | −46.10% | 20.3× | 451,562 | 1.3% |
+| cap | +26.38% | 2.46% | 0.236 | −27.00% | 10.9× | 160,280 | 3.1% |
+| industry | −9.63% | −1.04% | 0.081 | −42.73% | 16.9× | 191,710 | 2.4% |
+| cap + industry | −32.18% | −3.95% | −0.126 | −46.45% | 15.6× | 164,089 | 5.9% |
+| cap + industry + price | −25.46% | −3.00% | −0.076 | −39.42% | 15.9× | 178,779 | 8.2% |
+| cap + industry + price + vol | −70.51% | −11.90% | −0.550 | −76.71% | 21.4× | 152,899 | 15.5% |
+
+The long-only bottom-30 residual portfolio is profitable only in the
+cap-neutral variant (+26% over ten years, 2.5%/yr) and loses money once
+industry/price/vol exposures are removed. Combining this with the IC/FM
+evidence: the raw strategy's return does **not** survive as an independent
+low-amount premium in a long-only residual portfolio; the result is much more
+consistent with the low-amount factor proxying for a bundle of exposures
+(size, industry, price, volatility) — the residual out-of-sample-style edge is
+weak and rank-dependent at best.
+
+### 4.2 Complementary factor `amihud_20` (illiquidity; higher = less liquid)
+
+Artifacts: `exp3_alt/neutralization_with_engine.json`,
+`exp3_alt/neutralization_engine.parquet`; 2,430 dates. Direction: positive
+IC/slope = higher Amihud → higher forward 5-day return.
+
+| Variant | OLS level Rank IC (HAC t) | Rank-OLS Rank IC (HAC t) | Huber Rank IC (HAC t) | OLS-level mean R² | OLS-level extreme top-30 5d return (HAC t) |
+|---|---:|---:|---:|---:|---:|
+| raw | +0.0341 (+6.01) | +0.0341 (+6.01) | +0.0341 (+6.01) | 0.000 | +0.34% (t 2.29) |
+| cap | +0.0292 (+7.49) | +0.0244 (+6.87) | +0.0342 (+9.10) | 0.230 | +0.34% (t 2.34) |
+| industry | +0.0297 (+6.69) | +0.0319 (+6.48) | +0.0313 (+6.68) | 0.082 | +0.34% (t 2.28) |
+| cap + industry | +0.0229 (+7.76) | +0.0211 (+7.99) | +0.0291 (+10.59) | 0.268 | +0.34% (t 2.32) |
+| cap + industry + price | +0.0235 (+7.75) | +0.0222 (+8.55) | +0.0309 (+11.22) | 0.274 | +0.36% (t 2.44) |
+| cap + industry + price + vol | +0.0159 (+6.18) | +0.0128 (+5.96) | +0.0189 (+8.22) | 0.286 | +0.34% (t 2.34) |
+
+Block-bootstrap t: raw 4.83, cap 6.56, cap+industry+price+vol 5.21. Fama-MacBeth
+slopes are positive and significant in every model and transform: M1 level
++0.00080 (t 4.48), rank +0.00434 (t 4.24); M2 (+cap) level +0.00039 (t 2.74),
+rank +0.00212 (t 2.19); M5 (+cap+ind+price+vol) level +0.00022 (t 2.09,
+p=0.036), rank +0.00179 (t 2.82, p=0.0047). Mean VIF liq 1.37; liq–cap
+correlation −0.447. The bottom-30 (most liquid) residual extreme earns
++0.17%/5d raw (t 1.59), +0.05% cap-neutral (t 0.31), +0.21% full control
+(t 1.38).
+
+**Neutralised-factor engine backtests** (single-factor **top**-30 on weekly
+OLS-level residual panels; 6 runs):
+
+| Variant | Cumulative | Annual | Sharpe | MDD | Turnover | Total costs (CNY) |
+|---|---:|---:|---:|---:|---:|---:|
+| raw (= strategy G, top Amihud) | −29.63% | −3.58% | −0.036 | −67.63% | 22.2× | 240,107 |
+| cap | −21.98% | −2.54% | 0.006 | −65.26% | 27.4× | 317,134 |
+| industry | −31.37% | −3.83% | −0.046 | −68.26% | 21.9× | 235,828 |
+| cap + industry | −21.09% | −2.43% | 0.012 | −62.15% | 27.0× | 305,745 |
+| cap + industry + price | −20.26% | −2.32% | 0.016 | −62.44% | 26.8× | 314,578 |
+| cap + industry + price + vol | −25.33% | −2.98% | −0.013 | −65.49% | 27.9× | 307,674 |
+
+**Interpretation (amihud vs amount):** Amihud illiquidity has a statistically
+significant positive cross-sectional IC/FM relation with 5-day forward returns
+that survives all controls and all three estimators, **but the concentrated
+top-30 long-only portfolio loses money in every variant** (raw and neutralised),
+with 22–28× turnover and costs of 2.4–3.2× the initial capital over the decade.
+IC/decile evidence is an equal-weighted cross-sectional average dominated by
+the broad middle; the extreme illiquid tail (high |return|/amount) is a
+high-volatility, high-turnover lottery segment whose geometric compounding and
+trading costs destroy the average edge. Conversely the low-amount strategy (A)
+earns +319% while the high-Amihud strategy (G) loses −30% despite a −0.89
+rank correlation between the two factors: low turnover and high
+price-impact-per-amount are economically distinct in the tails. This is a
+direct example of why IC alone cannot validate a tradable strategy.
 
 ---
 
@@ -444,7 +586,7 @@ is **not** style-matched.
 | ID | Hypothesis | Verdict from evidence |
 |---|---|---|
 | H1 | Low-liquidity premium is mainly small-cap (size) | **Not supported as sole explanation.** Total-cap bottom-30 loses −27%; low-amount retains a spread inside every cap quintile (Exp 2 S1); size and liquidity are distinct, moderately correlated exposures. |
-| H2 | After controlling market cap, low liquidity still has independent predictive power | *(see Exp 3 section)* |
+| H2 | After controlling market cap, low liquidity still has independent predictive power | **Mixed / weak — not robust.** Rank-based IC and Fama-MacBeth rank slope stay negative and significant after cap and even after cap+industry+price+vol (rank IC −0.0185, HAC t −8.29; FM rank slope −0.00317, t −4.42), but level OLS flips sign with vol control (+0.0179, t +5.01), Huber is insignificant (−0.0014, t −0.68), FM level slope is insignificant after cap (p=0.156), the extreme bottom-30 residual premium falls to 0.00%/5d (t 0.04) after full controls, and long-only residual portfolios lose money except cap-neutral (+26%). |
 | H3 | Return is mainly a low-price effect | **Not supported.** Lowest-price bottom-30 loses −81%; price gradient in S3 is second-order; excluding <2 CNY improves A. |
 | H4 | Return comes from shell value / restructuring / special events | **Partially supported / cannot be cleanly separated.** 26% of held days were SH ST names; excluding known ST improves returns; 2024–2025 drawdowns align with small-cap/ST stress; no event labels to quantify. |
 | H5 | Return depends on a few extreme winners | **Not supported.** Top 1/5/10/20/50 contribute 4.6/14.7/24.3/40.6/75.1% of total P&L; HHI 0.0056; excluding top 50 still leaves +187% rerun. |
