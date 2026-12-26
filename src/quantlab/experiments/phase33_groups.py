@@ -156,7 +156,237 @@ def _artifact_dir(rec: dict[str, Any]) -> Path:
 
 
 # ================================================================== Exp 1
-def run_exp1(store: DataStore, exp: dict[str, Any], *, force: bool = False) -> dict[str, Any]:
+def _symbol_pnl_table(art_dir: Path) -> pl.DataFrame:
+    """Per-symbol total P&L (realised + delisting settlement + dividends + terminal unrealized)."""
+    trades = pl.read_parquet(art_dir / "trades.parquet")
+    positions = pl.read_parquet(art_dir / "positions.parquet")
+    ca = pl.read_parquet(art_dir / "corporate_actions.parquet")
+    sells = trades.filter(pl.col("side") == "SELL")
+    realized = (
+        sells.group_by("symbol").agg(pl.col("realized_pnl").sum().alias("realized"))
+        if sells.height
+        else pl.DataFrame(schema={"symbol": pl.String, "realized": pl.Float64})
+    )
+    delist = ca.filter(
+        (pl.col("portfolio") == "strategy") & (pl.col("event_type") == "delisted_settlement")
+    )
+    drows = []
+    for r in delist.to_dicts():
+        sub = positions.filter((pl.col("symbol") == r["symbol"]) & (pl.col("date") <= r["date"])).sort("date")
+        cb = float(sub["cost_basis"][-1]) if sub.height else 0.0
+        drows.append({"symbol": r["symbol"], "delist_pnl": float(r["net_cash"]) - cb})
+    dd = (
+        pl.DataFrame(drows).group_by("symbol").agg(pl.col("delist_pnl").sum())
+        if drows
+        else pl.DataFrame(schema={"symbol": pl.String, "delist_pnl": pl.Float64})
+    )
+    div = (
+        ca.filter(
+            (pl.col("portfolio") == "strategy")
+            & pl.col("event_type").is_in(["dividend", "dividend_and_bonus"])
+        )
+        .group_by("symbol")
+        .agg(pl.col("net_cash").sum().alias("dividends"))
+        if ca.height
+        else pl.DataFrame(schema={"symbol": pl.String, "dividends": pl.Float64})
+    )
+    last_date = positions["date"].max()
+    unreal = positions.filter(pl.col("date") == last_date).select(
+        ["symbol", pl.col("unrealized_pnl").cast(pl.Float64).alias("unrealized_final")]
+    )
+    syms = sorted(set(positions["symbol"].to_list()) | set(trades["symbol"].to_list()))
+    df = pl.DataFrame({"symbol": syms})
+    for part in (realized, dd, div, unreal):
+        if part.height:
+            df = df.join(part, on="symbol", how="left")
+    for c in ("realized", "delist_pnl", "dividends", "unrealized_final"):
+        if c not in df.columns:
+            df = df.with_columns(pl.lit(0.0, dtype=pl.Float64).alias(c))
+        df = df.with_columns(pl.col(c).fill_null(0.0))
+    return df.with_columns(
+        (pl.col("realized") + pl.col("delist_pnl") + pl.col("dividends") + pl.col("unrealized_final")).alias("total_pnl")
+    )
+
+
+def _exp1_delisted_gap(
+    store: DataStore,
+    exp: dict[str, Any],
+    out: Path,
+    exp0: dict[str, Any],
+    *,
+    force: bool = False,
+    progress: Any = None,
+) -> dict[str, Any]:
+    """Exp1 add-on: quantify the delisted-symbol coverage gap between B/A and C.
+
+    C (float_market_cap) can never select any delisted symbol because float shares
+    are missing for all of them; B (market_cap) and A (amount) can.  This block
+    measures (a) per-strategy delisted holdings and P&L, (b) B/A/C on the common
+    float-covered universe, and (c) a rigorous lower bound on how many delisted
+    names should have ranked inside C's top 30 if their float shares existed.
+    """
+    dl = store.read_dataset("delistings")
+    if "exchange" in dl.columns:
+        dl_shsz = dl.filter(pl.col("exchange").is_in(["SH", "SZ"]))
+    else:
+        dl_shsz = dl.filter(
+            pl.col("symbol").str.starts_with("60")
+            | pl.col("symbol").str.starts_with("68")
+            | pl.col("symbol").str.starts_with("00")
+            | pl.col("symbol").str.starts_with("30")
+        )
+    if "delist_date" in dl_shsz.columns:
+        dl_shsz = dl_shsz.filter(pl.col("delist_date") >= dt.date(2016, 1, 1))
+    delisted = set(dl_shsz["symbol"].to_list())
+
+    # Delisted holdings & P&L split for A/B/C
+    art = {sid: Path(str(exp0["strategies"][sid]["artifacts_dir"])) for sid in ("A", "B", "C")}
+    pnl_split: dict[str, Any] = {}
+    for sid in ("A", "B", "C"):
+        df = _symbol_pnl_table(art[sid]).with_columns(pl.col("symbol").is_in(list(delisted)).alias("is_delisted"))
+        g = df.group_by("is_delisted").agg(
+            pl.len().alias("n_symbols"),
+            pl.col("total_pnl").sum().alias("total_pnl"),
+            pl.col("delist_pnl").sum().alias("delist_pnl"),
+        )
+        rows = {str(bool(r["is_delisted"])): r for r in g.to_dicts()}
+        sig = pl.read_parquet(art[sid] / "signals.parquet").filter(pl.col("selected"))
+        sig_del = sig.filter(pl.col("symbol").is_in(list(delisted)))
+        pnl_split[sid] = {
+            "total_pnl": float(df["total_pnl"].sum()),
+            "n_distinct_symbols": int(df.height),
+            "delisted_held_symbols": int(rows.get("True", {}).get("n_symbols", 0)),
+            "non_delisted_held_symbols": int(rows.get("False", {}).get("n_symbols", 0)),
+            "delisted_total_pnl": float(rows.get("True", {}).get("total_pnl", 0.0)),
+            "non_delisted_total_pnl": float(rows.get("False", {}).get("total_pnl", 0.0)),
+            "delisted_delist_settlement_pnl": float(rows.get("True", {}).get("delist_pnl", 0.0)),
+            "selected_rows_delisted": int(sig_del.height),
+            "selected_rows_total": int(sig.height),
+            "selected_delisted_symbols": int(sig_del["symbol"].n_unique()) if sig_del.height else 0,
+            "selected_delisted_share": float(sig_del.height / max(sig.height, 1)),
+        }
+
+    # Common float-covered universe: symbols with a daily float series or positive cninfo float shares
+    fsd_syms = set(store.read_dataset("float_shares_daily")["symbol"].unique().to_list())
+    sc = store.read_dataset("share_capital")
+    cn_float_syms = (
+        set(sc.filter(pl.col("float_shares") > 0)["symbol"].unique().to_list())
+        if sc.height and "float_shares" in sc.columns
+        else set()
+    )
+    all_sl = set(store.read_dataset("stock_list")["symbol"].to_list()) | delisted
+    common_syms = tuple(sorted(s for s in (fsd_syms | cn_float_syms) if s in all_sl and s not in delisted))
+    common_set = set(common_syms)
+    missing_from_common_delisted = len(delisted - common_set)
+
+    runs: dict[str, Any] = {}
+    for sid, kw in (
+        ("A", {"strategy": "low_liquidity", "factor": "amount_mean_20"}),
+        ("B", {"strategy": "single_factor_bottom", "factor": "market_cap"}),
+        ("C", {"strategy": "single_factor_bottom", "factor": "float_market_cap"}),
+    ):
+        cfg = _base(exp, universe_symbols=common_syms, **kw)
+        rec = run_full_artifact(store, exp, cfg, f"p33_exp1_{sid}_common_universe", force=force)
+        m = rec["metrics"]
+        runs[sid] = {
+            "run_id": rec.get("run_id"),
+            "config_hash": rec.get("config_hash"),
+            "universe_size": int(len(common_syms)),
+            "cumulative_return": m.get("cumulative_return"),
+            "annualized_return": m.get("annualized_return"),
+            "sharpe": m.get("sharpe"),
+            "max_drawdown": m.get("max_drawdown"),
+            "turnover_annualized": m.get("turnover_annualized"),
+            "total_costs": m.get("total_costs"),
+            "metrics": m,
+        }
+
+    # Lower-bound contamination of C's top-30 by delisted names:
+    # float_cap <= total_cap always, so if a delisted name's total_cap <= C's
+    # 30th-smallest selected float_cap it necessarily ranks at/below the cutoff.
+    panel = load_panel(store, exp, progress=progress)
+    f_mcap = _factor(panel, "market_cap")
+    f_fcap = _factor(panel, "float_market_cap")
+    elig = panel.eligibility(st_source="legacy")
+    del_ever = panel.delist_date_ord < 10**9
+    c_sig = pl.read_parquet(art["C"] / "signals.parquet").filter(pl.col("selected"))
+    lb_rows: list[dict[str, Any]] = []
+    for d, grp in c_sig.group_by("date"):
+        dd = d[0] if isinstance(d, tuple) else d
+        if not isinstance(dd, dt.date):
+            dd = parse_date(str(dd))
+        di = panel.date_row(dd)
+        if di is None:
+            continue
+        cutoff = float(grp["factor_value"].max())
+        n30 = int(grp.height)
+        cand = elig[di] & del_ever & np.isfinite(f_mcap[di]) & ~np.isfinite(f_fcap[di])
+        mc = f_mcap[di, cand]
+        n_lb = int(np.sum(mc <= cutoff)) if len(mc) else 0
+        n_proxy = int(np.sum(0.30 * mc <= cutoff)) if len(mc) else 0
+        lbs = [panel.symbols[int(c)] for c in np.flatnonzero(cand)[mc <= cutoff]] if len(mc) else []
+        lb_rows.append(
+            {
+                "date": str(dd),
+                "c_cutoff_float_cap": cutoff,
+                "n_selected": n30,
+                "n_delisted_invisible_with_total_cap": int(len(mc)),
+                "n_lower_bound_total_cap_le_cutoff": n_lb,
+                "n_proxy_ratio030_le_cutoff": n_proxy,
+                "lower_bound_symbols": lbs,
+            }
+        )
+    lb_df = pl.DataFrame(lb_rows) if lb_rows else pl.DataFrame()
+    lb_summary = {
+        "n_rebalance_dates": int(lb_df.height),
+        "mean_delisted_invisible_with_total_cap": float(lb_df["n_delisted_invisible_with_total_cap"].mean()) if lb_df.height else None,
+        "mean_lower_bound_names_per_rebalance": float(lb_df["n_lower_bound_total_cap_le_cutoff"].mean()) if lb_df.height else None,
+        "max_lower_bound_names_per_rebalance": int(lb_df["n_lower_bound_total_cap_le_cutoff"].max()) if lb_df.height else None,
+        "dates_with_at_least_one_lower_bound_name": int((lb_df["n_lower_bound_total_cap_le_cutoff"] > 0).sum()) if lb_df.height else 0,
+        "total_lower_bound_name_slots": int(lb_df["n_lower_bound_total_cap_le_cutoff"].sum()) if lb_df.height else 0,
+        "mean_proxy_ratio030_names_per_rebalance": float(lb_df["n_proxy_ratio030_le_cutoff"].mean()) if lb_df.height else None,
+        "note": (
+            "Lower bound: a delisted symbol with PIT total_cap <= C's 30th-smallest selected float_cap must also "
+            "have float_cap <= that cutoff (since float_shares <= total_shares), so it would occupy a top-30 slot "
+            "or displace another name if its float shares were known. Eligibility uses the same legacy PIT rules; "
+            "names whose only missing input is float shares are counted. The 30% ratio column is an illustrative "
+            "proxy assumption, NOT a data-based estimate."
+        ),
+    }
+    payload = {
+        "schema": "phase3_3_exp1_delisted_gap_v1",
+        "research_stage": "exploratory",
+        "data_version": store.compute_data_version(record=False),
+        "config_hash": exp.get("config_hash"),
+        "delisted_2016plus_symbols": int(len(delisted)),
+        "delisted_missing_from_common_universe": int(missing_from_common_delisted),
+        "common_universe_size": int(len(common_syms)),
+        "pnl_split": pnl_split,
+        "common_universe_runs": runs,
+        "c_lower_bound_contamination": lb_summary,
+        "notes": [
+            "All numbers are exploratory diagnostics on 2016-2025.",
+            "C's universe silently excludes every delisted symbol because float shares are missing; B and A can hold them.",
+            "Common-universe runs restrict A/B/C to the same float-covered symbol set to remove the universe asymmetry.",
+        ],
+        **_fp_meta(),
+    }
+    _write_json(out / "exp1_delisted_gap.json", _clean(payload))
+    if lb_df.height:
+        _write_parquet(
+            out / "exp1_delisted_lower_bound.parquet",
+            lb_df.select([c for c in lb_df.columns if c != "lower_bound_symbols"]),
+        )
+    return _clean(payload)
+
+
+def run_exp1(
+    store: DataStore,
+    exp: dict[str, Any],
+    *,
+    force: bool = False,
+    progress: Any = None,
+) -> dict[str, Any]:
     out = exp_out(store, exp)
     exp0_path = out / "exp0_reproduction.json"
     if not exp0_path.exists() or force:
@@ -165,7 +395,33 @@ def run_exp1(store: DataStore, exp: dict[str, Any], *, force: bool = False) -> d
         run_exp0(store, exp, force=False)
     exp0 = json.loads(exp0_path.read_text(encoding="utf-8"))
     res = analyze_bc_divergence(store, exp, exp0, out)
-    return res
+    gap = _exp1_delisted_gap(store, exp, out, exp0, force=force, progress=progress)
+    # merge the delisted-gap summary into exp1_divergence.json so report/summary reader sees it
+    dive_path = out / "exp1_divergence.json"
+    if dive_path.exists():
+        dive = json.loads(dive_path.read_text(encoding="utf-8"))
+        dive["delisted_gap"] = {
+            "delisted_2016plus_symbols": gap.get("delisted_2016plus_symbols"),
+            "pnl_split": gap.get("pnl_split"),
+            "common_universe_runs": {
+                sid: {
+                    k: v for k, v in rec.items() if k not in ("metrics",)
+                }
+                for sid, rec in (gap.get("common_universe_runs") or {}).items()
+            },
+            "c_lower_bound_contamination": gap.get("c_lower_bound_contamination"),
+        }
+        _write_json(dive_path, dive)
+    res = dict(res)
+    res["delisted_gap"] = {
+        "pnl_split": gap.get("pnl_split"),
+        "c_lower_bound_contamination": gap.get("c_lower_bound_contamination"),
+        "common_universe_runs": {
+            sid: {k: v for k, v in rec.items() if k != "metrics"}
+            for sid, rec in (gap.get("common_universe_runs") or {}).items()
+        },
+    }
+    return _clean(res)
 
 
 # ================================================================== Exp 2
@@ -2163,12 +2419,14 @@ def run_exp11(
             # Fama-MacBeth regressions (factor slope with controls)
             for mname, exps in fm_models.items():
                 for tr, fv, maps in (("level", z["factor"], z), ("rank", f_rank, rk)):
-                    parts = [ones, fv]
+                    # y5 is restricted to rows with a finite forward return; all
+                    # regressors must use the same ok5 mask.
+                    parts = [ones[ok5], fv[ok5]]
                     for e in exps:
                         if e == "industry":
-                            parts.append(dummy)
+                            parts.append(dummy[ok5])
                         else:
-                            parts.append(maps[e])
+                            parts.append(maps[e][ok5])
                     X = np.hstack(parts)
                     beta, _, r2 = _ols_fit(y5, X)
                     fm_rec.setdefault((mname, tr), []).append([float(beta[1]), float(r2), float(X.shape[1])])

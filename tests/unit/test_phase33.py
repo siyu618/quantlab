@@ -262,3 +262,30 @@ def test_synthetic_future_perturbation_invariance() -> None:
     assert res["all_identical"] is True
     for name, check in res["checks"].items():
         assert check["identical_before_cutoff"] is True, name
+
+
+def test_validation_sample_includes_delisted_symbols_absent_from_stock_list() -> None:
+    from quantlab.experiments.float_shares_audit import select_validation_sample
+
+    sl = pl.DataFrame(
+        [
+            {"symbol": f"60{i:04d}", "exchange": "SH", "board": "main", "list_date": dt.date(2010, 1, 1), "name": "X"}
+            for i in range(30)
+        ]
+    )
+    dl = pl.DataFrame(
+        [
+            {"symbol": "600999", "name": "OLD", "exchange": "SH", "list_date": dt.date(2000, 1, 1), "delist_date": dt.date(2019, 1, 1), "source": "t"},
+            {"symbol": "000999", "name": "OLD2", "exchange": "SZ", "list_date": dt.date(2000, 1, 1), "delist_date": dt.date(2020, 1, 1), "source": "t"},
+        ]
+    )
+    frames = {
+        "stock_list": sl,
+        "delistings": dl,
+        "float_shares_daily": pl.DataFrame(),
+        "share_capital": pl.DataFrame(),
+        "calendar": [],
+    }
+    s = select_validation_sample(frames, random_n=10)
+    assert len(s["categories"]["delisted"]) == 2
+    assert "600999" in s["symbols"] and "000999" in s["symbols"]

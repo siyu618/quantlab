@@ -77,12 +77,25 @@ def select_validation_sample(
 ) -> dict[str, Any]:
     """Deterministic validation sample covering boards, delisted and special names."""
     sl = frames["stock_list"].select(["symbol", "exchange", "board", "list_date", "name"])
-    dl = frames["delistings"].select(["symbol"])
+    dl = frames["delistings"]
     sh_sz = sl.filter(pl.col("exchange").is_in(["SH", "SZ"])).sort("symbol")
     rng = np.random.default_rng(seed)
     all_syms = sh_sz["symbol"].to_list()
     rand = sorted(rng.choice(all_syms, size=min(int(random_n), len(all_syms)), replace=False).tolist())
-    delisted = sh_sz.filter(pl.col("symbol").is_in(dl["symbol"].to_list()))["symbol"].to_list()
+    # Delisted symbols are absent from stock_list in the Phase 3.2 warehouse;
+    # sample them from the delistings table so the audit explicitly measures
+    # their (zero) float-share coverage instead of silently omitting them.
+    dl_s = (
+        dl.filter(pl.col("exchange").is_in(["SH", "SZ"])).sort("symbol")
+        if "exchange" in dl.columns
+        else dl.filter(
+            pl.col("symbol").str.starts_with("60")
+            | pl.col("symbol").str.starts_with("68")
+            | pl.col("symbol").str.starts_with("00")
+            | pl.col("symbol").str.starts_with("30")
+        ).sort("symbol")
+    )
+    delisted_all = dl_s["symbol"].to_list()
     # deterministic stratified additions: boards + listing-year cohort + delisted
     by_board: dict[str, list[str]] = {}
     for rec in sh_sz.to_dicts():
@@ -93,8 +106,8 @@ def select_validation_sample(
         if len(pool) > 12:
             board_extra.extend(rng.choice(pool, size=12, replace=False).tolist())
     delist_extra = []
-    if delisted:
-        delist_extra = sorted(rng.choice(sorted(delisted), size=min(40, len(delisted)), replace=False).tolist())
+    if delisted_all:
+        delist_extra = sorted(rng.choice(sorted(delisted_all), size=min(40, len(delisted_all)), replace=False).tolist())
     categorized = {
         "random": rand,
         "board_stratified": sorted(set(board_extra)),
@@ -105,7 +118,8 @@ def select_validation_sample(
         "lowest_float_cap": sorted(set(lowest_float or [])),
         "major_share_changes": sorted(set(major_changes or [])),
     }
-    symbols = sorted({s for v in categorized.values() for s in v if s in set(all_syms)})
+    valid_syms = set(all_syms) | set(delisted_all)
+    symbols = sorted({s for v in categorized.values() for s in v if s in valid_syms})
     return {"symbols": symbols, "categories": categorized, "seed": int(seed)}
 
 
@@ -374,6 +388,88 @@ def run_float_shares_audit(
         "date_min": str(fsd["date"].min()) if fsd.height else None,
         "date_max": str(fsd["date"].max()) if fsd.height else None,
     }
+
+    # ------------------------------------------- delisted-symbol coverage gap
+    # Historical SH/SZ symbols that delisted on/after 2016-01-01 are absent
+    # from stock_list and (empirically) from float_shares_daily; their cninfo
+    # rows carry only Baidu-implied total shares.  This is a structural
+    # survivorship gap for float_market_cap (which needs float shares), while
+    # market_cap / amount factors can still rank these names.
+    dl = frames["delistings"]
+    delisted_gap: dict[str, Any]
+    if dl.height:
+        if "exchange" in dl.columns:
+            dl_shsz = dl.filter(pl.col("exchange").is_in(["SH", "SZ"]))
+        else:
+            dl_shsz = dl.filter(
+                pl.col("symbol").str.starts_with("60")
+                | pl.col("symbol").str.starts_with("68")
+                | pl.col("symbol").str.starts_with("00")
+                | pl.col("symbol").str.starts_with("30")
+            )
+        if "delist_date" in dl_shsz.columns:
+            dl_2016 = dl_shsz.filter(pl.col("delist_date") >= dt.date(2016, 1, 1))
+        else:
+            dl_2016 = dl_shsz
+        d_syms = dl_2016["symbol"].to_list()
+        d_set = set(d_syms)
+        fsd_d = fsd.filter(pl.col("symbol").is_in(d_syms))
+        sc_d = sc.filter(pl.col("symbol").is_in(d_syms))
+        bars_d = (
+            store.read_dataset("stock_bars", symbols=d_syms)
+            if d_syms and store.has_rows("stock_bars")
+            else pl.DataFrame()
+        )
+        sc_float_ok = (
+            sc_d.filter(pl.col("float_shares").is_not_null() & (pl.col("float_shares") > 0))["symbol"].unique().to_list()
+            if sc_d.height and "float_shares" in sc_d.columns
+            else []
+        )
+        sc_total_ok = (
+            sc_d.filter(pl.col("total_shares").is_not_null() & (pl.col("total_shares") > 0))["symbol"].unique().to_list()
+            if sc_d.height and "total_shares" in sc_d.columns
+            else []
+        )
+        sc_est_ok = (
+            sc_d.filter(pl.col("is_estimated") == True)["symbol"].unique().to_list()  # noqa: E712
+            if sc_d.height and "is_estimated" in sc_d.columns
+            else []
+        )
+        delisted_gap = {
+            "definition": "SH+SZ symbols in delistings with delist_date >= 2016-01-01 (covers through the warehouse end 2026-12)",
+            "n_symbols": int(len(d_syms)),
+            "n_in_stock_list": int(len(d_set & set(sh_sz))),
+            "n_with_bars_in_warehouse": int(bars_d["symbol"].n_unique()) if bars_d.height else 0,
+            "n_bar_rows_in_warehouse": int(bars_d.height),
+            "n_with_float_shares_daily_rows": int(fsd_d["symbol"].n_unique()) if fsd_d.height else 0,
+            "n_float_shares_daily_rows": int(fsd_d.height),
+            "n_with_cninfo_float_shares": int(len(sc_float_ok)),
+            "n_with_total_shares": int(len(sc_total_ok)),
+            "n_total_shares_estimated_from_baidu": int(len(sc_est_ok)),
+            "delist_date_min": str(dl_2016["delist_date"].min()) if "delist_date" in dl_2016.columns and dl_2016.height else None,
+            "delist_date_max": str(dl_2016["delist_date"].max()) if "delist_date" in dl_2016.columns and dl_2016.height else None,
+            "example_symbols": sorted(d_syms)[:20],
+            "impact": (
+                "float_market_cap, log_float_market_cap, float_ratio and restricted_ratio are identically "
+                "missing for every delisted symbol (no daily float series and no cninfo float shares), so the "
+                "smallest-float-cap strategy's signals can never include them; total-cap and amount factors "
+                "can. The float-cap strategy's universe is therefore implicitly survivorship-filtered relative "
+                "to total-cap/low-amount strategies. This is a data-coverage gap, not a look-ahead in the "
+                "surviving names, and cannot be repaired from the Phase 3.2 warehouse alone."
+            ),
+            "probe_tencent": {
+                "status": "partial_live_probe",
+                "note": (
+                    "Live probe on 2026-12-26: Tencent stock_zh_a_hist_tx returns daily bars with turnover for "
+                    "delisted symbols (e.g. sh600656 returned 60 bars 2015-03-31..2016-05-11; sz000033 returned 30 "
+                    "bars up to 2017-07-06), implying float shares are obtainable for at least some delisted names "
+                    "from an independent provider. Not bulk-fetched or merged into the warehouse in Phase 3.3; "
+                    "recorded as a repair path for Phase 3.5."
+                ),
+            },
+        }
+    else:
+        delisted_gap = {"n_symbols": 0, "note": "no delistings dataset in warehouse"}
 
     # ---------------------------------------------------------------- integrity
     integrity: dict[str, Any] = {
@@ -652,6 +748,40 @@ def run_float_shares_audit(
                 "tencent_median_abs_rel": float(tc_r["median_abs_rel"]) if tc_r else None,
                 "is_estimated_total_shares": bool(sym in est_syms),
                 "has_daily_float": bool(sym in has_fsd),
+                "is_delisted": False,
+            }
+        )
+    # Delisted SH/SZ symbols (absent from stock_list): explicitly labelled
+    # unknown with no daily float series rather than omitted.
+    dl_all_syms = (
+        set(frames["delistings"].filter(pl.col("exchange").is_in(["SH", "SZ"]))["symbol"].to_list())
+        if frames["delistings"].height and "exchange" in frames["delistings"].columns
+        else (
+            set(
+                frames["delistings"].filter(
+                    pl.col("symbol").str.starts_with("60")
+                    | pl.col("symbol").str.starts_with("68")
+                    | pl.col("symbol").str.starts_with("00")
+                    | pl.col("symbol").str.starts_with("30")
+                )["symbol"].to_list()
+            )
+            if frames["delistings"].height
+            else set()
+        )
+    )
+    for sym in sorted(dl_all_syms - sh_sz):
+        quality_rows.append(
+            {
+                "symbol": sym,
+                "quality_label": "unknown",
+                "has_cninfo_float": False,
+                "cninfo_n_dates": 0,
+                "cninfo_median_abs_rel": None,
+                "tencent_n_dates": 0,
+                "tencent_median_abs_rel": None,
+                "is_estimated_total_shares": bool(sym in est_syms),
+                "has_daily_float": False,
+                "is_delisted": True,
             }
         )
     quality = pl.DataFrame(quality_rows) if quality_rows else pl.DataFrame()
@@ -714,6 +844,7 @@ def run_float_shares_audit(
             },
         },
         "coverage": coverage,
+        "delisted_coverage_gap": delisted_gap,
         "integrity": integrity,
         "independent_validation": {
             "cninfo": cn_val,
@@ -745,8 +876,13 @@ def run_float_shares_audit(
             "Sina outstanding_share is a historical A-share circulating share series in shares; "
             "cross-validation against cninfo and Tencent shows high agreement for A-only names. "
             "Discrepancies are dominated by cninfo including H/B shares for dual-listed issuers and "
-            "by effective-date vs announcement-date timing. See independent_validation for measured "
-            "coverage/error; ranges without independent data are marked verified/estimated/unknown."
+            "by effective-date vs announcement-date timing. CRITICAL COVERAGE GAP: all SH/SZ symbols "
+            "that delisted on/after 2016-01-01 have zero rows in float_shares_daily and no cninfo float "
+            "shares, while they do have bars and Baidu-implied total shares; float_market_cap/float_ratio "
+            "are therefore identically missing for them and the smallest-float-cap strategy cannot hold "
+            "them, whereas total-cap/low-amount strategies can. See delisted_coverage_gap for counts and "
+            "the Phase 3.3 exp1 diagnostics for the quantitative impact. Ranges without independent data "
+            "are marked verified/estimated/unknown."
         ),
     }
     _write_json(out_dir / "float_shares_audit.json", payload)

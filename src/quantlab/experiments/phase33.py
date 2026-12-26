@@ -372,12 +372,19 @@ def run_audit_group(store: DataStore, exp: dict[str, Any], *, force: bool = Fals
     dt_ = Path(str(rec_trunc.get("artifacts_dir") or ""))
     if (d0 / "signals.parquet").exists() and (dt_ / "signals.parquet").exists():
         cutoff = parse_date("2020-12-31")
-        full_sig = pl.read_parquet(d0 / "signals.parquet").filter(pl.col("date") <= cutoff)
+        full_all = pl.read_parquet(d0 / "signals.parquet")
         tr_sig = pl.read_parquet(dt_ / "signals.parquet")
         full_tr = pl.read_parquet(d0 / "trades.parquet")
         tr_tr = pl.read_parquet(dt_ / "trades.parquet")
         ftr = full_tr.filter(pl.col("date") <= cutoff)
-        # compare selections on signal dates <= cutoff and trades executed <= cutoff
+        # The last signal of the full run inside the window (cutoff date) is only
+        # filled at the next open, outside the truncated window; the truncated run
+        # therefore legitimately stops at the last signal date it can execute.
+        last_cmp_date = tr_sig["date"].max() if tr_sig.height else cutoff
+        full_sig = full_all.filter(pl.col("date") <= last_cmp_date)
+        n_excluded = int(full_all.filter(
+            (pl.col("date") <= cutoff) & (pl.col("date") > last_cmp_date)
+        ).height)
         sig_equal = full_sig.sort(["date", "symbol"]).equals(tr_sig.sort(["date", "symbol"]))
         trade_equal = ftr.sort(["date", "symbol", "side", "shares"]).equals(
             tr_tr.sort(["date", "symbol", "side", "shares"])
@@ -385,15 +392,21 @@ def run_audit_group(store: DataStore, exp: dict[str, Any], *, force: bool = Fals
         trunc_check = {
             "status": "ok",
             "cutoff": "2020-12-31",
+            "last_compared_signal_date": str(last_cmp_date),
             "full_run_id": c0.get("run_id"),
             "truncated_run_id": rec_trunc.get("run_id"),
             "signals_identical_before_cutoff": bool(sig_equal),
             "trades_identical_before_cutoff": bool(trade_equal),
             "n_full_signal_rows_before_cutoff": int(full_sig.height),
+            "n_full_signal_rows_excluded_unfillable_at_cutoff": n_excluded,
             "n_trunc_signal_rows": int(tr_sig.height),
             "n_full_trades_before_cutoff": int(ftr.height),
             "n_trunc_trades": int(tr_tr.height),
-            "note": "Future bars beyond the cutoff cannot change past signals or fills if identical.",
+            "note": (
+                "Future bars beyond the cutoff cannot change past signals or fills if identical. "
+                "Signals on the truncated window's last day are excluded because they would fill "
+                "after the window ends."
+            ),
         }
     perturbation = run_perturbation_checks(store, exp, out / "audit")
     payload = {
@@ -402,7 +415,10 @@ def run_audit_group(store: DataStore, exp: dict[str, Any], *, force: bool = Fals
         "config_hash": exp.get("config_hash"),
         "float_shares_audit": {
             k: audit_payload.get(k)
-            for k in ("coverage", "integrity", "quality_labels", "independent_validation", "field_semantics")
+            for k in (
+                "coverage", "delisted_coverage_gap", "integrity", "quality_labels",
+                "independent_validation", "field_semantics",
+            )
         },
         "pit_delay_experiments": delay_rows,
         "truncation_invariance": trunc_check,
