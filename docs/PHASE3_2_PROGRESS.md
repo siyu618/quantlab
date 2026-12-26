@@ -96,3 +96,27 @@ coverage reports). No holdout claim is made for any already-loaded year.
    run exp11 (shadow replay + validation); generate report.
 4. Inspect report in headless Chrome; write docs; independent review; fix P0/P1;
    rerun affected experiments; final answers; push branch.
+
+## Session 2 checkpoint (2026-12-26 evening)
+
+| Milestone | Status | Notes |
+|---|---|---|
+| Exp10 matched-random 4 shards | done | 700/700 tasks ok; `summarize --group exp10` → `exp10_matched_random.json` (7 variants × 100 seeds) |
+| Exp0–2,4–11 artifacts on data version `dv_2718f96460ed` | done | produced under implementation fingerprint `9cde6780eca359d2` |
+| Exp3 neutralisation | replay needed | first run was slow (~0.25 s/date × ~2,430 dates); stopped and will rerun after optimising `_ols_fit`/`_huber_resid` to normal equations (numerically equivalent, fallback to lstsq) |
+| Alt Exp3 factor `amount_mean_20` | pending | config `exp3.alt_factor` was unused; add complementary neutralisation for the strategy's actual factor |
+| Independent review | in progress | fresh-context read-only reviewer dispatched; self-review also found ADV-cap missing-ADV rejection channel (previously noted in `EXECUTION_REALISM.md` §2.2) |
+| P0/P1 fix: ADV20 cap missing-ADV rejection | pending | fix `_liquidity_cap_qty`/ADV20 computation so suspended-history names are capped by zero-filled trailing 20-day average amount instead of rejecting 520 sell orders; rerun exp7/exp8 (and full re-fingerprint rerun) |
+| Report / docs / final answers | pending | after final artifact rerun |
+
+Key findings so far (from artifacts under fingerprint `9cde6780eca359d2`):
+- Exp0 reproduces Phase 3.1 exactly (abs diff 0.0 on all metrics vs artifact; legacy partitions unchanged).
+- Exp1: A low-amount +318.73%; C small float cap +756.6%; B small total cap −27.3% (145 delisting settlements; 30% of selected rows use Baidu-implied `is_estimated` shares); E lowest price −81.1%; F lowest turnover +132.3%; G top Amihud −29.6%; H low vol −35.9%; J EW universe +55.8%; K/L/M indices ≈ −2%/−28%/−0.2%.
+- Exp2 S1: within every market-cap quintile, lowest-amount quintile has the highest gross return (23.2%/16.7%/10.9%/9.8%/5.2%) — low-amount spread survives cap controls in gross group returns; within every amount quintile, smaller cap is better.
+- Exp4: 983 distinct symbols; top1/5/10/20/50/100 contribute 4.6%/14.7%/24.3%/40.6%/75.1%/105.2% of total P&L; exclusion rerun top1..50 → +311%/+291%/+257%/+272%/+187% (fixed P&L: +304%/+272%/+241%/+189%/+80%).
+- Exp6: held positions had Bao ST 26.1% of days, ST-unknown (legacy) 75.9% of days; 89 held symbols eventually delisted; delisting haircut 25/50/75/100% → cumulative +240%/+174%/+118%/+73%.
+- Exp7: fixed-slippage breakeven ≈ 81 bps/side; M2 10/20/50/100 bps → +280%/+209%/+66%/−41%. M3 ADV cap results are contaminated by the missing-ADV rejection channel (to be fixed).
+- Exp8: capacity results inherit the same M3 channel (to be fixed).
+- Exp9: pos30 weekly +318.7%; monthly +300.6%; quarterly +498.5% (single sample, not a selection); pos50 weekly +347.5%; pos100 weekly +275.1%; buffer 1.5×/2×/3× improve Sharpe slightly with lower turnover; min-hold and turnover caps hurt returns.
+- Exp10: low liquidity beats 100/100 seeds in all 7 style-matched variants (empirical p = 0.0099 for cumulative return; liquidity-matched mean +57% cumulative vs +318.7%).
+- Exp11: no pristine holdout; shadow ledger 2,431 predictions (2,430 historical_replay + 1 prospective_snapshot), 504/510 signal dates identical to the engine.
