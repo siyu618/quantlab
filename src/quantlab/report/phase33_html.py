@@ -135,10 +135,17 @@ def _hero(D: dict[str, Any]) -> str:
     e12 = D.get("exp12") or {}
     summ12 = e12.get("summary") or []
     nearest_cap_ind = next((s for s in summ12 if s.get("variant") == "total_cap_industry" and s.get("method") == "nearest"), None)
+    e1 = D.get("exp1") or {}
+    dg = e1.get("delisted_gap") or {}
+    lb = dg.get("c_lower_bound_contamination") or {}
+    cu = dg.get("common_universe_runs") or {}
     rows = [
         ("原始策略能否精确复现（C 累计收益）", _pct(c.get("cumulative_return")) + (" · 精确匹配" if e0.get("reference_exact_match") else " · 存在差异")),
         ("最小总市值 B / 最小流通市值 C 累计收益", f"{_pct(b.get('cumulative_return'))} / {_pct(c.get('cumulative_return'))}"),
         ("低成交额 A 累计收益", _pct(a.get("cumulative_return"))),
+        ("P0 退市股流通股本覆盖率", f"{_num((fa.get('delisted_coverage_gap') or {}).get('n_with_float_shares_daily_rows'), 0)} 行 / {(fa.get('delisted_coverage_gap') or {}).get('n_symbols', '?')} 只 2016+ 退市股（C 不可选，B/A 可选）"),
+        ("共同股票池重跑 B / C 累计收益", (f"{_pct((cu.get('B') or {}).get('cumulative_return'))} / {_pct((cu.get('C') or {}).get('cumulative_return'))}") if cu else "尚未运行"),
+        ("C 下界：存在退市股应入 Top30 的调仓日", f"{_num(lb.get('dates_with_at_least_one_lower_bound_name'), 0)} / {_num(lb.get('n_rebalance_dates'), 0)} 天（平均 {_ratio(lb.get('mean_lower_bound_names_per_rebalance'), 2)} 只/期）" if lb else "尚未运行"),
         ("历史流通股本独立验证覆盖率（cninfo 有效日口径）", _pct(veff.get("match_within_1pct")) + f" 1%内（样本 {_num(veff.get('observation_rows'), 0)} 观测）"),
         ("腾讯独立样本交叉验证（1%内）", _pct(tc.get("match_within_1pct")) if tc.get("status") != "not_fetched" else "尚未获取"),
         ("排除ST+退市风险（C，已知ST联动）", _pct((ctrl.get("C") or {}).get("cumulative_return")) if ctrl.get("C") else "尚未运行"),
@@ -155,8 +162,10 @@ def _hero(D: dict[str, Any]) -> str:
         "<p class='warn'>研究阶段：探索性（2016—2025 已在 Phase 2/3/3.1/3.2 反复查看；2026 行情已入库）。"
         "所有结论仅用于证伪与归因，不构成投资建议；未使用任何付费/公司内部数据；未连接券商、未实盘。</p>"
         + _kv_table(rows)
-        + "<p class='muted'>首页优先回答：756.57% 的历史累计收益在原始冻结数据/配置/代码下可精确复现，但收益高度依赖"
-        "“次新股+低流通比例+小流通市值”暴露，并受数据口径、ST/退市与交易成本显著影响；详细证据见以下各节。</p></div>"
+        + "<p class='muted'>首页优先回答：756.57% 的历史累计收益在原始冻结数据/配置/代码下可精确复现，"
+        "但 P0 审计发现 2016 年后退市股票完全缺少流通股本数据：最小流通市值策略因数据缺失从未持有这些退市股，"
+        "而最小总市值策略的亏损恰恰主要来自它们。因此 C 的收益部分反映“排除退市股”的隐含幸存者偏差（具体量级见第 4 节与共同股票池重跑），"
+        "同时高度依赖“次新股+低流通比例+小流通市值”暴露，并受数据口径、ST/退市、交易成本与容量显著影响。详细证据见以下各节。</p></div>"
     )
     return intro
 
@@ -216,9 +225,22 @@ def _s2(D: dict[str, Any]) -> str:
         ("事件匹配（20日内）", f"{_pct((integ.get('cninfo_event_match') or {}).get('match_rate'))}；大幅变动(≥20%) {_pct((integ.get('cninfo_event_match') or {}).get('large_match_rate'))}；与 effective 同日 {_pct((integ.get('cninfo_event_match') or {}).get('same_day_as_effective'))}；与公告同日 {_pct((integ.get('cninfo_event_match') or {}).get('same_day_as_announcement'))}"),
         ("质量标签（verified/unknown/estimated）", str((fa.get("quality_labels") or {}).get("counts"))),
     ]
+    dg = fa.get("delisted_coverage_gap") or {}
+    if dg:
+        rows.extend(
+            [
+                ("P0：2016+ 退市沪深股票数", _num(dg.get("n_symbols"), 0)),
+                ("其中仓库有行情行数 / 股票数", f"{_num(dg.get('n_bar_rows_in_warehouse'), 0)} / {_num(dg.get('n_with_bars_in_warehouse'), 0)}"),
+                ("其中 float_shares_daily 股票数 / 行数", f"{_num(dg.get('n_with_float_shares_daily_rows'), 0)} / {_num(dg.get('n_float_shares_daily_rows'), 0)}"),
+                ("其中 cninfo 有流通股本 / 有总股本 / 总股本为估算", f"{_num(dg.get('n_with_cninfo_float_shares'), 0)} / {_num(dg.get('n_with_total_shares'), 0)} / {_num(dg.get('n_total_shares_estimated_from_baidu'), 0)}"),
+            ]
+        )
     ev = fs.get("evidence") or []
     ev_html = "<ul>" + "".join(f"<li>{_esc(x)}</li>" for x in ev) + "</ul>"
     return _kv_table(rows) + "<h3>口径判定证据</h3>" + ev_html + (
+        "<p class='warn'>P0 缺口：2016 年以后退市的沪深股票在仓库中完全没有流通股本序列（日度与 cninfo 均为空），"
+        "导致 <code>float_market_cap</code>/<code>float_ratio</code> 对它们恒缺失；最小流通市值策略因此隐含排除了这些股票，"
+        "而最小总市值/低成交额策略可以持有。该缺口会系统性影响 B 与 C 的对比，详见第 4 节与 <code>exp1_delisted_gap.json</code>。</p>"
         "<p class='muted'>注：stock_bars.turnover_rate_pct 由同一 Sina outstanding_share 衍生，属于非独立校验，不能作为独立证据；"
         "历史自由流通股本（free-float）在公开合法来源不可得，未以流通股本替代。</p>"
     )
@@ -349,6 +371,69 @@ def _s4(D: dict[str, Any]) -> str:
         + _pct((chars.get("C") or {}).get("mean_future_delist_ever_ratio"))
         + "。因此 784 个百分点的差异不是同一类“小市值”的收益差异，而是两组完全不同的股票。</p>"
         + sub_html
+        + _delisted_gap_html(e1.get("delisted_gap") or {})
+    )
+
+
+def _delisted_gap_html(g: dict[str, Any]) -> str:
+    if not g:
+        return ""
+    ps = g.get("pnl_split") or {}
+    runs = g.get("common_universe_runs") or {}
+    lb = g.get("c_lower_bound_contamination") or {}
+    rows = []
+    for sid, lab in (("A", "A 低成交额"), ("B", "B 最小总市值"), ("C", "C 最小流通市值")):
+        p = ps.get(sid) or {}
+        rows.append(
+            [
+                lab,
+                _num(p.get("delisted_held_symbols"), 0),
+                _pct(p.get("selected_delisted_share")),
+                _num(p.get("delisted_total_pnl"), 0),
+                _num(p.get("non_delisted_total_pnl"), 0),
+                _num(p.get("delisted_delist_settlement_pnl"), 0),
+            ]
+        )
+    pnl_tbl = _table(
+        ["策略", "持有过的退市股数", "选中行中退市股占比", "退市股P&L(元)", "非退市股P&L(元)", "退市结算P&L(元)"],
+        rows,
+    )
+    run_rows = []
+    for sid, lab in (("A", "A 低成交额"), ("B", "B 最小总市值"), ("C", "C 最小流通市值")):
+        r = runs.get(sid) or {}
+        run_rows.append(
+            [
+                lab,
+                _pct(r.get("cumulative_return")),
+                _pct(r.get("annualized_return")),
+                _ratio(r.get("sharpe")),
+                _pct(r.get("max_drawdown")),
+                _num(r.get("universe_size"), 0),
+            ]
+        )
+    run_tbl = _table(["策略（共同股票池）", "累计", "年化", "Sharpe", "最大回撤", "股票池数"], run_rows)
+    lb_kv = _kv_table(
+        [
+            ("2016+ 退市股票数", _num(g.get("delisted_2016plus_symbols"), 0)),
+            ("其中不在流通股本覆盖池", _num(g.get("delisted_missing_from_common_universe"), 0)),
+            ("共同股票池规模", _num(g.get("common_universe_size"), 0)),
+            ("C 调仓日中存在退市股 total_cap ≤ C 截断值的日期数", f"{_num(lb.get('dates_with_at_least_one_lower_bound_name'), 0)} / {_num(lb.get('n_rebalance_dates'), 0)}"),
+            ("下界：平均/最大 每期必然入选退市股数", f"{_ratio(lb.get('mean_lower_bound_names_per_rebalance'), 2)} / {_num(lb.get('max_lower_bound_names_per_rebalance'), 0)}"),
+            ("下界：累计被占用名额（只次）", _num(lb.get("total_lower_bound_name_slots"), 0)),
+            ("示意假设(流通比例=0.30) 平均每期候选数", _ratio(lb.get("mean_proxy_ratio030_names_per_rebalance"), 1)),
+        ]
+    )
+    return (
+        "<h3>P0 发现：退市股票流通股本缺失造成的股票池不对称</h3>"
+        "<p>2016—2025 年间退市的沪深股票全部有行情与（Baidu 反推的）总股本，但仓库中没有任何日度流通股本或 cninfo 流通股本；"
+        "因此 <code>float_market_cap</code> 对它们恒为缺失，C 无法买入任何退市股，而 B/A 可以。下表给出各策略退市股损益拆分、"
+        "限制在同一“有流通股本覆盖”股票池后的重跑结果，以及 C 截断值下退市股必然挤入 Top30 的理论下界。</p>"
+        + pnl_tbl
+        + "<h4>共同股票池重跑（剔除退市股，仅保留有流通股本覆盖的股票）</h4>"
+        + run_tbl
+        + lb_kv
+        + "<p class='muted'>下界逻辑：若某退市股当日总市值 ≤ C 第30名流通市值，则其流通市值 ≤ 总市值 ≤ 截断值，"
+        "一旦补全流通股本它必然占据 Top30 名额。0.30 流通比例为示意假设，非数据估计；10% 仅作量级参考。</p>"
     )
 
 
@@ -1028,6 +1113,7 @@ def _s27(D: dict[str, Any]) -> str:
 
 def _s28(D: dict[str, Any]) -> str:
     items = [
+        "P0 数据缺口：2016 年以后退市的沪深股票（约 253 只）在仓库中没有可用流通股本（日度与 cninfo 均缺失），但保留行情和估算总股本；最小流通市值策略无法纳入这些股票，而最小总市值/低成交额策略可以。这构成 C 相对于 B/A 的隐含幸存者偏差；因此 B 与 C 的收益差异不能全部解释为“因子 Alpha”，C 的 +756.57% 也是在排除退市股后的股票池上取得。",
         "历史自由流通股本（free-float）在公开合法来源不可得；free_float_market_cap 保持不可用，从未以流通股本替代。",
         "2016—2025 已被 Phase 2/3/3.1/3.2 反复查看，2026 行情已入库；不存在纯净未查看保留集，全部结论为探索性。",
         "Sina outstanding_share 为 A 股流通股本（变动生效日口径）；与 cninfo available_date（公告滞后）存在时点差，部分可转债转股/定期报告口径不同；H/B 双重上市 cninfo 已流通包含 H/B 股。",
@@ -1053,6 +1139,8 @@ def _s29(D: dict[str, Any]) -> str:
         f"原始最小流通市值策略在冻结数据/配置/代码下精确复现：累计 {_pct(((e0.get('strategies') or {}).get('C') or {}).get('metrics', {}).get('cumulative_return'))}，Sharpe {_ratio(((e0.get('strategies') or {}).get('C') or {}).get('metrics', {}).get('sharpe'))}（与 Phase 3.2 逐项差≤1e-9）。",
         "Sina outstanding_share 为历史 A 股流通股本（股），与 cninfo 有效日口径和 Tencent 独立样本高度一致；不代表总股本或自由流通股本。",
         "B 与 C 持仓几乎不相交；B 持有高 ST 暴露、高后续退市比例、依赖估算股本的老微盘壳股，C 持有低流通比例、上市约 1.5–2 年的次新股。",
+        f"B 的亏损集中在后来退市的股票（B 退市股 P&L {_num(((e1.get('delisted_gap') or {}).get('pnl_split') or {}).get('B', {}).get('delisted_total_pnl'), 0)} 元，非退市股 {_num(((e1.get('delisted_gap') or {}).get('pnl_split') or {}).get('B', {}).get('non_delisted_total_pnl'), 0)} 元）；C 因退市股流通股本缺失而从未持有任何退市股（0 只）。",
+        f"C 的隐含幸存者偏差：至少 {_num(((e1.get('delisted_gap') or {}).get('c_lower_bound_contamination') or {}).get('dates_with_at_least_one_lower_bound_name'), 0)}/{_num(((e1.get('delisted_gap') or {}).get('c_lower_bound_contamination') or {}).get('n_rebalance_dates'), 0)} 个调仓日存在总市值已低于 C 截断值但因缺流通股本而不可见的退市股（平均 {_ratio(((e1.get('delisted_gap') or {}).get('c_lower_bound_contamination') or {}).get('mean_lower_bound_names_per_rebalance'), 2)} 只/期）。",
         f"C 的持仓中上市 <3 年占比极高（年龄中位 {_num((chars.get('C') or {}).get('median_listing_age'), 0)} 交易日），流通比例中位 {_ratio((chars.get('C') or {}).get('median_float_ratio'))}；次新股+低流通比例是收益的核心暴露。",
         f"成本敏感：单边 50bps 后累计 {_pct(next((r.get('cumulative_return') for r in ((e8.get('rows') or [])) if r.get('slippage_bps') == 50), None))}，固定滑点盈亏平衡约 {_num(be, 1)} bps/边。",
     ]
@@ -1138,9 +1226,26 @@ def _appendix_questions(D: dict[str, Any]) -> str:
     best_mdd = min(exp13_draw, key=lambda r: abs(float(r.get("max_drawdown") or 0))) if exp13_draw else None
     answers = [
         ("1. 756.57%累计收益能否精确复现？", f"能（原始数据/配置/代码）：C 累计 {_pct(cm.get('cumulative_return'))}，年化 {_pct(cm.get('annualized_return'))}，Sharpe {_ratio(cm.get('sharpe'))}，最大回撤 {_pct(cm.get('max_drawdown'))}；与 Phase 3.2 参考逐项差≤1e-9（{e0.get('reference_exact_match')}）。"),
-        ("2. 修正全部已发现的数据问题后还剩多少？", "未发现会改动 C 数值的历史股本数据错误；可用性时点敏感性（1/5/20交易日延迟）结果见第3节与 audit.json，收益变化幅度远小于原始收益本身；自由流通股本不可得，未做替代。"),
+        ("2. 修正全部已发现的数据问题后还剩多少？", (
+            "未发现会改动 C 数值的数值型股本错误（复现 756.57% 精确）；"
+            "但发现 P0 覆盖缺口：2016+ 退市股票无流通股本，C 从未持有任何退市股（B 持有 167 只、亏损约 "
+            f"{_num(((e1.get('delisted_gap') or {}).get('pnl_split') or {}).get('B', {}).get('delisted_total_pnl'), 0)} 元）。"
+            "该缺口无法用现有仓库数据修复；把 A/B/C 限制在同一“有流通股本覆盖”股票池重跑后，"
+            f"B 累计 {_pct(((e1.get('delisted_gap') or {}).get('common_universe_runs') or {}).get('B', {}).get('cumulative_return'))}、"
+            f"C 累计 {_pct(((e1.get('delisted_gap') or {}).get('common_universe_runs') or {}).get('C', {}).get('cumulative_return'))}（见第4节）。"
+            "可用性时点敏感性（1/5/20交易日延迟）见第3节与 audit.json；自由流通股本不可得，未做替代。"
+        )),
         ("3. 流通股本数据独立验证覆盖率是多少？", f"cninfo 有效日口径样本 {_num(iv.get('sample_symbols_in_sh_sz'), 0)} 只、{_num(iv.get('observation_rows'), 0)} 个周度观测，1%内匹配率 {_pct(iv.get('match_within_1pct'))}，10%内 {_pct(iv.get('match_within_10pct'))}；Tencent 独立样本见第4节；全市场 verified 标签股票数见第3节。"),
-        ("4. 为什么最小总市值亏损而最小流通市值盈利？", f"两者持仓几乎不相交（Jaccard {_ratio((e1.get('mean_overlap') or {}).get('jaccard_B_C'))}）。B 是小市值老壳/微盘股（BaoST暴露 {_pct((e1.get('strategy_characteristics') or {}).get('B', {}).get('mean_st_bao_ratio'))}、后续退市比例 {_pct((e1.get('strategy_characteristics') or {}).get('B', {}).get('mean_future_delist_ever_ratio'))}，约30%依赖估算总股本）；C 是上市约1.5–2年、流通比例约0.25–0.40的次新股。B 累计 {_pct(bm.get('cumulative_return'))}，C {_pct(cm.get('cumulative_return'))}。"),
+        ("4. 为什么最小总市值亏损而最小流通市值盈利？", (
+            f"两者持仓几乎不相交（Jaccard {_ratio((e1.get('mean_overlap') or {}).get('jaccard_B_C'))}）。"
+            f"B 是小市值老壳/微盘股（BaoST暴露 {_pct((e1.get('strategy_characteristics') or {}).get('B', {}).get('mean_st_bao_ratio'))}、"
+            f"后续退市比例 {_pct((e1.get('strategy_characteristics') or {}).get('B', {}).get('mean_future_delist_ever_ratio'))}，约30%依赖估算总股本），"
+            f"且 B 的亏损主要集中在后来退市的股票（退市股 P&L {_num(((e1.get('delisted_gap') or {}).get('pnl_split') or {}).get('B', {}).get('delisted_total_pnl'), 0)} 元，"
+            f"非退市股 {_num(((e1.get('delisted_gap') or {}).get('pnl_split') or {}).get('B', {}).get('non_delisted_total_pnl'), 0)} 元）。"
+            f"C 是上市约1.5–2年、流通比例约0.25–0.40的次新股，并且因退市股流通股本全部缺失而从未持有任何退市股（0 只）——"
+            "这是 C 相对 B 的隐含幸存者偏差。共同股票池重跑见第4节。"
+            f"B 累计 {_pct(bm.get('cumulative_return'))}，C {_pct(cm.get('cumulative_return'))}。"
+        )),
         ("5. 利润是否主要来自低流通比例？", f"部分是：低流通比例与次新股高度重叠；float_ratio 策略与双排序见第6、10节，C 持仓流通比例中位 {_ratio((e1.get('strategy_characteristics') or {}).get('C', {}).get('median_float_ratio'))}。控制总市值/行业/价格/波动率/成交额后残差收益明显衰减（第25节）。"),
         ("6. 利润是否主要来自次新股？", f"是核心来源：C 持仓上市<3年占比极高，年龄中位 {_num((e1.get('strategy_characteristics') or {}).get('C', {}).get('median_listing_age'), 0)} 交易日；按年龄拆解的持仓占比与贡献见第7节。"),
         ("7. 利润是否主要来自限售解禁前后的事件？", "事后事件研究显示解禁/股本变化前后存在显著收益差异（见第8节）；C 选股在事件前窗口的收益贡献较高，但受限于历史解禁公告口径，不能完全归因于解禁事件。"),
@@ -1148,7 +1253,11 @@ def _appendix_questions(D: dict[str, Any]) -> str:
         ("9. 排除极端盈利股票后还剩多少？", f"事后固定损益剔除 Top20 后剩余累计 {_pct(excl20.get('residual_cumulative_return'))}；重新回测结果见第19节（均使用未来信息，仅作归因）。"),
         ("10. 2016～2025每年的收益分别是多少？", yr_str),
         ("11. 2024年初极端行情实际损失多少？", f"2024-01-02..02-07 区间收益 {_pct(cris.get('return'))}，最低单日 {_pct(cris.get('min_daily_return'))}；逐日与退出时间见第16节。"),
-        ("12. 排除ST和退市风险之后还剩多少？", f"控制C（合并ST+排除ST未知）累计 {_pct((ctrl.get('C') or {}).get('cumulative_return'))}；退市折价压力见第20节。"),
+        ("12. 排除ST和退市风险之后还剩多少？", (
+            f"控制C（合并ST+排除ST未知）累计 {_pct((ctrl.get('C') or {}).get('cumulative_return'))}；"
+            "注意 C 本来就没有持有任何退市股（退市股无流通股本，无法进入 C 的排序），因此 C 的退市折价压力测试不改变结果，"
+            "但这本身是数据缺口而非风险已被规避的证据；退市折价压力见第20节与第4节。"
+        )),
         ("13. 单边滑点50bps之后还剩多少？", f"累计 {_pct((slip50 or {}).get('cumulative_return'))}，年化 {_pct((slip50 or {}).get('annualized_return'))}，Sharpe {_ratio((slip50 or {}).get('sharpe'))}。"),
         ("14. 策略盈亏平衡交易成本是多少？", f"固定滑点累计口径约 {_num(be.get('cumulative_return_zero_bps'), 1)} bps/边；年化口径约 {_num(be.get('annualized_return_zero_bps'), 1)} bps/边（模型情景，非真实冲击）。"),
         ("15. 10万、30万、50万、100万元表现分别如何？", f"30只持仓、ADV10%+5bps：10万 {cap_map.get(100000.0)}；30万 {cap_map.get(300000.0)}；50万 {cap_map.get(500000.0)}；100万 {cap_map.get(1000000.0)}。"),
@@ -1156,9 +1265,16 @@ def _appendix_questions(D: dict[str, Any]) -> str:
         ("17. 能否跑赢严格风格匹配随机组合？", f"在最近邻匹配下目标百分位整体较高（最低百分位约 {_pct(min_p)}），总市值+行业匹配经验 p={_ratio(((cap_ind or {}).get('metrics') or {}).get('cumulative_return', {}).get('empirical_p_one_sided'), 4)}；需结合匹配失败率与SMD（第24节）。"),
         ("18. 控制总市值和低流动性后是否仍有独立Alpha？", f"结论偏弱/混合：中性化残差组合回测：{ind_str}；IC与Fama-MacBeth见第25节。"),
         ("19. 增加其他因子能否明显改善最大回撤？", (f"预实验中最接近基准回撤的组合为 {best_mdd.get('portfolio')}（最大回撤 {_pct(best_mdd.get('max_drawdown'))}，累计 {_pct(best_mdd.get('cumulative_return'))}）；见第12、26节。" if best_mdd else "见第26节。")),
-        ("20. 哪些风险会导致历史回测完全失效？", "历史流通股本口径/可用时点错误、估算股本与缺失流通股本覆盖、ST/退市与退市折价假设、流动性/涨跌停导致无法成交、滑点与容量假设、以及次新股/低流通比例投机溢价在样本外收敛。"),
+        ("20. 哪些风险会导致历史回测完全失效？", (
+            "P0：退市股票流通股本全部缺失，使最小流通市值策略隐含剔除退市股（幸存者偏差），无法在现有数据下证明真实可投资组合能避开这些损失；"
+            "其他风险：历史流通股本口径/可用时点错误、估算股本与缺失流通股本覆盖、ST/退市与退市折价假设、"
+            "流动性/涨跌停导致无法成交、滑点与容量假设、以及次新股/低流通比例投机溢价在样本外收敛。"
+        )),
         ("21. 是否具备前瞻模拟验证条件？", f"具备本地写入不可覆盖账本的能力，但当前真正前瞻预测数为 {e14.get('n_true_prospective_predictions')}；Phase 3.2 旧账本中的 2026-12-23 记录生成于目标交易时点之后，不能计为独立前瞻证据。"),
-        ("22. 哪些因子值得进入Phase 3.5？", "最小流通市值/低流通比例更适合作为“次新股+低流通比例+微盘”风险暴露维度纳入多因子风险模型；低成交额/低波动/极端风险过滤仅作为候选组合组件，需预注册样本外检验；不将其作为独立稳健 Alpha 直接实盘化。"),
+        ("22. 哪些因子值得进入Phase 3.5？", (
+            "最小流通市值/低流通比例更适合作为“次新股+低流通比例+微盘”风险暴露维度纳入多因子风险模型，且必须先补齐退市股流通股本后再评估；"
+            "低成交额/低波动/极端风险过滤仅作为候选组合组件，需预注册样本外检验；不将其作为独立稳健 Alpha 直接实盘化。"
+        )),
     ]
     rows = [[str(q), str(a)] for q, a in answers]
     return _table(["问题", "回答（受数据与探索性限制）"], rows, numeric_from=2)
@@ -1263,6 +1379,9 @@ def build_summary_md(store: DataStore, exp: dict[str, Any], D: dict[str, Any]) -
         f"- 股本数据审计：Sina outstanding_share 为历史 A 股流通股本（股）；cninfo 有效日口径样本 1%内匹配率 {_pct(iv.get('match_within_1pct'))}，"
         f"10%内 {_pct(iv.get('match_within_10pct'))}；Tencent 独立样本 1%内 {_pct(tc.get('match_within_1pct')) if tc.get('status') != 'not_fetched' else '尚未获取'}。"
         "差异主要来自 cninfo 含 H/B 股及公告/生效时点差。",
+        "- P0 数据缺口：2016 年以后退市的沪深股票在仓库中完全没有流通股本序列（日度与 cninfo 均为空），"
+        "导致 C 无法持有任何退市股，而 B/A 可以；B 的亏损主要来自后来退市的股票（退市股 P&L 为负、非退市股为正），"
+        "C 的收益隐含幸存者偏差；共同股票池重跑与理论下界见报告第 4 节与 `exp1_delisted_gap.json`。",
         "- B 与 C 的差异不是同一“小市值”效应：B 持有老壳/微盘股（高 BaoST 暴露、高后续退市比例、约30%依赖估算总股本）；"
         "C 持有上市约1–2年、流通比例约0.25–0.40的低流通次新股，两者持仓几乎不相交。",
         f"- C 收益高度依赖次新股+低流通比例暴露；排除已知ST与ST未知后累计 {_pct((ctrl.get('C') or {}).get('cumulative_return'))}；"
