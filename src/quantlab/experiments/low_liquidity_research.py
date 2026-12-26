@@ -856,9 +856,11 @@ def run_exp3_neutralization(
     fwd = execution_aware_forward_returns(panel, horizon).astype(np.float64)
     elig = panel.eligibility(st_source="legacy")
     ind = panel.industry_code
-    start_row = panel.date_row(panel.start_date)
-    end_row = panel.date_row(panel.end_date)
-    if start_row is None or end_row is None:
+    # The requested start/end may fall on non-trading days (e.g. 2016-01-01):
+    # snap to the first/last trading row inside [start_date, end_date].
+    start_row = int(bisect.bisect_left(panel.calendar, panel.start_date))
+    end_row = int(bisect.bisect_right(panel.calendar, panel.end_date)) - 1
+    if start_row >= panel.n_days or end_row < start_row:
         raise BacktestError("window dates not in panel calendar")
     variants = {
         "raw": [],
