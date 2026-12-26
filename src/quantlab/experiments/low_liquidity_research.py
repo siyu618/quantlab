@@ -381,10 +381,14 @@ def load_research_panel(
         [(ex in ("SZ",)) or (s in legacy_st_symbols) for s, ex in zip(symbols, exchanges, strict=True)],
         dtype=bool,
     )
-    bao_has = tsh is not None and tsh.height > 0
-    st_known_bao = np.array(
-        [(ex in ("SH", "SZ")) if bao_has else False for ex in exchanges], dtype=bool
+    # BaoStock coverage is per symbol (coverage marker rows and/or ST intervals
+    # exist for successfully queried symbols; failed symbols stay unknown).
+    bao_known_symbols = (
+        set(tsh["symbol"].cast(pl.String).to_list())
+        if tsh is not None and tsh.height and "symbol" in tsh.columns
+        else set()
     )
+    st_known_bao = np.array([s in bao_known_symbols for s in symbols], dtype=bool)
     # ------------------------------------------------------- industry (CSRC)
     ind = portal.industry_csrc()
     industry_code = np.zeros((n_days, n_syms), dtype=np.int16)

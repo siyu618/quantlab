@@ -764,6 +764,139 @@ def _month_end_dates(store: DataStore, start: dt.date, end: dt.date) -> list[dt.
     return sorted(by_ym.values())
 
 
+
+# ----------------------------------------------- BaoStock coverage markers
+def build_status_coverage(store: DataStore) -> dict[str, Any]:
+    """Write success-coverage markers for BaoStock symbols with zero ST/susp events.
+
+    A completed BaoStock query that found no ST/suspension intervals yields an
+    empty standardized frame, which is not persisted as a partition.  To keep
+    per-symbol coverage honest (failed/blacklisted symbols must remain UNKNOWN,
+    not "not ST"), persist one ``event_type='coverage'`` marker row for every
+    symbol whose query succeeded.  Coverage rows are ignored by ST interval
+    logic (which filters ``event_type == 'st'``) and only signal "queried OK".
+    """
+    import sqlite3
+
+    from quantlab.gaps import GapRecord
+
+    db_path = Path(store.settings.data_dir) / "meta.sqlite"
+    con = sqlite3.connect(str(db_path))
+    try:
+        ok_syms: set[str] = set()
+        err_syms: set[str] = set()
+        err_msgs: dict[str, int] = {}
+        for pk, status, err in con.execute(
+            "SELECT partition_key, status, error FROM provenance WHERE dataset='trading_status_history'"
+        ):
+            sym = str(pk).split("=", 1)[-1]
+            if status == "ok":
+                ok_syms.add(sym)
+            elif status == "error":
+                err_syms.add(sym)
+                key = str(err or "")[:160]
+                err_msgs[key] = err_msgs.get(key, 0) + 1
+        events_syms = {
+            str(r[0]).split("=", 1)[-1]
+            for r in con.execute(
+                "SELECT partition_key FROM dataset_files WHERE dataset='trading_status_history'"
+            )
+        }
+    finally:
+        con.close()
+    need_marker = sorted(ok_syms - events_syms)
+    retrieved = now_iso()
+    saved = 0
+    for sym in need_marker:
+        frame = pl.DataFrame(
+            [
+                {
+                    "symbol": sym,
+                    "event_type": "coverage",
+                    "start_date": dt.date(2015, 1, 1),
+                    "end_date": dt.date(2026, 12, 31),
+                    "trading_days": 0,
+                    "source": "baostock:query_history_k_data_plus:coverage",
+                    "retrieved_at": retrieved,
+                }
+            ],
+            schema=schemas.SPECS["trading_status_history"].schema,
+        )
+        result = FetchResult(
+            dataset="trading_status_history",
+            standard=schemas.normalize_frame(frame, schemas.SPECS["trading_status_history"]),
+            raws=[],
+            calls=[
+                SourceCall(
+                    dataset="trading_status_history",
+                    function="query_history_k_data_plus",
+                    params={"symbol": sym, "coverage_marker": True},
+                    fetched_at=retrieved,
+                    status="ok",
+                    rows=1,
+                    note="successful query with zero ST/suspension intervals -> coverage marker",
+                )
+            ],
+            complete=True,
+            provider_name="baostock",
+            provider_id="baostock",
+        )
+        store.save_fetch_result(
+            result,
+            run_id="build_phase32_status_coverage",
+            provider_id="baostock",
+            partition_key=partition_key_for("trading_status_history", symbol=sym),
+            provider_name="baostock",
+        )
+        saved += 1
+    failed_list = sorted(err_syms)
+    gap_msg = (
+        f"BaoStock daily isST/tradestatus queries succeeded for {len(ok_syms)} symbols and failed "
+        f"for {len(err_syms)} symbols ('黑名单用户' / provider IP blacklist triggered during the "
+        f"concurrent build). Failed symbols are treated as ST/suspension-UNKNOWN (never as non-ST). "
+        f"Coverage markers: {saved} zero-event symbols persisted. Failed symbol list: "
+        f"artifacts/research/phase3_2/data_build/status_failed_symbols.json"
+    )
+    store.db.upsert_gaps(
+        [
+            GapRecord(
+                dataset="trading_status_history",
+                code="baostock_partial_coverage",
+                message=gap_msg,
+            ),
+            GapRecord(
+                dataset="trading_status_history",
+                code="coverage_marker_rows",
+                message=(
+                    "Rows with event_type='coverage' are metadata markers proving the symbol was "
+                    "queried successfully with zero ST/suspension intervals; they are not events."
+                ),
+            ),
+        ],
+        run_id="build_phase32_status_coverage",
+        recorded_at=now_iso(),
+    )
+    summary = {
+        "task": "status_coverage",
+        "status": "completed",
+        "symbols_ok": len(ok_syms),
+        "symbols_error": len(err_syms),
+        "symbols_with_events": len(events_syms & ok_syms),
+        "markers_written": saved,
+        "error_messages": err_msgs,
+        "error_symbols_sample": failed_list[:20],
+        "updated_at": now_iso(),
+    }
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / "status_coverage_summary.json").write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (OUT_DIR / "status_failed_symbols.json").write_text(
+        json.dumps(failed_list, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    _write_status(summary)
+    return summary
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument(
@@ -773,6 +906,7 @@ def main() -> None:
             "share-capital",
             "share-estimates",
             "status",
+            "status-coverage",
             "industry-sw",
             "name-changes",
             "industry-csrc",
@@ -808,6 +942,8 @@ def main() -> None:
         )
     elif task == "status":
         print(json.dumps(run_status(), ensure_ascii=False, indent=2))
+    elif task == "status-coverage":
+        print(json.dumps(build_status_coverage(store), ensure_ascii=False, indent=2))
     elif task == "industry-sw":
         print(json.dumps(build_sync_dataset("industry_sw"), ensure_ascii=False, indent=2))
     elif task == "name-changes":

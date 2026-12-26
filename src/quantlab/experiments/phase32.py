@@ -1800,6 +1800,7 @@ def run_exp6(
     _fill_intervals(legacy_st, None, st_legacy)
     _fill_intervals(tsh, "st", st_bao)
     legacy_syms = set(legacy_st["symbol"].to_list()) if legacy_st is not None and legacy_st.height and "symbol" in legacy_st.columns else set()
+    bao_syms = set(tsh["symbol"].cast(pl.String).to_list()) if tsh is not None and tsh.height and "symbol" in tsh.columns else set()
     # listing / delisting / board metadata
     stock_list = store.read_dataset("stock_list")
     delistings = store.read_dataset("delistings")
@@ -1821,7 +1822,7 @@ def run_exp6(
     # per held row stats
     held_rows = held.select("date", "symbol").to_dicts()
     n_held_rows = len(held_rows)
-    st_true_bao_days = st_true_legacy_days = st_unknown_legacy_days = 0
+    st_true_bao_days = st_true_legacy_days = st_unknown_legacy_days = st_unknown_bao_days = 0
     suspended_days = resumed_days = 0
     stock_flags: dict[str, dict[str, Any]] = {}
     for s in held_syms:
@@ -1858,6 +1859,8 @@ def run_exp6(
         legacy_known = (ex == "SZ") or (r["symbol"] in legacy_syms)
         if not legacy_known:
             st_unknown_legacy_days += 1
+        if r["symbol"] not in bao_syms:
+            st_unknown_bao_days += 1
         if not presence[dr, c]:
             suspended_days += 1
             sf["suspended_days"] += 1
@@ -1935,10 +1938,11 @@ def run_exp6(
     # controls A-J
     cfg_specs: list[tuple[str, dict[str, Any], str]] = [
         ("A", {}, "original baseline (legacy SZ-only ST excluded)"),
-        ("B", {"st_data_source": "merged", "st_covered_exchanges": ("SH", "SZ")},
-         "exclude known ST using merged SZ name-change + BaoStock SH/SZ isST"),
-        ("B_bao", {"st_data_source": "bao", "st_covered_exchanges": ("SH", "SZ")},
-         "exclude known ST using BaoStock SH/SZ isST only"),
+        ("B", {"st_data_source": "merged", "st_covered_exchanges": ("SZ",)},
+         "exclude known ST using merged SZ name-change + BaoStock per-symbol isST "
+         "(SH coverage partial: blacklisted symbols remain ST-unknown)"),
+        ("B_bao", {"st_data_source": "bao", "st_covered_exchanges": ("SZ",)},
+         "exclude known ST using BaoStock per-symbol isST only"),
         ("C", {"st_data_source": "legacy", "st_covered_exchanges": ("SZ",), "filter_exclude_st_unknown": True},
          "exclude ST-history-unknown stocks (legacy SZ-only coverage -> excludes SH names)"),
         ("D", {"filter_exclude_recent_gap_days": 20},
@@ -2027,7 +2031,9 @@ def run_exp6(
             "st_true_days_bao_share_of_held_days": st_true_bao_days / held_days_total,
             "st_true_days_legacy_share_of_held_days": st_true_legacy_days / held_days_total,
             "st_unknown_days_legacy_share_of_held_days": st_unknown_legacy_days / held_days_total,
-            "st_unknown_days_bao_share_of_held_days": 0.0,
+            "st_unknown_days_bao_share_of_held_days": st_unknown_bao_days / held_days_total,
+            "bao_covered_held_symbols": int(sum(1 for s in held_syms if s in bao_syms)),
+            "held_symbols_total": int(len(held_syms)),
             "n_stocks_ever_st_while_held": n_stocks_with_st,
             "n_stocks_final_delisted": n_final_delisted,
             "future_delisted_ratio_post_hoc": n_final_delisted / max(len(held_syms), 1),
@@ -2046,8 +2052,9 @@ def run_exp6(
         "notes": [
             "Held stock risk statistics are post-hoc diagnostics on the actual Phase 3.1 holdings; "
             "'future delisted' uses the known delist list only after the fact.",
-            "ST coverage: legacy = SZSE name-change only (SH unknown); BaoStock = SH+SZ daily isST "
-            "(BJ remains unknown, but the SH+SZ universe has no BJ names).",
+            "ST coverage: legacy = SZSE name-change only (SH unknown); BaoStock = per-symbol daily "
+            "isST coverage (3930/5842 queried symbols succeeded before the provider blacklisted the IP; "
+            "the 1912 failed symbols are treated as ST-unknown, never as non-ST).",
             "D and F coincide for candidates trading at the signal date (any missing bar in the last "
             "20 trading days); E additionally targets long suspension runs within 60 days.",
         ],

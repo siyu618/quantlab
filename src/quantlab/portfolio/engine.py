@@ -809,6 +809,13 @@ def run_portfolio_backtest(
         and trading_status_history.height
         and {"symbol", "event_type", "start_date", "end_date"} <= set(trading_status_history.columns)
     ):
+        # Coverage is per symbol: BaoStock queries succeeded for a subset of
+        # symbols (a coverage marker row or an st/suspension interval row
+        # exists); failed/blacklisted symbols remain UNKNOWN, never "not ST".
+        bao_covered = {
+            str(s) for s in trading_status_history["symbol"].cast(pl.String).to_list()
+            if s is not None
+        }
         tsh = (
             trading_status_history.filter(pl.col("event_type").cast(pl.String) == "st")
             .select(
@@ -829,17 +836,27 @@ def run_portfolio_backtest(
             st_symbols_set.add(r["symbol"])
             st_rows += 1
             st_bao_rows += 1
-        # BaoStock was queried for SH+SZ bar symbols; those exchanges are covered.
-        bao_covered = {"SH", "SZ"}
     st_symbols_by_exchange = Counter(
         symbol_exchange.get(s, "UNKNOWN") for s in sorted(st_symbols_set)
     )
-    st_covered_exchanges = {e.upper() for e in config.st_covered_exchanges} | bao_covered
+    # Legacy exchange-wide coverage (SZ name-change history) applies only when
+    # the legacy source is in use; BaoStock coverage is per-symbol above.
+    legacy_exchange_covered = (
+        {e.upper() for e in config.st_covered_exchanges}
+        if st_source in ("legacy", "merged")
+        else set()
+    )
     st_known_mask = np.array(
-        [(ex in st_covered_exchanges) or (s in st_symbols_set) for s, ex in zip(symbols, exchanges, strict=True)],
+        [
+            (ex in legacy_exchange_covered)
+            or (s in st_symbols_set)
+            or (s in bao_covered)
+            for s, ex in zip(symbols, exchanges, strict=True)
+        ],
         dtype=bool,
     )
     st_unknown_mask = ~st_known_mask
+    st_covered_exchanges = legacy_exchange_covered
 
     # --------------------------------------------------------- limit status
     limit_up_by_row: dict[int, set[int]] = {}
@@ -3752,7 +3769,8 @@ def run_portfolio_backtest(
         + (
             f"used {st_rows} recorded st_status interval(s) across {len(st_symbols_set)} symbol(s) "
             f"(exchange mix: {dict(sorted(st_symbols_by_exchange.items()))}); covered exchanges "
-            f"for FALSE status: {sorted(st_covered_exchanges)}; universe exchange mix: "
+            f"for FALSE status: {sorted(st_covered_exchanges)} (legacy exchange-wide only; BaoStock "
+            f"coverage is per symbol: {len(bao_covered)} covered); universe exchange mix: "
             f"{dict(sorted(uni_exchange_counts.items()))}. "
             "Shanghai/Beijing historical ST status is unavailable; unknown ST status is NOT "
             "treated as clean (research mode keeps them with caveat; strict mode excludes them). "
@@ -4083,6 +4101,8 @@ def run_portfolio_backtest(
             "symbols_with_intervals": int(len(st_symbols_set)),
             "symbols_by_exchange": dict(sorted(st_symbols_by_exchange.items())),
             "covered_exchanges_false": sorted(st_covered_exchanges),
+            "bao_covered_symbols": int(len(bao_covered)),
+            "bao_unknown_symbols_in_universe": int(sum(1 for s in symbols if s not in bao_covered)) if st_source != "legacy" else 0,
             "st_excluded_true_candidates": int(st_excluded_true_total),
             "st_excluded_unknown_candidates": int(st_excluded_unknown_total),
         },
