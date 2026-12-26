@@ -104,7 +104,12 @@ Configurable in `PortfolioConfig`:
 
 - `fill_model=adv20_amount_cap` + `max_participation`: cap each order at
   `max_participation × trailing 20-day average amount` known strictly before the
-  open (order residual is reduced/rejected and tracked).
+  open (order residual is reduced/rejected and tracked). Missing/suspended days
+  inside the trailing 20-trading-day window count as zero turnover in the
+  average (a conservative lower ADV); an order is rejected only when the
+  window has no valid amount at all, and that rejection is counted in
+  `adv_cap_rejected_orders`. When `conservative_open` and `adv20_amount_cap`
+  are both enabled the tighter cap applies.
 - `impact_model=sqrt`, `impact_y`, `impact_sigma_window`: stress-test assumption
   `impact = Y × sigma20 × sqrt(order_value / ADV20)`; not a calibrated estimate.
 - `conservative_open`: never treat full-day volume/amount as open-auction
@@ -127,6 +132,17 @@ All order checks use only information available at the execution open (signal
 date data, prior closes/volumes, known corporate actions, ST intervals, limit
 model). Tests: `tests/unit/test_phase32_execution.py`.
 
+**Implementation-fingerprint review fixes (session 2):** factor panels cached
+across tasks in a `BatchContext` now key on a content hash of any override
+panel and on a signature of the factor reference bundle (previously an exp3
+neutralised variant could reuse the cached raw factor); research-panel PIT
+eligibility mirrors the engine boundaries (execution-date delisting, ST on
+signal or execution date, listing age = `day_idx + 1 - listing_pos`); exp10
+shard summaries validate current implementation fingerprint, data version,
+full grid completeness and use the checked exp0 baseline; the theoretical
+double-sort turnover is the equal-weight one-way traded fraction (not Jaccard)
+annualised at 252/5 periods; full review in `PHASE3_2_REVIEW.md`.
+
 ## 7. Experiments 0–11
 
 | Exp | Question | Design | Main artifacts |
@@ -134,7 +150,7 @@ model). Tests: `tests/unit/test_phase32_execution.py`.
 | 0 | Exact Phase 3.1 reproduction | Frozen Phase 3.1 config; new run id | `exp0_reproduction.json` |
 | 1 | Liquidity vs size/price/turnover/volatility | A–I strategies + J equal-weight + K/L/M indices, same engine; factor correlations, holdings overlap, return correlations, PIT style exposures | `exp1_decomposition.json`, `exp1_style_exposures.json`, `exp1_overlap.parquet`, `exp1_return_correlations.parquet`, `exp1_factor_correlations.parquet` |
 | 2 | Double sort (S1 cap×amount, S2 amount×cap, S3 price×amount, S4 vol×amount) | Theoretical 5×5 and 10×10 gross group returns + estimated-cost columns; engine 5×5 full backtests; yearly heatmaps | `exp2/*` |
-| 3 | Neutralisation & incremental predictability | Daily cross-sectional OLS/rank-OLS/Huber IRLS; cap/industry/price/vol variants; HAC + block bootstrap IC; decile/extreme returns; Fama-MacBeth; VIF; residual distribution; engine backtests on neutralised weekly panels | `exp3/*` |
+| 3 | Neutralisation & incremental predictability | Primary factor `amount_mean_20` (the strategy's original factor; bottom-30 engine variants) + complementary `amihud_20` robustness factor (`exp3_alt/`; top-30); daily cross-sectional OLS/rank-OLS/Huber IRLS; cap/industry/price/vol variants; HAC + block bootstrap IC; decile/extreme returns; Fama-MacBeth; VIF; residual distribution; engine backtests on OLS-level neutralised weekly panels (including the pre-window 2015-12-31 signal for the first rebalance) | `exp3/*`, `exp3_alt/*` |
 | 4 | Return attribution & concentration | Per-symbol P&L reconciliation; trade statistics; marginal top-K concentration + HHI; post-hoc exclusion fixed-P&L and exclusion rerun | `exp4_*` |
 | 5 | Yearly / rolling / event analysis | 2016–2025 yearly table; rolling 1–36m windows; drawdown recovery; public event windows; 2024 execution statistics | `exp5_yearly.json` |
 | 6 | ST / delisting / suspension risk | Held-stock risk counts; controls A–J; delist haircut stress; PIT delist check | `exp6_risk.json` |
@@ -157,8 +173,12 @@ model and engine unless explicitly varied.
   - `shadow/predictions/{signal_date}.json` (symbols, factor values, eligible
     universe hash, data version, implementation fingerprint, mode);
   - `shadow/universe_snapshots/{signal_date}.parquet` (eligible universe list).
-- **Write-once**: identical regeneration is idempotent; any differing payload for
-  an existing signal date raises `ShadowImmutabilityError`.
+- **Write-once**: identical regeneration is idempotent. The immutable unit is
+  the prediction *content* (schema, signal/target dates, strategy, factor,
+  params, symbols, factor values, eligible-universe hash, data version, mode);
+  a provenance-only difference (e.g. a newer implementation fingerprint with
+  identical predictions) returns `identical_content` and leaves the historical
+  file untouched; any content difference raises `ShadowImmutabilityError`.
 - `mode`: `historical_replay` for backfilled 2016–2025 predictions (explicitly
   NOT independent out-of-sample evidence) and `prospective_snapshot` for the
   latest available close.
