@@ -884,6 +884,7 @@ def run_exp4(
         df = pl.DataFrame(rows, infer_schema_length=None)
         out_rows = []
         keys = ["pre60_to_0", "pre20_to_0", "pre5_to_0", "event_day_to_post1", "post_0_to_5", "post_0_to_20", "post_0_to_60",
+                "pre60_excess_0", "pre20_excess_0", "pre5_excess_0", "post_0_excess_5", "post_0_excess_20", "post_0_excess_60",
                 "volume_20d_after_over_before", "amount_20d_after_over_before"]
         for (src, cat), g in df.group_by(["source", "event_category"]):
             r = {"source": src, "event_category": cat, "n_events": int(g.height)}
