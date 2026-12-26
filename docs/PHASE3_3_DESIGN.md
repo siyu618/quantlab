@@ -166,4 +166,47 @@ independent reference recalculation on ≥100 rebalance dates of C.
 
 ## 9. Change log (post-freeze additions)
 
-- None yet (frozen 2026-12-26).
+Frozen plan was not altered; the following implementation/audit amendments were
+made during execution and are recorded here for transparency:
+
+1. **P0 finding added (not a prior hypothesis):** 2016+ delisted SH/SZ symbols
+   (253) have zero float-share rows in the warehouse (daily + cninfo) while
+   having bars and Baidu-implied total shares. Exp1 extended with
+   `exp1_delisted_gap.json`: per-strategy delisted P&L split, common
+   float-covered universe reruns of A/B/C, and a lower-bound analysis of
+   invisible delisted names whose total cap ≤ C's 30th selected float cap.
+   No synthetic float shares were fabricated.
+2. **Audit extensions:** explicit `delisted_coverage_gap` block; validation
+   sample now includes 40 delisted symbols from `delistings`; quality labels
+   include 341 delisted symbols as `unknown`; truncated-run comparison excludes
+   the unfillable cutoff-day signal (30 rows) and records the last compared
+   signal date.
+3. **Bug fixes (before final artifacts):**
+   - `BatchContext` / `runner` factor-analysis paths now pass PIT share
+     reference for `float_ratio`, `restricted_ratio`, `share_change_60d`
+     (exp2 A–D previously ran with empty factor panel); exp2 rerun.
+   - exp11 Fama-MacBeth mask (`ok5`) fix; exp11 rerun.
+   - exp4 pre/post event-window distance classification + excess-CAR
+     aggregation fix; exp4 rerun.
+   - exp3 age-bucket 0–250 enforced `min_listing_days_effective=10` because
+     the theoretical limit model skips limit checks for listing_days <10
+     (first run produced +655,431,296%; fixed to +53.0%); 0–9 day window
+     recorded as a rule gap; exp3 rerun.
+   - heterogeneous record Parquet writes (`infer_schema_length=None`), exp4
+     date-filter parentheses, exp7 duplicate baseline A removal and legacy
+     record filtering; rerun.
+4. **Report additions:** core-conclusions section at top; delisted-gap section
+   in §4; float-ratio holdings distribution in §5; Q&A answers updated to be
+   data-driven; 22-question appendix.
+5. **Independent verification:** `scripts/verify_phase33_reference.py` added
+   (511 rebalance dates; exact Top30/fills/NAV; no core-module imports).
+6. **Shadow ledger:** exp14 write-once Phase 3.3 ledger with provenance
+   classes; 0 true prospective records because warehouse latest bar is
+   2026-12-23 and generation is 2026-12-26 (after the 2026-12-24 open).
+7. **Exp7 data-quality controls M/N** applied the same 4,955-symbol verified
+   set; documented as data-quality sensitivity, not a tradable strategy.
+8. **Exp12 matching:** nearest-neighbour (max distance 0.25) and bucket
+   (20/100 quantiles) methods for 4 variants + nearest for all 11 variants,
+   100 seeds each; matching failure rate and SMD reported.
+9. **No pristine holdout / no parameter tuning:** all 2016–2025 results remain
+   exploratory; all pre-declared grids retained including losses.
