@@ -120,3 +120,22 @@ Key findings so far (from artifacts under fingerprint `9cde6780eca359d2`):
 - Exp9: pos30 weekly +318.7%; monthly +300.6%; quarterly +498.5% (single sample, not a selection); pos50 weekly +347.5%; pos100 weekly +275.1%; buffer 1.5×/2×/3× improve Sharpe slightly with lower turnover; min-hold and turnover caps hurt returns.
 - Exp10: low liquidity beats 100/100 seeds in all 7 style-matched variants (empirical p = 0.0099 for cumulative return; liquidity-matched mean +57% cumulative vs +318.7%).
 - Exp11: no pristine holdout; shadow ledger 2,431 predictions (2,430 historical_replay + 1 prospective_snapshot), 504/510 signal dates identical to the engine.
+
+### Additional findings / plan (same session)
+
+- Shadow ledger write-once currently compares full payload including
+  implementation fingerprint: after any code fix, regenerating historical
+  predictions raises `ShadowImmutabilityError` even when symbols/factor values
+  are identical. Fix: write-once on prediction *content* (signal_date,
+  target_date, symbols, factor_values, eligible_universe_sha256, data_version,
+  params, mode); provenance differences (fingerprint/git commit) are recorded
+  as `identical_content` and the historical provenance is preserved.
+- Exp3 was pre-registered with `factor: amihud_20` but `alt_factor:
+  amount_mean_20` was never used. The strategy's original factor is
+  `amount_mean_20` (low amount). Plan: make `amount_mean_20` the primary Exp 3
+  factor (strategy `single_factor_bottom`) and run `amihud_20` as the
+  complementary robustness factor (`exp3_alt`, `single_factor_top`), reporting
+  both. This changes the config hash → all batch groups rerun under the final
+  fingerprint.
+- Drafted `docs/MICRO_CAP_RESEARCH.md` and `docs/LOW_LIQUIDITY_RESEARCH.md`
+  (Exp 3/7/8 sections pending the final rerun).
