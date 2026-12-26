@@ -73,6 +73,19 @@ def _run_tasks(
         job_name = f"{prefix}_s{k}of{n}"
     else:
         job_name = prefix
+        if not force:
+            expected_ids = {t.run_id for t in tasks}
+            existing = {r["run_id"]: r for r in _collect_records(store, exp, prefix)}
+            if expected_ids and expected_ids <= set(existing):
+                return [existing[i] for i in sorted(expected_ids)], job_name
+            out = exp_out(store, exp)
+            shard_dirs = sorted((out / "jobs").glob(f"{prefix}_s*of*"))
+            if shard_dirs and expected_ids - set(existing):
+                missing = sorted(expected_ids - set(existing))
+                raise QuantlabError(
+                    f"group {group}: {len(missing)} task(s) missing from shard results "
+                    f"(e.g. {missing[:3]}); finish all shards before summarizing"
+                )
     recs = run_batch_group(
         store,
         exp,
