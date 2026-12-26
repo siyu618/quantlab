@@ -579,3 +579,48 @@ pristine holdout is claimed; forward validation starts with data after
 delisting announcement dates and calibrated market-impact data are unavailable
 and recorded as gaps. Execution/capacity results are model-conditional stress
 tests, not real capacity; not investment advice.
+
+## Phase 3.3 — Float Market Cap Strategy Validation
+
+Falsification study of the Phase 3.2 smallest-float-market-cap strategy
+(+756.57% cumulative 2016–2025, exploratory). Includes: P0 historical float-share
+audit (Sina `outstanding_share` semantics/units, cninfo & Tencent independent
+cross-checks, anomalies, PIT delay/perturbation checks), exact exp0 reproduction
+of A/B/C, B-vs-C divergence attribution with a **P0 finding** that 2016+ delisted
+symbols have no float-share data (C never holds them; B held 167 and lost
+−1.51M; common-universe B = +1194.8% > C = +756.6%), float-ratio research
+(exp2), IPO/listing-age buckets (exp3), unlock/share-change event study (exp4),
+per-symbol attribution & concentration (exp5), yearly/2024 extreme period/stress
+(exp6), ST/delisting/risk filters (exp7), cost/impact/delay/split realism (exp8),
+capital scale × positions (exp9), frequency/offset/buffer grid (exp10),
+neutralisation + Fama-MacBeth (exp11), style-matched random controls with
+nearest/bucket matching + SMD (exp12), pre-declared multi-factor combinations
+(exp13), and a write-once local shadow ledger with provenance classes (exp14).
+Independent reference recalculation on all 511 rebalance dates
+(`scripts/verify_phase33_reference.py`) reproduces Top30 exactly, 10,875 trades
+exactly, and final NAV to floating-point precision.
+
+```bash
+export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+uv run quantlab phase33 status [--json]
+uv run quantlab phase33 run --config configs/experiments/phase3_3.yaml
+uv run quantlab phase33 run --groups exp12 --shards 3 --shard 0 [--background]
+uv run quantlab phase33 resume
+uv run quantlab phase33 report            # artifacts/experiments/phase3_3/report.html + summary.md
+uv run python scripts/verify_phase33_reference.py
+```
+
+Docs: `docs/PHASE3_3_DESIGN.md`, `PHASE3_3_PROGRESS.md`, `PHASE3_3_RESULTS.md`,
+`PHASE3_3_REVIEW.md`, `FLOAT_MARKET_CAP_RESEARCH.md`, `FLOAT_SHARES_DATA_AUDIT.md`,
+`FLOAT_RATIO_RESEARCH.md`, `IPO_AGE_RESEARCH.md`, `UNLOCK_EVENT_RESEARCH.md`,
+`FLOAT_CAP_EXECUTION_REALISM.md`, `FLOAT_CAP_ATTRIBUTION.md`,
+`MULTIFACTOR_PRELIMINARY.md`; skill `skills/quant-float-cap/`.
+
+**Exploratory disclosure:** all 2016–2025 results are exploratory; no pristine
+holdout. Key caveats: 2016+ delisted stocks have no float-share data (C's
+survivorship-filtered universe); free-float shares, opening-auction volume,
+historical limit prices and calibrated impact remain unavailable; cost/capacity
+results are model-conditional; no true prospective predictions exist yet
+(warehouse latest bar 2026-12-23; generation 2026-12-26 is after the 2026-12-24
+target open). Not investment advice.

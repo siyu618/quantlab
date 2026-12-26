@@ -170,6 +170,40 @@ def _hero(D: dict[str, Any]) -> str:
     return intro
 
 
+def _s_exec(D: dict[str, Any]) -> str:
+    e0 = D.get("exp0") or {}
+    e1 = D.get("exp1") or {}
+    e2 = D.get("exp2") or {}
+    e5 = D.get("exp5") or {}
+    e7 = D.get("exp7") or {}
+    e8 = D.get("exp8") or {}
+    e14 = D.get("exp14") or {}
+    cm = ((e0.get("strategies") or {}).get("C") or {}).get("metrics") or {}
+    dg = e1.get("delisted_gap") or {}
+    lb = dg.get("c_lower_bound_contamination") or {}
+    cu = dg.get("common_universe_runs") or {}
+    ps = dg.get("pnl_split") or {}
+    e15 = {str(r.get("control")): r for r in (e7.get("controls") or [])}
+    slip50 = next((r for r in (e8.get("rows") or []) if r.get("slippage_bps") == 50 and str(r.get("model", "")).startswith("M2")), None)
+    e2r = {str(r.get("sid")): r for r in (e2.get("engine_rows") or [])}
+    iv = (D.get("float_audit") or {}).get("independent_validation") or {}
+    cn_full = (iv.get("cninfo") or {}).get("full_universe_effective_basis") or {}
+    tc_val = iv.get("tencent") or {}
+    rows = [
+        ("1. 756.57% 能否精确复现？", f"能：C 累计 {_pct(cm.get('cumulative_return'))}，年化 {_pct(cm.get('annualized_return'))}，Sharpe {_ratio(cm.get('sharpe'))}，最大回撤 {_pct(cm.get('max_drawdown'))}；与 Phase 3.2 逐项差≤1e-9；独立重算 511/511 Top30、10,875 笔成交与 NAV 一致（`scripts/verify_phase33_reference.py`）。"),
+        ("2. 为什么 B 亏 27.30% 而 C 赚 756.57%？", f"B 亏损几乎全部来自后来退市的 167 只老壳/微盘股（退市股 P&L {_num((ps.get('B') or {}).get('delisted_total_pnl'), 0)} 元；非退市股 {_num((ps.get('B') or {}).get('non_delisted_total_pnl'), 0)} 元）；C 因 2016+ 退市股完全没有流通股本数据而从未持有任何退市股（0 只）。共同股票池重跑：B {_pct((cu.get('B') or {}).get('cumulative_return'))}、C {_pct((cu.get('C') or {}).get('cumulative_return'))}。C 下界：{_num(lb.get('dates_with_at_least_one_lower_bound_name'), 0)}/{_num(lb.get('n_rebalance_dates'), 0)} 个调仓日存在本应入选的不可见退市股（平均 {_ratio(lb.get('mean_lower_bound_names_per_rebalance'), 2)} 只/期）。"),
+        ("3. 流通股本数据可靠吗？", f"对仍有日度序列的公司可靠：Sina outstanding_share 为历史 A 股流通股本（股）；cninfo 有效日口径全市场 1% 内 {_pct(cn_full.get('match_within_1pct'))}，Tencent 独立样本 1% 内 {_pct(tc_val.get('match_within_1pct'))}；但 253 只 2016+ 退市股覆盖率 0%。"),
+        ("4. 收益来自低流通比例还是次新股？", f"都不是主要来源：低流通比例 30 只策略累计 {_pct((e2r.get('A') or {}).get('cumulative_return'))}、高流通比例 {_pct((e2r.get('B') or {}).get('cumulative_return'))}；float_ratio 5日 Rank IC +0.0092（高流通比例略好）。min_listing≥750/1000/1250 日累计 +1557%/+1822%/+1766%（高于基线 +757%）；0–250 日次新桶仅 +53%。"),
+        ("5. 是否来自限售解禁事件？", "否为主要来源：事件前 60 日窗口贡献约 33.5% 理论贡献，51.7% 选中行远离事件；解禁事件前 20 日相对市场 CAR −1.97%（t=−5.11），事件后 20 日 +1.58%。"),
+        ("6. 集中度与风险过滤", f"Top10 贡献总 P&L {_pct((((e5.get('concentration') or {}).get('top_k') or {}).get('10') or {}).get('share_of_total_pnl'))}；剔除 Top20 重新回测累计 {_pct(next((r.get('cumulative_return') for r in (e5.get('exclusion_rerun') or []) if r.get('exclude_top_n') == 20), None))}。排除 ST+ST未知累计 {_pct((e15.get('C') or {}).get('cumulative_return'))}。"),
+        ("7. 真实交易成本与容量", f"单边 50bps 滑点后累计 {_pct((slip50 or {}).get('cumulative_return'))}；固定滑点盈亏平衡约 {_num((e8.get('breakeven') or {}).get('cumulative_return_zero_bps'), 1)} bps/边；10 万资金受整手/最低佣金影响现金闲置约 20%，100 万基线几乎无容量约束，1 亿在 ADV1% 下 +340.5%。"),
+        ("8. 独立 Alpha 与多因子", "控制总市值后流通市值残差 IC 方向转正且幅度很小（+0.0091，t=2.86）；中性化残差组合收益由 +775.9% 降至总市值中性 −1.3%、总市值+行业 +2.0%、全控制 −25.8%。9 组预声明多因子组合无一在 Sharpe 上超过纯最小流通市值（0.898）。"),
+        ("9. 前瞻验证", f"当前真正前瞻预测数 = {e14.get('n_true_prospective_predictions', 0)}；2026-12-23→2026-12-24 记录生成于目标开盘之后，归类为 backfilled_post_target，不计入独立验证。"),
+    ]
+    body = _table(["核心问题", "结论（证据见各节；全部为探索性）"], [[k, v] for k, v in rows], numeric_from=2)
+    return body
+
+
 def _s1(D: dict[str, Any]) -> str:
     e0 = D.get("exp0") or {}
     if not e0:
@@ -473,7 +507,26 @@ def _s5(D: dict[str, Any]) -> str:
                     _ratio(r.get("rank_ic_hac_p"), 4), _num(r.get("n_dates"), 0),
                 ]
             )
-    return tbl + "<h3>因子覆盖率（周度信号日，合格股票池）</h3>" + _table(["因子", "信号日", "平均覆盖", "最小覆盖"], cov_rows) + (
+    char = D.get("exp1_char")
+    dist_html = ""
+    if char is not None and char.height:
+        drows = []
+        for sid, lab in (("A", "A 低成交额"), ("B", "B 最小总市值"), ("C", "C 最小流通市值")):
+            sub = char.filter(pl.col("strategy") == sid)["median_float_ratio"].drop_nulls()
+            if sub.len():
+                drows.append([
+                    lab,
+                    _num(float(sub.quantile(0.10)), 3),
+                    _num(float(sub.quantile(0.25)), 3),
+                    _num(float(sub.quantile(0.50)), 3),
+                    _num(float(sub.quantile(0.75)), 3),
+                    _num(float(sub.quantile(0.90)), 3),
+                ])
+        if drows:
+            dist_html = "<h3>持仓流通比例（逐调仓日中位数）分布</h3>" + _table(
+                ["策略", "P10", "P25", "P50", "P75", "P90"], drows
+            ) + "<p class='muted'>C 持仓流通比例集中在低分位但非“越低越好”；因子 IC 为正（流通比例越高，未来收益略高）。</p>"
+    return tbl + dist_html + "<h3>因子覆盖率（周度信号日，合格股票池）</h3>" + _table(["因子", "信号日", "平均覆盖", "最小覆盖"], cov_rows) + (
         "<h3>5日预测Rank IC（HAC t）</h3>" + _table(["因子", "Rank IC", "ICIR", "Rank IC HAC t", "IC HAC t", "p", "日期数"], ic_rows)
     ) + "<p class='muted'>float_ratio = 流通股本/总股本（股本结构代理，并非自由流通比例）；restricted_ratio = 1 − float_ratio。</p>"
 
@@ -523,6 +576,9 @@ def _s6(D: dict[str, Any]) -> str:
     ]
     return (
         "<h3>上市年限过滤（C 最小流通市值）</h3>" + min_tbl
+        + "<p class='muted'>剔除上市不足 750/1000/1250 交易日的次新股后累计收益反而更高（+1557%/+1822%/+1766% vs 基线 +757%）；"
+        "0–250 交易日桶实际使用 min_listing_days_effective=10，因为理论涨跌停模型对上市 <10 日跳过检查（规则缺口；"
+        "首次运行该桶出现 +655,431,296% 的非可信结果，修复后为 +53.0%）。</p>"
         + "<h3>按上市年龄分组的策略表现</h3>" + age_tbl
         + "<h3>C 持仓收益按上市年龄拆解（理论5日执行感知毛收益）</h3>"
         + _table(["年龄组(交易日)", "持仓占比", "平均只数", "5日收益均值", "每期贡献合计", "年化近似"], crows)
@@ -538,15 +594,16 @@ def _s7(D: dict[str, Any]) -> str:
     keys = [
         ("pre60_to_0_mean", "前60日至事件日"), ("pre20_to_0_mean", "前20日"), ("pre5_to_0_mean", "前5日"),
         ("post_0_to_5_mean", "后5日"), ("post_0_to_20_mean", "后20日"), ("post_0_to_60_mean", "后60日"),
+        ("pre20_excess_0_mean", "前20日CAR"), ("post_0_excess_20_mean", "后20日CAR"),
     ]
-    for s in stats[:40]:
+    for s in stats[:60]:
         rows.append(
             [str(s.get("source")), str(s.get("event_category")), _num(s.get("n_events"), 0)]
             + [_pct(s.get(k)) for k, _ in keys]
             + [_ratio(s.get("volume_20d_after_over_before_mean"), 2)]
         )
     tbl = _table(
-        ["事件来源", "类别", "事件数", "前60日", "前20日", "前5日", "后5日", "后20日", "后60日", "成交量后/前"], rows
+        ["事件来源", "类别", "事件数", "前60日", "前20日", "前5日", "后5日", "后20日", "后60日", "前20日CAR", "后20日CAR", "成交量后/前"], rows
     )
     cba = e4.get("c_before_after_unlock") or []
     brows = [
@@ -1123,6 +1180,9 @@ def _s28(D: dict[str, Any]) -> str:
         "Sina 限售解禁表公告日期对 IPO 限售常为上市公告日，并非每次解禁的实际近期公告；Eastmoney 解禁/行情接口在探测时被限流，未用于主结论。",
         "所谓“前瞻模拟”在 2026-12-26 生成时，2026-12-23 信号对应的目标交易日 2026-12-24 已过，无法证明 generated_at < execution_time，因此不构成真正前瞻验证。",
         "所有资金规模/参与率/冲击/滑点结果均为模型条件压力测试，不是真实成交或真实容量测量。",
+        "规则缺口：理论涨跌停模型对上市 <10 交易日不检查涨跌停（主板首日 44% 限制未建模）；exp3 的 0–250 桶已用 listing_days>=10 规避，0–9 日窗口被排除；首次运行该桶曾出现 +655,431,296% 的非可信结果（已修复为 +53.0%）。",
+        "exp4 事件窗口分类最初把 pre 窗口写成负距离导致 pre 行数为 0；已修复为“到最近事件的交易日距离”并把市场相对 CAR 汇总写入 event_stats；exp4 仅覆盖已缓存的 171/436 只股票的 Sina 解禁事件。",
+        "exp12 匹配随机对照的匹配失败率与 SMD 需结合结果阅读：若失败率较高或协变量仍不平衡，不能宣称对应风格暴露已被排除。",
     ]
     return "<ul>" + "".join(f"<li>{_esc(x)}</li>" for x in items) + "</ul>"
 
@@ -1141,24 +1201,25 @@ def _s29(D: dict[str, Any]) -> str:
         "B 与 C 持仓几乎不相交；B 持有高 ST 暴露、高后续退市比例、依赖估算股本的老微盘壳股，C 持有低流通比例、上市约 1.5–2 年的次新股。",
         f"B 的亏损集中在后来退市的股票（B 退市股 P&L {_num(((e1.get('delisted_gap') or {}).get('pnl_split') or {}).get('B', {}).get('delisted_total_pnl'), 0)} 元，非退市股 {_num(((e1.get('delisted_gap') or {}).get('pnl_split') or {}).get('B', {}).get('non_delisted_total_pnl'), 0)} 元）；C 因退市股流通股本缺失而从未持有任何退市股（0 只）。",
         f"C 的隐含幸存者偏差：至少 {_num(((e1.get('delisted_gap') or {}).get('c_lower_bound_contamination') or {}).get('dates_with_at_least_one_lower_bound_name'), 0)}/{_num(((e1.get('delisted_gap') or {}).get('c_lower_bound_contamination') or {}).get('n_rebalance_dates'), 0)} 个调仓日存在总市值已低于 C 截断值但因缺流通股本而不可见的退市股（平均 {_ratio(((e1.get('delisted_gap') or {}).get('c_lower_bound_contamination') or {}).get('mean_lower_bound_names_per_rebalance'), 2)} 只/期）。",
-        f"C 的持仓中上市 <3 年占比极高（年龄中位 {_num((chars.get('C') or {}).get('median_listing_age'), 0)} 交易日），流通比例中位 {_ratio((chars.get('C') or {}).get('median_float_ratio'))}；次新股+低流通比例是收益的核心暴露。",
+        f"C 持仓以次新为主（年龄中位 {_num((chars.get('C') or {}).get('median_listing_age'), 0)} 交易日，流通比例中位 {_ratio((chars.get('C') or {}).get('median_float_ratio'))}），但剔除次新股（min_listing≥750/1000/1250 日）后累计收益反而升至 +1557%/+1822%/+1766%；低流通比例策略累计 −9.0%，高流通比例 +11.2%~+35.5%（float_ratio Rank IC 为正）——低流通比例与次新股均不是主要收益来源。",
+        "B 的亏损几乎全部来自 167 只后来退市的股票（退市股 P&L −1.51M，非退市股 +1.24M）；共同 float-covered 股票池重跑 B +1194.8% 反超 C +756.6%；C 从未持有退市股（数据缺口）。",
         f"成本敏感：单边 50bps 后累计 {_pct(next((r.get('cumulative_return') for r in ((e8.get('rows') or [])) if r.get('slippage_bps') == 50), None))}，固定滑点盈亏平衡约 {_num(be, 1)} bps/边。",
     ]
     supported = [
-        "收益来源更符合“低流通比例/次新股投机溢价 + 小流通市值”暴露组合，而非独立稳健的流通市值 Alpha。",
-        "控制总市值/行业/价格/波动率/成交额后，残差收益大幅衰减；中性化残差组合表现见第25节。",
-        "ST/退市风险过滤与退市折价会显著改变结果，历史回测的 0% 退市折价假设偏乐观。",
-        "严格风格匹配随机对照显示 C 显著优于匹配随机组合（如结果所示），但匹配质量与共同支撑域限制需一并考虑。",
+        "收益来源更符合“小总市值/小流通市值 + 低流动性 + 次新/微盘”综合暴露，而非独立稳健的流通市值或低流通比例 Alpha。",
+        "控制总市值/行业后残差组合收益几乎归零（−1.3% / +2.0%；全控制 −25.8%），Fama-MacBeth 斜率方向由负转正。",
+        "退市股流通股本缺失使 C 隐含排除退市股；补全退市股流通股本后 C 的真实可投资结果可能显著下降（下界 281/511 期存在应入选的不可见退市股）。",
+        "解禁事件前相对市场 CAR 为负（Sina 解禁前20日 −1.97%，t=−5.11），但 C 有 27.3% 选中行位于事件前 60 日窗口（贡献约 33.5%）。",
     ]
     unverified = [
-        "缺少历史自由流通股本、逐日限售结构、真实解禁公告修订记录，无法精确区分“低流通市值”与“低自由流通市值”。",
+        "缺少 2016+ 退市股流通股本（P0）、历史自由流通股本、逐日限售结构、真实解禁公告修订记录，无法精确区分“低流通市值”与“低自由流通市值”，也无法给出补全退市股后的真实收益。",
         "缺少开盘集合竞价量、盘口/逐笔与校准冲击数据，真实可成交性与容量无法验证。",
         "缺少壳价值/重组/控制权变更标签，无法直接归因这部分收益。",
         "2026-12-23 之后尚无真正前瞻预测样本，无法提供独立样本外确认。",
     ]
     unidentifiable = [
         "无法在现有数据下证明低流通市值策略在 2026 年以后仍能持续获得同等收益。",
-        "无法将收益完全分解为“次新股效应”与“低流通比例效应”的独立贡献（二者高度重叠）。",
+        "无法将收益完全分解为“小总市值”“低流动性”“次新/微盘题材”“壳/重组”的独立贡献。",
     ]
 
     def _ul(xs: list[str]) -> str:
@@ -1176,11 +1237,12 @@ def _s29(D: dict[str, Any]) -> str:
 
 def _s30(D: dict[str, Any]) -> str:
     items = [
-        "把最小流通市值/低流通比例作为“次新股+低流通比例”暴露维度纳入多因子风险模型，而非独立 Alpha 信号；在 Phase 3.5 中检验其对组合的真实增量。",
-        "执行与数据基础设施：补齐历史自由流通股本、真实解禁公告与修订、开盘集合竞价量、逐笔/高频校准冲击与历史涨跌停数据；再重做容量与成本评估。",
-        "事件研究：建立壳价值/重组/控制权变更/ST 摘帽的 PIT 事件标注，解释次新股与微盘收益来源。",
-        "前瞻验证：自 2026-12-23 之后的新数据起，严格按 generated_at < execution_time 生成真正前瞻预测并冻结账本；禁止回填。",
-        "多因子预实验：仅保留有独立证据且对回撤有实质改善的组合进入 Phase 3.5，开展预注册样本外检验与多重检验校正。",
+        "P0 数据修复优先：补齐 2016 年以来 253 只退市股的历史流通股本（Tencent 日行情+换手率反推为候选路径，需双源校验与覆盖率评估），并在共同完整股票池重跑 A/B/C 与全部受影响的实验（exp0-exp13）。在此之前不把最小流通市值作为可投资策略结论。",
+        "因子定位：不将最小流通市值/低流通比例当作独立 Alpha；若保留，仅作为“小流通市值+小总市值+低流动性+次新/微盘”风险暴露维度，与总市值/成交量/波动率/上市年龄联合建模并做共线性诊断。",
+        "执行与数据基础设施：补齐历史自由流通股本、真实解禁公告与修订（含公告日/修订记录）、开盘集合竞价量、逐笔/校准冲击、历史涨跌停池；再重做容量/成本评估。",
+        "事件研究：建立壳价值/重组/控制权变更/ST 摘帽/退市整理期的 PIT 事件标注，并量化退市风险溢价（避免幸存者偏差）。",
+        "前瞻验证：自 2026-12-23 之后的新数据起，严格按 generated_at < execution_time 生成真正前瞻预测并冻结账本；禁止回填；当前 true_prospective=0。",
+        "多因子预实验：9 组预声明组合均未在 Sharpe 上优于纯最小流通市值；仅 C/I 改善回撤但牺牲收益。仅在有独立证据、预注册样本外检验与多重检验校正后，才考虑进入 Phase 3.5。",
     ]
     return "<ul>" + "".join(f"<li>{_esc(x)}</li>" for x in items) + "</ul>"
 
@@ -1200,8 +1262,8 @@ def _appendix_questions(D: dict[str, Any]) -> str:
     e12 = D.get("exp12") or {}
     e13 = D.get("exp13") or {}
     e14 = D.get("exp14") or {}
-    cm = ((e0.get("strategies") or {}).get("C") or {}).get("metrics") or {}
     bm = ((e0.get("strategies") or {}).get("B") or {}).get("metrics") or {}
+    cm = ((e0.get("strategies") or {}).get("C") or {}).get("metrics") or {}
     ctrl = {str(r.get("control")): r for r in (e7.get("controls") or [])}
     slip_rows = e8.get("rows") or []
     slip50 = next((r for r in slip_rows if r.get("slippage_bps") == 50 and str(r.get("model", "")).startswith("M2")), None)
@@ -1212,7 +1274,11 @@ def _appendix_questions(D: dict[str, Any]) -> str:
     cap_map = {float(r.get("capital")): _pct(r.get("cumulative_return")) for r in cap_rows}
     monthly = next((r for r in (e10.get("rows") or []) if r.get("kind") == "grid" and r.get("frequency") == "monthly" and int(r.get("positions", 0)) == 30), None)
     quarterly = next((r for r in (e10.get("rows") or []) if r.get("kind") == "grid" and r.get("frequency") == "quarterly" and int(r.get("positions", 0)) == 30), None)
-    top20 = (e5.get("top10_symbols") or [])[:20]
+    e5p = D.get("exp5_profit")
+    if e5p is not None and e5p.height:
+        top20 = e5p.head(20).select(["symbol", "name"]).to_dicts()
+    else:
+        top20 = (e5.get("top10_symbols") or [])[:20]
     top20_str = ", ".join(f"{x.get('symbol')}({x.get('name')})" for x in top20) if top20 else "见第17节"
     excl20 = next((r for r in (e5.get("exclusion_fixed_pnl") or []) if int(r.get("exclude_top_n", 0)) == 20), {})
     cris = (e6.get("extreme_period_2024") or {})
@@ -1246,9 +1312,24 @@ def _appendix_questions(D: dict[str, Any]) -> str:
             "这是 C 相对 B 的隐含幸存者偏差。共同股票池重跑见第4节。"
             f"B 累计 {_pct(bm.get('cumulative_return'))}，C {_pct(cm.get('cumulative_return'))}。"
         )),
-        ("5. 利润是否主要来自低流通比例？", f"部分是：低流通比例与次新股高度重叠；float_ratio 策略与双排序见第6、10节，C 持仓流通比例中位 {_ratio((e1.get('strategy_characteristics') or {}).get('C', {}).get('median_float_ratio'))}。控制总市值/行业/价格/波动率/成交额后残差收益明显衰减（第25节）。"),
-        ("6. 利润是否主要来自次新股？", f"是核心来源：C 持仓上市<3年占比极高，年龄中位 {_num((e1.get('strategy_characteristics') or {}).get('C', {}).get('median_listing_age'), 0)} 交易日；按年龄拆解的持仓占比与贡献见第7节。"),
-        ("7. 利润是否主要来自限售解禁前后的事件？", "事后事件研究显示解禁/股本变化前后存在显著收益差异（见第8节）；C 选股在事件前窗口的收益贡献较高，但受限于历史解禁公告口径，不能完全归因于解禁事件。"),
+        ("5. 利润是否主要来自低流通比例？", (
+            "否（已验证事实）：低流通比例 30 只策略累计 "
+            f"{_pct(next((r.get('cumulative_return') for r in ((D.get('exp2') or {}).get('engine_rows') or []) if r.get('sid') == 'A'), None))}、"
+            f"高流通比例 30 只 {_pct(next((r.get('cumulative_return') for r in ((D.get('exp2') or {}).get('engine_rows') or []) if r.get('sid') == 'B'), None))}；"
+            "float_ratio 5日 Rank IC 为正（+0.0092，t=3.08，流通比例越高收益略高）；双排序显示最小流通市值组内流通比例越高收益越高（9.1%→25.8%）。"
+            f"C 持仓流通比例中位 {_ratio((e1.get('strategy_characteristics') or {}).get('C', {}).get('median_float_ratio'))} 只是选股结果，不是收益来源。"
+        )),
+        ("6. 利润是否主要来自次新股？", (
+            "未获支持：C 持仓以次新为主（年龄中位 "
+            f"{_num((e1.get('strategy_characteristics') or {}).get('C', {}).get('median_listing_age'), 0)} 交易日，95% 在上市 1–3 年），"
+            "但剔除次新股（min_listing≥750/1000/1250 日）后累计收益反升至 +1557%/+1822%/+1766%（基线 +757%）；"
+            "0–250 日桶仅 +53.0%（首次运行因上市<10日无涨跌停检查出现 +655,431,296% 异常，已修复）；各年龄桶同年龄随机均为负。"
+        )),
+        ("7. 利润是否主要来自限售解禁前后的事件？", (
+            "否为主要来源：C 选中行 27.3% 位于事件前 60 日窗口，事件前 60–20 日贡献约 24.8% 理论总贡献（前窗合计约 33.5%），"
+            "51.7% 选中行远离任何事件；全样本解禁事件前 20 日相对市场 CAR 为 −1.97%（t=−5.11，Sina 解禁）/ −1.55%（float 变化 unlock），"
+            "事件后 20 日小幅正 CAR（+1.58% / +0.34%）；事件前窗口存在选择性暴露，但不能归因为主要收益来源。"
+        )),
         ("8. 历史收益贡献最大的20只股票是什么？", top20_str),
         ("9. 排除极端盈利股票后还剩多少？", f"事后固定损益剔除 Top20 后剩余累计 {_pct(excl20.get('residual_cumulative_return'))}；重新回测结果见第19节（均使用未来信息，仅作归因）。"),
         ("10. 2016～2025每年的收益分别是多少？", yr_str),
@@ -1263,8 +1344,17 @@ def _appendix_questions(D: dict[str, Any]) -> str:
         ("15. 10万、30万、50万、100万元表现分别如何？", f"30只持仓、ADV10%+5bps：10万 {cap_map.get(100000.0)}；30万 {cap_map.get(300000.0)}；50万 {cap_map.get(500000.0)}；100万 {cap_map.get(1000000.0)}。"),
         ("16. 月度和季度调仓能否保留主要收益？", f"30只：月频累计 {_pct((monthly or {}).get('cumulative_return'))}，Sharpe {_ratio((monthly or {}).get('sharpe'))}；季频累计 {_pct((quarterly or {}).get('cumulative_return'))}，Sharpe {_ratio((quarterly or {}).get('sharpe'))}。"),
         ("17. 能否跑赢严格风格匹配随机组合？", f"在最近邻匹配下目标百分位整体较高（最低百分位约 {_pct(min_p)}），总市值+行业匹配经验 p={_ratio(((cap_ind or {}).get('metrics') or {}).get('cumulative_return', {}).get('empirical_p_one_sided'), 4)}；需结合匹配失败率与SMD（第24节）。"),
-        ("18. 控制总市值和低流动性后是否仍有独立Alpha？", f"结论偏弱/混合：中性化残差组合回测：{ind_str}；IC与Fama-MacBeth见第25节。"),
-        ("19. 增加其他因子能否明显改善最大回撤？", (f"预实验中最接近基准回撤的组合为 {best_mdd.get('portfolio')}（最大回撤 {_pct(best_mdd.get('max_drawdown'))}，累计 {_pct(best_mdd.get('cumulative_return'))}）；见第12、26节。" if best_mdd else "见第26节。")),
+        ("18. 控制总市值和低流动性后是否仍有独立Alpha？", (
+            "没有同向独立 Alpha（结论偏否）：控制总市值后残差（≈log float_ratio）5日 Rank IC 方向转正且幅度很小（+0.0091，t=2.86）；"
+            "残差组合回测由 +775.9% 降至总市值中性 −1.3%、总市值+行业 +2.0%、总市值+行业+年龄 +13.7%、"
+            "全控制 −25.8%；Fama-MacBeth 斜率由 −0.0035 转为 +0.0023。不同变体回测："
+            f"{ind_str}；见第25节。"
+        )),
+        ("19. 增加其他因子能否明显改善最大回撤？", (
+            f"有限：预实验中最接近基准回撤的组合为 {best_mdd.get('portfolio')}（最大回撤 {_pct(best_mdd.get('max_drawdown'))}，"
+            f"累计 {_pct(best_mdd.get('cumulative_return'))}）；低波动合成使最大回撤扩大到 −55.1% 且收益降至 +136%–193%；"
+            "9 组组合无一在 Sharpe 上超过纯最小流通市值（0.898）；见第12、26节。" if best_mdd else "见第26节。"
+        )),
         ("20. 哪些风险会导致历史回测完全失效？", (
             "P0：退市股票流通股本全部缺失，使最小流通市值策略隐含剔除退市股（幸存者偏差），无法在现有数据下证明真实可投资组合能避开这些损失；"
             "其他风险：历史流通股本口径/可用时点错误、估算股本与缺失流通股本覆盖、ST/退市与退市折价假设、"
@@ -1272,8 +1362,9 @@ def _appendix_questions(D: dict[str, Any]) -> str:
         )),
         ("21. 是否具备前瞻模拟验证条件？", f"具备本地写入不可覆盖账本的能力，但当前真正前瞻预测数为 {e14.get('n_true_prospective_predictions')}；Phase 3.2 旧账本中的 2026-12-23 记录生成于目标交易时点之后，不能计为独立前瞻证据。"),
         ("22. 哪些因子值得进入Phase 3.5？", (
-            "最小流通市值/低流通比例更适合作为“次新股+低流通比例+微盘”风险暴露维度纳入多因子风险模型，且必须先补齐退市股流通股本后再评估；"
-            "低成交额/低波动/极端风险过滤仅作为候选组合组件，需预注册样本外检验；不将其作为独立稳健 Alpha 直接实盘化。"
+            "不将最小流通市值/低流通比例作为独立稳健 Alpha；若保留，仅作为“小流通市值+小总市值+低流动性+次新/微盘”风险暴露维度，"
+            "且必须先补齐 2016+ 退市股流通股本并重跑后再评估；低成交额/低波动/极端风险过滤仅作为候选组合组件，需预注册样本外检验。"
+            "Phase 3.5 优先补齐退市股流通股本、真实解禁公告、开盘集合竞价量与冲击校准数据。"
         )),
     ]
     rows = [[str(q), str(a)] for q, a in answers]
@@ -1282,6 +1373,7 @@ def _appendix_questions(D: dict[str, Any]) -> str:
 
 def build_html(D: dict[str, Any]) -> str:
     sections = [
+        _section("exec", "核心研究结论", _s_exec(D)),
         _section("s1", "1 原始策略复现", _s1(D)),
         _section("s2", "2 历史股本数据审计", _s2(D)),
         _section("s3", "3 股本独立来源交叉验证", _s3(D)),
@@ -1317,7 +1409,7 @@ def build_html(D: dict[str, Any]) -> str:
     nav = "".join(
         f'<a href="#{sid}">{_esc(title)}</a>'
         for sid, title in [
-            ("s1", "1 复现"), ("s2", "2 股本审计"), ("s3", "3 独立验证"), ("s4", "4 总/流通对比"),
+            ("exec", "核心结论"), ("s1", "1 复现"), ("s2", "2 股本审计"), ("s3", "3 独立验证"), ("s4", "4 总/流通对比"),
             ("s5", "5 流通比例"), ("s6", "6 次新股"), ("s7", "7 解禁事件"), ("s8", "8 IC"),
             ("s9", "9 双排序"), ("s10", "10 净值"), ("s11", "11 对数净值"), ("s13", "13 年度"),
             ("s14", "14 月度"), ("s16", "16 极端行情"), ("s17", "17 盈利Top100"), ("s18", "18 亏损Top100"),

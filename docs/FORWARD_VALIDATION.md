@@ -171,3 +171,33 @@ ledger was generated under the fixed code/fingerprint in `exp11` (see
 - The ledger is local files under `artifacts/research/phase3_2/shadow/`
   (git-ignored); they are immutable by convention and by the code guard, not by
   an external append-only store.
+
+## Phase 3.3 — Shadow ledger provenance audit & exp14 (2026-12-26)
+
+Phase 3.3 audits the Phase 3.2 ledger and adds a Phase 3.3 write-once ledger
+(`artifacts/research/phase3_3/shadow/predictions/`, `exp14_shadow.json`):
+
+- **Phase 3.2 ledger audit**: 2,431 records (2,430 `historical_replay` + 1
+  `prospective_snapshot`). The single Phase 3.2 prospective record
+  (signal 2026-12-23 → target 2026-12-24) was generated on 2026-12-26T12:44Z,
+  **after** the 2026-12-24 09:30 CST (01:30Z) target open. It uses only
+  2026-12-23 close data but fails `generated_at < execution_time`; it is
+  reclassified as `backfilled_post_target` and is **not** counted as
+  independent prospective evidence (0 true prospective records).
+- **Phase 3.3 ledger (exp14)**: 30 predictions written under
+  `data_version=dv_2718f96460ed` for 6 candidate portfolios
+  (`low_amount_30`, `float_cap_30`, `float_cap_50`, `float_cap_100`,
+  `matched_random_benchmark`, `equal_weight_benchmark`) over the last 5 trading
+  signal dates available (2026-12-17 .. 2026-12-23):
+  24 classified `historical_replay`, 6 classified `backfilled_post_target`
+  (signal 2026-12-23 → target 2026-12-24, generated 2026-12-26),
+  **0 true prospective predictions**.
+- Provenance rules enforced in `experiments/phase33_shadow.py`: a prediction is
+  `true_prospective` only if `generated_at < target open (09:30 CST)` and all
+  inputs are known on/before the signal date; records are write-once by content
+  (identical content idempotent, differing content raises and never overwrites);
+  no broker, no real orders, no external scheduler.
+- **Next genuine prospective signal**: the first warehouse bar after
+  2026-12-23; run `data update`, then `phase33` shadow generation before the
+  next open to obtain a record that satisfies `generated_at < execution_time`.
+  Until then no out-of-sample confirmation exists.

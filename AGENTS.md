@@ -478,3 +478,68 @@ Phase 3.2 rules:
 8. Commands: `uv run quantlab phase32 status|run|resume|summarize|report|shadow
    [--json]`; artifacts under `artifacts/experiments/phase3_2/` and
    `artifacts/research/phase3_2/shadow/`.
+
+## Phase 3.3 additions — float market cap strategy validation
+
+Docs: `docs/PHASE3_3_DESIGN.md`, `docs/PHASE3_3_PROGRESS.md`,
+`docs/PHASE3_3_RESULTS.md`, `docs/PHASE3_3_REVIEW.md`,
+`docs/FLOAT_MARKET_CAP_RESEARCH.md`, `docs/FLOAT_SHARES_DATA_AUDIT.md`,
+`docs/FLOAT_RATIO_RESEARCH.md`, `docs/IPO_AGE_RESEARCH.md`,
+`docs/UNLOCK_EVENT_RESEARCH.md`, `docs/FLOAT_CAP_EXECUTION_REALISM.md`,
+`docs/FLOAT_CAP_ATTRIBUTION.md`, `docs/MULTIFACTOR_PRELIMINARY.md`;
+skill `skills/quant-float-cap/`.
+
+Key modules:
+
+```text
+src/quantlab/experiments/float_shares_audit.py  P0 audit: Sina outstanding_share semantics, cninfo/Tencent cross-check,
+                                                anomalies, quality labels, delisted coverage gap
+src/quantlab/experiments/float_cap_pit.py       share PIT delay/perturbation checks
+src/quantlab/experiments/float_cap_research.py  exp1 B-vs-C divergence, IC, group returns, perturbations
+src/quantlab/experiments/phase33.py             exp0–exp14 orchestrator (groups, resume, shards)
+src/quantlab/experiments/phase33_groups.py      exp1–exp14 implementations
+src/quantlab/experiments/phase33_shadow.py      write-once shadow ledger + provenance classes
+src/quantlab/experiments/batch.py               PIT share reference wiring for share-structure factors
+src/quantlab/factors/library/float_structure.py float_ratio, restricted_ratio, share_change_60d
+src/quantlab/factors/share_pit.py               delay share reference by N trading days
+src/quantlab/report/phase33_html.py             30+ section Chinese interactive report + summary.md
+scripts/verify_phase33_reference.py             independent recalculation (no quantlab core imports)
+configs/experiments/phase3_3.yaml               frozen exploratory plan
+```
+
+Phase 3.3 rules:
+
+1. **P0 delisted-symbol float-share gap**: 2016+ delisted SH/SZ symbols have
+   bars and Baidu-implied total shares but zero float shares (daily and cninfo);
+   `float_market_cap`/`float_ratio` are identically missing for them. The
+   smallest-float-cap strategy C can never select them (0 delisted holdings)
+   while total-cap/amount strategies can (B held 167). Any comparison of B vs C
+   must report the common-universe re-run (`exp1_delisted_gap.json`), where B
+   actually beats C (+1194.8% vs +756.6%). Never present C's +756.57% as a
+   clean investable alpha without this caveat.
+2. `outstanding_share` = historical A-share circulating shares (shares, raw
+   万股 ×10,000), effective-date series, not total/free-float. Cross-validated
+   against cninfo (effective-date 1% match 92.2% full universe) and Tencent
+   turnover-implied float (1% 92.7%, 162 symbols); `turnover_rate_pct` from the
+   same Sina source is NOT independent evidence.
+3. PIT: `available_date = max(effective_date, announcement_date)`; Sina dates are
+   effective dates, often earlier than announcements; delay experiments
+   1/5/20 trading days are retained (C 758%/683%/503%). Future perturbation and
+   full-vs-truncated engine checks must pass (they do).
+4. Share-structure factors (`float_ratio`, `restricted_ratio`,
+   `share_change_60d`) require the PIT share reference in both single-run and
+   batch paths (fixed in `batch.py` / `runner.py` in Phase 3.3).
+5. `log(float_market_cap) = log(market_cap) + log(float_ratio)` is an algebraic
+   identity; never include all three in one regression and interpret coefficients.
+6. Exp3 age buckets enforce `listing_days >= 10` because the theoretical
+   price-limit model skips limit checks for listing_days < 10; the 0–9 day
+   window is a recorded rule gap (first run produced a non-credible
+   +655,431,296% 0–250 bucket result; fixed to +53.0%).
+7. All 2016–2025 work is exploratory; no pristine holdout; all cells including
+   losses kept; no historical-best parameter selection; report regeneration is
+   byte-identical.
+8. Commands: `uv run quantlab phase33 status|run|resume|report [--json]`,
+   `uv run python scripts/run_phase3_3_audit.py all`,
+   `uv run python scripts/verify_phase33_reference.py`; artifacts under
+   `artifacts/experiments/phase3_3/`; shadow ledger under
+   `artifacts/research/phase3_3/shadow/`.

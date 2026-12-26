@@ -200,3 +200,27 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
 * All 2016–2025 experiments are exploratory; exp0 reproduces Phase 3.1 exactly;
   execution/capacity numbers are model-conditional stress tests; report
   regeneration is byte-identical.
+
+## Phase 3.3 (float market cap validation) quick reference
+
+* Docs: `docs/PHASE3_3_DESIGN.md`, `PHASE3_3_PROGRESS.md`,
+  `PHASE3_3_RESULTS.md`, `PHASE3_3_REVIEW.md`, `FLOAT_MARKET_CAP_RESEARCH.md`,
+  `FLOAT_SHARES_DATA_AUDIT.md`, `FLOAT_RATIO_RESEARCH.md`, `IPO_AGE_RESEARCH.md`,
+  `UNLOCK_EVENT_RESEARCH.md`, `FLOAT_CAP_EXECUTION_REALISM.md`,
+  `FLOAT_CAP_ATTRIBUTION.md`, `MULTIFACTOR_PRELIMINARY.md`; skill
+  `skills/quant-float-cap/`.
+* Code: `src/quantlab/experiments/{float_shares_audit,float_cap_pit,float_cap_research,phase33,phase33_groups,phase33_shadow}.py`,
+  `src/quantlab/factors/{library/float_structure.py,share_pit.py}`,
+  `src/quantlab/report/phase33_html.py`, `scripts/verify_phase33_reference.py`,
+  `configs/experiments/phase3_3.yaml`.
+* Commands:
+  `uv run quantlab phase33 status|run|resume|report [--json]`
+  `uv run python scripts/run_phase3_3_audit.py all`
+  `uv run python scripts/verify_phase33_reference.py`
+* P0: 2016+ delisted SH/SZ symbols (253) have zero float shares in the
+  warehouse → float_market_cap missing → C never holds them; B held 167 (P&L
+  −1.51M) while common-universe B = +1194.8% vs C = +756.6%. Always state this
+  caveat. `outstanding_share` = historical A-share circulating shares
+  (effective-date series); exp3 0–250 bucket uses min_listing_days=10 due to
+  the <10-day limit-check rule gap. Independent replay (`scripts/verify_phase33_reference.py`)
+  matches 511/511 Top30 sets, 10,875 trades and NAV exactly.

@@ -496,3 +496,40 @@ Remaining gaps (also in `src/quantlab/gaps.py` / `docs/MARKET_CAP_DATA.md`):
 - **Estimated total shares**: 258 symbols (mostly delisted) rely on sparse
   Baidu-implied values, explicitly flagged; intra-period share changes are not
   captured for those symbols.
+
+## Phase 3.3 — Float-share audit additions (2026-12-26)
+
+No warehouse data was modified; Phase 3.3 adds an audit of the existing
+`dv_2718f96460ed` datasets and records the following observations (full details:
+`docs/FLOAT_SHARES_DATA_AUDIT.md`, `artifacts/research/phase3_3/audit/`):
+
+- **Sina `outstanding_share` semantics (empirical)**: historical A-share
+  circulating share count in shares (raw 万股 × 10,000), effective-date series
+  forward-filled to trading days; NOT total shares and NOT free-float.
+  `float_shares_daily`: 5,212 SH/SZ symbols / 11,262,069 rows
+  (2015-01-05..2026-12-23), 0 null / 0 non-positive / 0 duplicate rows;
+  89,626 step events; 3 SH/SZ jumps ≥10× (001289, 688271, 688783 — all matching
+  cninfo restricted-share listings) and 0 drops ≤−90%.
+- **P0 delisted-symbol coverage gap**: all 253 SH/SZ symbols with
+  `delist_date >= 2016-01-01` have 437,906 bar rows and Baidu-implied total
+  shares (`share_capital`, is_estimated=true), but **zero** `float_shares_daily`
+  rows and **zero** cninfo float-share rows. Consequently `float_market_cap`,
+  `log_float_market_cap`, `float_ratio`, `restricted_ratio` are unavailable for
+  them; total-cap/amount factors still rank them. This is a structural
+  survivorship gap for any float-share strategy and is recorded as a gap with a
+  Phase 3.5 repair path (Tencent `stock_zh_a_hist_tx` returns daily turnover for
+  at least some delisted names; partial live probe only, not merged).
+- **Independent cross-validation** (audit sample 793 symbols incl. 40 delisted
+  from delistings; random 260 + board 36 + C held 440 + top/bottom P50 + lowest
+  float 50 + major share changes 50):
+  - cninfo effective-date basis, full universe 2,199,583 weekly obs, 1% match
+    92.2%, 10% 94.4%, median abs rel error 0.0%, P95 14.3%, P99 61.2%;
+  - cninfo available-date basis: 1% 84.8%, 10% 90.7% (PIT lag);
+  - Tencent turnover-implied float: 162 symbols / 328,150 obs, 1% 92.7%,
+    5% 97.9%, median error 0.11%, P95 1.48%, P99 14.6%;
+  - `stock_bars.turnover_rate_pct` is computed from the same Sina series and is
+    not independent evidence.
+- **News gaps/restrictions**: full cash-dividend tax progression not modelled
+  (rate 0); 2016+ delisted float shares missing; free-float shares unavailable;
+  Sina unlock events cached for only 171/436 symbols (265 failed), Eastmoney
+  limited; new gap recorded for `delisted_float_shares_missing`.
