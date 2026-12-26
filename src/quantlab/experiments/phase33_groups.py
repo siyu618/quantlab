@@ -1866,6 +1866,8 @@ def run_exp7(
     rows.append(base_row)
     for rec in recs:
         rid = str(rec["run_id"])
+        if rid not in desc:
+            continue  # ignore legacy task records not in the current plan (e.g. old control A)
         info = rec.get("info") or {}
         ca = info.get("corporate_actions") or {}
         row = _row_from_record(rec, desc.get(rid, {}))

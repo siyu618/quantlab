@@ -203,3 +203,36 @@ and the 5 MC representative/extreme seeds (~20–30 MB each). Batch results are
 verified identical to a single `run_portfolio_backtest` run (unit test), and
 caches only reuse read-only prepared inputs; each run still builds independent
 account state.
+
+## Phase 3.3 — Float-market-cap validation (observed 2026-12-26, Apple M3 Max 36 GB)
+
+Environment: same warehouse `dv_2718f96460ed`; concurrent background jobs
+(2–4 processes) sharing read-only Parquet; single process RSS ranges from
+~1.5–2 GB (batch groups) to ~5–10 GB (research panel/pipeline and independent
+replay). Observed wall-clock times (include panel/bar loading and artifact writes):
+
+| Workload | Tasks / scope | Observed time | Notes |
+|---|---:|---:|---|
+| exp0 reproduction (3 full runs + sidecars) | 3 runs | 44.1 s | full artifact save; reuse via sidecar |
+| audit group (P0 audit + 8 PIT delay runs + truncation + perturbation) | 1 group | 128–135 s | Tencent cache reused; perturbation panel checks dominate |
+| exp2 engine + research (float ratio IC/double sorts) | 6 runs + panel | 140–209 s | engine ~35 s, research layer ~150 s |
+| exp3 age buckets (60 runs, 4 shards) | 60 runs | 4 shards × ~60–77 s (parallel) | first task ~25–30 s cold panel, then ~2–3 s/run |
+| exp4 event study | 1 group | 13–19 s | reads cached unlock/slow event tables + panel |
+| exp5 attribution + 5 exclusion reruns | 5 runs | ~82 s | per-symbol attribution + exclusion reruns |
+| exp6 yearly/extreme/stress | 4 stress runs | ~70–100 s | includes 2024 daily lookup + panel |
+| exp7 risk filters | 17 runs | ~60–90 s | mostly ~1.5–3 s/run after cold load |
+| exp8 execution realism | 33 runs | 98 s | ~2.5–3.5 s/run warm |
+| exp9 capacity grid | 117 runs | 511 s | ~2.5–12 s/run (large capitals slower) |
+| exp10 frequency/position/offset grid | 64 runs | 205 s | ~1–16 s/run; daily/large-N slowest |
+| exp11 neutralisation (per-date loop + 10 engine runs) | 2,430 dates × 10 variants × 3 methods + 10 runs | 443–451 s | panel/loop dominates; engine adds ~40 s |
+| exp13 multi-factor preliminary | 8 full runs + style | 135–176 s | full artifact runs + char/correlation analysis |
+| exp14 shadow generation | 30 predictions | ~60 s | 2026 panel + write-once JSON |
+| exp12 matched random (1900 runs, 3 shards) | 1900 runs | EXP12_TIME_PLACEHOLDER | ~2–4 s/run warm; 3 parallel shards; JSONL records + NAV .npy |
+| independent reference recalculation (selection + replay) | 511 dates, 1,545 bars symbols | ~100–150 s | DuckDB read_parquet ASOF joins over standardized Parquet; excluded core modules |
+| report generation | 30+ sections | ~3–5 s | deterministic Plotly div ids |
+
+Memory/disk: research panel loads ~8–10 GB peak when two panels coexist
+(exp1 divergence + delisted-gap add-on); batch runner shards ~1.5–2 GB each;
+exp11 peak ~5–6 GB; independent script ~2–3 GB. exp12 outputs: 1,900 rows in
+JSONL/parquet + NAV arrays (~0.3 MB each) — compact; full artifacts only for
+key runs (exp0, exp13, residual overrides). No raw market data is committed.
