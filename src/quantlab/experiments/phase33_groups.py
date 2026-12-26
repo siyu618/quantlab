@@ -2791,6 +2791,23 @@ def run_exp12(
             for k, v in (r["matched_stats"].get("smd") or {}).items():
                 if v is not None:
                     smd_vars.setdefault(k, []).append(float(v))
+        fallback_rates: list[float] = []
+        exact_rates: list[float] = []
+        max_abs_smd: list[float] = []
+        all_smd_ok: list[bool] = []
+        for r in rs:
+            ms = r["matched_stats"]
+            nt = float(ms.get("targets") or 0)
+            if nt > 0:
+                fallback_rates.append(float(ms.get("bucket_fallback_uniform") or 0) / nt)
+                exact_rates.append(float(ms.get("bucket_exact") or 0) / nt)
+            smd_means = [
+                abs(float(v)) for k, v in (ms.get("smd") or {}).items()
+                if v is not None and k.endswith("_mean")
+            ]
+            if smd_means:
+                max_abs_smd.append(max(smd_means))
+                all_smd_ok.append(all(x <= 0.25 for x in smd_means))
         summary_rows.append(
             {
                 "variant": vname,
@@ -2803,6 +2820,12 @@ def run_exp12(
                     "max_matching_failure_rate": float(np.max(fail_rates)) if fail_rates else None,
                     "mean_of_mean_distance": float(np.mean(mean_d)) if mean_d else None,
                     "max_of_max_distance": float(np.max(max_d)) if max_d else None,
+                    "mean_bucket_fallback_uniform_rate": float(np.mean(fallback_rates)) if fallback_rates else None,
+                    "mean_bucket_exact_rate": float(np.mean(exact_rates)) if exact_rates else None,
+                    "mean_max_abs_smd": float(np.mean(max_abs_smd)) if max_abs_smd else None,
+                    "max_abs_smd": float(np.max(max_abs_smd)) if max_abs_smd else None,
+                    "fraction_runs_all_vars_abs_smd_le_0_25": float(np.mean(all_smd_ok)) if all_smd_ok else None,
+                    "smd_balance_threshold": 0.25,
                     "smd_summary": {
                         k: {"mean": float(np.mean(v)), "max": float(np.max(v)), "n": len(v)}
                         for k, v in sorted(smd_vars.items())
@@ -2823,7 +2846,8 @@ def run_exp12(
         "notes": [
             "Matched random peers are drawn PIT from the same eligible universe as C (listing >= 250 trading days, legacy ST exclusion, etc.).",
             "nearest method: RMS rank distance in [0,1] over matching variables computed on the PIT candidate cross-section; max_match_distance=0.25; targets with no peer within the distance are marked unmatched and skipped (matching failure rate reported). SMD = |mean(target) - mean(picked)| / pooled SD averaged over rebalances.",
-            "bucket method uses equal-count PIT buckets (20 or 100 quantiles); fallback order same first-variable bucket then uniform (flagged).",
+            "bucket method uses equal-count PIT buckets (20 or 100 quantiles); fallback order same first-variable bucket then uniform (flagged). With 100 quantiles a single-variable bucket has ~50 names, so for 30 targets most picks fall back to uniform (reported as mean_bucket_fallback_uniform_rate).",
+            "SMD = |mean(target)-mean(picked)| / pooled SD per rebalance on the raw matching variable; balance threshold 0.25. Extreme-tail targets (smallest 30 float caps) have limited common support: SMD is expected to exceed 0.25 when matching on the selection variable itself; such variants cannot claim to have ruled out that style exposure.",
             "full_market uses uniform random 30 from the eligible universe with deterministic seeds.",
             "Empirical p = (1 + #{random >= target}) / (N+1) (finite-sample corrected one-sided). Random draws share the same market path and are not independent replications; 2016-2025 is exploratory, not out-of-sample.",
             "If matching failure rate is material or covariates remain imbalanced, the corresponding style-risk exposure is not claimed to be ruled out.",
