@@ -859,7 +859,9 @@ def run_float_shares_audit(
             },
         },
         "validation_sample": {
-            "symbols": len(sample_syms),
+            "symbols": int(len(raw_sample)),
+            "symbols_in_stock_list": int(len(sample_syms)),
+            "symbols_delisted_not_in_stock_list": int(len(raw_sample) - len(sample_syms)),
             "categories": {k: len(v) for k, v in (sample.get("categories") or {}).items()},
             "symbols_list": sample_syms[:40],
             "seed": sample.get("seed"),
