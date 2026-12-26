@@ -159,20 +159,33 @@ def _portfolio_data_sources(store: DataStore, datasets: list[str]) -> list[dict[
     return out
 
 
-def _input_hash_portfolio(inputs: Any) -> str:
-    return hash_frames(
-        {
-            "bars": inputs.bars,
-            "trade_calendar": inputs.calendar,
-            "stock_list": inputs.stock_list,
-            "delistings": inputs.delistings,
-            "adj_factors": inputs.adj_factors,
-            "stock_dividends": inputs.stock_dividends,
-            "st_status": inputs.st_status,
-            "limit_status": inputs.limit_status,
-            "index_bars": inputs.index_bars,
-        }
-    )
+def _input_hash_portfolio(
+    inputs: Any,
+    *,
+    factor_reference: dict[str, Any] | None = None,
+    trading_status: pl.DataFrame | None = None,
+) -> str:
+    frames: dict[str, pl.DataFrame] = {
+        "bars": inputs.bars,
+        "trade_calendar": inputs.calendar,
+        "stock_list": inputs.stock_list,
+        "delistings": inputs.delistings,
+        "adj_factors": inputs.adj_factors,
+        "stock_dividends": inputs.stock_dividends,
+        "st_status": inputs.st_status,
+        "limit_status": inputs.limit_status,
+        "index_bars": inputs.index_bars,
+    }
+    # Phase 3.2 PIT reference inputs only enter the hash when the run actually
+    # uses them, so legacy configs keep their Phase 3.1 input_hash unchanged.
+    if factor_reference:
+        for key in sorted(factor_reference):
+            frame = factor_reference[key]
+            if isinstance(frame, pl.DataFrame) and frame.height:
+                frames[f"ref:{key}"] = frame
+    if trading_status is not None and getattr(trading_status, "height", 0):
+        frames["trading_status_history"] = trading_status
+    return hash_frames(frames)
 
 
 def _input_hash_factor(inputs: dict[str, Any]) -> str:
@@ -336,8 +349,20 @@ def run_portfolio_from_store(
         benchmark_index=config.benchmark_index,
         universe_symbols=config.universe_symbols,
     )
+    # Phase 3.2: PIT reference joins (market cap / float cap / industry) and
+    # historical ST intervals must reach the engine for standalone runs too —
+    # BatchContext already wires these, but the single-run path previously
+    # passed neither, leaving market-cap factor strategies with an empty panel.
+    factor_reference = _portal_factor_reference(portal, inputs, config)
+    trading_status = (
+        portal.trading_status_history(inputs.universe["symbol"].to_list())
+        if str(getattr(config, "st_data_source", "legacy")) != "legacy"
+        else None
+    )
     h_t0 = time.perf_counter()
-    input_hash = _input_hash_portfolio(inputs)
+    input_hash = _input_hash_portfolio(
+        inputs, factor_reference=factor_reference, trading_status=trading_status
+    )
     hash_seconds = round(time.perf_counter() - h_t0, 4)
     data_version = store.compute_data_version(record=False)
     if expected_data_version and expected_data_version != data_version:
@@ -364,6 +389,8 @@ def run_portfolio_from_store(
         all_trade_dates=inputs.all_trade_dates,
         factor_window_mode=factor_window_mode,
         factor_max_calendar_span=factor_max_calendar_span,
+        factor_reference=factor_reference,
+        trading_status_history=trading_status,
     )
     created_at = now_iso()
     if run_id is None:

@@ -744,3 +744,230 @@ def test_matched_random_industry_requires_data_and_matches_same_industry() -> No
 
     with pytest.raises(BacktestError, match="industry_csrc"):
         _run(bars, symbols, cfg, factor_reference=ref)
+
+
+# ------------------------------------ store-level wiring regressions (3.2)
+def _save_partitions(store, dataset: str, frame: pl.DataFrame, *, provider: str) -> None:
+    from quantlab.providers.base import FetchResult
+
+    for sym in frame["symbol"].unique().to_list():
+        part = frame.filter(pl.col("symbol") == sym)
+        store.save_fetch_result(
+            FetchResult(dataset=dataset, standard=part, calls=[]),
+            run_id=f"seed_{dataset}",
+            provider_id=f"synthetic_test:{provider}",
+            partition_key=f"symbol={sym}",
+        )
+
+
+def _synthetic_phase32_store(tmp_path):
+    from quantlab.config import Settings
+    from quantlab.storage.store import DataStore
+    from tests.helpers import seed_portfolio_synthetic_store
+
+    store = DataStore(Settings(data_dir=tmp_path / "data", artifacts_dir=tmp_path / "artifacts"))
+    store.init()
+    seed = seed_portfolio_synthetic_store(store)
+    return store, seed["provider"]
+
+
+def test_single_run_from_store_wires_market_cap_reference(tmp_path) -> None:
+    """run_portfolio_from_store must load PIT share capital for market-cap factors."""
+    from quantlab.portfolio.runner import run_portfolio_from_store
+
+    store, prov = _synthetic_phase32_store(tmp_path)
+    rows = []
+    for i, sym in enumerate(prov.symbols, start=1):
+        rows.append(
+            {
+                "symbol": sym,
+                "effective_date": prov.start,
+                "announcement_date": prov.start,
+                "available_date": prov.start,
+                "total_shares": float(i * 1000),
+                "float_shares": float(i * 500),
+                "free_float_shares": None,
+                "change_reason": "synthetic_test",
+                "source": "synthetic_test:share_capital",
+                "retrieved_at": "2026-01-01T00:00:00+00:00",
+                "is_estimated": False,
+            }
+        )
+    _save_partitions(store, "share_capital", pl.DataFrame(rows), provider="share_capital")
+    cfg = PortfolioConfig(
+        strategy="single_factor_bottom",
+        factor="market_cap",
+        top_n=1,
+        start_date=dt.date(2024, 3, 1),
+        end_date=dt.date(2024, 6, 25),
+        warmup_calendar_days=90,
+        min_listing_days=0,
+        rebalance="every_n",
+        rebalance_every_n=20,
+        max_weight=1.0,
+        cash_buffer=0.0,
+        commission_rate=0.0,
+        min_commission=0.0,
+        stamp_duty_mode="off",
+        transfer_fee_mode="off",
+        slippage_mode="off",
+        benchmark_index="000300",
+        limit_price_model="off",
+        enforce_limit_status=False,
+        exclude_st=False,
+        exclude_suspended=False,
+        exclude_zero_volume=False,
+        markets=("SH", "SZ"),
+        delisted_policy="settle_last_close",
+        random_seed=0,
+    )
+    res = run_portfolio_from_store(
+        store, cfg, run_id="p32_test_mcap_single", generate_report=False
+    )
+    trades = pl.read_parquet(res.trades_path)
+    first_buy = [t for t in trades.to_dicts() if t["side"] == "BUY"]
+    assert first_buy, "market_cap strategy must trade once reference shares are wired"
+    # smallest total_shares * close: 000001 (1000 * ~10) beats 000003 (3000 * ~16)
+    assert first_buy[0]["symbol"] == "000001"
+    assert res.input_hash
+
+
+def test_batch_context_uses_task_specific_benchmark_index(tmp_path) -> None:
+    """A task whose config.benchmark_index differs from the batch context must
+    load that index's bars instead of filtering the context's default bars."""
+    from quantlab.experiments.batch import BatchContext
+
+    store, prov = _synthetic_phase32_store(tmp_path)
+    idx_dates = list(prov.dates)
+    base = 100.0
+    rows = [
+        {
+            "symbol": "000905",
+            "date": d,
+            "open": base * (1.0 + 0.002 * i),
+            "high": base * (1.01 + 0.002 * i),
+            "low": base * (0.99 + 0.002 * i),
+            "close": base * (1.0 + 0.002 * i),
+            "volume": 1e8,
+            "amount": 1e10,
+            "pct_chg_pct": None,
+            "turnover_rate_pct": None,
+            "source": "synthetic_test:index_bars",
+        }
+        for i, d in enumerate(idx_dates)
+    ]
+    _save_partitions(store, "index_bars", pl.DataFrame(rows), provider="index_bars")
+    ctx = BatchContext(
+        store,
+        start_date=dt.date(2024, 3, 1),
+        end_date=dt.date(2024, 6, 25),
+        warmup_calendar_days=90,
+        benchmark_index="000300",
+    )
+    common = dict(
+        start_date=dt.date(2024, 3, 1),
+        end_date=dt.date(2024, 6, 25),
+        top_n=3,
+        rebalance="weekly",
+        max_weight=0.5,
+        cash_buffer=0.01,
+        commission_rate=0.0003,
+        min_commission=5.0,
+        stamp_duty_mode="historical",
+        transfer_fee_mode="historical",
+        slippage_mode="bps",
+        slippage_bps=5.0,
+        limit_price_model="theoretical",
+        exclude_st=True,
+        markets=("SH", "SZ"),
+        warmup_calendar_days=90,
+        delisted_policy="settle_last_close",
+        random_seed=1,
+    )
+    cfg_alt = PortfolioConfig(strategy="random_selection", benchmark_index="000905", **common)
+    res_alt = ctx.run_backtest(cfg_alt, factor_window_mode="trading_days")
+    idx_stats = (res_alt.benchmark_metrics or {}).get("index") or {}
+    assert idx_stats.get("cumulative_return") is not None
+    assert idx_stats.get("n_days", 0) > 0
+    # default context benchmark unchanged for configs that use it
+    cfg_def = PortfolioConfig(strategy="random_selection", benchmark_index="000300", **common)
+    res_def = ctx.run_backtest(cfg_def, factor_window_mode="trading_days")
+    def_stats = (res_def.benchmark_metrics or {}).get("index") or {}
+    assert def_stats.get("cumulative_return") is not None
+    assert def_stats.get("cumulative_return") != idx_stats.get("cumulative_return")
+
+
+def test_single_run_from_store_wires_bao_st_history(tmp_path) -> None:
+    """run_portfolio_from_store must load trading_status_history for bao/merged ST."""
+    from quantlab.portfolio.runner import run_portfolio_from_store
+
+    store, prov = _synthetic_phase32_store(tmp_path)
+    rows = []
+    for i, sym in enumerate(prov.symbols, start=1):
+        rows.append(
+            {
+                "symbol": sym,
+                "effective_date": prov.start,
+                "announcement_date": prov.start,
+                "available_date": prov.start,
+                "total_shares": float(i * 1000),
+                "float_shares": float(i * 500),
+                "free_float_shares": None,
+                "change_reason": "synthetic_test",
+                "source": "synthetic_test:share_capital",
+                "retrieved_at": "2026-01-01T00:00:00+00:00",
+                "is_estimated": False,
+            }
+        )
+    _save_partitions(store, "share_capital", pl.DataFrame(rows), provider="share_capital")
+    tsh = pl.DataFrame(
+        [
+            {
+                "symbol": "000001",
+                "event_type": "st",
+                "start_date": dt.date(2024, 1, 1),
+                "end_date": dt.date(2024, 12, 31),
+                "trading_days": 140,
+                "source": "synthetic_test:baostock",
+                "retrieved_at": "2026-01-01T00:00:00+00:00",
+            }
+        ]
+    )
+    _save_partitions(store, "trading_status_history", tsh, provider="trading_status_history")
+    cfg = PortfolioConfig(
+        strategy="single_factor_bottom",
+        factor="market_cap",
+        top_n=1,
+        start_date=dt.date(2024, 3, 1),
+        end_date=dt.date(2024, 6, 25),
+        warmup_calendar_days=90,
+        min_listing_days=0,
+        rebalance="every_n",
+        rebalance_every_n=20,
+        max_weight=1.0,
+        cash_buffer=0.0,
+        commission_rate=0.0,
+        min_commission=0.0,
+        stamp_duty_mode="off",
+        transfer_fee_mode="off",
+        slippage_mode="off",
+        benchmark_index="000300",
+        limit_price_model="off",
+        enforce_limit_status=False,
+        exclude_st=True,
+        exclude_suspended=False,
+        exclude_zero_volume=False,
+        st_data_source="bao",
+        st_covered_exchanges=("SZ",),
+        markets=("SH", "SZ"),
+        delisted_policy="settle_last_close",
+        random_seed=0,
+    )
+    res = run_portfolio_from_store(
+        store, cfg, run_id="p32_test_bao_st_single", generate_report=False
+    )
+    trades = pl.read_parquet(res.trades_path)
+    first_buy = [t for t in trades.to_dicts() if t["side"] == "BUY"]
+    assert first_buy
+    assert first_buy[0]["symbol"] != "000001"  # ST under BaoStock history
+    assert first_buy[0]["symbol"] == "000002"

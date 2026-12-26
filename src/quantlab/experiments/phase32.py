@@ -1958,8 +1958,11 @@ def run_exp6(
          "(SH coverage partial: blacklisted symbols remain ST-unknown)"),
         ("B_bao", {"st_data_source": "bao", "st_covered_exchanges": ("SZ",)},
          "exclude known ST using BaoStock per-symbol isST only"),
-        ("C", {"st_data_source": "legacy", "st_covered_exchanges": ("SZ",), "filter_exclude_st_unknown": True},
-         "exclude ST-history-unknown stocks (legacy SZ-only coverage -> excludes SH names)"),
+        ("C", {"st_data_source": "merged", "st_covered_exchanges": ("SZ",), "filter_exclude_st_unknown": True},
+         "exclude ST-history-unknown stocks under merged SZ name-change + BaoStock per-symbol ST "
+         "(excludes BJ and BaoStock-blacklisted SH symbols; SZ is covered by name-change history)"),
+        ("C_legacy", {"st_data_source": "legacy", "st_covered_exchanges": ("SZ",), "filter_exclude_st_unknown": True},
+         "exclude ST-history-unknown stocks under legacy SZ-only coverage (excludes all SH names)"),
         ("D", {"filter_exclude_recent_gap_days": 20},
          "exclude stocks with any missing/suspended bar in the last 20 trading days"),
         ("E", {"filter_exclude_long_suspension_run": 20, "filter_exclude_long_suspension_lookback": 60},

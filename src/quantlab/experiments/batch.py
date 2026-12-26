@@ -138,6 +138,7 @@ class BatchContext:
         self._share_capital: pl.DataFrame | None = None
         self._float_shares_daily: pl.DataFrame | None = None
         self._trading_status: pl.DataFrame | None = None
+        self._extra_index_bars: dict[str, pl.DataFrame] = {}
         self.runs_completed = 0
         self.cache_hits = Counter()
 
@@ -239,6 +240,16 @@ class BatchContext:
             if getattr(config, "st_data_source", "legacy") != "legacy"
             else None
         )
+        # A task may request a different benchmark index than the context
+        # default (e.g. exp1 CSI 1000 / CSI 2000 rows); load that index's bars
+        # on demand instead of silently filtering the context's default bars.
+        index_bars = self.inputs.index_bars
+        if config.benchmark_index and config.benchmark_index != self.benchmark_index:
+            if config.benchmark_index not in self._extra_index_bars:
+                self._extra_index_bars[config.benchmark_index] = self.portal.index_bars(
+                    config.benchmark_index, self.start_date, self.end_date
+                )
+            index_bars = self._extra_index_bars[config.benchmark_index]
         return run_portfolio_backtest(
             self.inputs.bars,
             self.inputs.trade_dates,
@@ -251,7 +262,7 @@ class BatchContext:
             st_status=self.inputs.st_status,
             limit_status=self.inputs.limit_status,
             limit_covered_dates=self.inputs.limit_covered_dates,
-            index_bars=self.inputs.index_bars,
+            index_bars=index_bars,
             all_trade_dates=self.inputs.all_trade_dates,
             factor_window_mode=factor_window_mode,
             factor_max_calendar_span=factor_max_calendar_span,
