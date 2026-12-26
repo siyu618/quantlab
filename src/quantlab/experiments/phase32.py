@@ -113,9 +113,21 @@ def base_config(exp: dict[str, Any], *, warmup: int | None = None, **overrides: 
     for key in list(fields):
         if key not in BASE_FACTOR_FIELDS:
             fields.pop(key)
-    fields.update(overrides)
-    strategy = fields.pop("strategy", "low_liquidity")
-    factor = fields.pop("factor", "")
+    ov = dict(overrides)
+    # Explicit constructor arguments may be overridden without duplicate-kwarg errors.
+    strategy = ov.pop("strategy", "low_liquidity")
+    factor = ov.pop("factor", "")
+    start_date = ov.pop("start_date", parse_date(str(exp["start"])))
+    end_date = ov.pop("end_date", parse_date(str(exp["end"])))
+    benchmark_index = str(ov.pop("benchmark_index", exp.get("benchmark", "000905")))
+    markets = tuple(ov.pop("markets", exp.get("markets") or ("SH", "SZ")))
+    warm = int(
+        ov.pop(
+            "warmup_calendar_days",
+            warmup if warmup is not None else exp.get("warmup_calendar_days", 400),
+        )
+    )
+    fields.update(ov)
     if "universe_symbols" in fields:
         fields["universe_symbols"] = tuple(fields["universe_symbols"])
     if "custom_weights" in fields:
@@ -125,14 +137,11 @@ def base_config(exp: dict[str, Any], *, warmup: int | None = None, **overrides: 
         fields["match_variables"] = tuple(fields["match_variables"])
     if isinstance(fields.get("st_covered_exchanges"), list):
         fields["st_covered_exchanges"] = tuple(fields["st_covered_exchanges"])
-    if isinstance(fields.get("markets"), list):
-        fields["markets"] = tuple(fields["markets"])
-    warm = int(warmup if warmup is not None else exp.get("warmup_calendar_days", 400))
     return PortfolioConfig(
-        start_date=parse_date(str(exp["start"])),
-        end_date=parse_date(str(exp["end"])),
-        benchmark_index=str(exp.get("benchmark", "000905")),
-        markets=tuple(exp.get("markets") or ("SH", "SZ")),
+        start_date=start_date,
+        end_date=end_date,
+        benchmark_index=benchmark_index,
+        markets=markets,
         warmup_calendar_days=warm,
         strategy=strategy,
         factor=factor,
