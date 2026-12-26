@@ -354,7 +354,13 @@ def run_exp0(store: DataStore, exp: dict[str, Any], *, force: bool = False) -> d
         tol = 5e-4 if k in ("cumulative_return", "annualized_return", "sharpe") else 5e-6
         match_flags[k] = abs(d) <= tol
     # exact comparison with the Phase 3.1 artifact when present
-    ref_path = Path(exp["exp0"]["reference_artifact"]) / "metrics.json"
+    ref_path = Path(str(exp["exp0"]["reference_artifact"]))
+    if not ref_path.is_absolute():
+        rel = ref_path
+        if rel.parts and rel.parts[0] == "artifacts":
+            rel = Path(*rel.parts[1:])
+        ref_path = Path(store.settings.artifacts_dir) / rel
+    ref_path = ref_path / "metrics.json"
     ref_cmp: dict[str, Any] = {}
     if ref_path.exists():
         ref = json.loads(ref_path.read_text(encoding="utf-8"))
