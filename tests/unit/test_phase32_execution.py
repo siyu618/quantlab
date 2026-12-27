@@ -746,6 +746,30 @@ def test_matched_random_industry_requires_data_and_matches_same_industry() -> No
         _run(bars, symbols, cfg, factor_reference=ref)
 
 
+def test_matched_random_nearest_distance_max_is_max_not_sum() -> None:
+    """Regression: across multiple rebalances distance_max must be the maximum
+    per-rebalance distance (bounded by 1), not the sum over rebalances."""
+    bars, symbols, ref = _match_bars()
+    cfg = _cfg(
+        start_idx=25,
+        strategy="matched_random",
+        match_variables=("market_cap",),
+        match_method="nearest",
+        match_max_distance=0.25,
+        match_target_factor="market_cap",
+        random_seed=7,
+        top_n=1,
+        max_weight=1.0,
+        cash_buffer=0.0,
+    )
+    res = _run(bars, symbols, cfg, factor_reference=ref)
+    mr = res.info["matched_random"]
+    assert mr["rebalances"] > 1
+    assert mr["distance_max"] <= 1.0
+    # identical cross-section each rebalance: max(0.1) < sum(0.2) across 2 rebalances
+    assert mr["distance_max"] < mr["distance_sum"]
+
+
 # ------------------------------------ store-level wiring regressions (3.2)
 def _save_partitions(store, dataset: str, frame: pl.DataFrame, *, provider: str) -> None:
     from quantlab.providers.base import FetchResult

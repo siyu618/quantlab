@@ -1717,7 +1717,14 @@ def run_portfolio_backtest(
                         matched_stats_accum[_k] = int(matched_stats_accum.get(_k, 0)) + int(mstats.get(_k, 0))
                     for _k in ("distance_sum", "distance_max", "distance_sq_sum", "industry_mismatch"):
                         if _k in mstats:
-                            matched_stats_accum[_k] = float(matched_stats_accum.get(_k, 0.0)) + float(mstats.get(_k, 0.0))
+                            if _k == "distance_max":
+                                # per-rebalance maximum distance: take the max, never sum
+                                matched_stats_accum[_k] = max(
+                                    float(matched_stats_accum.get(_k, 0.0)),
+                                    float(mstats.get(_k, 0.0)),
+                                )
+                            else:
+                                matched_stats_accum[_k] = float(matched_stats_accum.get(_k, 0.0)) + float(mstats.get(_k, 0.0))
                     # covariate balance (SMD) between target profile and picked peers
                     if var_vals:
                         tset = set(int(c) for c in target_cols)

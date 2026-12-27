@@ -2818,6 +2818,7 @@ def run_exp12(
                 if v is not None:
                     smd_vars.setdefault(k, []).append(float(v))
         fallback_rates: list[float] = []
+        fallback_first_rates: list[float] = []
         exact_rates: list[float] = []
         industry_mismatch_rates: list[float] = []
         pick_rates: list[float] = []
@@ -2828,6 +2829,7 @@ def run_exp12(
             nt = float(ms.get("targets") or 0)
             if nt > 0:
                 fallback_rates.append(float(ms.get("bucket_fallback_uniform") or 0) / nt)
+                fallback_first_rates.append(float(ms.get("bucket_fallback_first") or 0) / nt)
                 exact_rates.append(float(ms.get("bucket_exact") or 0) / nt)
                 industry_mismatch_rates.append(float(ms.get("industry_mismatch") or 0) / nt)
                 pick_rates.append(float(ms.get("picked") or 0) / nt)
@@ -2853,6 +2855,7 @@ def run_exp12(
                     "mean_of_mean_distance": float(np.mean(mean_d)) if mean_d else None,
                     "max_of_max_distance": float(np.max(max_d)) if max_d else None,
                     "mean_bucket_fallback_uniform_rate": float(np.mean(fallback_rates)) if fallback_rates else None,
+                    "mean_bucket_fallback_first_var_rate": float(np.mean(fallback_first_rates)) if fallback_first_rates else None,
                     "mean_bucket_exact_rate": float(np.mean(exact_rates)) if exact_rates else None,
                     "mean_industry_mismatch_rate": float(np.mean(industry_mismatch_rates)) if industry_mismatch_rates else None,
                     "mean_pick_rate": float(np.mean(pick_rates)) if pick_rates else None,

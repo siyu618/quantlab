@@ -166,7 +166,7 @@ def _hero(D: dict[str, Any]) -> str:
         "但 P0 审计发现 2016 年后退市股票完全缺少流通股本数据：最小流通市值策略因数据缺失从未持有这些退市股，"
         "而最小总市值策略的亏损恰恰主要来自它们。因此 C 的收益部分反映“排除退市股”的隐含幸存者偏差（具体量级见第 4 节与共同股票池重跑），"
         "同时其持仓集中在低流通比例的次新小市值股，但低流通比例本身与次新股均不是主要收益来源（H5/H6 被证伪），收益更接近小市值+低流动性暴露；"
-        "结果受数据口径、ST/退市、交易成本与容量显著影响。详细证据见以下各节。</p></div>"
+        "控制总市值后残差 IC 方向转正且幅度很小（+0.0084，t=2.69），残差组合收益降至约 −1.3%~+2.0%。真实交易条件下仍有显著损耗：单边 50bps 滑点后累计 +418.1%，固定滑点盈亏平衡约 203 bps/边；控制总市值/行业等风格且均值 SMD≤0.25 的匹配随机组合累计约 +80%~+215%，远低于 C 的 +756.6%（100/100 seeds，经验 p=0.0099），但按流通市值本身匹配的原始水平 SMD>0.25（共同支撑不足）。结果受数据口径、ST/退市、交易成本与容量显著影响。详细证据见以下各节。</p></div>"
     )
     return intro
 
@@ -198,8 +198,9 @@ def _s_exec(D: dict[str, Any]) -> str:
         ("5. 是否来自限售解禁事件？", "否为主要来源：事件前 60 日窗口贡献约 33.5% 理论贡献，51.7% 选中行远离事件；解禁事件前 20 日相对市场 CAR −1.97%（t=−5.11），事件后 20 日 +1.58%。"),
         ("6. 集中度与风险过滤", f"Top10 贡献总 P&L {_pct((((e5.get('concentration') or {}).get('top_k') or {}).get('10') or {}).get('share_of_total_pnl'))}；剔除 Top20 重新回测累计 {_pct(next((r.get('cumulative_return') for r in (e5.get('exclusion_rerun') or []) if r.get('exclude_top_n') == 20), None))}。排除 ST+ST未知累计 {_pct((e15.get('C') or {}).get('cumulative_return'))}。"),
         ("7. 真实交易成本与容量", f"单边 50bps 滑点后累计 {_pct((slip50 or {}).get('cumulative_return'))}；固定滑点盈亏平衡约 {_num((e8.get('breakeven') or {}).get('cumulative_return_zero_bps'), 1)} bps/边；10 万资金受整手/最低佣金影响现金闲置约 20%，100 万基线几乎无容量约束，1 亿在 ADV1% 下 +340.5%。"),
-        ("8. 独立 Alpha 与多因子", "控制总市值后流通市值残差 IC 方向转正且幅度很小（+0.0091，t=2.86）；中性化残差组合收益由 +775.9% 降至总市值中性 −1.3%、总市值+行业 +2.0%、全控制 −25.8%。9 组预声明多因子组合无一在 Sharpe 上超过纯最小流通市值（0.898）。"),
-        ("9. 前瞻验证", f"当前真正前瞻预测数 = {e14.get('n_true_prospective_predictions', 0)}；2026-12-23→2026-12-24 记录生成于目标开盘之后，归类为 backfilled_post_target，不计入独立验证。"),
+        ("8. 独立 Alpha 与多因子", "控制总市值后流通市值残差 5 日 Rank IC 方向转正且幅度很小（+0.0084，t=2.69）；中性化残差组合收益由 +775.9% 降至总市值中性 −1.3%、总市值+行业 +2.0%、全控制 −25.8%；Fama-MacBeth rank 斜率由 −0.0035（t=−2.88）转为 +0.0023（t=3.30）。9 组预声明多因子组合无一在 Sharpe 上超过纯最小流通市值（0.898）。"),
+        ("9. 风格匹配随机对照", "目标 C 累计 +756.6%，在全部 19 个变体×方法中高于 100/100 个随机组合（经验 p 最小 0.0099）；总市值/行业/流动性等平衡变体随机均值约 +80%~+215%。但 float_cap 匹配原始水平 SMD 2.89–3.33（共同支撑不足），最近邻多为确定性单一结果，full_market 随机含 C 不可持有的退市股（P0 偏差），故不能把该结果当作已排除全部风格暴露的严格证据（第24节）。"),
+        ("10. 前瞻验证", f"当前真正前瞻预测数 = {e14.get('n_true_prospective_predictions', 0)}；2026-12-23→2026-12-24 记录生成于目标开盘之后，归类为 backfilled_post_target，不计入独立验证。"),
     ]
     body = _table(["核心问题", "结论（证据见各节；全部为探索性）"], [[k, v] for k, v in rows], numeric_from=2)
     return body
@@ -1071,16 +1072,15 @@ def _s24(D: dict[str, Any]) -> str:
         mq = (s.get("matching_quality") or {})
         rows.append(
             [str(s.get("variant")), str(s.get("method")), str(s.get("match_buckets")), _num(s.get("n_runs"), 0),
-             _pct(mc.get("mean")), _pct(mc.get("median")), _pct(mc.get("target")),
+             _pct(mc.get("mean")), _pct(mc.get("median")), _pct(mc.get("min")), _pct(mc.get("max")), _pct(mc.get("target")),
              _pct(mc.get("random_percentile_of_target"), 1), _ratio(mc.get("empirical_p_one_sided"), 4),
              _ratio(ms.get("target"), 3), _num(mq.get("n_unique_cumulative_outcomes"), 0),
-             _pct(mq.get("mean_matching_failure_rate")), _pct(mq.get("mean_bucket_fallback_uniform_rate")),
-             _ratio(mq.get("max_of_max_distance"))]
+             _pct(mq.get("mean_matching_failure_rate")), _ratio(mq.get("max_of_max_distance"))]
         )
         row_data.append((s, mc, mq))
     tbl = _table(
-        ["匹配变量", "方法", "分箱", "Runs", "随机累计均值", "随机中位", "C目标累计", "目标百分位", "经验p", "C Sharpe",
-         "独立结果数", "匹配失败率", "均匀回退率", "最大距离"], rows
+        ["匹配变量", "方法", "分箱", "Runs", "随机累计均值", "随机中位", "最小", "最大", "C目标累计", "目标百分位", "经验p", "C Sharpe",
+         "独立结果数", "匹配失败率", "单次最大距离"], rows
     )
     qrows = []
     for s, _mc, mq in row_data:
@@ -1089,6 +1089,7 @@ def _s24(D: dict[str, Any]) -> str:
              _num(mq.get("n_unique_cumulative_outcomes"), 0),
              "是" if mq.get("deterministic_single_outcome") else "否",
              _pct(mq.get("mean_pick_rate")), _pct(mq.get("mean_bucket_exact_rate")),
+             _pct(mq.get("mean_bucket_fallback_first_var_rate")),
              _pct(mq.get("mean_bucket_fallback_uniform_rate")), _pct(mq.get("mean_industry_mismatch_rate")),
              _pct(mq.get("mean_max_abs_smd")), _pct(mq.get("max_abs_smd")),
              _pct(mq.get("fraction_runs_all_vars_abs_smd_le_0_25"))]
@@ -1097,7 +1098,7 @@ def _s24(D: dict[str, Any]) -> str:
         "<h3>匹配质量：重复性、失败率、回退、行业一致性与 SMD 平衡</h3>"
         + _table(
             ["匹配变量", "方法", "分箱", "独立结果数", "确定性单一结果", "选中率", "分桶精确率",
-             "均匀回退率", "行业不匹配率", "平均最大SMD", "最大SMD", "全部SMD≤0.25比例"], qrows
+             "首变量回退率", "均匀回退率", "行业不匹配率", "平均最大SMD", "最大SMD", "均值SMD≤0.25比例"], qrows
         )
     )
     smd_rows = []
@@ -1112,12 +1113,23 @@ def _s24(D: dict[str, Any]) -> str:
         if smd_rows else ""
     )
     note = (
-        "<p class='muted'>随机组合共享同一市场路径，不是独立重复实验。"
+        "<p class='muted'>读数：C 目标（最小流通市值 30 只）累计 +756.6%，在全部 19 个变体×方法分组中均高于 100 个 seed 的随机组合"
+        "（经验 p 最小 0.0099 = 1/101；该 p 未做多重检验校正）。"
+        "随机组合共享同一市场路径，不是独立重复实验。"
         "最近邻匹配在距离唯一时是确定性的（seed 只打破平局），因此 100 个 seed 可能给出同一组合"
-        "（独立结果数=1），其“目标百分位/经验p”只是单次确定性匹配组合比较，不能当作 100 次独立随机抽样；"
-        "真正的随机零分布来自 full_market 与 bucket20/100 变体（均匀回退率高的变体匹配质量弱）。"
-        "SMD 按原始变量水平计算，极端尾部目标即使分位名次相邻，原始水平差异仍可能很大（SMD>0.25）；"
-        "匹配失败率、均匀回退率或 SMD 较高的变体不能宣称对应风格暴露已被排除。</p>"
+        "（独立结果数=1，如 float_cap / total_cap_industry_liquidity / total_cap_listing_age 最近邻），"
+        "其“目标百分位/经验p”只是单次确定性匹配组合比较，不能当作 100 次独立随机抽样；"
+        "真正的随机零分布来自 full_market 与 bucket20/100 变体。"
+        "full_market 均匀随机从完整合格股票池抽样，包含 C 因退市股无流通股本而无法持有的股票（与 B 相同的退市拖累），"
+        "因此不是与 C 同口径的干净基准；均值 −57.5% 部分反映该 P0 幸存者偏差。"
+        "协变量平衡性 SMD 按原始变量水平计算：按流通市值本身匹配的变体（float_cap nearest/bucket20/bucket100）"
+        "SMD 均值分别为 2.89 / 3.33 / 0.73，原始水平严重不平衡（极端尾部共同支撑不足），不能宣称已排除流通市值暴露；"
+        "按总市值/行业/流动性/上市年龄/价格/波动率匹配且均值 SMD≤0.25 的变体（total_cap 各法、total_cap_industry、"
+        "total_cap_listing_age、total_cap_industry_liquidity 最近邻、liquidity、price、volatility、listing_age）随机均值约 "
+        "+80%~+215%，仍显著低于 C 的 +756.6%。"
+        "多变量 bucket100 多变量分箱过细导致高回退（float_cap bucket100 均匀回退 69.2%；"
+        "total_cap_industry_liquidity bucket20/100 精确率仅 48.0%/4.4%，其余回退到首变量分箱）。"
+        "匹配失败率、回退率或 SMD 较高的变体不能宣称对应风格暴露已被排除。</p>"
     )
     return tbl + qtbl + smd_tbl + note
 
@@ -1212,7 +1224,7 @@ def _s28(D: dict[str, Any]) -> str:
         "所有资金规模/参与率/冲击/滑点结果均为模型条件压力测试，不是真实成交或真实容量测量。",
         "规则缺口：理论涨跌停模型对上市 <10 交易日不检查涨跌停（主板首日 44% 限制未建模）；exp3 的 0–250 桶已用 listing_days>=10 规避，0–9 日窗口被排除；首次运行该桶曾出现 +655,431,296% 的非可信结果（已修复为 +53.0%）。",
         "exp4 事件窗口分类最初把 pre 窗口写成负距离导致 pre 行数为 0；已修复为“到最近事件的交易日距离”并把市场相对 CAR 汇总写入 event_stats；exp4 仅覆盖已缓存的 171/436 只股票的 Sina 解禁事件。",
-        "exp12 匹配随机对照的匹配失败率与 SMD 需结合结果阅读：若失败率较高或协变量仍不平衡，不能宣称对应风格暴露已被排除。",
+        "exp12 匹配随机对照：目标 C 在全部 19 个变体×方法中均高于 100 个随机 seed（经验 p 最小 0.0099），但按流通市值匹配的变体原始水平 SMD 2.89–3.33（共同支撑不足），最近邻匹配多为确定性单一结果（独立结果数 1–100，个别 2），多变量 bucket 存在首变量/均匀回退（float_cap bucket100 均匀回退 69.2%，total_cap_industry_liquidity bucket20/100 精确率 48.0%/4.4%）；full_market 均匀随机含 C 不可持有的退市股（P0 偏差）。匹配失败率、回退率或 SMD 较高的变体不能宣称对应风格暴露已被排除。",
     ]
     return "<ul>" + "".join(f"<li>{_esc(x)}</li>" for x in items) + "</ul>"
 
@@ -1232,8 +1244,8 @@ def _s29(D: dict[str, Any]) -> str:
         f"B 的亏损集中在后来退市的股票（B 退市股 P&L {_num(((e1.get('delisted_gap') or {}).get('pnl_split') or {}).get('B', {}).get('delisted_total_pnl'), 0)} 元，非退市股 {_num(((e1.get('delisted_gap') or {}).get('pnl_split') or {}).get('B', {}).get('non_delisted_total_pnl'), 0)} 元）；C 因退市股流通股本缺失而从未持有任何退市股（0 只）。",
         f"C 的隐含幸存者偏差：至少 {_num(((e1.get('delisted_gap') or {}).get('c_lower_bound_contamination') or {}).get('dates_with_at_least_one_lower_bound_name'), 0)}/{_num(((e1.get('delisted_gap') or {}).get('c_lower_bound_contamination') or {}).get('n_rebalance_dates'), 0)} 个调仓日存在总市值已低于 C 截断值但因缺流通股本而不可见的退市股（平均 {_ratio(((e1.get('delisted_gap') or {}).get('c_lower_bound_contamination') or {}).get('mean_lower_bound_names_per_rebalance'), 2)} 只/期）。",
         f"C 持仓以次新为主（年龄中位 {_num((chars.get('C') or {}).get('median_listing_age'), 0)} 交易日，流通比例中位 {_ratio((chars.get('C') or {}).get('median_float_ratio'))}），但剔除次新股（min_listing≥750/1000/1250 日）后累计收益反而升至 +1557%/+1822%/+1766%；低流通比例策略累计 −9.0%，高流通比例 +11.2%~+35.5%（float_ratio Rank IC 为正）——低流通比例与次新股均不是主要收益来源。",
-        "B 的亏损几乎全部来自 167 只后来退市的股票（退市股 P&L −1.51M，非退市股 +1.24M）；共同 float-covered 股票池重跑 B +1194.8% 反超 C +756.6%；C 从未持有退市股（数据缺口）。",
         f"成本敏感：单边 50bps 后累计 {_pct(next((r.get('cumulative_return') for r in ((e8.get('rows') or [])) if r.get('slippage_bps') == 50), None))}，固定滑点盈亏平衡约 {_num(be, 1)} bps/边。",
+        "风格匹配随机对照（exp12，1900 runs）：C +756.6% 高于全部 19 个变体×方法的 100/100 个随机组合；均值 SMD≤0.25 的总市值/行业/流动性/上市年龄匹配组合随机均值约 +80%~+215%（最近邻确定性单一结果、共享市场路径、未做多重检验校正）。",
     ]
     supported = [
         "收益来源更符合“小总市值/小流通市值 + 低流动性 + 次新/微盘”综合暴露，而非独立稳健的流通市值或低流通比例 Alpha。",
@@ -1289,7 +1301,6 @@ def _appendix_questions(D: dict[str, Any]) -> str:
     e9 = D.get("exp9") or {}
     e10 = D.get("exp10") or {}
     e11 = D.get("exp11") or {}
-    e12 = D.get("exp12") or {}
     e13 = D.get("exp13") or {}
     e14 = D.get("exp14") or {}
     bm = ((e0.get("strategies") or {}).get("B") or {}).get("metrics") or {}
@@ -1312,10 +1323,6 @@ def _appendix_questions(D: dict[str, Any]) -> str:
     top20_str = ", ".join(f"{x.get('symbol')}({x.get('name')})" for x in top20) if top20 else "见第17节"
     excl20 = next((r for r in (e5.get("exclusion_fixed_pnl") or []) if int(r.get("exclude_top_n", 0)) == 20), {})
     cris = (e6.get("extreme_period_2024") or {})
-    summ12 = e12.get("summary") or []
-    nearest_rows = [s for s in summ12 if s.get("method") == "nearest"]
-    min_p = min([((s.get("metrics") or {}).get("cumulative_return") or {}).get("random_percentile_of_target") or 0 for s in nearest_rows] or [None])
-    cap_ind = next((s for s in nearest_rows if s.get("variant") == "total_cap_industry"), None)
     ind_rows = [r for r in (e11.get("engine_rows") or []) if r.get("variant")]
     ind_str = "；".join(f"{r.get('variant')}: {_pct(r.get('cumulative_return'))}" for r in ind_rows)
     exp13_draw = [r for r in (e13.get("rows") or []) if r.get("portfolio") != "A_pure_float_cap"]
@@ -1373,11 +1380,21 @@ def _appendix_questions(D: dict[str, Any]) -> str:
         ("14. 策略盈亏平衡交易成本是多少？", f"固定滑点累计口径约 {_num(be.get('cumulative_return_zero_bps'), 1)} bps/边；年化口径约 {_num(be.get('annualized_return_zero_bps'), 1)} bps/边（模型情景，非真实冲击）。"),
         ("15. 10万、30万、50万、100万元表现分别如何？", f"30只持仓、ADV10%+5bps：10万 {cap_map.get(100000.0)}；30万 {cap_map.get(300000.0)}；50万 {cap_map.get(500000.0)}；100万 {cap_map.get(1000000.0)}。"),
         ("16. 月度和季度调仓能否保留主要收益？", f"30只：月频累计 {_pct((monthly or {}).get('cumulative_return'))}，Sharpe {_ratio((monthly or {}).get('sharpe'))}；季频累计 {_pct((quarterly or {}).get('cumulative_return'))}，Sharpe {_ratio((quarterly or {}).get('sharpe'))}。"),
-        ("17. 能否跑赢严格风格匹配随机组合？", f"在最近邻匹配下目标百分位整体较高（最低百分位约 {_pct(min_p)}），总市值+行业匹配经验 p={_ratio(((cap_ind or {}).get('metrics') or {}).get('cumulative_return', {}).get('empirical_p_one_sided'), 4)}；需结合匹配失败率与SMD（第24节）。"),
+        ("17. 能否跑赢严格风格匹配随机组合？", (
+            "在可比口径下是：C 目标累计 +756.6%，在全部 19 个变体×方法分组中均高于 100/100 个随机组合"
+            "（经验 p 最小 0.0099 = 1/101，未做多重检验校正）。均值 SMD≤0.25 的匹配变体中："
+            "总市值 bucket20/100/最近邻随机均值 +77.7%/+87.4%/+80.6%（均值 SMD 0.068/0.020/0.053）；"
+            "总市值+行业最近邻 +177.2%（SMD 0.095，匹配失败率 0.29%）；总市值+上市年龄最近邻 +151.7%（SMD 0.090）；"
+            "总市值+行业+流动性最近邻 +215.3%（SMD 0.176）；流动性/价格/波动率/上市年龄最近邻 "
+            "+86.7%/−69.2%/−52.3%/−41.0%。限制：按流通市值本身匹配的变体原始水平 SMD=2.89（最近邻）/3.33（bucket20）"
+            "/0.73（bucket100），共同支撑不足，不能宣称已排除流通市值暴露；最近邻匹配多为确定性单一结果（独立结果数 1–100）；"
+            "full_market 均匀随机（−57.5%）从完整合格池抽样，包含 C 因退市股缺流通股本而不可持有的股票（P0 偏差），不是同口径干净基准。"
+            "所有随机组合共享同一市场路径且为探索性，不能视为严格因果 Alpha 证据（第24节）。"
+        )),
         ("18. 控制总市值和低流动性后是否仍有独立Alpha？", (
-            "没有同向独立 Alpha（结论偏否）：控制总市值后残差（≈log float_ratio）5日 Rank IC 方向转正且幅度很小（+0.0091，t=2.86）；"
-            "残差组合回测由 +775.9% 降至总市值中性 −1.3%、总市值+行业 +2.0%、总市值+行业+年龄 +13.7%、"
-            "全控制 −25.8%；Fama-MacBeth 斜率由 −0.0035 转为 +0.0023。不同变体回测："
+            "没有同向独立 Alpha（结论偏否）：控制总市值后残差（≈log float_ratio）5日 Rank IC 方向转正且幅度很小（+0.0084，t=2.69）；"
+            "总市值+行业 +0.0067（t=3.31）；残差组合回测由 +775.9% 降至总市值中性 −1.3%、总市值+行业 +2.0%、总市值+行业+年龄 +13.7%、"
+            "全控制 −25.8%；Fama-MacBeth rank 斜率由 −0.0035（t=−2.88）转为 +0.0023（t=3.30）。不同变体回测："
             f"{ind_str}；见第25节。"
         )),
         ("19. 增加其他因子能否明显改善最大回撤？", (
@@ -1509,7 +1526,10 @@ def build_summary_md(store: DataStore, exp: dict[str, Any], D: dict[str, Any]) -
         f"- C 持仓集中于低流通比例次新股，但低流通比例本身与次新股均非主要收益来源（exp2 低流通比例 30 只 −9.0%；min_listing≥750 日 +1557% 高于基线）；"
         f"排除已知ST与ST未知后累计 {_pct((ctrl.get('C') or {}).get('cumulative_return'))}；"
         f"单边50bps滑点后累计 {_pct((slip50 or {}).get('cumulative_return'))}，固定滑点盈亏平衡约 {_num(be.get('cumulative_return_zero_bps'), 1)} bps/边。",
-        "- 控制总市值/行业/价格/波动率/成交额后，残差组合收益显著衰减；低流通市值更适合作为风险暴露维度，而非独立稳健 Alpha。",
+        "- 控制总市值/行业/价格/波动率/成交额后，残差组合收益显著衰减（控制总市值后 5 日 Rank IC +0.0084，t=2.69）；低流通市值更适合作为风险暴露维度，而非独立稳健 Alpha。",
+        "- 风格匹配随机对照（exp12，1900 runs）：C 累计 +756.6% 高于全部 19 个变体×方法的 100/100 个随机组合（经验 p 最小 0.0099）；"
+        "均值 SMD≤0.25 的总市值/行业/流动性/上市年龄匹配组合随机均值约 +80%~+215%，但按流通市值本身匹配的原始水平 SMD>0.25（共同支撑不足），"
+        "最近邻多为确定性单一结果，full_market 随机含 C 不可持有的退市股（P0 偏差），且随机组合共享市场路径、未做多重检验校正。",
         f"- 前瞻验证：本地写入不可覆盖账本可用，但当前真正前瞻预测数 = {e14.get('n_true_prospective_predictions')}；"
         "Phase 3.2 的 2026-12-23 记录生成于目标交易时点之后，不能计为独立前瞻证据。",
         "",
