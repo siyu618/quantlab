@@ -74,8 +74,22 @@ def _run_tasks(
     else:
         job_name = prefix
         if not force:
-            expected_ids = {t.run_id for t in tasks}
+            by_id = {t.run_id: t for t in tasks}
+            expected_ids = set(by_id)
             existing = {r["run_id"]: r for r in _collect_records(store, exp, prefix)}
+            def _matches(t: BatchTask, rec: dict[str, Any]) -> bool:
+                return (
+                    rec.get("config_hash") == t.config_hash
+                    and rec.get("factor_window_mode") == t.factor_window_mode
+                    and rec.get("factor_max_calendar_span") == t.factor_max_calendar_span
+                    and rec.get("override_id", "") == t.override_id
+                    and rec.get("override_hash", "") == t.override_hash
+                )
+            stale = sorted(i for i in expected_ids if i in existing and not _matches(by_id[i], existing[i]))
+            if stale:
+                # Config/override changed for identical run_ids: do not reuse
+                # stale records silently; the batch runner will recompute them.
+                existing = {k: v for k, v in existing.items() if k not in set(stale)}
             if expected_ids and expected_ids <= set(existing):
                 return [existing[i] for i in sorted(expected_ids)], job_name
             out = exp_out(store, exp)
@@ -274,7 +288,12 @@ def _exp1_delisted_gap(
         if sc.height and "float_shares" in sc.columns
         else set()
     )
-    all_sl = set(store.read_dataset("stock_list")["symbol"].to_list()) | delisted
+    _sl_df = store.read_dataset("stock_list")
+    if "exchange" in _sl_df.columns:
+        sl_syms = set(_sl_df.filter(pl.col("exchange").is_in(["SH", "SZ"]))["symbol"].to_list())
+    else:
+        sl_syms = set(_sl_df["symbol"].to_list())
+    all_sl = sl_syms | delisted
     common_syms = tuple(sorted(s for s in (fsd_syms | cn_float_syms) if s in all_sl and s not in delisted))
     common_set = set(common_syms)
     missing_from_common_delisted = len(delisted - common_set)
@@ -2309,7 +2328,7 @@ def run_exp11(
     rank_acc: dict[str, list[int]] = {v: [] for v in variants}
     corr_acc: list[np.ndarray] = []
     algebra_err: list[float] = []
-    sample_res: list[np.ndarray] = []
+    sample_res: dict[str, list[np.ndarray]] = {"ols": [], "rank_ols": []}
     missing_frac: list[float] = []
     n_days_used = 0
     days_all = sorted(set(range(start_row, min(end_row + 1, n_days - 5))) | sig_set)
@@ -2443,22 +2462,22 @@ def run_exp11(
                         (float(np.mean(yv[order[-n30:]])), float(np.mean(yv[order[:n30]])))
                     )
                     if di % 20 == 0:
-                        sample_res.append(res[ok5].copy())
-            # Fama-MacBeth regressions (factor slope with controls)
-            for mname, exps in fm_models.items():
-                for tr, fv, maps in (("level", z["factor"], z), ("rank", f_rank, rk)):
-                    # y5 is restricted to rows with a finite forward return; all
-                    # regressors must use the same ok5 mask.
-                    parts = [ones[ok5], fv[ok5]]
-                    for e in exps:
-                        if e == "industry":
-                            parts.append(dummy[ok5])
-                        else:
-                            parts.append(maps[e][ok5])
-                    X = np.hstack(parts)
-                    beta, _, r2 = _ols_fit(y5, X)
-                    fm_rec.setdefault((mname, tr), []).append([float(beta[1]), float(r2), float(X.shape[1])])
-                    fm_r2[(mname, tr)].append(float(r2))
+                        sample_res.setdefault(meth, []).append(res[ok5].copy())
+        # Fama-MacBeth regressions (factor slope with controls), once per day
+        for mname, exps in fm_models.items():
+            for tr, fv, maps in (("level", z["factor"], z), ("rank", f_rank, rk)):
+                # y5 is restricted to rows with a finite forward return; all
+                # regressors must use the same ok5 mask.
+                parts = [ones[ok5], fv[ok5]]
+                for e in exps:
+                    if e == "industry":
+                        parts.append(dummy[ok5])
+                    else:
+                        parts.append(maps[e][ok5])
+                X = np.hstack(parts)
+                beta, _, r2 = _ols_fit(y5, X)
+                fm_rec.setdefault((mname, tr), []).append([float(beta[1]), float(r2), float(X.shape[1])])
+                fm_r2[(mname, tr)].append(float(r2))
         if in_window:
             n_days_used += 1
         if n_days_used % 200 == 0:
@@ -2561,13 +2580,18 @@ def run_exp11(
         },
         "vif_note": "VIF of each standardized variable on the other five numeric variables (industry dummies excluded), averaged over sampled dates.",
     }
-    resid_summary = {}
-    if sample_res:
-        allr = np.concatenate(sample_res)
-        resid_summary = {
-            "pooled_sample_quantiles": {str(q): float(np.quantile(allr, q / 100.0)) for q in (1, 5, 25, 50, 75, 95, 99)},
-            "mean": float(np.mean(allr)), "std": float(np.std(allr)),
-        }
+    resid_summary: dict[str, Any] = {
+        "by_method": {},
+        "note": "Residuals are sampled every 20th date on the ok5 cross-section; ols/huber_irls are standardized-level residuals and rank_ols is percentile-rank residuals, reported separately per method (never pooled across methods).",
+    }
+    for meth, lst in sample_res.items():
+        if lst:
+            allr = np.concatenate(lst)
+            resid_summary["by_method"][meth] = {
+                "pooled_sample_quantiles": {str(q): float(np.quantile(allr, q / 100.0)) for q in (1, 5, 25, 50, 75, 95, 99)},
+                "mean": float(np.mean(allr)), "std": float(np.std(allr)),
+                "n_sampled_dates": int(len(lst)),
+            }
     # write weekly residual panels for engine backtests
     res_dir = out / "exp11"
     res_dir.mkdir(parents=True, exist_ok=True)

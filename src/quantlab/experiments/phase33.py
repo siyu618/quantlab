@@ -98,6 +98,14 @@ def run_full_artifact(
     sidecar = out / "runs" / f"{run_id}.json"
     fp = _fp_meta()
     dv = store.compute_data_version(record=False)
+    ovh = ""
+    if factor_override_panel is not None:
+        import hashlib as _hashlib
+
+        _ov_sorted = factor_override_panel.select(
+            pl.col("symbol").cast(pl.String), pl.col("date"), pl.col("factor_value").cast(pl.Float64)
+        ).sort(["date", "symbol"])
+        ovh = _hashlib.sha256(_ov_sorted.write_ipc(None).getvalue()).hexdigest()[:16]
     if sidecar.exists() and not force:
         rec = json.loads(sidecar.read_text(encoding="utf-8"))
         if (
@@ -106,6 +114,7 @@ def run_full_artifact(
             and rec.get("implementation_fingerprint") == fp["implementation_fingerprint"]
             and rec.get("factor_window_mode") == window_mode
             and rec.get("factor_max_calendar_span") == span
+            and rec.get("override_hash", "") == ovh
             and rec.get("status") == "ok"
         ):
             return rec
@@ -132,6 +141,7 @@ def run_full_artifact(
         factor_max_calendar_span=span,
         artifacts_dir=str(res.artifacts_dir),
     )
+    rec["override_hash"] = ovh
     _write_json(sidecar, rec)
     return rec
 

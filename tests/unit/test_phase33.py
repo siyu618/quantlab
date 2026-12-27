@@ -320,3 +320,46 @@ def test_batch_config_factor_names_include_matched_random_target() -> None:
         if var != "industry":
             assert var in names
         assert sorted(names) == sorted(_config_factor_names(cfg))
+
+
+def test_batch_config_factor_names_request_float_reference_for_exp12_variants() -> None:
+    """All exp12 matching variants need both reference and float-daily factors
+    so the matched_random target (float_market_cap) is C's actual PIT series."""
+    from quantlab.experiments.batch import (
+        FLOAT_DAILY_FACTOR_KINDS,
+        REFERENCE_FACTOR_KINDS,
+        config_factor_names,
+    )
+    from quantlab.portfolio.config import PortfolioConfig
+
+    variants = [
+        (), ("market_cap",), ("float_market_cap",), ("industry",), ("listing_age",),
+        ("raw_close",), ("volatility_20",), ("amount_mean_20",),
+        ("market_cap", "industry"), ("market_cap", "listing_age"),
+        ("market_cap", "industry", "amount_mean_20"),
+    ]
+    for vars_ in variants:
+        if not vars_:
+            continue
+        cfg = PortfolioConfig(
+            strategy="matched_random", factor="", match_variables=vars_,
+            match_target_factor="float_market_cap", match_method="nearest",
+        )
+        names = config_factor_names(cfg)
+        assert any(n in REFERENCE_FACTOR_KINDS for n in names), vars_
+        assert any(n in FLOAT_DAILY_FACTOR_KINDS for n in names), vars_
+        assert "float_market_cap" in names
+
+
+def test_assign_quality_label_requires_both_cninfo_thresholds() -> None:
+    from quantlab.experiments.float_shares_audit import assign_quality_label
+
+    # within_10pct ok but within_1pct too low → unknown (definition uses AND)
+    cn = {"n_dates": 50, "within_10pct": 0.95, "within_1pct": 0.5}
+    assert assign_quality_label(cn_r=cn, tc_r=None, is_estimated=False, has_daily_float=True) == "unknown"
+    cn2 = {"n_dates": 50, "within_10pct": 0.95, "within_1pct": 0.85}
+    assert assign_quality_label(cn_r=cn2, tc_r=None, is_estimated=False, has_daily_float=True) == "verified"
+    tc = {"n_dates": 5, "within_5pct": 0.8}
+    assert assign_quality_label(cn_r=None, tc_r=tc, is_estimated=False, has_daily_float=True) == "verified"
+    assert assign_quality_label(cn_r=cn2, tc_r=None, is_estimated=True, has_daily_float=True) == "estimated"
+    assert assign_quality_label(cn_r=cn2, tc_r=None, is_estimated=False, has_daily_float=False) == "unknown"

@@ -25,6 +25,27 @@ from quantlab.storage.store import DataStore
 SH_SZ_PREFIXES = ("00", "30", "60", "68")
 
 
+def assign_quality_label(
+    *,
+    cn_r: dict[str, Any] | None,
+    tc_r: dict[str, Any] | None,
+    is_estimated: bool,
+    has_daily_float: bool,
+) -> str:
+    """Coverage-based share-quality label (never return-based).
+
+    verified: (cninfo >=10 weekly obs AND >=90% within 10% AND >=80% within 1%)
+              OR (Tencent >=5 obs AND >=80% within 5%).
+    estimated: total shares are Baidu-implied; unknown: otherwise / no daily float.
+    """
+    if is_estimated or not has_daily_float:
+        return "estimated" if is_estimated else "unknown"
+    cn_ok = bool(cn_r and cn_r.get("n_dates", 0) >= 10 and cn_r.get("within_10pct", 0.0) >= 0.9)
+    cn_good = bool(cn_r and cn_r.get("n_dates", 0) >= 10 and cn_r.get("within_1pct", 0.0) >= 0.8)
+    tc_ok = bool(tc_r and tc_r.get("n_dates", 0) >= 5 and tc_r.get("within_5pct", 0.0) >= 0.8)
+    return "verified" if ((cn_ok and cn_good) or tc_ok) else "unknown"
+
+
 def _write_json(path: Path, payload: Any) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
@@ -728,15 +749,12 @@ def run_float_shares_audit(
     for sym in sorted(sh_sz):
         cn_r = cn_by_sym.get(sym)
         tc_r = tc_by_sym.get(sym)
-        cn_ok = bool(cn_r and cn_r["n_dates"] >= 10 and cn_r["within_10pct"] >= 0.9)
-        cn_good = bool(cn_r and cn_r["n_dates"] >= 10 and cn_r["within_1pct"] >= 0.8)
-        tc_ok = bool(tc_r and tc_r["n_dates"] >= 5 and tc_r["within_5pct"] >= 0.8)
-        if sym in est_syms or sym not in has_fsd:
-            label = "estimated" if sym in est_syms else "unknown"
-        elif cn_good or cn_ok or tc_ok:
-            label = "verified"
-        else:
-            label = "unknown"
+        label = assign_quality_label(
+            cn_r=cn_r,
+            tc_r=tc_r,
+            is_estimated=sym in est_syms,
+            has_daily_float=sym in has_fsd,
+        )
         quality_rows.append(
             {
                 "symbol": sym,
