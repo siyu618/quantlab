@@ -1072,24 +1072,53 @@ def _s24(D: dict[str, Any]) -> str:
             [str(s.get("variant")), str(s.get("method")), str(s.get("match_buckets")), _num(s.get("n_runs"), 0),
              _pct(mc.get("mean")), _pct(mc.get("median")), _pct(mc.get("target")),
              _pct(mc.get("random_percentile_of_target"), 1), _ratio(mc.get("empirical_p_one_sided"), 4),
-             _ratio(ms.get("target"), 3), _pct(mq.get("mean_matching_failure_rate")), _ratio(mq.get("max_of_max_distance"))]
+             _ratio(ms.get("target"), 3), _num(mq.get("n_unique_cumulative_outcomes"), 0),
+             _pct(mq.get("mean_matching_failure_rate")), _pct(mq.get("mean_bucket_fallback_uniform_rate")),
+             _ratio(mq.get("max_of_max_distance"))]
         )
         row_data.append((s, mc, mq))
     tbl = _table(
         ["匹配变量", "方法", "分箱", "Runs", "随机累计均值", "随机中位", "C目标累计", "目标百分位", "经验p", "C Sharpe",
-         "平均匹配失败率", "最大距离"], rows
+         "独立结果数", "匹配失败率", "均匀回退率", "最大距离"], rows
+    )
+    qrows = []
+    for s, _mc, mq in row_data:
+        qrows.append(
+            [str(s.get("variant")), str(s.get("method")), str(s.get("match_buckets")),
+             _num(mq.get("n_unique_cumulative_outcomes"), 0),
+             "是" if mq.get("deterministic_single_outcome") else "否",
+             _pct(mq.get("mean_pick_rate")), _pct(mq.get("mean_bucket_exact_rate")),
+             _pct(mq.get("mean_bucket_fallback_uniform_rate")), _pct(mq.get("mean_industry_mismatch_rate")),
+             _pct(mq.get("mean_max_abs_smd")), _pct(mq.get("max_abs_smd")),
+             _pct(mq.get("fraction_runs_all_vars_abs_smd_le_0_25"))]
+        )
+    qtbl = (
+        "<h3>匹配质量：重复性、失败率、回退、行业一致性与 SMD 平衡</h3>"
+        + _table(
+            ["匹配变量", "方法", "分箱", "独立结果数", "确定性单一结果", "选中率", "分桶精确率",
+             "均匀回退率", "行业不匹配率", "平均最大SMD", "最大SMD", "全部SMD≤0.25比例"], qrows
+        )
     )
     smd_rows = []
-    for s, _, mq in row_data[:12]:
+    for s, _, mq in row_data:
         for k, v in (mq.get("smd_summary") or {}).items():
             if k.endswith("_mean"):
-                smd_rows.append([str(s.get("variant")), str(s.get("method")), k, _ratio(v.get("mean"), 4), _ratio(v.get("max"), 4), _num(v.get("n"), 0)])
+                smd_rows.append([str(s.get("variant")), str(s.get("method")), str(s.get("match_buckets")),
+                                 k, _ratio(v.get("mean"), 4), _ratio(v.get("max"), 4), _num(v.get("n"), 0)])
     smd_tbl = (
-        "<h3>匹配后协变量标准化均值差（SMD）</h3>"
-        + _table(["匹配变量", "方法", "变量", "SMD均值", "SMD最大", "调仓次数"], smd_rows[:60])
+        "<h3>匹配后协变量标准化均值差（SMD，按原始水平计算）</h3>"
+        + _table(["匹配变量", "方法", "分箱", "变量", "SMD均值", "SMD最大", "调仓次数"], smd_rows)
         if smd_rows else ""
     )
-    return tbl + smd_tbl + "<p class='muted'>随机组合共享同一市场路径，不是独立重复实验；匹配失败率或残差SMD较高时不能宣称对应风格暴露已被排除。</p>"
+    note = (
+        "<p class='muted'>随机组合共享同一市场路径，不是独立重复实验。"
+        "最近邻匹配在距离唯一时是确定性的（seed 只打破平局），因此 100 个 seed 可能给出同一组合"
+        "（独立结果数=1），其“目标百分位/经验p”只是单次确定性匹配组合比较，不能当作 100 次独立随机抽样；"
+        "真正的随机零分布来自 full_market 与 bucket20/100 变体（均匀回退率高的变体匹配质量弱）。"
+        "SMD 按原始变量水平计算，极端尾部目标即使分位名次相邻，原始水平差异仍可能很大（SMD>0.25）；"
+        "匹配失败率、均匀回退率或 SMD 较高的变体不能宣称对应风格暴露已被排除。</p>"
+    )
+    return tbl + qtbl + smd_tbl + note
 
 
 def _s25(D: dict[str, Any]) -> str:
