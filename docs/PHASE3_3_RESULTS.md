@@ -85,7 +85,7 @@ Full details: `docs/FLOAT_SHARES_DATA_AUDIT.md`; artifacts `audit.json`,
 - Independent cross-validation: cninfo effective-date full universe 2,199,583
   weekly observations: 1% match **92.2%**, 5% 93.8%, 10% 94.4%, median abs rel
   error 0.0%, P95 14.3%, P99 61.2%; available-date basis 1% 84.8%, 10% 90.7%.
-  Tencent turnover-implied float: 162 symbols / 328,150 obs, 1% **92.7%**,
+  Tencent turnover-implied float: 163 symbols / 330,806 obs, 1% **92.7%**,
   5% 97.9%, median error 0.11%, P95 1.48%, P99 14.6%. `turnover_rate_pct` from
   the same Sina series is not independent.
 - Event timing: 13,104 large share-change events (|Δ|≥20%), 98.15% match cninfo
@@ -195,9 +195,10 @@ Details: `docs/IPO_AGE_RESEARCH.md`.
 `exp4_unlock_events.json`, `exp4/events.parquet`, `exp4/event_stats.parquet`,
 `exp4/c_before_after_unlock.parquet`. Details: `docs/UNLOCK_EVENT_RESEARCH.md`.
 
-- 77,051 float-share change events (2016–2025) classified via cninfo change_reason:
-  unlock 22,395, convertible 12,189, other 16,622, split_bonus 5,105,
-  incentive 4,706, placement 3,432, buyback 3,093.
+- 77,051 float-share change events (2016–2025); 75,590 have event metrics (1,461 dropped
+  for insufficient window). Reason classification via cninfo change_reason: unlock 22,395,
+  convertible 12,189, other_or_unknown 16,622, split_bonus 5,105, incentive 4,706,
+  placement 3,432, buyback 3,093, null 7,294; plus 754 Sina unlock events (766 cached).
 - Sina restricted-release cached: 171/436 symbols, 766 events (265 fetch failures
   due to proxy/rate-limit; Eastmoney not used).
 - Sina unlock event study (n=754 with full windows): market-relative CAR

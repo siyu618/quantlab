@@ -59,8 +59,10 @@ uv run quantlab phase33 run --groups exp4
 | convertible（可转债转股） | 12,189 | — | — | — | — | — | — |
 | buyback（回购注销） | 3,093 | — | — | — | — | — | — |
 | other_or_unknown | 16,622 | — | — | — | — | — | — |
+| null（原因缺失） | 7,294 | — | — | — | — | — | — |
+| Sina 限售解禁（单独来源，有完整窗口） | 754 | — | — | — | — | — | — |
 
-（完整原始收益、市场相对 CAR、中位数、HAC t 见 `exp4_unlock_events.json["event_stats"]`。）
+（77,051 个 float 变化事件中 75,590 个有事件指标；1,461 个因窗口不足被剔除。完整原始收益、市场相对 CAR、中位数、HAC t 见 `exp4_unlock_events.json["event_stats"]`。）
 
 **观察**：
 - 解禁/流通股本扩大事件前 20–60 日股票相对市场显著跑输（Sina 限售解禁前20日 −1.97%，t=−5.11；

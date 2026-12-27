@@ -520,7 +520,7 @@ Phase 3.3 rules:
 2. `outstanding_share` = historical A-share circulating shares (shares, raw
    万股 ×10,000), effective-date series, not total/free-float. Cross-validated
    against cninfo (effective-date 1% match 92.2% full universe) and Tencent
-   turnover-implied float (1% 92.7%, 162 symbols); `turnover_rate_pct` from the
+   turnover-implied float (1% 92.7%, 163 symbols); `turnover_rate_pct` from the
    same Sina source is NOT independent evidence.
 3. PIT: `available_date = max(effective_date, announcement_date)`; Sina dates are
    effective dates, often earlier than announcements; delay experiments

@@ -48,7 +48,7 @@ independent review + final push pending.
    invisible delisted name with total_cap ≤ C cutoff (mean 1.96/period, max 27, 1,004 slots).
 3. **Audit**: Sina outstanding_share = historical A-share circulating shares (shares,
    effective date). cninfo effective-date full universe 1% match 92.2% / 10% 94.4%
-   (2,199,583 obs); Tencent 1% 92.7% (162 symbols, 328,150 obs). Quality labels
+   (2,199,583 obs); Tencent 1% 92.7% (163 symbols, 330,806 obs). Quality labels
    verified 4,955 / unknown 610 (incl. 341 delisted); validation sample 793 (40 delisted).
    PIT delay C: 758.5% / 683.4% / 502.5% (1/5/20d). Truncation: trades 4,555 identical,
    signals 7,650 identical up to 2020-12-25 (cutoff 2020-12-31 day signal unfillable).
