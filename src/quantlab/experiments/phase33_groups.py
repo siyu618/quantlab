@@ -2387,6 +2387,11 @@ def run_exp11(
         }
         # numeric scale for level regressions: use raw standardized values (not rank)
         f_rank = _rank01(y).reshape(-1, 1)
+        # forward-return masks are day-scoped (shared by variant IC/groups and FM)
+        ok5 = np.isfinite(fwd5[di, cols])
+        ok20 = np.isfinite(fwd20[di, cols])
+        y5 = fwd5[di, cols][ok5]
+        y20 = fwd20[di, cols][ok20]
         if (di - start_row) % 10 == 0 and in_window:
             m = np.column_stack([z[k] for k in ("factor", "cap", "price", "vol", "age", "liquidity")])
             cm = np.corrcoef(m, rowvar=False)
@@ -2432,13 +2437,8 @@ def run_exp11(
             if not in_window:
                 continue
             # statistics for days with forward returns
-            ok5 = np.isfinite(fwd5[di, cols])
-            ok20 = np.isfinite(fwd20[di, cols])
             if ok5.sum() < 50:
                 continue
-            n_days_used += 0  # counted below once per date
-            y5 = fwd5[di, cols][ok5]
-            y20 = fwd20[di, cols][ok20]
             for meth, res in (("ols", res_l), ("rank_ols", res_r), ("huber_irls", res_h)):
                 rr = res[ok5]
                 if np.std(rr) <= 0 or np.std(y5) <= 0:
@@ -2464,6 +2464,8 @@ def run_exp11(
                     if di % 20 == 0:
                         sample_res.setdefault(meth, []).append(res[ok5].copy())
         # Fama-MacBeth regressions (factor slope with controls), once per day
+        if not in_window or ok5.sum() < 50:
+            continue
         for mname, exps in fm_models.items():
             for tr, fv, maps in (("level", z["factor"], z), ("rank", f_rank, rk)):
                 # y5 is restricted to rows with a finite forward return; all
