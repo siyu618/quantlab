@@ -2793,6 +2793,8 @@ def run_exp12(
                     smd_vars.setdefault(k, []).append(float(v))
         fallback_rates: list[float] = []
         exact_rates: list[float] = []
+        industry_mismatch_rates: list[float] = []
+        pick_rates: list[float] = []
         max_abs_smd: list[float] = []
         all_smd_ok: list[bool] = []
         for r in rs:
@@ -2801,6 +2803,8 @@ def run_exp12(
             if nt > 0:
                 fallback_rates.append(float(ms.get("bucket_fallback_uniform") or 0) / nt)
                 exact_rates.append(float(ms.get("bucket_exact") or 0) / nt)
+                industry_mismatch_rates.append(float(ms.get("industry_mismatch") or 0) / nt)
+                pick_rates.append(float(ms.get("picked") or 0) / nt)
             smd_means = [
                 abs(float(v)) for k, v in (ms.get("smd") or {}).items()
                 if v is not None and k.endswith("_mean")
@@ -2808,6 +2812,8 @@ def run_exp12(
             if smd_means:
                 max_abs_smd.append(max(smd_means))
                 all_smd_ok.append(all(x <= 0.25 for x in smd_means))
+        cum_vals = [r.get("cumulative_return") for r in rs if r.get("cumulative_return") is not None]
+        n_unique_outcomes = len({round(float(x), 10) for x in cum_vals})
         summary_rows.append(
             {
                 "variant": vname,
@@ -2822,6 +2828,10 @@ def run_exp12(
                     "max_of_max_distance": float(np.max(max_d)) if max_d else None,
                     "mean_bucket_fallback_uniform_rate": float(np.mean(fallback_rates)) if fallback_rates else None,
                     "mean_bucket_exact_rate": float(np.mean(exact_rates)) if exact_rates else None,
+                    "mean_industry_mismatch_rate": float(np.mean(industry_mismatch_rates)) if industry_mismatch_rates else None,
+                    "mean_pick_rate": float(np.mean(pick_rates)) if pick_rates else None,
+                    "n_unique_cumulative_outcomes": int(n_unique_outcomes),
+                    "deterministic_single_outcome": bool(len(cum_vals) > 1 and n_unique_outcomes == 1),
                     "mean_max_abs_smd": float(np.mean(max_abs_smd)) if max_abs_smd else None,
                     "max_abs_smd": float(np.max(max_abs_smd)) if max_abs_smd else None,
                     "fraction_runs_all_vars_abs_smd_le_0_25": float(np.mean(all_smd_ok)) if all_smd_ok else None,
@@ -2851,6 +2861,8 @@ def run_exp12(
             "full_market uses uniform random 30 from the eligible universe with deterministic seeds.",
             "Empirical p = (1 + #{random >= target}) / (N+1) (finite-sample corrected one-sided). Random draws share the same market path and are not independent replications; 2016-2025 is exploratory, not out-of-sample.",
             "If matching failure rate is material or covariates remain imbalanced, the corresponding style-risk exposure is not claimed to be ruled out.",
+            "Nearest-neighbour matching is deterministic given the target set and PIT cross-section (seeds only break exact distance ties), so repeated seeds often produce a single identical outcome (reported as deterministic_single_outcome / n_unique_cumulative_outcomes); empirical p for such variants is degenerate and must be read as a single deterministic matched-portfolio comparison, not a 100-draw null distribution. Stochastic draws come from full_market and bucket variants (20/100 quantiles).",
+            "SMD is computed on raw matching-variable levels: for extreme-tail targets (bottom-30 float caps) peers can be rank-adjacent yet far in raw level, so SMD can be large even when quantile distance is small. Variants with SMD > 0.25 do not rule out the corresponding style exposure.",
         ],
         **_fp_meta(),
     }
