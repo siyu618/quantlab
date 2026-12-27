@@ -34,6 +34,20 @@ viewed in Phase 2/3/3.1/3.2; 2026 bars loaded; no pristine holdout). Read
   fixed to +53.0%).
 - No true prospective predictions exist yet: warehouse latest bar 2026-12-23,
   generation 2026-12-26 is after the 2026-12-24 target open.
+- Exp12 matched random (1,900 runs): C (+756.6%) beats 100/100 seeds in all 19
+  variant×method groups (empirical p min 0.0099), but **float_cap-matched
+  variants fail raw-level SMD balance** (mean max |SMD| 2.89 nearest / 3.33
+  bucket20 / 0.73 bucket100), nearest matching is deterministic for some
+  variants (1 unique outcome), multi-variable bucket100 falls back heavily,
+  and `full_market` uniform random includes delisted names C cannot hold (P0).
+  Balanced total-cap/industry/liquidity/age matched variants average
+  +80%~+215%. Never claim all style exposures were ruled out.
+- Exp11 corrected Fama-MacBeth: once per day over 2,430 dates (earlier code
+  repeated each daily regression 10×/day, inflating HAC t by ~√10). 5d Rank IC
+  raw −0.0184 (t −2.70); total_cap +0.0084 (t 2.69); full controls +0.0070
+  (t 4.11); FM rank slope −0.0035 (t −2.88) → +0.0023 (t 3.30).
+- Exp7 M/N quality filter uses 4,835 verified/reliable symbols (AND thresholds
+  for cninfo; verified 4,835 / unknown 730): cumulative +754.2%.
 
 ## Files
 

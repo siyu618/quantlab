@@ -51,12 +51,20 @@ PIT join、股票池过滤、排序、订单/费用/T+1/涨跌停/整手/现金�
 | 8 | P1 | exp4 Polars 日期过滤 `>= pl.date & (...)` 运算符优先级错误 | exp4 运行失败 | 加括号修正；重跑通过 |
 | 9 | P2 | exp7 任务列表重复包含基线 A，且旧记录被收集为 `control=None` | 表中重复 A 行 | 跳过 A 任务（基线取 exp0 C）；忽略不在当前 `desc` 中的旧记录；重跑 exp7 至 18 行干净 |
 | 10 | P2 | exp1 审计断言 `sample_symbols` 不计入 delistings 退市股（753 而非 793） | 抽样样本数报告不一致 | payload 增加 `symbols`（793）/`symbols_in_stock_list`（753）/`symbols_delisted_not_in_stock_list`（40）；重跑 audit |
-| 11 | P2 | `quality_labels` 未包含退市股 | 质量标签低估 unknown 数量 | delistings 341 只全部标 `unknown`、`has_daily_float=false`、`is_delisted=true`（unknown 610） |
+| 11 | P2 | `quality_labels` 未包含退市股 | 质量标签低估 unknown 数量 | delistings 341 只全部标 `unknown`、`has_daily_float=false`、`is_delisted=true`（初版 unknown 610；后续复审修复将 verified 口径改为 AND 逻辑后为 verified 4,835 / unknown 730，exp7 重跑 M/N +754.2%） |
 | 12 | P2 | report 核心结论/Q&A 文案与最终结果不一致（低流通比例/次新股“是核心来源”等归因过强） | 报告可能误导 | 重写报告核心结论节、§5/§6/§7/§28/§29/§30 与 22 问答案，全部改为数据驱动；增加“退市股缺口”专节与 Q17 匹配质量说明 |
 | 13 | P1 | **batch 路径 matched_random 未请求目标因子参考面板**：`BatchContext.run_backtest` 的 `_names` 漏加 `config.match_target_factor`（单跑 runner 已包含）；当匹配变量不是 share-structure 参考因子（`amount_mean_20`/`raw_close`/`volatility_20`）时 `factor_reference=None`，`float_market_cap` 全为空 → `avail` 为空 → exp12 的 liquidity/price/volatility 三个最近邻变体全部空仓（累计 0.0%，`targets=0`） | exp12 三个风格匹配随机对照无效（原首轮 434/634 检查发现） | `batch.py` 抽出 `config_factor_names()` 并加入 `match_target_factor`；单元测试 `test_batch_config_factor_names_include_matched_random_target` 校验 batch 与单跑一致；新指纹 `b81f68cc15d4d97a`，exp12 全量重跑（旧指纹记录不重用，保留于 results.jsonl/meta implementation_history） |
 | 14 | P1 | 最近邻匹配在距离唯一时是确定性的（jitter 只破平局）：`float_cap`/`liquidity`/`price` 等变体 100 个 seed 产生同一组合，经验 p 退化 | 若把 100 个 seed 当作 100 次独立随机抽样会高估显著性 | 不改变匹配定义；在 exp12 汇总中新增 `n_unique_cumulative_outcomes`、`deterministic_single_outcome`、`mean_industry_mismatch_rate`、`mean_pick_rate`，并在 notes/报告 §24 与 Q17 明确说明最近邻为确定性基准、随机零分布以 full_market 与 bucket20/100 变体为准；SMD 按原始水平计算，极端尾部匹配 SMD 可能 >0.25 |
+| 15 | P1 | 最近邻 `distance_max` 在引擎中按调仓期**累加**而非取最大值 | exp12 匹配质量中最大距离出现 42.48 / 69.24 等不可能大于 `max_match_distance=0.25` 的数值 | 引擎改为 `max` 并新增回归测试 `test_matched_random_nearest_distance_max_is_max_not_sum`；exp12 摘要新增首变量回退率；全部实验在最终干净指纹下重跑 |
+| 16 | P1 | exp11 复审修复把 Fama-MacBeth 移出变体循环后引用了未初始化的 `ok5`/`y5`（`UnboundLocalError`），exp11 无法重跑 | exp11 停留在旧指纹（含每日重复 10 次 FM 回归、HAC t 被放大约 √10） | 将 `ok5/ok20/y5/y20` 提升为日级变量并在 FM 前加窗口/样本量守卫；重跑 exp11（FM 每日一次，2,430 日）；文档/报告中 FM t 与 Rank IC 更新为修复后数值（如 raw rank FM t −7.69 → −2.88；total_cap 5d Rank IC +0.0091 → +0.0084，t 2.86 → 2.69） |
+| 17 | P2 | `verified` 质量标签原用 cninfo 两门槛的 OR 逻辑（`within_10pct≥0.9` 或 `within_1pct≥0.8` 任一即可） | 120 只未同时满足两门槛的股票被误标 verified（4,955 vs 4,835）；exp7 M/N 使用该集合 | 改为 AND 逻辑（或 Tencent 门槛）；重跑 audit 与 exp7：verified 4,835 / unknown 730，M/N 累计 +762.2% → +754.2%（4,835 只）；文档同步 |
+| 18 | P1 | exp1 共同股票池包含非 SH/SZ `stock_list` 代码 | 共同池范围与标题“沪深”不一致（数字影响很小） | 过滤 `exchange in [SH,SZ]` 后重跑 exp1；共同池结果不变（B +1194.8% / C +756.6%） |
+| 19 | P1 | exp11 残差 override sidecar 未记录 override 面板哈希；`_run_tasks` 仅按 run_id 判断复用，未校验 config/override 是否变化 | 覆盖因子/配置改动后可能静默复用旧结果 | `run_full_artifact` 增加 `override_hash`（内容哈希）并写入 sidecar；`_run_tasks` 增加 config/override 一致性校验与过期任务剔除；单元测试覆盖 |
+| 20 | P2 | exp11 残差分布把 OLS/Huber 标准化水平残差与 Rank-OLS 分位残差混池统计 | 分位分布被混合口径扭曲 | 按方法分别统计（`residual_distribution.by_method`，不跨方法合并） |
 
-（所有重跑均在干净实现指纹 `79e428202ad212e5` 下完成；旧指纹产物被自动失效/忽略，
+（第 1–14 行修复在干净指纹 `79e428202ad212e5` / `b81f68cc15d4d97a` 下重跑；第 15–20 行
+复审修复后，全部实验（exp0–exp14，含 exp12 3 分片与 exp3 4 分片）在最终干净实现指纹
+`c2d87f4779693da5` 下统一重跑，旧指纹产物被指纹校验自动失效/忽略；
 `artifacts/experiments/phase3_3/preserved/` 保留修复前 exp0 与 exp1 JSON 以便追溯。）
 
 ## 3. 独立只读代码审查（fresh-context reviewer）

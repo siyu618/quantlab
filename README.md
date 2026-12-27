@@ -598,7 +598,13 @@ nearest/bucket matching + SMD (exp12), pre-declared multi-factor combinations
 (exp13), and a write-once local shadow ledger with provenance classes (exp14).
 Independent reference recalculation on all 511 rebalance dates
 (`scripts/verify_phase33_reference.py`) reproduces Top30 exactly, 10,875 trades
-exactly, and final NAV to floating-point precision.
+exactly, and final NAV to floating-point precision. Headline results: C
++756.57% exact reproduction; after 50bps/side slippage +418.1% (fixed-slippage
+breakeven ~203bps/side); excluding known ST+ST-unknown +680.2%; after total-cap
+and industry residualisation the engine backtest drops to +2.0% (full controls
+−25.8%); style-matched random controls (1,900 runs) average +80%~+215% for
+balanced total-cap/industry/liquidity/age variants while float-cap-matched
+variants fail raw-level SMD balance; true prospective predictions = 0.
 
 ```bash
 export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data

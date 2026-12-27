@@ -224,3 +224,13 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
   (effective-date series); exp3 0–250 bucket uses min_listing_days=10 due to
   the <10-day limit-check rule gap. Independent replay (`scripts/verify_phase33_reference.py`)
   matches 511/511 Top30 sets, 10,875 trades and NAV exactly.
+* Exp11: Fama-MacBeth once per day (2,430 dates); 5d Rank IC raw −0.0184
+  (t −2.70) → total_cap +0.0084 (t 2.69) → full controls +0.0070 (t 4.11);
+  residual engine backtests raw +775.9% → total_cap −1.3% / +cap+industry +2.0%
+  / full −25.8%; FM rank slope −0.0035 (t −2.88) → +0.0023 (t 3.30).
+* Exp12 (1,900 runs): C beats 100/100 seeds in all 19 variant×method groups
+  (p min 0.0099); balanced total-cap/industry/liquidity/age variants mean
+  +80%~+215%; `float_cap` matching raw-level SMD 2.89–3.33 (common support
+  lacking); nearest deterministic for 3 variants; `full_market` random −57.5%
+  includes delisted names C cannot hold (P0). `verified` 4,835 / unknown 730;
+  exp7 M/N +754.2%. Final clean fingerprint: `c2d87f4779693da5`.

@@ -538,7 +538,17 @@ Phase 3.3 rules:
 7. All 2016–2025 work is exploratory; no pristine holdout; all cells including
    losses kept; no historical-best parameter selection; report regeneration is
    byte-identical.
-8. Commands: `uv run quantlab phase33 status|run|resume|report [--json]`,
+8. Exp11/FM and exp12 matching-quality rules: Fama-MacBeth is run once per day
+   (2,430 dates; never inside the variant loop). Matched-random `distance_max`
+   is a max (not a sum) across rebalances. Nearest matching is deterministic
+   when distances are unique (100 seeds may give 1 outcome; report
+   `n_unique_cumulative_outcomes`); bucket100 multi-variable variants fall
+   back heavily (report first-variable and uniform fallback rates); `float_cap`
+   matched variants fail raw-level SMD balance (cannot rule out that exposure);
+   `full_market` uniform random includes delisted names C cannot hold (P0).
+   `verified` share-quality label requires BOTH cninfo thresholds (or Tencent):
+   verified 4,835 / unknown 730; exp7 M/N uses 4,835 symbols (+754.2%).
+9. Commands: `uv run quantlab phase33 status|run|resume|report [--json]`,
    `uv run python scripts/run_phase3_3_audit.py all`,
    `uv run python scripts/verify_phase33_reference.py`; artifacts under
    `artifacts/experiments/phase3_3/`; shadow ledger under

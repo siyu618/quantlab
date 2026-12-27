@@ -109,8 +109,8 @@ Full details: `docs/FLOAT_SHARES_DATA_AUDIT.md`; artifacts `audit.json`,
   `last_compared_signal_date=2020-12-25`, 30 unfillable rows excluded).
 - **P0 finding**: 253 SH/SZ symbols delisted on/after 2016-01-01 have 437,906
   bar rows and 253 total-share series (all Baidu-implied estimated) but **0
-  float-share rows** (daily and cninfo). Quality labels: verified 4,955 /
-  unknown 610 (269 active + 341 delisted); validation sample 793 symbols
+  float-share rows** (daily and cninfo). Quality labels: verified 4,835 /
+  unknown 730 (389 active + 341 delisted); validation sample 793 symbols
   including 40 delisted from delistings.
 
 ## 3. Experiment 1 — B vs C divergence and delisted gap
@@ -286,8 +286,8 @@ forced no-sell 3/5/10d +811.4%/+799.8%/+675.4% with MDD −52.5%/−55.0%/−80.
 | J min listing 500 | +455.5% | 0.75 | −50.6% | 10.7× |
 | K min listing 750 | **+1557.1%** | 1.12 | −46.6% | 12.2× |
 | L exclude 60d share change |≥20%| | +759.6% | 0.90 | −47.7% | 10.9× |
-| M exclude unreliable share source | +762.2% | 0.90 | −47.8% | 10.9× |
-| N independently validated only (4,955) | +762.2% | 0.90 | −47.8% | 10.9× |
+| M exclude unreliable share source (4,835) | +754.2% | 0.90 | −47.5% | 10.7× |
+| N independently validated only (4,835) | +754.2% | 0.90 | −47.5% | 10.7× |
 | Delisting haircut 25/50/75/100% | +756.6% (unchanged) | 0.90 | −48.3% | 11.0× |
 
 Baseline held-day profile: BaoST true 0.51%, ST unknown 37.7%, suspended/missing
@@ -344,18 +344,28 @@ data gap — must not be read as immunity.
 `exp11_extreme.parquet`, `exp11_fama_macbeth.parquet`, `exp11/`. Details:
 `docs/MULTIFACTOR_PRELIMINARY.md`.
 
-- Rank IC 5d (Rank OLS): raw −0.0184 (t −2.73), total_cap_neutral **+0.0091**
-  (t 2.86), industry −0.0182, listing_age −0.0228, price −0.0168,
-  liquidity +0.0188, volatility −0.0209, total_cap_industry +0.0067 (t 3.31),
-  total_cap_industry_age +0.0019 (p 0.239), full controls +0.0070 (t 4.11).
-- Fama-MacBeth rank slopes: raw −0.0035 (t −7.69) → +cap +0.0017 (3.85) →
-  +industry +0.0017 (5.33) → full controls +0.0023 (8.76).
+- Rank IC 5d (Rank OLS, 2,430 daily cross-sections): raw −0.0184 (HAC t −2.70),
+  total_cap_neutral **+0.0084** (t 2.69), industry −0.0182 (t −3.05),
+  listing_age −0.0228 (t −3.39), price −0.0168 (t −2.51), liquidity +0.0188
+  (t 2.78), volatility −0.0209 (t −3.32), total_cap_industry +0.0067 (t 3.31),
+  total_cap_industry_age +0.0019 (t 1.18, p 0.239), full controls +0.0070
+  (t 4.11). 20d Rank IC: raw −0.0299 (t −2.11), total_cap +0.0131 (t 1.94),
+  total_cap_industry +0.0123 (t 2.79), total_cap_industry_age +0.0051
+  (t 1.41), full controls +0.0155 (t 4.57).
+- Fama-MacBeth rank slopes (once per day, 2,430 dates): raw −0.0035 (t −2.88)
+  → +cap +0.0017 (t 1.45) → +industry +0.0017 (t 2.00) → full controls +0.0023
+  (t 3.30). **Review fix**: the earlier version appended each daily FM
+  regression once per variant (10×/day), inflating HAC t by ~√10; slopes were
+  unchanged and t statistics here are post-fix.
 - Residual engine backtests (510 weekly overrides): raw +775.9%, total_cap
   −1.3%, industry +362.5%, listing_age +1193.7%, price +678.6%, liquidity −90.0%,
   volatility +446.0%, total_cap_industry +2.0%, total_cap_industry_age +13.7%,
   full controls −25.8%.
 - Collinearity: VIF cap 13.23; condition numbers 2.7 (cap) to 216.1 (full);
   algebraic identity max error 1.96e-6; missing-sample share 6.03% (P95 13.37%).
+- Residual distribution is reported separately by method (OLS/Huber
+  standardized-level residuals vs Rank-OLS percentile residuals; never pooled);
+  see `residual_distribution.by_method` in `exp11_neutralization.json`.
 - Verdict: H14 falsified (no same-sign independent alpha after total cap and
   liquidity controls).
 
@@ -365,7 +375,75 @@ data gap — must not be read as immunity.
 `exp12_matched_random_summary.parquet`, `exp12/` (1900 runs: 11 variants × 100
 nearest-neighbour seeds + 4 variants × 2 bucket sizes × 100 seeds).
 
-EXP12_PLACEHOLDER
+- Target C (min float cap 30): cumulative **+756.57%**, annualized +24.95%,
+  Sharpe 0.8984, MDD −48.34%. All 19 variant×method groups are complete
+  (1,900 runs, 0 failed; fingerprint `c2d87f4779693da5` after final clean rerun).
+- Cumulative-return result: in **all 19** variant×method groups the target beats
+  **100/100** seeds (target percentile 1.0; finite-sample one-sided empirical
+  p = 0.0099 = 1/101, not multiple-testing adjusted). Target Sharpe (0.898) is also
+  above the random mean in every group.
+
+| Match variables | Method | Runs | Random cum mean | Random median | Target pctile | Emp. p | Mean max abs SMD | Failure rate | Exact / 1st-var / uniform fallback | Unique outcomes |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---|---:|
+| full_market | uniform | 100 | −57.5% | −60.1% | 1.00 | 0.0099 | — | — | — | 100 |
+| total_cap | bucket20 | 100 | +77.7% | +71.8% | 1.00 | 0.0099 | 0.068 | 0.0% | 100% / 0% / 0% | 100 |
+| total_cap | bucket100 | 100 | +87.4% | +80.8% | 1.00 | 0.0099 | 0.020 | 0.0% | 100% / 0% / 0% | 100 |
+| total_cap | nearest | 100 | +80.6% | +80.8% | 1.00 | 0.0099 | 0.053 | 0.0% | — | 32 |
+| total_cap_industry | nearest | 100 | +177.2% | +177.2% | 1.00 | 0.0099 | 0.095 | 0.29% | — | 2 |
+| total_cap_listing_age | nearest | 100 | +151.7% | +151.7% | 1.00 | 0.0099 | 0.090 | 0.0% | — | 1 (deterministic) |
+| total_cap_industry_liquidity | nearest | 100 | +215.3% | +215.3% | 1.00 | 0.0099 | 0.176 | 0.33% | — | 1 (deterministic) |
+| total_cap_industry_liquidity | bucket20 | 100 | +94.4% | +90.1% | 1.00 | 0.0099 | 0.545 | 0.0% | 48.0% / 52.0% / 0% | 100 |
+| total_cap_industry_liquidity | bucket100 | 100 | +49.3% | +46.4% | 1.00 | 0.0099 | 0.787 | 0.0% | 4.4% / 95.6% / 0% | 100 |
+| float_cap | nearest | 100 | +131.7% | +131.7% | 1.00 | 0.0099 | 2.887 | 0.0% | — | 1 (deterministic) |
+| float_cap | bucket20 | 100 | +55.5% | +54.1% | 1.00 | 0.0099 | 3.325 | 0.0% | 100% / 0% / 0% | 100 |
+| float_cap | bucket100 | 100 | −30.4% | −29.8% | 1.00 | 0.0099 | 0.732 | 0.0% | 30.8% / 0% / 69.2% | 100 |
+| industry | nearest | 100 | −47.7% | −49.4% | 1.00 | 0.0099 | — | 0.0% | — | 100 |
+| industry | bucket20/100 | 100 each | −46.3% | −46.9% | 1.00 | 0.0099 | — | 0.0% | 99.9% / 0.1% / 0% | 100 |
+| liquidity | nearest | 100 | +86.7% | +86.5% | 1.00 | 0.0099 | 0.020 | 0.0% | — | 94 |
+| price | nearest | 100 | −69.2% | −69.0% | 1.00 | 0.0099 | 0.016 | 0.0% | — | 100 |
+| volatility | nearest | 100 | −52.3% | −52.3% | 1.00 | 0.0099 | 0.006 | 0.0% | — | 99 |
+| listing_age | nearest | 100 | −41.0% | −41.2% | 1.00 | 0.0099 | 0.070 | 0.0% | — | 30 |
+
+(Full detail: `exp12_matched_random.json`, `exp12_matched_random_runs.parquet`,
+`exp12_matched_random_summary.parquet`; every matched nearest-neighbour pick has
+distance ≤ `max_match_distance=0.25` (targets whose nearest candidate exceeds 0.25 are
+counted as unmatched in the failure rate; the engine metric is the max over rebalances);
+`mean_industry_mismatch_rate` 0–0.12% for industry-constrained variants.)
+
+Matching-quality findings (Q17/Q24):
+- **Failure / fallback**: nearest matching failure is ~0 (0.29–0.33% only for
+  `total_cap_industry` / `total_cap_industry_liquidity`). Bucket matching on
+  `float_cap` bucket100 falls back uniformly for **69.2%** of picks (100 quantiles
+  → ~50 names per bucket, too small for 30 targets); multi-variable
+  `total_cap_industry_liquidity` bucket20/100 has only **48.0% / 4.4%** exact
+  joint-cell picks (rest fall back to the first-variable bucket).
+- **SMD balance (raw levels)**: two-variable/liquidity/total-cap matched variants
+  are balanced (mean per-rebalance |SMD| ≤0.18 for all matching variables; 100% of
+  runs have mean |SMD|≤0.25 for total_cap all methods, total_cap_industry,
+  total_cap_listing_age, liquidity, price, volatility, listing_age, and
+  total_cap_industry_liquidity nearest). **`float_cap` matching is not balanced in
+  raw levels** (mean max |SMD| 2.89 nearest / 3.33 bucket20 / 0.73 bucket100; 0% of
+  runs ≤0.25): the bottom-30 float-cap targets have no common support with
+  bucket peers in raw float-cap units, so the float-cap variant cannot claim to
+  have ruled out that exposure.
+- **Determinism**: nearest matching is deterministic given the PIT cross-section
+  (seeds only break exact ties). 100 seeds collapse to **1 unique outcome** for
+  float_cap, total_cap_industry_liquidity and total_cap_listing_age nearest
+  (2 for total_cap_industry; 30–100 for the rest). Their empirical p is a single
+  deterministic matched-portfolio comparison, not 100 independent draws; genuine
+  stochastic draws are full_market and the bucket20/100 variants.
+- **`full_market` caveat**: uniform random from the full eligible universe includes
+  later-delisted names that C can never hold because they have zero float-share
+  data (the P0 gap), so its −57.5% mean is partly the same delisting drag seen in B;
+  it is not a clean same-universe benchmark. All `matched_random` variants require
+  finite `float_market_cap`, hence share C's float-covered universe.
+- **Interpretation**: on balanced observed style dimensions (total cap, industry,
+  liquidity, listing age, price, volatility), C's +756.6% remains far above matched
+  random portfolios (+80%~+215% for total-cap-based balanced variants; −69%~−41%
+  for price/volatility/age-only). Combined with exp11 (no same-sign independent
+  alpha after total-cap/industry controls) and the P0 gap, this suggests the
+  matched-random outperformance reflects the extreme small-float-cap tail plus
+  survivorship-filtered universe rather than a broad style-adjusted alpha.
 
 ## 15. Experiment 13 — multi-factor preliminary combinations
 

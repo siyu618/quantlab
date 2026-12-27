@@ -203,10 +203,40 @@ made during execution and are recorded here for transparency:
 6. **Shadow ledger:** exp14 write-once Phase 3.3 ledger with provenance
    classes; 0 true prospective records because warehouse latest bar is
    2026-12-23 and generation is 2026-12-26 (after the 2026-12-24 open).
-7. **Exp7 data-quality controls M/N** applied the same 4,955-symbol verified
-   set; documented as data-quality sensitivity, not a tradable strategy.
+7. **Exp7 data-quality controls M/N** applied the same verified/reliable set
+   (4,835 symbols after the review fix requiring both cninfo thresholds);
+   documented as data-quality sensitivity, not a tradable strategy.
 8. **Exp12 matching:** nearest-neighbour (max distance 0.25) and bucket
    (20/100 quantiles) methods for 4 variants + nearest for all 11 variants,
    100 seeds each; matching failure rate and SMD reported.
 9. **No pristine holdout / no parameter tuning:** all 2016–2025 results remain
    exploratory; all pre-declared grids retained including losses.
+10. **Batch matched_random target-factor fix (review P1):** `BatchContext`
+    omitted `match_target_factor` (e.g. `float_market_cap`) from requested
+    factor panels, leaving exp12 liquidity/price/volatility variants with empty
+    targets; `batch.py` now uses `config_factor_names()` (batch/single-run
+    parity), unit tests added, exp12 fully rerun (1,900 runs).
+11. **Audit verified-label logic (review P2):** `verified` now requires BOTH
+    cninfo thresholds (≥10 weekly observations AND ≥90% within 10% AND ≥80%
+    within 1%) or Tencent (≥5 obs AND ≥80% within 5%); symbol counts became
+    verified 4,835 / unknown 730; audit and exp7 rerun (exp7 M/N +754.2%).
+12. **Exp1 common universe scope (review P1):** restricted to SH/SZ
+    `stock_list` symbols plus delistings; rerun.
+13. **Exp11 Fama-MacBeth once per day (review P1):** earlier code appended each
+    daily cross-sectional FM regression inside the 10-variant loop (10×/day),
+    inflating HAC t by ~√10; fixed to once per day (2,430 dates), day-scoped
+    forward-return masks fixed after the move (`UnboundLocalError` regression),
+    residual distribution split by method (OLS/Huber levels vs Rank-OLS ranks,
+    never pooled); exp11 rerun.
+14. **Sidecar/cache validation (review P1):** `run_full_artifact` sidecar key
+    now includes an override-panel hash; `_run_tasks` validates config/override
+    hashes for existing run_ids; unit tests added.
+15. **Exp12 max matching distance (review P1):** engine accumulated
+    `distance_max` by summing per-rebalance maxima (values up to 69 instead of
+    ≤0.25); fixed to max with regression test
+    `test_matched_random_nearest_distance_max_is_max_not_sum`; summary also
+    reports first-variable bucket fallback rate; all groups rerun under final
+    clean fingerprint.
+16. **Report/Q&A updates:** hero/executive summary/Q17–Q18/section 24 reflect
+    exp12 matching quality (SMD balance, deterministic nearest matching,
+    fallback rates, full_market P0 caveat) and post-fix exp11 statistics.

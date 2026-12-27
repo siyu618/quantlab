@@ -227,7 +227,7 @@ replay). Observed wall-clock times (include panel/bar loading and artifact write
 | exp11 neutralisation (per-date loop + 10 engine runs) | 2,430 dates × 10 variants × 3 methods + 10 runs | 443–451 s | panel/loop dominates; engine adds ~40 s |
 | exp13 multi-factor preliminary | 8 full runs + style | 135–176 s | full artifact runs + char/correlation analysis |
 | exp14 shadow generation | 30 predictions | ~60 s | 2026 panel + write-once JSON |
-| exp12 matched random (1900 runs, 3 shards) | 1900 runs | EXP12_TIME_PLACEHOLDER | ~2–4 s/run warm; 3 parallel shards; JSONL records + NAV .npy |
+| exp12 matched random (1900 runs, 3 shards) | 1900 runs | ~41.5 min per shard (2,491–2,494 s; 3 shards in parallel; wall ~42 min) | ~2–4 s/run warm; JSONL records + NAV .npy; summary ~1–2 s |
 | independent reference recalculation (selection + replay) | 511 dates, 1,545 bars symbols | ~100–150 s | DuckDB read_parquet ASOF joins over standardized Parquet; excluded core modules |
 | report generation | 30+ sections | ~3–5 s | deterministic Plotly div ids |
 

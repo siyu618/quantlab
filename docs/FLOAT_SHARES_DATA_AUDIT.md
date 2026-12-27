@@ -61,8 +61,8 @@ uv run python scripts/run_phase3_3_audit.py run
    - 修复路径（未在 3.3 合入）：已实测 Tencent `stock_zh_a_hist_tx` 对退市股可返回日行情与换手率
      （例：sh600656 返回 60 行 2015-03-31..2016-05-11；sz000033 返回 30 行至 2017-07-06），
      可反推流通股本；但覆盖不完整（多为退市前最后一段），需在 Phase 3.5 做完整历史补全与双源校验。
-6. **质量标签**：`verified` 4,955 只（覆盖率导向，非收益导向：cninfo 周度 ≥10 个观测且 ≥90% 在 10% 内）；
-   `unknown` 610 只（活跃股 269 只含 12 只无日度流通股本及独立覆盖不足者 + delistings 中 341 只退市股全部标为 `unknown` 且 `has_daily_float=false`，其中 253 只为 2016+ 退市股）。标签定义与计数见 `float_shares_audit.json["quality_labels"]`。
+6. **质量标签**（覆盖率导向，非收益导向）：`verified` 4,835 只（cninfo 有效日口径周度 ≥10 个观测 **且** ≥90% 在 10% 内 **且** ≥80% 在 1% 内，或 Tencent ≥5 个观测且 ≥80% 在 5% 内）；
+   `unknown` 730 只（活跃股 389 只，含无日度流通股本或独立覆盖不足者 + delistings 中 341 只退市股全部标为 `unknown` 且 `has_daily_float=false`，其中 253 只为 2016+ 退市股）。标签定义与计数见 `float_shares_audit.json["quality_labels"]`。
 7. **抽取样本**：确定性种子 20261226；随机 260 只 + 分板块 36 只 + 退市 40 只（仅存在于 delistings）
    + C 曾持有 440 只 + 盈利 Top50 + 亏损 Top50 + 最低流通市值 50 只 + 股本大幅变化 50 只，
    合并去重后 **793 只**（其中 40 只来自 delistings，不在 stock_list 中）；每只股票观测覆盖 2016—2025。审计样本中 40 只退市股的比较观测数为 0（正因仓库无数据），

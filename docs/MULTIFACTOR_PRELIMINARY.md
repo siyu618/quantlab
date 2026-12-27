@@ -32,36 +32,39 @@ block bootstrap（block=20，300 次）、Fama-MacBeth（按日截面回归斜�
 
 | 中性化变体 | Rank IC | Rank ICIR | HAC t | p |
 |---|---:|---:|---:|---:|
-| raw | −0.0184 | −0.103 | −2.73 | 0.0064 |
-| total_cap_neutral | **+0.0091** | +0.087 | +2.86 | 0.0042 |
-| industry_neutral | −0.0182 | −0.107 | −3.05 | 0.0023 |
-| listing_age_neutral | −0.0228 | −0.125 | −3.39 | 0.0007 |
-| price_neutral | −0.0168 | −0.093 | −2.51 | 0.0119 |
-| liquidity_neutral | +0.0188 | +0.095 | +2.78 | 0.0054 |
-| volatility_neutral | −0.0209 | −0.114 | −3.32 | 0.0009 |
-| total_cap_industry_neutral | +0.0067 | +0.061 | +3.31 | 0.0009 |
-| total_cap_industry_age_neutral | +0.0019 | +0.016 | +1.18 | 0.2389 |
-| total_cap_industry_price_vol_amount_neutral | +0.0070 | +0.062 | +4.11 | <0.0001 |
+| raw | −0.0184 | −0.102 | −2.70 | 0.0070 |
+| total_cap_neutral | **+0.0084** | +0.103 | +2.69 | 0.0073 |
+| industry_neutral | −0.0182 | −0.116 | −3.05 | 0.0023 |
+| listing_age_neutral | −0.0228 | −0.128 | −3.39 | 0.0007 |
+| price_neutral | −0.0168 | −0.095 | −2.51 | 0.0119 |
+| liquidity_neutral | +0.0188 | +0.103 | +2.78 | 0.0054 |
+| volatility_neutral | −0.0209 | −0.126 | −3.32 | 0.0009 |
+| total_cap_industry_neutral | +0.0067 | +0.128 | +3.31 | 0.0009 |
+| total_cap_industry_age_neutral | +0.0019 | +0.045 | +1.18 | 0.2389 |
+| total_cap_industry_price_vol_amount_neutral | +0.0070 | +0.154 | +4.11 | <0.0001 |
 
-20 日 Rank IC（Rank OLS）：raw −0.0299（t=−2.11），total_cap +0.0131（t=1.94，p=0.053），
-total_cap_industry +0.0123（t=2.79），total_cap_industry_age +0.0051（t=1.41），
-full_controls +0.0155（t=4.57）。
+20 日 Rank IC（Rank OLS）：raw −0.0299（t=−2.11，p=0.035），total_cap +0.0131（t=1.94，p=0.053），
+total_cap_industry +0.0123（t=2.79，p=0.0053），total_cap_industry_age +0.0051（t=1.41，p=0.159），
+full_controls +0.0155（t=4.57，p<0.0001）。
 
 **方向解读**：原始 `log_float_market_cap` 的负 IC 表示“流通市值越小，未来 5/20 日收益越高”。
-控制总市值后，残差等价于 `log(float_ratio)`；其 Rank IC 转**正**（+0.0091）且显著：
+控制总市值后，残差等价于 `log(float_ratio)`；其 Rank IC 转**正**（+0.0084，HAC t=2.69）且显著：
 在相同总市值下，**流通比例越高（流通股本占比越高）未来收益反而略高**，
 “低流通比例独立溢价”不成立（与 exp2、FR2 双排序一致，H5 证伪）。
 加入行业/年龄/价格/波动率/流动性后，符号为正但经济幅度很小（Rank IC 0.002–0.009），
-Huber 稳健回归下 total_cap_industry_age 不显著（t=1.87，p=0.061；OLS p=0.726）。
+Huber 稳健回归下 total_cap_industry_age 不显著（t=0.98，p=0.33）。
 
 ### 1.3 Fama-MacBeth 截面回归斜率（Log 因子，按日回归后 HAC 平均）
 
 | 模型 | 变换 | 平均斜率 | HAC t | p |
 |---|---|---:|---:|---:|
-| M1 raw | level / rank | −0.0009 / −0.0035 | −6.40 / −7.69 | <0.0001 |
-| M2 + 总市值 | level / rank | +0.0003 / +0.0017 | 2.34 / 3.85 | 0.019 / 0.0001 |
-| M3 + 总市值 + 行业 | level / rank | +0.0003 / +0.0017 | 2.81 / 5.33 | 0.005 / <0.0001 |
-| M4 + 总市值+行业+年龄+价格+波动率+成交额 | level / rank | +0.0005 / +0.0023 | 5.07 / 8.76 | <0.0001 |
+| M1 raw | level / rank | −0.0009 / −0.0035 | −2.40 / −2.88 | 0.016 / 0.004 |
+| M2 + 总市值 | level / rank | +0.0003 / +0.0017 | 0.88 / 1.45 | 0.380 / 0.148 |
+| M3 + 总市值 + 行业 | level / rank | +0.0003 / +0.0017 | 1.05 / 2.00 | 0.294 / 0.046 |
+| M4 + 总市值+行业+年龄+价格+波动率+成交额 | level / rank | +0.0005 / +0.0023 | 1.92 / 3.30 | 0.055 / 0.001 |
+
+（Fama-MacBeth 回归每日截面只估计一次，2,430 日；审查修复前版本的截面回归在 10 个变体循环内重复追加 10 次/日，
+使 HAC t 值被放大约 √10 倍；修复后表中为正确 t 值，斜率不变。）
 
 同样显示：raw 的负斜率（小流通市值溢价）在控制总市值后转为**正**（较小幅度）；
 没有任何模型支持“控制总市值和低流动性后，流通市值仍具有同向独立预测能力”。
