@@ -1,9 +1,10 @@
 # Phase 3.3 Progress — Float Market Cap Strategy Validation
 
-**Status (2026-12-26 23:15 CST):** all code + docs implemented; exp0–exp14 complete except
-exp12 (matched random, 3 shards running ~30% at 23:13; ETA ~25 min) and exp12 summary;
-report regeneration + independent review + final push pending.
-**Branch:** `siyu618/phase3-3-float-cap` (base `44857db`, commits through `21b5cff`+).
+**Status (2026-12-27 08:46 CST):** all code + docs implemented; exp0–exp14 complete except
+exp12 rerun (fixed batch matched_random target-factor bug; 3 shards running under clean
+fingerprint `b81f68cc15d4d97a`, ~78 min ETA) and exp12 summary; report regeneration +
+independent review + final push pending.
+**Branch:** `siyu618/phase3-3-float-cap` (base `44857db`, commits through `e67e340`).
 **Data:** `/Users/zhiyutian/quantlab/data`, `dv_2718f96460ed`; artifacts
 `/Users/zhiyutian/quantlab/artifacts`.
 
@@ -15,22 +16,26 @@ report regeneration + independent review + final push pending.
 | 1 | Freeze plan: design doc + progress + config | done | `docs/PHASE3_3_DESIGN.md`, `configs/experiments/phase3_3.yaml` |
 | 2 | P0 float-share audit & PIT checks | done (clean 79e4) | `audit.json`, `float_shares_audit.json`; delisted coverage gap documented; truncation fixed & verified identical |
 | 3 | Experiment 0 exact reproduction | done (clean 79e4) | A/B/C diff ≤1e-9; `reference_exact_match=true`; preserved `preserved/exp0_reproduction_fingerprint_388a.json` |
-| 4 | Experiments 1–13 | exp1–11,13 done (clean 79e4); exp12 running | exp12 1900 tasks / 3 shards; summary pending |
+| 4 | Experiments 1–13 | exp1–11,13 done (clean 79e4); exp12 rerunning (clean b81f) | fixed batch matched_random target factor (liquidity/price/volatility were empty); 1900 tasks / 3 shards; summary pending |
 | 5 | Shadow / prospective (exp14) | done (clean 79e4) | 30 predictions; 24 historical_replay, 6 backfilled_post_target, 0 true_prospective |
-| 6 | Chinese HTML report + summary | grep pending | report code updated (core conclusions section, delisted gap, Q&A); regenerate after exp12 |
+| 6 | Chinese HTML report + summary | pending | report code updated (core conclusions section, delisted gap, Q&A, exp12 matching quality); regenerate after exp12 |
 | 7 | Independent review + reference recalculation | reference done; reviewer running | `scripts/verify_phase33_reference.py`: 511/511 Top30 exact, 10,875/10,875 trades exact, NAV diff 2e-9; `independent_reference_check.json` exists |
 | 8 | Docs, skills, push & `git ls-remote` verify | docs mostly written; pending final updates/push | remaining: RESULTS, REVIEW, PERF append, report inspect, push |
 
 ## Fingerprints & cache hygiene
 
-- Clean implementation fingerprint (current commits, docs-only commits do not change it):
-  `79e428202ad212e5` (engine_hash `4a82820aa24ff7e1`).
-- Earlier fingerprints: `388a784d865582d4` (through `9366e9b`), `74f36c5d5db99605`
+- Clean implementation fingerprint of exp12 rerun (commits `780084f` + `e67e340`, docs-only
+  commits do not change it): `b81f68cc15d4d97a`. Changes only `batch.py` matched_random
+  factor-name wiring + `phase33_groups.py` summary metrics; non-matched-random engine
+  results are numerically unchanged.
+- Earlier clean fingerprints: `79e428202ad212e5` (engine_hash `4a82820aa24ff7e1`; exp0–11,
+  13, 14 artifacts), `388a784d865582d4` (through `9366e9b`), `74f36c5d5db99605`
   (truncation-comparison edit dirty), `1ed111a9f69243be`/`7755d5319289af52` (dirty during
   scripts/audit edits), `bd68440a40abecb9` (pre-e07a429 exp2 invalid rows).
-- All final artifacts listed below were regenerated under `79e428202ad212e5`
-  (exp0, audit, exp1, exp2, exp3, exp4, exp5, exp6, exp7, exp8, exp9, exp10,
-  exp11, exp13, exp14). exp3/exp4/audit were re-run after their fixes.
+- All exp0–11, 13, 14 artifacts were regenerated under `79e428202ad212e5`
+  (exp3/exp4/audit were re-run after their fixes). exp12 is rerun under
+  `b81f68cc15d4d97a` (the batch fix only touches matched_random selection input
+  wiring; exp0 reproduction will be re-verified under b81f after exp12).
 
 ## Key findings (final)
 
@@ -81,10 +86,11 @@ report regeneration + independent review + final push pending.
 
 ## Pending / next actions
 
-1. Finish exp12 (3 shards), run `uv run quantlab phase33 run --groups exp12` summary;
-   inspect matching quality (failure rate, SMD) and answer Q17/Q24.
-2. Regenerate report + summary after exp12; inspect with headless Chrome; verify
-   byte-identical regeneration.
+1. Finish exp12 rerun under clean `b81f68cc15d4d97a` (3 shards; started 2026-12-27 08:45 CST),
+   run `uv run quantlab phase33 run --groups exp12` summary; inspect matching quality
+   (failure rate, SMD, deterministic-nearest flag, fallback rate) and answer Q17/Q24.
+2. Re-verify exp0 under `b81f` (should be identical numbers); regenerate report + summary;
+   inspect with headless Chrome; verify byte-identical regeneration.
 3. Incorporate independent reviewer findings; fix P0/P1 and rerun affected experiments.
 4. Write `PHASE3_3_RESULTS.md`, `PHASE3_3_REVIEW.md`; append PERFORMANCE; update docs with
    exp12 numbers; final full `pytest -q` + `ruff check .`; commit; push; `git ls-remote`.

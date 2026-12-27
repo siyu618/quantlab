@@ -53,6 +53,8 @@ PIT join、股票池过滤、排序、订单/费用/T+1/涨跌停/整手/现金�
 | 10 | P2 | exp1 审计断言 `sample_symbols` 不计入 delistings 退市股（753 而非 793） | 抽样样本数报告不一致 | payload 增加 `symbols`（793）/`symbols_in_stock_list`（753）/`symbols_delisted_not_in_stock_list`（40）；重跑 audit |
 | 11 | P2 | `quality_labels` 未包含退市股 | 质量标签低估 unknown 数量 | delistings 341 只全部标 `unknown`、`has_daily_float=false`、`is_delisted=true`（unknown 610） |
 | 12 | P2 | report 核心结论/Q&A 文案与最终结果不一致（低流通比例/次新股“是核心来源”等归因过强） | 报告可能误导 | 重写报告核心结论节、§5/§6/§7/§28/§29/§30 与 22 问答案，全部改为数据驱动；增加“退市股缺口”专节与 Q17 匹配质量说明 |
+| 13 | P1 | **batch 路径 matched_random 未请求目标因子参考面板**：`BatchContext.run_backtest` 的 `_names` 漏加 `config.match_target_factor`（单跑 runner 已包含）；当匹配变量不是 share-structure 参考因子（`amount_mean_20`/`raw_close`/`volatility_20`）时 `factor_reference=None`，`float_market_cap` 全为空 → `avail` 为空 → exp12 的 liquidity/price/volatility 三个最近邻变体全部空仓（累计 0.0%，`targets=0`） | exp12 三个风格匹配随机对照无效（原首轮 434/634 检查发现） | `batch.py` 抽出 `config_factor_names()` 并加入 `match_target_factor`；单元测试 `test_batch_config_factor_names_include_matched_random_target` 校验 batch 与单跑一致；新指纹 `b81f68cc15d4d97a`，exp12 全量重跑（旧指纹记录不重用，保留于 results.jsonl/meta implementation_history） |
+| 14 | P1 | 最近邻匹配在距离唯一时是确定性的（jitter 只破平局）：`float_cap`/`liquidity`/`price` 等变体 100 个 seed 产生同一组合，经验 p 退化 | 若把 100 个 seed 当作 100 次独立随机抽样会高估显著性 | 不改变匹配定义；在 exp12 汇总中新增 `n_unique_cumulative_outcomes`、`deterministic_single_outcome`、`mean_industry_mismatch_rate`、`mean_pick_rate`，并在 notes/报告 §24 与 Q17 明确说明最近邻为确定性基准、随机零分布以 full_market 与 bucket20/100 变体为准；SMD 按原始水平计算，极端尾部匹配 SMD 可能 >0.25 |
 
 （所有重跑均在干净实现指纹 `79e428202ad212e5` 下完成；旧指纹产物被自动失效/忽略，
 `artifacts/experiments/phase3_3/preserved/` 保留修复前 exp0 与 exp1 JSON 以便追溯。）
