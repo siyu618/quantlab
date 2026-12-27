@@ -298,3 +298,25 @@ def test_batch_context_reference_kinds_cover_share_structure_factors() -> None:
         assert f in REFERENCE_FACTOR_KINDS
     for f in ("float_ratio", "restricted_ratio", "share_change_60d"):
         assert f in FLOAT_DAILY_FACTOR_KINDS
+
+
+def test_batch_config_factor_names_include_matched_random_target() -> None:
+    """Regression: batch matched_random must request the target factor's PIT
+    reference (e.g. float_market_cap) even when matching variables are
+    non-reference factors (amount_mean_20 / raw_close / volatility_20 / industry)."""
+    from quantlab.experiments.batch import config_factor_names
+    from quantlab.portfolio.config import PortfolioConfig
+    from quantlab.portfolio.runner import _config_factor_names
+
+    for var in ("amount_mean_20", "raw_close", "volatility_20", "industry", "market_cap"):
+        cfg = PortfolioConfig(
+            strategy="matched_random",
+            factor="",
+            match_variables=(var,),
+            match_target_factor="float_market_cap",
+        )
+        names = config_factor_names(cfg)
+        assert "float_market_cap" in names
+        if var != "industry":
+            assert var in names
+        assert sorted(names) == sorted(_config_factor_names(cfg))

@@ -112,6 +112,26 @@ FLOAT_DAILY_FACTOR_KINDS: frozenset[str] = frozenset({
 })
 
 
+def config_factor_names(config: PortfolioConfig) -> list[str]:
+    """Factor names whose PIT panels a config needs (batch + single-run parity).
+
+    ``matched_random`` needs every matching variable *and* the target factor
+    (e.g. ``float_market_cap``) in the factor reference; otherwise the target
+    factor has no share reference and every candidate is filtered out.
+    """
+    from quantlab.strategies.registry import strategy_spec as _strategy_spec
+
+    spec = _strategy_spec(config.strategy)
+    names = [config.factor] if config.factor else []
+    if spec.selection_mode == "matched_random":
+        names += [v for v in config.match_variables if v != "industry"]
+        names.append("amount_mean_20")
+        names.append(config.match_target_factor or "amount_mean_20")
+    elif spec.selection_mode == "double_sort":
+        names += [config.double_sort_primary_factor, config.double_sort_secondary_factor]
+    return names
+
+
 class BatchContext:
     """Shared read-only warehouse inputs + engine caches for one window."""
 
@@ -225,14 +245,7 @@ class BatchContext:
         from quantlab.strategies.registry import strategy_spec as _strategy_spec
 
         _spec = _strategy_spec(config.strategy)
-        _names = [config.factor] if config.factor else []
-        if _spec.selection_mode == "matched_random":
-            _names += [v for v in config.match_variables if v != "industry"]
-            _names.append("amount_mean_20")
-        elif _spec.selection_mode == "double_sort":
-            _names += [
-                config.double_sort_primary_factor, config.double_sort_secondary_factor
-            ]
+        _names = config_factor_names(config)
         _ref_kinds = REFERENCE_FACTOR_KINDS
         _float_kinds = FLOAT_DAILY_FACTOR_KINDS
         need_ref = any(n in _ref_kinds for n in _names)
