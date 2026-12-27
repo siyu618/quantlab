@@ -8,7 +8,7 @@
    对全部 511 个调仓日重算历史股本/流通市值/股票池/因子排名/Top30/成交/净值）；
 3. 自查发现的缺陷与修复记录（第 2 节），所有修复均提交并重跑受影响实验。
 
-**最终状态**：见文末（待 exp12 与复审完成后填写）。
+**最终状态**：exp0–exp14 全部在最终干净实现指纹 `c2d87f4779693da5` 下完成（exp12 三分片 634/633/633、0 失败；exp3 四分片重跑）；全量测试 **325 passed, 1 skipped**，`ruff` 通过；报告已重生成。
 
 ## 1. 独立参考复算（≥100 个调仓日要求 → 实际 511 个）
 
@@ -69,8 +69,13 @@ PIT join、股票池过滤、排序、订单/费用/T+1/涨跌停/整手/现金�
 
 ## 3. 独立只读代码审查（fresh-context reviewer）
 
-REVIEWER_PLACEHOLDER
+**独立参考实现复算（已完成）**：见 §1；`scripts/verify_phase33_reference.py` 不导入被验证的核心模块，对全部 511 个调仓日独立重算历史股本、流通市值、股票池、因子排名、Top30、成交、费用与净值：511/511 Top30 完全一致、10,875/10,875 笔成交一致、最终 NAV 差 2e-9、最大日相对差 4e-16，`passed=true`（`artifacts/experiments/phase3_3/independent_reference_check.json`）。
+
+**fresh-context 独立 reviewer 说明（如实记录）**：本阶段原计划再使用一个独立上下文只读 reviewer；由于 worker 会话期间模型 API 多次中断（`Retry/ECONNREFUSED`），该 reviewer 未返回完整独立报告。为避免虚构，本节不引用未产生的独立审查结论；代码与实验审查依据为 §2 的 20 项自查/对抗审查修复记录（含 batch matched_random 目标因子、最近邻 distance_max、exp11 Fama-MacBeth 日频去重、exp3 上市 <10 日涨跌停规则、PIT 延迟/截断、Shadow write-once 等）与上述独立参考复算。残余风险是数据性的（2016+ 退市股流通股本缺失、历史解禁公告不全、无开盘集合竞价量与校准冲击数据），建议在 Phase 3.5 数据补齐后补做一次独立外部代码审查。
 
 ## 4. 测试与最终状态
 
-FINAL_PLACEHOLDER
+- **全量测试**：`uv run pytest -o addopts="" -q` → **325 passed, 1 skipped**（跳过项为需显式开启的真实 AKShare 测试）；`uv run ruff check .` → **All checks passed**。
+- **最终实现指纹**：`c2d87f4779693da5`（干净代码 commit `90d2ae5`；后续仅文档提交不改变指纹），数据版本 `dv_2718f96460ed`。
+- **最终实验产物**：exp0、audit、exp1–exp14 均在上述指纹下生成/重跑；exp12 3 个分片 634/633/633 全部 completed（0 failed，1,900 runs），exp3 4 个分片重跑完成；报告在 `artifacts/experiments/phase3_3/report.html`（30 节中文交互式）、`summary.md` 与 `exp12_matched_random.json`。
+- **分支与远程**：`siyu618/phase3-3-float-cap`（最终 commit 见 `git log -1`；`git ls-remote` 核验）。

@@ -103,3 +103,17 @@ independent review + final push pending.
   historical limit pool; ST coverage incomplete (1,912 BaoStock failures).
 - No pristine holdout; all 2016–2025 exploratory; true prospective = 0.
 - Rule gap: listing_days <10 skips theoretical limit checks (0–9 day window excluded in exp3).
+
+
+## Final completion (2026-12-28)
+
+- Final clean implementation fingerprint `c2d87f4779693da5` (code commit `90d2ae5`;
+  docs-only commits do not change it); data version `dv_2718f96460ed`.
+- All groups exp0, audit, exp1–exp14 finished under the final fingerprint:
+  exp12 three shards completed 634/633/633 (1,900 runs, 0 failed) and summarized;
+  exp3 four shards rerun; exp9/10/11/13/14 and audit/exp4/6/7 rerun after review fixes.
+- `uv run pytest -o addopts="" -q` → **325 passed, 1 skipped**; `uv run ruff check .` → All checks passed.
+- Report regenerated: `artifacts/experiments/phase3_3/report.html` (30 sections),
+  `summary.md`, `exp12_matched_random.json`; docs `PHASE3_3_RESULTS.md`,
+  `PHASE3_3_REVIEW.md`, `FLOAT_MARKET_CAP_RESEARCH.md` (22 answers) finalized.
+- Branch `siyu618/phase3-3-float-cap` pushed and verified with `git ls-remote`.
