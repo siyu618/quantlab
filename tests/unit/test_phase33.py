@@ -363,3 +363,14 @@ def test_assign_quality_label_requires_both_cninfo_thresholds() -> None:
     assert assign_quality_label(cn_r=None, tc_r=tc, is_estimated=False, has_daily_float=True) == "verified"
     assert assign_quality_label(cn_r=cn2, tc_r=None, is_estimated=True, has_daily_float=True) == "estimated"
     assert assign_quality_label(cn_r=cn2, tc_r=None, is_estimated=False, has_daily_float=False) == "unknown"
+
+
+def test_matched_bucket_quality_counts_fallbacks_and_shortfall() -> None:
+    from quantlab.experiments.phase33_groups import _matched_picked_total, _matched_unmatched
+
+    mr = {"exact": 28, "fallback_first_var": 1, "fallback_uniform": 1, "targets": 30}
+    assert _matched_picked_total(mr) == 30.0
+    assert _matched_unmatched(mr, 30.0, 30.0) == 0.0
+    mr2 = {"exact": 20, "fallback_first_var": 0, "fallback_uniform": 0, "targets": 30}
+    assert _matched_picked_total(mr2) == 20.0
+    assert _matched_unmatched(mr2, 20.0, 30.0) == 10.0

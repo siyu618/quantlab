@@ -16,6 +16,8 @@ import numpy as np
 import plotly.graph_objects as go
 import polars as pl
 
+from quantlab.errors import QuantlabError
+from quantlab.experiments.fingerprint import compute_implementation_fingerprint
 from quantlab.experiments.phase33 import exp_out
 from quantlab.report.phase31_html import (
     CSS,
@@ -95,6 +97,34 @@ def _load_all(store: DataStore, exp: dict[str, Any]) -> dict[str, Any]:
         "exp13": _load_json(out / "exp13_multifactor.json"),
         "exp14": _load_json(out / "exp14_shadow.json"),
     }
+    fps = sorted(
+        {
+            str(v.get("implementation_fingerprint"))
+            for v in D.values()
+            if isinstance(v, dict) and v.get("implementation_fingerprint")
+        }
+    )
+    dvs = sorted(
+        {
+            str(v.get("data_version"))
+            for v in D.values()
+            if isinstance(v, dict) and v.get("data_version")
+        }
+    )
+    if len(fps) > 1:
+        raise QuantlabError(f"mixed implementation fingerprints in Phase 3.3 artifacts: {fps}")
+    if len(dvs) > 1:
+        raise QuantlabError(f"mixed data versions in Phase 3.3 artifacts: {dvs}")
+    cur_dv = store.compute_data_version(record=False)
+    if dvs and dvs != [cur_dv]:
+        raise QuantlabError(f"artifact data_version {dvs} != current warehouse data_version {cur_dv}")
+    cur_fp = compute_implementation_fingerprint().fingerprint
+    if fps and fps != [cur_fp]:
+        raise QuantlabError(
+            f"artifact implementation fingerprint {fps} != current clean implementation fingerprint {cur_fp}; rerun experiments before generating the report"
+        )
+    D["artifact_fingerprints"] = fps
+    D["artifact_data_versions"] = dvs
     # NAV series for A/B/C
     navs: dict[str, dict[str, Any]] = {}
     e0 = D.get("exp0") or {}
@@ -160,7 +190,9 @@ def _hero(D: dict[str, Any]) -> str:
         "<div class='hero'><h1>" + _esc(TITLE) + "</h1>"
         f"<p class='subtitle'>{_esc(SUBTITLE)}</p>"
         "<p class='warn'>研究阶段：探索性（2016—2025 已在 Phase 2/3/3.1/3.2 反复查看；2026 行情已入库）。"
-        "所有结论仅用于证伪与归因，不构成投资建议；未使用任何付费/公司内部数据；未连接券商、未实盘。</p>"
+        "所有结论仅用于证伪与归因，不构成投资建议；未使用任何付费/公司内部数据；未连接券商、未实盘。"
+        f" 制品实现指纹：{_esc(', '.join(D.get('artifact_fingerprints') or []))}；"
+        f"数据版本：{_esc(', '.join(D.get('artifact_data_versions') or []))}。</p>"
         + _kv_table(rows)
         + "<p class='muted'>首页优先回答：756.57% 的历史累计收益在原始冻结数据/配置/代码下可精确复现，"
         "但 P0 审计发现 2016 年后退市股票完全缺少流通股本数据：最小流通市值策略因数据缺失从未持有这些退市股，"
@@ -1267,13 +1299,17 @@ def _s29(D: dict[str, Any]) -> str:
     def _ul(xs: list[str]) -> str:
         return "<ul>" + "".join(f"<li>{_esc(x)}</li>" for x in xs) + "</ul>"
 
+    excl50 = next(
+        (r for r in (e5.get("exclusion_fixed_pnl") or []) if int(r.get("exclude_top_n", 0)) == 50),
+        None,
+    )
     return (
         "<h3>已验证事实</h3>" + _ul(verified)
         + "<h3>数据支持的假设</h3>" + _ul(supported)
         + "<h3>未验证假设</h3>" + _ul(unverified)
         + "<h3>无法识别的结论</h3>" + _ul(unidentifiable)
         + f"<p class='muted'>ST/退市过滤（控制C）累计：{_pct((ctrl.get('C') or {}).get('cumulative_return'))}；"
-        f"事后剔除盈利最高50只后剩余累计：{_pct(((e5.get('exclusion_fixed_pnl') or [{}])[-1] or {}).get('residual_cumulative_return'))}。</p>"
+        f"事后剔除盈利最高50只后剩余累计：{_pct((excl50 or {}).get('residual_cumulative_return'))}（固定历史损益剔除，使用未来信息，仅归因）。</p>"
     )
 
 

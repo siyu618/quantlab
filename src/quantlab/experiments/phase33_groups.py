@@ -896,6 +896,25 @@ def run_exp4(
             )
             event_rows.append(m)
 
+    def _cluster_t_by_date(vals: np.ndarray, groups: list[dt.date]) -> float | None:
+        """One-way cluster-robust t statistic clustering by event date (events on
+        the same calendar date share cross-sectional shocks; a plain iid/HAC t over
+        the unordered event cross-section overstates significance)."""
+        n = len(vals)
+        if n < 2:
+            return None
+        mean = float(np.mean(vals))
+        sums: dict[dt.date, float] = {}
+        for v, g in zip(vals, groups, strict=True):
+            sums[g] = sums.get(g, 0.0) + (float(v) - mean)
+        ng = len(sums)
+        if ng < 2:
+            return None
+        var = (ng / (ng - 1.0)) * sum(s * s for s in sums.values()) / (n * n)
+        if var <= 0:
+            return None
+        return float(mean / math.sqrt(var))
+
     # aggregate event stats by source & category
     def _agg(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not rows:
@@ -906,18 +925,25 @@ def run_exp4(
                 "pre60_excess_0", "pre20_excess_0", "pre5_excess_0", "post_0_excess_5", "post_0_excess_20", "post_0_excess_60",
                 "volume_20d_after_over_before", "amount_20d_after_over_before"]
         for (src, cat), g in df.group_by(["source", "event_category"]):
-            r = {"source": src, "event_category": cat, "n_events": int(g.height)}
+            r = {"source": src, "event_category": cat, "n_events": int(g.height), "n_event_dates": int(g["event_date"].n_unique())}
             for k in keys:
                 if k not in g.columns:
                     continue
-                vals = g[k].cast(pl.Float64).drop_nulls().to_numpy()
-                vals = vals[np.isfinite(vals)]
+                kv = g.select([pl.col(k).cast(pl.Float64), pl.col("event_date")]).drop_nulls(k)
+                if kv.height == 0:
+                    continue
+                arr = kv[k].to_numpy()
+                dts = kv["event_date"].to_list()
+                mask = np.isfinite(arr)
+                vals = arr[mask]
+                groups = [dts[i] for i in np.flatnonzero(mask)]
                 if len(vals) == 0:
                     continue
                 nw = newey_west_tstat(vals, lag=5)
                 r[f"{k}_mean"] = float(np.mean(vals))
                 r[f"{k}_median"] = float(np.median(vals))
                 r[f"{k}_t"] = nw["t"]
+                r[f"{k}_t_cluster_date"] = _cluster_t_by_date(vals, groups)
             out_rows.append(r)
         return sorted(out_rows, key=lambda x: (str(x["source"]), str(x["event_category"])))
 
@@ -982,9 +1008,13 @@ def run_exp4(
                 n_total += 1
                 ord_d = dd.toordinal()
                 dates = ev_dates.get(sym, [])
-                pos = bisect.bisect_left(dates, ord_d)
-                d_next = (_row_of_ord(dates[pos]) - di) if pos < len(dates) else None
-                d_prev = (di - _row_of_ord(dates[pos - 1])) if pos > 0 else None
+                # an event dated on the signal day is already effective/observable at
+                # that close: strictly-future events drive d_next, and a same-day event
+                # yields d_prev = 0 (post bucket), never pre_unlock_5_to_0.
+                pos_prev = bisect.bisect_right(dates, ord_d) - 1
+                pos_next = pos_prev + 1
+                d_next = (_row_of_ord(dates[pos_next]) - di) if pos_next < len(dates) else None
+                d_prev = (di - _row_of_ord(dates[pos_prev])) if pos_prev >= 0 else None
                 # use the nearest event only (if tied, prefer pre)
                 bucket = "other_no_near_event"
                 if d_next is not None and (d_prev is None or d_next <= d_prev):
@@ -1048,6 +1078,8 @@ def run_exp4(
             "All event windows are post-hoc event studies; historical float-share change events and unlock announcements are NOT used as selection signals.",
             "Returns use adjusted closes (total-return proxy); excess subtracts the equal-weight eligible-universe return over the same calendar window.",
             "Event date = first valid bar on/after the share-change effective date / unlock date.",
+            "Event-date clustering: *_t is the legacy Newey-West t over the unordered event cross-section (ignores same-day clustering; overstated); *_t_cluster_date is the one-way cluster-robust t clustering by event date and is the preferred inference.",
+            "For C before/after attribution, an event dated on the signal day counts as d_prev=0 (post bucket); only strictly later events drive pre-window distances.",
             "Volume/amount change = mean 20 trading days after / mean 20 trading days before.",
         ],
         **_fp_meta(),
@@ -1444,17 +1476,16 @@ def _forced_no_sell_stress(
             if exit_price is None:
                 exit_price = entry
                 exit_i = target_i
-            # days i0..exit_i-1 marked at close; day exit_i at open; thereafter constant
+            # daily incremental MTM: unrealized P&L relative to the blocked sale
+            # price is a flow accrued each day (never a level added repeatedly).
+            # On the delayed exit day the remaining difference to the exit open is added.
+            prev_mk = entry
             for j in range(i0, min(exit_i, len(dates))):
                 mk = close_map.get(sym, {}).get(dates[j])
                 if mk is not None and mk > 0:
-                    delta_daily[j] += shares * (mk - entry)
-            delta_daily[min(exit_i, len(dates) - 1)] += shares * (exit_price - entry)
-            if exit_i + 1 < len(dates):
-                # remove the mark-to-market at exit day close (already realized at open)
-                mk_exit = close_map.get(sym, {}).get(dates[exit_i])
-                if mk_exit is not None and mk_exit > 0:
-                    delta_daily[exit_i] -= shares * (mk_exit - entry)
+                    delta_daily[j] += shares * (mk - prev_mk)
+                    prev_mk = mk
+            delta_daily[min(exit_i, len(dates) - 1)] += shares * (exit_price - prev_mk)
         nav = nav0 + np.cumsum(delta_daily)
         rets = nav[1:] / nav[:-1] - 1.0
         peak = np.maximum.accumulate(nav)
@@ -1587,20 +1618,22 @@ def run_exp6(
         sub = daily.filter((pl.col("date") >= s) & (pl.col("date") <= e))
         if sub.height < 2:
             continue
+        idx_s = int(np.searchsorted(np.asarray(dates), s, side="left"))
+        prev_nav = float(nav[idx_s - 1]) if idx_s > 0 else float(sub["nav"][0])
         nv = sub["nav"].to_numpy().astype(np.float64)
         rr = sub["ret"].to_numpy().astype(np.float64)
-        peak = np.maximum.accumulate(nv)
-        ann = float((nv[-1] / nv[0]) ** (252.0 / max(len(nv), 1)) - 1.0)
+        peak = np.maximum.accumulate(np.concatenate(([prev_nav], nv)))[1:]
+        ann = float((nv[-1] / prev_nav) ** (252.0 / max(len(nv), 1)) - 1.0) if prev_nav > 0 else None
         vol = float(np.std(rr, ddof=1) * np.sqrt(252.0)) if len(rr) > 1 else None
         phases.append(
             {
                 "name": ph["name"],
                 "start": str(s),
                 "end": str(e),
-                "cumulative_return": float(nv[-1] / nv[0] - 1.0),
+                "cumulative_return": float(nv[-1] / prev_nav - 1.0) if prev_nav > 0 else None,
                 "annualized_return": ann,
                 "annualized_volatility": vol,
-                "sharpe": float(ann / vol) if vol else None,
+                "sharpe": float(ann / vol) if ann is not None and vol else None,
                 "max_drawdown": float(np.min(nv / peak - 1.0)),
             }
         )
@@ -1682,10 +1715,18 @@ def run_exp6(
     rej_p = rejected.filter((pl.col("date") >= ps) & (pl.col("date") <= pe)) if rejected.height else rejected
     ord_p = orders.filter((pl.col("date") >= ps) & (pl.col("date") <= pe)) if orders.height else orders
     tr_p = trades.filter((pl.col("date") >= ps) & (pl.col("date") <= pe)) if trades.height else trades
+    idx_ps = int(np.searchsorted(np.asarray(dates), ps, side="left"))
+    prev_nav_ps = (
+        float(nav[idx_ps - 1]) if idx_ps > 0 else (float(p_daily["nav"][0]) if p_daily.height else None)
+    )
     crisis = {
         "period": {"start": str(ps), "end": str(pe)},
-        "return": float(p_daily["nav"][-1] / p_daily["nav"][0] - 1.0) if p_daily.height > 1 else None,
-        "start_nav": float(p_daily["nav"][0]) if p_daily.height else None,
+        "return": (
+            float(p_daily["nav"][-1] / prev_nav_ps - 1.0)
+            if p_daily.height and prev_nav_ps is not None and prev_nav_ps > 0
+            else None
+        ),
+        "start_nav": float(prev_nav_ps) if prev_nav_ps is not None else None,
         "end_nav": float(p_daily["nav"][-1]) if p_daily.height else None,
         "min_daily_return": float(p_daily["ret"].min()) if p_daily.height else None,
         "daily_rows": day_rows,
@@ -1697,7 +1738,7 @@ def run_exp6(
             for r in (rej_p.group_by("reason").len().rename({"len": "count"}).to_dicts() if rej_p.height else [])
         },
         "actual_fill_rate_orders": float(tr_p.height / ord_p.height) if ord_p.height else None,
-        "note": "Daily stock decline/limit-down approximate using raw close-to-close returns and board thresholds (10% main, 20% ChiNext/STAR); suspended counted when the symbol has no bar that day. Theoretical limit model, no historical limit prices.",
+        "note": "Daily stock decline/limit-down approximate using raw close-to-close returns and board thresholds (10% main, 20% ChiNext/STAR); suspended counted when the symbol has no bar that day. Theoretical limit model, no historical limit prices. Period return/max-drawdown include the first in-window trading day return from the prior close (start_nav = prior close).",
     }
 
     # stress tests
@@ -1795,14 +1836,25 @@ def run_exp7(
     # derive share-quality symbol subsets from audit output if available
     audit_dir = Path(store.settings.artifacts_dir) / "research" / "phase3_3" / "audit"
     qual_path = audit_dir / "symbol_quality.parquet"
-    qual = pl.read_parquet(qual_path) if qual_path.exists() else pl.DataFrame()
+    if not qual_path.exists():
+        raise QuantlabError(
+            "exp7 controls M/N require the Phase 3.3 share-quality table "
+            f"({qual_path}); run `quantlab phase33 run --groups audit` "
+            "(or `python scripts/run_phase3_3_audit.py run`) first"
+        )
+    qual = pl.read_parquet(qual_path)
+    if qual.height == 0:
+        raise QuantlabError(f"exp7 share-quality table is empty: {qual_path}")
     rel_syms: tuple[str, ...] = ()
     ver_syms: tuple[str, ...] = ()
-    if qual.height:
-        rel_df = qual.filter((pl.col("quality_label") != "unknown") & pl.col("has_daily_float") & ~pl.col("is_estimated_total_shares"))
-        ver_df = qual.filter(pl.col("quality_label") == "verified")
-        rel_syms = tuple(sorted(rel_df["symbol"].to_list()))
-        ver_syms = tuple(sorted(ver_df["symbol"].to_list()))
+    rel_df = qual.filter((pl.col("quality_label") != "unknown") & pl.col("has_daily_float") & ~pl.col("is_estimated_total_shares"))
+    ver_df = qual.filter(pl.col("quality_label") == "verified")
+    rel_syms = tuple(sorted(rel_df["symbol"].to_list()))
+    ver_syms = tuple(sorted(ver_df["symbol"].to_list()))
+    if not rel_syms or not ver_syms:
+        raise QuantlabError(
+            "exp7 M/N share-quality filter produced an empty symbol set; refusing to run the unfiltered universe"
+        )
     need_override = False
     for cid in sorted(controls):
         cfg_over: dict[str, Any] = {}
@@ -1934,6 +1986,7 @@ def run_exp7(
         "notes": [
             "One-variable-at-a-time filters on the C baseline; PIT filters only (signal-date close, trailing bars, trailing reversal/volatility, ST intervals, listing age, 60d share change).",
             "M/N restrict the universe using data-source reliability/independent-validation coverage, not returns; they are data-quality sensitivity experiments, not tradable strategies (coverage is defined with full-sample data).",
+            "Under the current coverage-based label definition M and N select the identical verified set (verified is the only non-estimated label carrying a daily float series); both rows are retained because M is defined by source reliability and N by independent validation thresholds.",
             "L excludes names with a 60-trading-observation float-share change >= 20% as-of signal date (factor share_change_60d), computed PIT.",
             "Delisting haircut stress settles held delisted stocks at last close × (1 − haircut).",
         ],
@@ -2328,7 +2381,8 @@ def run_exp11(
     rank_acc: dict[str, list[int]] = {v: [] for v in variants}
     corr_acc: list[np.ndarray] = []
     algebra_err: list[float] = []
-    sample_res: dict[str, list[np.ndarray]] = {"ols": [], "rank_ols": []}
+    sample_res: dict[str, list[np.ndarray]] = {"ols": [], "rank_ols": [], "huber_irls": []}
+    sampled_dates: set[int] = set()
     missing_frac: list[float] = []
     n_days_used = 0
     days_all = sorted(set(range(start_row, min(end_row + 1, n_days - 5))) | sig_set)
@@ -2461,8 +2515,9 @@ def run_exp11(
                     ext_rec.setdefault((vname, meth), []).append(
                         (float(np.mean(yv[order[-n30:]])), float(np.mean(yv[order[:n30]])))
                     )
-                    if di % 20 == 0:
-                        sample_res.setdefault(meth, []).append(res[ok5].copy())
+                if di % 20 == 0:
+                    sample_res.setdefault(meth, []).append(res[ok5].copy())
+                    sampled_dates.add(int(di))
         # Fama-MacBeth regressions (factor slope with controls), once per day
         if not in_window or ok5.sum() < 50:
             continue
@@ -2490,7 +2545,7 @@ def run_exp11(
         ranks = np.array([r[2] for r in recs], dtype=np.float64)
         nw_p = newey_west_tstat(pears, lag=max(horizon - 1, 0))
         nw_r = newey_west_tstat(ranks, lag=max(horizon - 1, 0))
-        boot = _block_bootstrap_t(ranks, block=20, n_boot=300, seed=0)
+        boot = _block_bootstrap_t(ranks, block=max(4 * horizon, 20), n_boot=300, seed=0)
         return {
             "variant": vname,
             "method": meth,
@@ -2515,6 +2570,27 @@ def run_exp11(
         ic_rows.append(_ic_row(vname, meth, recs, 5))
     for (vname, meth), recs in sorted(ic_rec20.items()):
         ic_rows.append(_ic_row(vname, meth, recs, 20))
+    def _bh_q(pvals: list[float]) -> list[float]:
+        m = len(pvals)
+        order = np.argsort(pvals, kind="mergesort")
+        q = np.empty(m, dtype=np.float64)
+        prev = 1.0
+        for rank_i in range(m - 1, -1, -1):
+            idx = int(order[rank_i])
+            prev = min(prev, float(pvals[idx]) * m / (rank_i + 1))
+            q[idx] = min(prev, 1.0)
+        return [float(x) for x in q]
+
+    def _attach_bh(rows: list[dict[str, Any]], p_field: str, q_field: str) -> None:
+        ok = [i for i, r in enumerate(rows) if r.get(p_field) is not None]
+        if not ok:
+            return
+        qs = _bh_q([float(rows[i][p_field]) for i in ok])
+        for i, qv in zip(ok, qs, strict=True):
+            rows[i][q_field] = qv
+
+    for _pf, _qf in (("ic_hac_p", "ic_hac_q"), ("rank_ic_hac_p", "rank_ic_hac_q")):
+        _attach_bh(ic_rows, _pf, _qf)
     group_rows = []
     for (vname, meth), gs in sorted(group_rec.items()):
         arr = np.asarray(gs, dtype=np.float64)
@@ -2564,6 +2640,7 @@ def run_exp11(
                 "n_dates": int(len(arr)),
             }
         )
+    _attach_bh(fm_rows, "hac_p", "hac_q")
     meta_cols = ["factor", "log_market_cap", "log_price", "volatility_20", "log_listing_age", "log_amount20"]
     collinearity = {
         "mean_correlation_matrix": (
@@ -2584,7 +2661,9 @@ def run_exp11(
     }
     resid_summary: dict[str, Any] = {
         "by_method": {},
-        "note": "Residuals are sampled every 20th date on the ok5 cross-section; ols/huber_irls are standardized-level residuals and rank_ols is percentile-rank residuals, reported separately per method (never pooled across methods).",
+        "n_distinct_dates_sampled": int(len(sampled_dates)),
+        "sampling_scheme": "every 20th in-window date; each sampled residual vector is one variant cross-section (10 variants per date) for a method; n_sampled_arrays counts variant-vectors, not independent dates.",
+        "note": "Residuals are sampled every 20th date on the ok5 cross-section; ols/huber_irls are standardized-level residuals and rank_ols is percentile-rank residuals, reported separately per method (never pooled across methods); all 10 variants and all 3 methods are included.",
     }
     for meth, lst in sample_res.items():
         if lst:
@@ -2592,7 +2671,8 @@ def run_exp11(
             resid_summary["by_method"][meth] = {
                 "pooled_sample_quantiles": {str(q): float(np.quantile(allr, q / 100.0)) for q in (1, 5, 25, 50, 75, 95, 99)},
                 "mean": float(np.mean(allr)), "std": float(np.std(allr)),
-                "n_sampled_dates": int(len(lst)),
+                "n_sampled_arrays": int(len(lst)),
+                "n_distinct_dates": int(len(sampled_dates)),
             }
     # write weekly residual panels for engine backtests
     res_dir = out / "exp11"
@@ -2651,6 +2731,12 @@ def run_exp11(
         "monotonicity_rank_corr": mono,
         "extreme_returns": ext_rows,
         "fama_macbeth": fm_rows,
+        "multiple_testing": {
+            "ic_bh_fdr": {"family": "all IC rows across variants/methods/horizons", "n_tests": len(ic_rows), "fields": ["ic_hac_q", "rank_ic_hac_q"]},
+            "fama_macbeth_bh_fdr": {"family": "all Fama-MacBeth model x transform rows", "n_tests": len(fm_rows), "field": "hac_q"},
+            "not_adjusted_tables": ["group_returns", "extreme_returns"],
+            "note": "Benjamini-Hochberg FDR q-values attached to IC and Fama-MacBeth tables; group/extreme tables and exp4/exp12 families are reported unadjusted and treated as exploratory.",
+        },
         "collinearity": collinearity,
         "residual_distribution": resid_summary,
         "engine_rows": engine_rows,
@@ -2659,7 +2745,7 @@ def run_exp11(
             "Forward returns are execution-aware labels (next-open entry -> close t+5 / t+20, marked at last valid close).",
             "OLS/Huber use standardized levels; rank-OLS uses per-date percentile ranks; Huber IRLS weights standardized levels.",
             "Residual engine backtests use weekly OLS-level residuals as the override factor (bottom-30, lower residual = cheaper float cap than predicted by exposures); rank-OLS/Huber are IC diagnostics only.",
-            "Inference: Newey-West HAC t (lag h-1), block bootstrap (block 20, 300 draws), and Fama-MacBeth slopes with HAC t across dates.",
+            "Inference: Newey-West HAC t (lag h-1), block bootstrap (block max(4h, 20), 300 draws), and Fama-MacBeth slopes with HAC t across dates; BH-FDR q-values attached to IC and FM rows.",
             "Collinearity: log(float_market_cap) = log(market_cap) + log(float_ratio) is a deterministic identity; variant designs are checked for rank, condition number and VIF. Never include all three and interpret coefficients.",
         ],
         **_fp_meta(),
@@ -2673,6 +2759,25 @@ def run_exp11(
 
 
 # ================================================================== Exp 12
+def _matched_picked_total(mr: dict[str, Any]) -> float:
+    """Total peers actually chosen: nearest picks + bucket exact + both fallbacks."""
+    return float(
+        (mr.get("nearest_picked") or 0)
+        + (mr.get("exact") or 0)
+        + (mr.get("fallback_first_var") or 0)
+        + (mr.get("fallback_uniform") or 0)
+    )
+
+
+def _matched_unmatched(mr: dict[str, Any], n_pick: float, n_tgt: float) -> float:
+    """Explicit unmatched count; bucket pick() never emits one, so infer the
+    shortfall (targets - picked, e.g. exhausted pool) rather than reporting 0."""
+    n_unmatched = float(mr.get("unmatched") or 0)
+    if n_tgt > 0:
+        n_unmatched = max(n_unmatched, n_tgt - n_pick)
+    return n_unmatched
+
+
 def run_exp12(
     store: DataStore,
     exp: dict[str, Any],
@@ -2757,7 +2862,7 @@ def run_exp12(
         row = _row_from_record(rec, d)
         info = rec.get("info") or {}
         mr = info.get("matched_random") or {}
-        n_pick = float(mr.get("nearest_picked") or 0) + float(mr.get("exact") or 0)
+        n_pick = _matched_picked_total(mr)
         n_tgt = float(mr.get("targets") or 0)
         smd = {}
         for k, v in mr.items():
@@ -2766,12 +2871,13 @@ def run_exp12(
                 nv = float(mr.get(f"smd_n_{var}") or 0)
                 smd[var + "_mean"] = (float(v) / nv) if nv > 0 else None
                 smd[var + "_max"] = mr.get(f"smd_max_{var}")
+        n_unmatched = _matched_unmatched(mr, n_pick, n_tgt)
         row["matched_stats"] = {
             "rebalances": mr.get("rebalances"),
             "targets": n_tgt,
             "picked": n_pick,
-            "unmatched": mr.get("unmatched"),
-            "matching_failure_rate": (float(mr.get("unmatched") or 0) / n_tgt) if n_tgt > 0 else None,
+            "unmatched": n_unmatched,
+            "matching_failure_rate": (n_unmatched / n_tgt) if n_tgt > 0 else None,
             "mean_distance": (float(mr.get("distance_sum") or 0) / n_pick) if n_pick > 0 else None,
             "max_distance": mr.get("distance_max"),
             "rmse_distance": (math.sqrt(float(mr.get("distance_sq_sum") or 0) / n_pick)) if n_pick > 0 else None,
@@ -2891,6 +2997,8 @@ def run_exp12(
             "Empirical p = (1 + #{random >= target}) / (N+1) (finite-sample corrected one-sided). Random draws share the same market path and are not independent replications; 2016-2025 is exploratory, not out-of-sample.",
             "If matching failure rate is material or covariates remain imbalanced, the corresponding style-risk exposure is not claimed to be ruled out.",
             "Nearest-neighbour matching is deterministic given the target set and PIT cross-section (seeds only break exact distance ties), so repeated seeds often produce a single identical outcome (reported as deterministic_single_outcome / n_unique_cumulative_outcomes); empirical p for such variants is degenerate and must be read as a single deterministic matched-portfolio comparison, not a 100-draw null distribution. Stochastic draws come from full_market and bucket variants (20/100 quantiles).",
+            "picked = nearest_picked + exact + fallback_first_var + fallback_uniform; unmatched = max(explicit unmatched, targets - picked) so bucket pool exhaustion is reported even though matched_random_pick() has no explicit unmatched counter.",
+            "All 19 variant×method empirical p-values equal the finite-sample minimum 1/101; a Benjamini-Hochberg FDR adjustment across this 19-test family leaves q = 0.0099 (the largest rank gives m/m * p = p). The p-values are not adjusted across separate tables/families and random draws share one market path.",
             "SMD is computed on raw matching-variable levels: for extreme-tail targets (bottom-30 float caps) peers can be rank-adjacent yet far in raw level, so SMD can be large even when quantile distance is small. Variants with SMD > 0.25 do not rule out the corresponding style exposure.",
         ],
         **_fp_meta(),

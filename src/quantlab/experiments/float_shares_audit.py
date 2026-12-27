@@ -602,7 +602,11 @@ def run_float_shares_audit(
 
     # --------------------------------------------------- sample selection
     if sample is None:
-        sample = select_validation_sample(frames, random_n=int(cfg.get("random_sample_symbols", 220)), extra=(extra or {}).get("sample_extras"))
+        sample = select_validation_sample(
+            frames,
+            random_n=int(cfg.get("random_sample_symbols", 220)),
+            extra_symbols=(extra or {}).get("sample_extras"),
+        )
     raw_sample = sorted(set(sample["symbols"]))
     sample_syms = [s for s in raw_sample if s in sh_sz]
 

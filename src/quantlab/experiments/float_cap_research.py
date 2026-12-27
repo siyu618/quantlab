@@ -215,7 +215,7 @@ def run_perturbation_checks(store: DataStore, exp: dict[str, Any], out_dir: Path
     )
     ref = {
         "share_capital": portal.share_capital(sample),
-        "float_shares_daily": portal.float_shares_daily(sample, warm, cutoff),
+        "float_shares_daily": portal.float_shares_daily(sample, warm, cutoff + dt.timedelta(days=400)),
         "list_dates": uni.select("symbol", "list_date"),
         "calendar": cal,
     }
