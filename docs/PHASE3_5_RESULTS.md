@@ -1,9 +1,13 @@
 # Phase 3.5 Results — Multi-Factor Alpha, Risk Model & Portfolio Optimization
 
 **Data version**: `dv_2718f96460ed` + research overlay `rem_phase35_v1` (warehouse never modified in place)
-**Branch**: `siyu618/phase3-5-multifactor`
+**Branch**: `siyu618/phase3-5-multifactor` — https://github.com/siyu618/quantlab/tree/siyu618/phase3-5-multifactor
 **Research stage**: **EXPLORATORY** — 2016–2025 has been viewed in Phases 2/3/3.1/3.2/3.3 and 2026 bars are loaded; no interval is a pristine holdout. Nothing here is investment advice.
 **Authoritative config**: `configs/experiments/phase3_5.yaml`.
+
+**Tests**: 355 collected (326 baseline incl. 1 skipped + 29 new Phase 3.5 tests); full suite passes: 354 passed, 1 skipped; `ruff check .` clean.
+**Experiment count / runtime**: 31 matrix run artifacts + 18 revalidation runs + 38 unique robustness variants (39 files incl. baseline) + 8 shadow predictions + 64 factor screening evaluations ≈ 160 deterministic run artifacts; runtime C/D 294s, Group E 44s, screening 837s, robustness ~52s, attribution ~35s, shadow ~60s.
+**HTML report path**: `artifacts/experiments/phase3_5/report.html` (8.4 MB, 30 sections + model table + 20-Q appendix; byte-identical regeneration verified; headless Chrome inspected).
 
 ## 0. Commands & reproducibility
 

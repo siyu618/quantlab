@@ -104,3 +104,7 @@
 - P0-1 risk factor parameterization: market = cross-sectional EW mean; styles+industry relative (reference 0, unknown dummy); risk cache recomputed (market mean 0.00166/wk std 0.0331, industry ref S, 19 dummies incl unknown, missing symbol-days 23.7% overall).
 - P1-1 Ledoit-Wolf constant-correlation rho_hat corrected (outer-matrix formula; direct-reference test); P1-2 industry docs corrected to 49 quarterly snapshots from 2015-01-30; P1-3 attribution reconciliation fields added (B1 unattributed first-week/tail −23.0%, initial-day −19.6%, total gap −42.6%); P1-4 flawed forced-no-sell NAV overlay replaced by per-sell delayed-exit price-impact diagnostic.
 - Reran after fixes: Group E all 8 methods (E3 +5.77%, E4 −8.90% MDD −51.27%, E6 +2.96%, E7 332 optimal/1 explicit fallback max_portfolio_vol), attribution 9 models, shadow ledger 8 candidates (pre-fix ledger archived under shadow_pre_review_fix; pre-fix registry under models_pre_review_v1), robustness/stress, registry re-seeded (40 records), docs/report regenerated; report bytes identical regeneration.
+
+**Branch URL**: https://github.com/siyu618/quantlab/tree/siyu618/phase3-5-multifactor
+**Tests**: 354 passed, 1 skipped (355 collected = 326 baseline + 29 new); ruff clean.
+**Report**: `artifacts/experiments/phase3_5/report.html` (8.4MB, 30 sections, deterministic).
