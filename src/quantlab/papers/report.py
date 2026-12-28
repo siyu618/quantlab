@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import datetime as dt
 import html
 import json
 from pathlib import Path
@@ -58,6 +57,21 @@ def load_review(registry: PaperRegistry, paper_id: str) -> dict[str, Any]:
     if not p.exists():
         return {"status": "pending-review", "paper_id": paper_id, "note": "No independent review recorded yet."}
     return json.loads(p.read_text(encoding="utf-8"))
+
+
+def _compact_test_record(t: Any) -> Any:
+    """Drop large hand-example expected/got arrays from reports; keep status/metrics."""
+    if not isinstance(t, dict):
+        return t
+    keep = {
+        "status", "reason", "error", "note", "max_abs_diff", "nan_pattern_mismatch", "tolerance",
+        "rows", "cols", "n_finite", "cutoff_row", "preserved_from_prior_validation", "reference_only",
+    }
+    out = {k: v for k, v in t.items() if k in keep}
+    if "expected" in t or "got" in t:
+        out["arrays_omitted"] = True
+        out["expected_len"] = len(t.get("expected") or [])
+    return out
 
 
 def build_paper_payload(
@@ -133,7 +147,7 @@ def build_paper_payload(
             "validation_status": (fv.get("validation") or {}).get("status"),
             "unit_timing_audit": (fv.get("translation") or {}).get("unit_timing_audit"),
             "capability_gaps": (fv.get("translation") or {}).get("capability_gaps"),
-            "tests": (fv.get("validation") or {}).get("tests"),
+            "tests": {k: _compact_test_record(v) for k, v in ((fv.get("validation") or {}).get("tests") or {}).items()},
         }
         for fv in formulas
     ]
@@ -171,7 +185,7 @@ def build_paper_payload(
             for v, rec in variants.items()
         },
         "provenance": {
-            v: load_provenance(Path(getattr(getattr(settings_or_store, "settings", settings_or_store), "artifacts_dir", ".")), (study_cfg or {}).get("study_slug") or paper_id, v)
+            v: ({k: val for k, val in (load_provenance(Path(getattr(getattr(settings_or_store, "settings", settings_or_store), "artifacts_dir", ".")), (study_cfg or {}).get("study_slug") or paper_id, v) or {}).items() if k != "updated_at"} if load_provenance(Path(getattr(getattr(settings_or_store, "settings", settings_or_store), "artifacts_dir", ".")), (study_cfg or {}).get("study_slug") or paper_id, v) else None)
             for v in variants
         },
         "assumptions": und.get("replication_assumptions") or [],
@@ -229,11 +243,14 @@ def build_paper_payload(
                 failed.append({"variant": v, "experiment": "acceptance criterion", "reason": f"{ev.get('metric')} {ev.get('op')} {ev.get('value')} (observed {ev.get('observed')})"})
     sections["failed_experiments"] = failed
     sections["significance"] = {
-        v: {
-            "acceptance": _local_metric(v, "report", "statistical_significance"),
-            "quality_gate": {k: ((_local_metric(v, "report", "quality_gate") or {}).get(k)) for k in ("overall_status", "formal_alpha_allowed", "exploratory_allowed", "critical_failures", "failed_checks", "warning_checks", "inconclusive_checks")},
-        }
-        for v in variants
+        "multiple_testing_scope_note": "Engine BH-FDR multiple_testing covers registered rank IC feature×period tests and benchmark active-excess tests only; generic paper-method p-values (overlapping grid cells, sorts, Fama-MacBeth variables, subperiods) are not included in BH-FDR and are reported as uncorrected exploratory tests.",
+        "variants": {
+            v: {
+                "acceptance": _local_metric(v, "report", "statistical_significance"),
+                "quality_gate": {k: ((_local_metric(v, "report", "quality_gate") or {}).get(k)) for k in ("overall_status", "formal_alpha_allowed", "exploratory_allowed", "critical_failures", "failed_checks", "warning_checks", "inconclusive_checks")},
+            }
+            for v in variants
+        },
     }
     sections["independent_review"] = review
     sections["conclusion"] = {
@@ -267,7 +284,6 @@ def build_paper_payload(
     return {
         "schema": "phase5_paper_report_v1",
         "paper_id": paper_id,
-        "generated_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "sections_order": [k for k, _ in SECTION_TITLES],
         "section_titles": {k: t for k, t in SECTION_TITLES},
         "sections": sections,
@@ -429,7 +445,6 @@ def write_dashboard(settings_or_store: Any, registry: PaperRegistry, *, output_d
     html_path.write_text(html_doc, encoding="utf-8")
     summary = {
         "schema": "phase5_dashboard_v1",
-        "generated_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "n_papers": len(papers),
         "n_completed_studies": completed,
         "papers": [{"paper_id": p["paper_id"], "title": p.get("title"), "extraction_status": p.get("extraction_status"), "replication_status": p.get("replication_status"), "has_full_text": bool(p.get("local_file")), "doi": p.get("doi"), "year": p.get("publication_year")} for p in papers],

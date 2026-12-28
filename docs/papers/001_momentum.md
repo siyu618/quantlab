@@ -13,13 +13,13 @@
 - Main results (Table I, PDF p.7; evidence `7472378859c74e71`, `677c148ff22dcf22`, `d2d96224d0bb90cb`, `9daf82944553037b`, `b7e3844724812065`):
   - All 32 zero-cost strategies positive; most successful 12-month/3-month skip-1-week **1.49%/month (t=4.28)**, no-skip 1.31% (t=3.74).
   - 6-month/6-month no-skip **0.95%/month (t=3.07)**, skip **1.10% (t=3.61)**; 6-month formation ~1%/month across holding periods.
-- Understanding: 30 fields, status counts VERIFIED 21, EXTRACTED 2, AMBIGUOUS 3, INFERRED 2, MISSING 1 (costs not found in extracted main sections); 3 assumptions (21d≈1 month in expressions; monthly rebalanced cohorts approximate buy-and-hold; long-only engine approximates winner leg only). Formula cross-check protocol stored. Understanding at `artifacts/papers/understanding/jegadeesh_titman_1993.json`.
+- Understanding: 30 fields, status counts VERIFIED 21, EXTRACTED 3, AMBIGUOUS 3, INFERRED 2, MISSING 1 (costs not found in extracted main sections); 3 assumptions (21d≈1 month in expressions; monthly rebalanced cohorts approximate buy-and-hold; long-only engine approximates winner leg only). Formula cross-check protocol stored. Understanding at `artifacts/papers/understanding/jegadeesh_titman_1993.json`.
 
 ## 2. Formula translation (original evidence → QuantLab)
 | formula | expression | validation |
 |---|---|---|
-| `jt_momentum_formation` (12-1 analog) | `pct_change(lag(close, 21), n=252)` (21/252 trading days ≈ 1/12 months) | hand example PASS; independent `reference_eval` vs engine on real panel PASS (max abs diff **0.0**); reference truncation PASS; engine truncation PASS |
-| `jt_overlapping_portfolio_return` | generic `engine.paper_methods.overlapping_analysis` (monthly formation/holding cohorts; theoretical long-short) | NOT a single expression → declared capability gap; implemented generically and tested on synthetic + real monthly panels |
+| `jt_momentum_formation` (12-1 analog) | `pct_change(lag(close, 21), n=252)` (21/252 trading days ≈ 1/12 months) | hand example PASS; independent `reference_eval` vs engine on real panel PASS (max abs diff **0.0**); reference truncation PASS; formula-level engine truncation PASS; study-level Spec V2 truncation test PASS |
+| `jt_overlapping_portfolio_return` | generic `engine.paper_methods.overlapping_analysis` (monthly formation/holding cohorts; theoretical long-short) | NOT a single expression → declared capability gap; implemented generically and tested on synthetic + real monthly panels (formula-level engine truncation not applicable) |
 
 Variable map: price → `close` (total-return adjusted), units decimal/month, available at close t, trailing only. Unit/timing audit: 21-day≈month approximation; returns decimal; skip month via lag 21. Formula validations at `artifacts/papers/formulas/jegadeesh_titman_1993/`.
 
@@ -52,7 +52,7 @@ No combination reaches |HAC t| ≥ 1.96; 12/3 skip mean is positive but economic
 
 Univariate monthly decile sort on 12-1 momentum (`mom_12_1_sort`): long-short **−0.039%/month, HAC t −0.085**, monotonicity Spearman −0.09; quantile means non-monotone (group 1 0.57%, group 3 0.87%, group 5 1.13%, group 10 0.53%). Subperiods: 2016–2019 +0.36% (t 0.59), 2020–2022 +0.20% (t 0.20), 2023–2025 −0.78% (t −1.03); rolling 24m windows positive fraction 50.5%.
 
-Fama-MacBeth (`fama_macbeth_mom`, 118 monthly cross-sections, mean R² 0.155): `mom_12_1` mean rank-standardized beta **+0.0014 (HAC t 1.58)**; `amt20` −0.0066 (t −6.49); `size_log` +0.0003 (t 0.19). Conditional bivariate sort within 5 size groups: long-short spread ranges −0.35% (smallest group, t −1.36) to +0.55% (largest, t 1.11), average +0.04% (t 0.14) → no robust size-adjusted momentum.
+Fama-MacBeth (`fama_macbeth_mom`, 118 monthly cross-sections, mean R² 0.155): `mom_12_1` mean rank-standardized beta **+0.0014 (HAC t 1.58)**; `amt20` −0.0066 (t −6.49); `size_log` +0.0003 (t 0.19). Conditional bivariate sort within 5 size groups: long-short spread ranges −0.24% (smallest group c1, t −0.91) and −0.35% (c2, t −1.36) to +0.55% (largest group c5, t 1.11), average +0.04% (t 0.14) → no robust size-adjusted momentum.
 
 ### Engine long-only / tradable results (EXPLORATORY; next-open, lots, T+1, costs)
 | variant / experiment | full cum | full Sharpe | full MDD | aligned cum | aligned Sharpe | turnover (full) |
@@ -81,7 +81,7 @@ Sign agreement for one cell is not economic replication: US 1.49%/month vs A-sha
 - Different construct: 20-day reversal/momentum windows and extreme top30 selection are not JT's 3–12 month formation with skip month and decile portfolios; even JT's 12-1 decile spread on A-shares is ~0 and rank IC negative; extreme top30 portfolios concentrate in volatile/small names and lose more (tradable −42% vs decile original-method +9.85% vs EW +50.16%). Costs (turnover 9–15x) add drag. This explains why 20d momentum failed without requiring a hidden bug.
 
 ## 7. Failed/insignificant cells & limitations
-All 32 JT cells retained (none significant HAC t≥1.96); tradable variations all negative in full sample; QG WARNING (delisting data quality, reproducibility INCONCLUSIVE, liquidity open_full WARNING, capacity model-conditional; tradability components flagged INCONCLUSIVE). Local evidence is A-share research only; US original result not replicated; 21-day≈month approximation in expressions; monthly rebalanced cohort approximation; no shorting.
+All 32 JT cells retained (none significant HAC t≥1.96); tradable variations all negative in full sample; QG WARNING (delisting data quality, reproducibility INCONCLUSIVE, liquidity open_full WARNING, capacity model-conditional; tradability components flagged INCONCLUSIVE). Local evidence is A-share research only; US original result not replicated; 21-day≈month approximation in expressions; monthly rebalanced cohort approximation; no shorting. The paper's 1-week skip is mapped to a 1-month (21-day) skip analog; US 1-week microstructure timing is not directly testable monthly. Monthly theoretical sorts drop missing/delisted bars from group returns without Shumway delisting-return adjustment; delisting is handled separately in engine backtests (settle last close/haircut) — this can bias theoretical long-short spreads.
 
 ## 8. Reproduce
 ```bash

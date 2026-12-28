@@ -203,7 +203,8 @@ def paper_run_study(
     paper = registry.get_paper(paper_id)
     if paper is None:
         raise KeyError(f"paper {paper_id} is not imported; run `quantlab paper import` first")
-    out_root = Path(store.settings.artifacts_dir) / "papers"
+    artifacts_dir = Path(store.settings.artifacts_dir)
+    out_root = artifacts_dir / "papers"
     studies_dir = out_root / "studies" / (study_cfg.get("study_slug") or paper_id)
     studies_dir.mkdir(parents=True, exist_ok=True)
     result: dict[str, Any] = {"paper_id": paper_id, "study_slug": study_cfg.get("study_slug"), "steps": {}, "config_dir": str(config_dir)}
@@ -229,12 +230,13 @@ def paper_run_study(
         reg = ensure_registered(store, raw, spec_path=s["path"])
         summary = ereg.run_registered(store, s["research_id"], force=force)
         rep_files = summary.get("report_files") or {}
-        prov = update_provenance(out_root, study_cfg.get("study_slug") or paper_id, variant, {
+        exp_ids = [k.split(".", 1)[1] for k in (summary.get("artifact_ids") or {}) if str(k).startswith("experiment.")]
+        prov = update_provenance(artifacts_dir, study_cfg.get("study_slug") or paper_id, variant, {
             **s["provenance"],
             "research_id": s["research_id"],
             "plan_hash": summary.get("plan_hash"),
             "spec_hash": summary.get("spec_hash"),
-            "experiment_ids": [e.get("experiment_id") for e in (summary.get("experiment_plan_stats") or {}).get("experiments", [])] if isinstance(summary.get("experiment_plan_stats"), dict) else [],
+            "experiment_ids": sorted(exp_ids),
             "artifact_ids": summary.get("artifact_ids") or {},
             "report_files": rep_files,
             "run_status": summary.get("status"),
@@ -339,88 +341,174 @@ def paper_reproduce(store: Any, paper_id: str, study_cfg: dict[str, Any] | None 
     return out
 
 
+def _xc_std_row(std: dict[str, Any] | None, aid: str) -> dict[str, Any]:
+    if not std:
+        return {}
+    a = (std.get("analyses") or {}).get(aid) or {}
+    res = a.get("result") or {}
+    ls = res.get("long_short") or {}
+    out = {
+        "ls_mean_monthly": ls.get("mean_monthly"),
+        "ls_hac_t": ls.get("hac_t"),
+        "ls_hac_p": ls.get("hac_p_approx"),
+        "annualized_return": ls.get("annualized_return_linear"),
+        "sharpe": ls.get("sharpe_annualized_rf0"),
+        "max_drawdown": ls.get("max_drawdown_monthly"),
+        "monotonicity": (res.get("monotonicity") or {}).get("spearman_group_vs_return"),
+        "n_months": ls.get("n_months"),
+        "quantile_mean_monthly": res.get("quantile_mean_monthly"),
+        "subperiods": res.get("subperiods"),
+        "rolling_fraction_positive": (res.get("rolling_stability") or {}).get("fraction_windows_positive"),
+    }
+    series = (res.get("monthly_series") or {}).get("long_short")
+    if series:
+        out["series"] = series
+        dates = std.get("month_end_dates") if isinstance(std, dict) else None
+        if dates:
+            out["series_dates"] = dates
+    return out
+
+
+def _xc_engine_tradable(settings: Any, cfg: dict[str, Any]) -> dict[str, Any]:
+    raw = (cfg.get("specs") or {}).get("tradable") or {}
+    rid = ((raw.get("metadata") or {}).get("id")) if isinstance(raw, dict) else None
+    if not rid:
+        return {}
+    base = Path(settings.artifacts_dir) / "research" / "phase4_1" / str(rid)
+    out: dict[str, Any] = {"research_id": rid}
+    ep = base / "experiments.json"
+    if ep.exists():
+        exps = json.loads(ep.read_text(encoding="utf-8")).get("experiments") or []
+        for per in ("full", "aligned"):
+            row = next((r for r in exps if r.get("name") == "baseline" and r.get("period") == per), None)
+            if row:
+                m = row.get("metrics") or {}
+                out[per] = {
+                    "cumulative_return": m.get("cumulative_return"), "annualized_return": m.get("annualized_return"),
+                    "sharpe": m.get("sharpe"), "max_drawdown": m.get("max_drawdown"),
+                    "annualized_volatility": m.get("annualized_volatility"), "total_costs": m.get("total_costs"),
+                    "turnover_annualized": m.get("turnover_annualized"),
+                    "trade_count": m.get("trade_count") if m.get("trade_count") is not None else m.get("n_trades"),
+                    "fill_rate_proxy": row.get("fill_rate_proxy"), "rejected_order_count": row.get("rejected_order_count"),
+                    "avg_cash_weight": row.get("avg_cash_weight"), "avg_positions": row.get("avg_positions"),
+                }
+    rp = base / "report" / "report.json"
+    if rp.exists():
+        rep = json.loads(rp.read_text(encoding="utf-8"))
+        out["theoretical_ew_cumulative_return_full"] = (rep.get("headline_metrics") or {}).get("theoretical_ew_cumulative_return")
+        out["quality_gate"] = {k: (rep.get("quality_gate") or {}).get(k) for k in ("overall_status", "formal_alpha_allowed", "exploratory_allowed", "failed_checks", "warning_checks", "inconclusive_checks")}
+        out["rank_ic_table"] = ((rep.get("factor_analysis") or {}).get("rank_ic_table")) or {}
+    return out
+
+
+def _xc_engine_rank_ic(settings: Any, cfg: dict[str, Any], variant: str, feature: str) -> dict[str, Any] | None:
+    raw = (cfg.get("specs") or {}).get(variant) or {}
+    rid = ((raw.get("metadata") or {}).get("id")) if isinstance(raw, dict) else None
+    if not rid:
+        return None
+    rp = Path(settings.artifacts_dir) / "research" / "phase4_1" / str(rid) / "report" / "report.json"
+    if not rp.exists():
+        return None
+    rep = json.loads(rp.read_text(encoding="utf-8"))
+    return (((rep.get("factor_analysis") or {}).get("rank_ic_table")) or {}).get(feature)
+
+
 def paper_cross_compare(
     store: Any,
     study_cfg_paths: list[str | Path],
     *,
     output_dir: str | Path | None = None,
 ) -> dict[str, Any]:
-    registry = PaperRegistry(store)
-    t0 = time.perf_counter()
+    """Rich cross-paper standardized comparison (full + aligned + engine/tradable)."""
+    settings = store.settings
+    art = Path(settings.artifacts_dir) / "papers"
     records: list[dict[str, Any]] = []
+    aligned_records: list[dict[str, Any]] = []
     by_paper: dict[str, Any] = {}
+    data_versions: set[str] = set()
     for cp in study_cfg_paths:
         cfg = load_paper_study(cp)
         pid = cfg["paper_id"]
         slug = cfg.get("study_slug") or pid
-        std_cfg = cfg.get("standardized_methodology")
-        std_res = None
-        std_path = registry.root / "studies" / slug / "methods_standardized.json"
-        if std_cfg:
-            if std_path.exists():
-                std_res = json.loads(std_path.read_text(encoding="utf-8"))
-            else:
-                std_res = run_methodology(store, std_cfg, paper_id=pid)
-                _write_json(std_path, std_res)
-        # build one record per factor defined in study config standardized_factors mapping
+        std_dir = art / "studies" / slug
+        std_dir.mkdir(parents=True, exist_ok=True)
+        std_cfg = cfg.get("standardized_methodology") or cfg.get("standardized_methodology_aligned")
+        if not std_cfg:
+            continue
+        full = None
+        fp = std_dir / "methods_standardized.json"
+        if fp.exists():
+            full = json.loads(fp.read_text(encoding="utf-8"))
+        if full is None:
+            full = run_methodology(store, std_cfg, paper_id=pid)
+            _write_json(fp, full)
+        aligned = None
+        apath = std_dir / "methods_standardized_aligned.json"
+        if apath.exists():
+            aligned = json.loads(apath.read_text(encoding="utf-8"))
+        if aligned is None and cfg.get("standardized_methodology_aligned"):
+            aligned = run_methodology(store, cfg["standardized_methodology_aligned"], paper_id=pid)
+            _write_json(apath, aligned)
+        for d in (full, aligned):
+            if isinstance(d, dict) and d.get("data_version"):
+                data_versions.add(str(d["data_version"]))
+        plan = load_plan(PaperRegistry(store), pid) or {}
+        tradable = _xc_engine_tradable(settings, cfg)
+        paper_info = {
+            "paper_id": pid, "study_slug": slug, "title": cfg.get("title"),
+            "classification": plan.get("classification"),
+            "universe": std_cfg.get("universe"), "window": full.get("window") if isinstance(full, dict) else None,
+            "aligned_window": aligned.get("window") if isinstance(aligned, dict) else None,
+            "tradable": tradable, "factors": [],
+        }
         for factor in cfg.get("standardized_factors") or []:
-            name = factor.get("factor")
-            analysis_id = factor.get("analysis_id")
-            row: dict[str, Any] = {"paper_id": pid, "factor": name, "source": {"study_cfg": str(cp), "analysis_id": analysis_id}, "standardized": {}}
-            if std_res and analysis_id in (std_res.get("analyses") or {}):
-                a = std_res["analyses"][analysis_id]
-                res = a.get("result") or {}
-                st = row["standardized"]
-                if a.get("type") == "univariate_sort" or res.get("long_short"):
-                    ls = res.get("long_short") or {}
-                    st.update({
-                        "ls_mean_monthly": ls.get("mean_monthly"), "ls_hac_t": ls.get("hac_t"),
-                        "annualized_return": ls.get("annualized_return_linear"),
-                        "sharpe": ls.get("sharpe_annualized_rf0"),
-                        "max_drawdown": ls.get("max_drawdown_monthly"),
-                        "monotonicity": (res.get("monotonicity") or {}).get("spearman_group_vs_return"),
-                    })
-                    # monthly long-short series for cross-factor correlation
-                    s = (res.get("monthly_series") or {}).get("long_short")
-                    if s:
-                        row["series"] = s
-                if a.get("type") == "overlapping_long_short":
-                    table = a.get("summary_table") or []
-                    pick = next((r for r in table if r.get("formation_months") == factor.get("formation_months") and r.get("holding_months") == factor.get("holding_months") and r.get("skip_months") == factor.get("skip_months")), table[0] if table else None)
-                    if pick:
-                        st.update({
-                            "ls_mean_monthly": pick.get("long_short_mean_monthly"),
-                            "ls_hac_t": pick.get("long_short_hac_t"),
-                            "annualized_return": pick.get("long_short_annualized_return"),
-                            "monotonicity": pick.get("monotonicity_spearman"),
-                        })
-                        key = f"J{factor.get('formation_months')}_K{factor.get('holding_months')}_S{factor.get('skip_months')}"
-                        res2 = ((a.get("grid") or {}).get(key) or {})
-                        s = (res2.get("monthly_series") or {}).get("long_short")
-                        if s:
-                            row["series"] = s
-                if a.get("type") == "fama_macbeth":
-                    st["fama_macbeth"] = (res.get("variables") or {})
-                # factor-level Rank IC / ICIR from the matching tradable engine variant report
-                st.update(factor.get("engine_metrics") or {})
-            by_paper.setdefault(pid, {"paper_id": pid, "study_slug": slug, "title": cfg.get("title"), "classification": (load_plan(registry, pid) or {}).get("classification"), "factors": []})["factors"].append({"factor": name, **row["standardized"]})
-            records.append(row)
+            fname = factor["factor"]
+            aid = factor["analysis_id"]
+            a = _xc_std_row(full, aid)
+            b = _xc_std_row(aligned, aid)
+            eng_ic = None
+            if factor.get("engine_variant") and factor.get("engine_feature"):
+                eng_ic = _xc_engine_rank_ic(settings, cfg, str(factor["engine_variant"]), str(factor["engine_feature"]))
+            a_clean = {k: v for k, v in a.items() if k not in ("series", "series_dates")}
+            b_clean = {k: v for k, v in b.items() if k not in ("series", "series_dates")}
+            rec = {
+                "paper_id": pid, "factor": fname, "study_slug": slug,
+                "standardized": a_clean, "standardized_aligned": b_clean,
+                "engine_rank_ic": eng_ic,
+                "engine_source": {"variant": factor.get("engine_variant"), "feature": factor.get("engine_feature")},
+                "source": {"study_cfg": str(cp), "analysis_id": aid},
+            }
+            records.append({**rec, "series": a.get("series"), "series_dates": a.get("series_dates")})
+            aligned_records.append({**rec, "standardized": b_clean, "series": b.get("series"), "series_dates": b.get("series_dates")})
+            paper_info["factors"].append({
+                "factor": fname, "standardized": a_clean, "standardized_aligned": b_clean,
+                "engine_rank_ic": {k: (eng_ic or {}).get(k) for k in ("mean_rank_ic", "icir_weekly", "hac_t", "hac_p_approx", "n_dates")} if eng_ic else None,
+            })
+        by_paper[pid] = paper_info
     table = cross_paper_table(records)
-    out_root = Path(output_dir) if output_dir else (registry.root / "cross_paper")
-    out_root.mkdir(parents=True, exist_ok=True)
+    table_aligned = cross_paper_table(aligned_records)
     summary = {
         "schema": "phase5_cross_paper_analysis_v1",
-        "generated_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "data_version": None,
-        "elapsed_seconds": round(time.perf_counter() - t0, 3),
-        "table": table,
+        "data_version": sorted(data_versions)[0] if len(data_versions) == 1 else (sorted(data_versions) or [None]),
+        "conditions": {
+            "common_universe": "A-share SH/SZ, exclude known ST (SZ legacy research mode), suspended/zero-volume excluded, min_listing_days=250",
+            "full_window": "2016-01-01..2025-12-31 (aligned window starts 2019-07-08, earliest common post-regime/liquidity alignment) ",
+            "aligned_window": "2019-07-08..2025-12-31",
+            "method": "monthly equal-weight decile sort, next-month holding, theoretical long-short spread (direction per economic hypothesis), HAC lag 1; standardized engine tradable: top30/50 next-open, lots, T+1, costs",
+            "stage": "EXPLORATORY (history already viewed; not prospective; true prospective records = 0)",
+        },
+        "table_full": table,
+        "table_aligned": table_aligned,
         "by_paper": by_paper,
         "notes": [
-            "All standardized results are EXPLORATORY historical A-share (2016-2025 / aligned 2019-2025) simulations.",
-            "Theoretical long-short spreads are evaluation analytics, not tradable portfolios; tradable long-only results are reported separately in each paper report.",
-            "Similarity clusters use monthly long-short return correlation |corr| >= 0.7; independence is never assumed from factor names.",
+            "Cross-paper standardized results are EXPLORATORY historical A-share simulations.",
+            "Theoretical long-short spreads are evaluation analytics, not tradable portfolios; tradable long-only engine results are reported separately per paper.",
+            "Factor similarity clusters use monthly long-short return correlation |corr| >= 0.7 aligned on month-end dates; never judge independence by factor name.",
+            "Original paper results are from original markets (US) and are never replicated by these A-share results.",
         ],
     }
+    out_root = Path(output_dir) if output_dir else (art / "cross_paper")
+    out_root.mkdir(parents=True, exist_ok=True)
     path = out_root / "cross_paper_summary.json"
     _write_json(path, summary)
     return {"path": str(path), "summary": summary}

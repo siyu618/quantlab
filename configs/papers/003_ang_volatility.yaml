@@ -1197,6 +1197,10 @@ understanding:
   - Local full text is the 2003 working paper, not the published 2006 JF version; evidence page numbers refer to the working paper PDF
   - FF-3 SMB/HML and VIX/aggregate volatility data unavailable; local IVOL uses 1-factor market model residual std with equal-weight market_return proxy; value-weighted
     portfolios approximated by equal-weight local engine; not exact replication
+  - assumption: Paper skip-one-week between formation and holding is mapped to a skip-one-month (21-trading-day) analog in monthly A-share tests; US 1-week skip is
+      not directly testable with monthly portfolios
+    rationale: A-share monthly rebalance / monthly formation design; weekly skip would require weekly formation-holding grid not defined in paper
+    impact_if_wrong: Short-horizon microstructure effects omitted; 12/3 skip vs no-skip cells may differ
 planning:
   long_short: true
   uses_ml_model: false
@@ -1230,7 +1234,7 @@ comparison:
     evidence_ids:
     - 1f80a6546bc8955b
     - 033ce2cc407beabc
-    - 9dab63404549d9b5
+    - cb00183e0e4ed22b
     note: As reported in abstract and p.21; Table 10 footnote defines '5-1' as portfolio 5 minus portfolio 1 (high IVOL underperforms)
   - id: ang_raw_spread
     label: Raw average return difference '5-1' (highest-IVOL quintile 5 minus lowest quintile 1), -1.06%/month
@@ -1242,7 +1246,7 @@ comparison:
     evidence_ids:
     - 3b7ab1cab31ccfb9
     - 033ce2cc407beabc
-    - 9dab63404549d9b5
+    - cb00183e0e4ed22b
     note: As reported p.21 ('between quintile 1 and 5 is a very large -1.06% per month'); Table 10 convention shows 5-1 = portfolio 5 minus 1
   - id: ang_total_vol_spread
     label: Total volatility quintile '5-1' raw average return spread (highest minus lowest), reported -0.97%/month
@@ -1253,7 +1257,7 @@ comparison:
     page_number: 21
     evidence_ids:
     - c4d38a5c16851cde
-    - 9dab63404549d9b5
+    - cb00183e0e4ed22b
     note: p.21 states spread between quintiles 1 and 5 is -0.97% per month; 5-1 convention = high minus low
   - id: ang_q5_return
     label: FF-3 IVOL quintile 5 average return
@@ -1302,7 +1306,7 @@ relations:
 - src: ang_hodrick_xing_zhang_2006
   src_type: Paper
   rel: RELATED_TO
-  dst: Ang et al. low-volatility anomaly / high idiosyncratic volatility puzzle
+  dst: How is volatility risk—both aggregate market volatility and individual idiosyncratic volatility—priced in the cross-section of expected stock returns?
   dst_type: ResearchQuestion
   claim_type: original_paper
 contradictions: []

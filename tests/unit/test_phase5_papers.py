@@ -242,10 +242,18 @@ def test_formula_translation_reference_signs_units_truncation_and_gaps(tmp_path:
         p = p * (1.0 + rng.normal(0.0, 0.01, size=syms))
         close[t] = np.round(p, 4)
     valid = np.ones((days, syms), dtype=bool)
-    fake = type("P", (), {})()
+    class FakePanel:
+        @property
+        def n_days(self):
+            return len(self.calendar)
+
+        @property
+        def n_syms(self):
+            return len(self.symbols)
+
+    fake = FakePanel()
     for attr in ("adj_close", "close", "adj_open", "open", "high", "low", "amount", "volume"):
         setattr(fake, attr, close if attr in ("close", "adj_close") else np.full((days, syms), 1.0))
-    fake.n_days, fake.n_syms = days, syms
     fake.symbols = [f"S{i}" for i in range(syms)]
     fake.calendar = [__import__("datetime").date(2022, 1, 1) + __import__("datetime").timedelta(days=i) for i in range(days)]
     fake.valid = valid
@@ -257,16 +265,26 @@ def test_formula_translation_reference_signs_units_truncation_and_gaps(tmp_path:
     fake.delist_date_ord = np.full(syms, 10**9, dtype=np.int64)
     fake.exchange = ["SZ"] * syms
     fake.board = ["main"] * syms
+    fake.window_dates = list(fake.calendar)
+    fake.st_legacy = np.zeros((days, syms), dtype=bool)
+    fake.st_bao = np.zeros((days, syms), dtype=bool)
+    fake.st_known_legacy = np.ones(syms, dtype=bool)
+    fake.st_known_bao = np.ones(syms, dtype=bool)
+    fake.date_to_row = {d: i for i, d in enumerate(fake.calendar)}
     ast = normalize_expression("pct_change(close, n=5)")
     ref = reference_eval(ast, {"close": close})
     eng = ex.evaluate_dense(ast, fake)
     assert np.allclose(ref, eng, equal_nan=True, atol=1e-12)
     # validation with panel & reference truncation
     tr5 = translate_formula({**spec, "quantlab_expression": "pct_change(close, n=5)"}, paper_id="f1", registry=reg)
-    valp = validate_formula(tr5, panel=fake, hand_example={"inputs": {"close": [100.0, 110.0, 121.0]}, "expected": [None, None, 0.21]})
-    # hand example n=5 needs >=6 points; set appropriate example
+    hc = [100.0, 110.0, 121.0, 129.0, 135.0, 150.0]
+    hexp = [None, None, None, None, None, 150.0 / 100.0 - 1.0]
+    valp = validate_formula(tr5, panel=fake, hand_example={"inputs": {"close": hc}, "expected": hexp})
+    assert valp["tests"]["hand_example"]["status"] == "PASS"
     assert valp["tests"]["reference_vs_engine_numeric"]["status"] == "PASS"
     assert valp["tests"]["reference_truncation"]["status"] == "PASS"
+    assert valp["tests"]["engine_truncation"]["status"] == "PASS"
+    assert valp["status"] == "PASS"
     assert valp["tests"]["reference_vs_engine_numeric"]["max_abs_diff"] <= 1e-9
     # Amihud-style formula + unit audit (amount units) + rolling_mean reference
     ev2 = reg.add_evidence("f1", {"page_number": 8, "equation_number": "2", "source_text": "ILLIQ_iy = (1/D_iy) sum_d |R_iyd| / VOLD_iyd"})
@@ -563,9 +581,17 @@ def test_end_to_end_paper_pipeline_report_reproduce_kb_dashboard(tmp_path: Path)
     assert payload["sections"]["local_replication_level"]["classification"] == "CROSS_MARKET_REPLICATION"
     html_before = Path(rep_res["files"]["html"]).read_bytes()
     md_before = Path(rep_res["files"]["markdown"]).read_bytes()
+    json_before = Path(rep_res["files"]["json"]).read_bytes()
+    assert "generated_at" not in payload
+    assert payload["sections"]["local_config"]["provenance"]["cross_market"] is not None
+    assert payload["sections"]["local_config"]["provenance"]["cross_market"]["experiment_ids"]
+    ftests = payload["sections"]["original_formulas"][0].get("tests") or {}
+    assert all(("expected" not in t and "got" not in t) for t in ftests.values())
+    assert any(t.get("arrays_omitted") for t in ftests.values())
     write_paper_report(store, reg, "synth_paper", study_cfg=study_cfg, output_dir=tmp_path / "regen_report")
     assert (tmp_path / "regen_report" / "report.html").read_bytes() == html_before
     assert (tmp_path / "regen_report" / "report.md").read_bytes() == md_before
+    assert (tmp_path / "regen_report" / "report.json").read_bytes() == json_before
     html_doc = render_paper_html(payload)
     assert "<html" in html_doc and "Executive Summary" in html_doc and "Reproduce Commands" in html_doc
     # paper plan files + registry status
@@ -582,10 +608,10 @@ def test_end_to_end_paper_pipeline_report_reproduce_kb_dashboard(tmp_path: Path)
     repro = pipeline.paper_reproduce(store, "synth_paper", study_cfg)
     assert all(v["class"] == "IDENTICAL" for v in repro["variants"].values()), repro
     assert repro["methods"]["cross_market"]["class"] == "IDENTICAL"
-    # cross-paper summary
+    # cross-paper summary (rich schema: full + aligned tables)
     cc = pipeline.paper_cross_compare(store, [cfg_path], output_dir=tmp_path / "cross")
-    assert len(cc["summary"]["table"]["rows"]) == 1
-    row = cc["summary"]["table"]["rows"][0]
+    assert len(cc["summary"]["table_full"]["rows"]) == 1
+    row = cc["summary"]["table_full"]["rows"][0]
     assert row["paper_id"] == "synth_paper" and row["factor"] == "synth_vol_20"
     assert row["ls_mean_monthly"] is not None and row["ls_hac_t"] is not None
     # dashboard
@@ -618,6 +644,30 @@ def test_knowledge_claim_types_and_spec_gen_validation(tmp_path: Path):
         kb.add_entity("Bogus", "x")
     with pytest.raises(ValueError):
         kb.add_relation(p_ent["entity_id"], "BOGUS_REL", f_ent["entity_id"])
+    # comparison reason wording distinguishes agreement/disagreement and invert_local
+    from quantlab.papers.compare import _compare_value
+
+    sup = _compare_value(0.01, 0.02, {"kind": "sign"})
+    con = _compare_value(0.01, -0.02, {"kind": "sign"})
+    inv = _compare_value(-1.06, 1.5, {"kind": "sign", "invert_local": True})
+    assert sup["status"] == "SUPPORTS" and "sign agreement" in sup["reason"]
+    assert con["status"] == "CONTRADICTS" and "sign disagreement" in con["reason"] and "agreement" not in con["reason"].replace("disagreement", "")
+    assert inv["status"] == "SUPPORTS" and "inverted" in inv["reason"]
+    # cross-market replication relation must not be REPLICATES
+    reg2 = PaperRegistry(store)
+    pdf_k2 = make_pdf(tmp_path / "k2.pdf", [["Knowledge Cross Market Paper", "Cross-market text for KB test."]])
+    reg2.import_paper(file_path=pdf_k2, paper_id="k2", title="Knowledge Cross Market Paper", doi="10.1/k2")
+    plan2 = {"schema": "phase5_replication_plan_v1", "paper_id": "k2", "classification": "CROSS_MARKET_REPLICATION", "is_formal_original_market_replication": False, "dimensions": {}, "data_gaps": [], "capability_gaps": [], "methodology_diff": []}
+    import quantlab.papers.planner as plmod
+
+    plmod.save_plan(registry=reg2, paper_id="k2", plan=plan2)
+    kb2 = KnowledgeBase(store)
+    populate_from_registry(kb2, reg2, study_configs={})
+    # inspect relation directly via show
+    show = kb2.show("k2")
+    assert show is not None
+    assert any(r["rel"] == "RELATED_TO" for r in show["relations"])
+    assert not any(r["rel"] == "REPLICATES" for r in show["relations"])
     # spec_gen: validates 4 variants and rejects missing variant
     raw = mutation_spec(prov)
     raw["spec"]["data"]["version"] = dv
@@ -633,3 +683,32 @@ def test_knowledge_claim_types_and_spec_gen_validation(tmp_path: Path):
     bad["specs"].pop("robustness")
     with pytest.raises(ValueError):
         generate_specs(bad, output_dir=tmp_path / "cfg2", write=False)
+
+
+def test_formula_validation_preserves_panel_evidence_and_status_partial(tmp_path: Path):
+    from quantlab.papers.formula_translation import translate_all
+    from quantlab.papers.registry import PaperRegistry
+
+    store = DataStore(Settings(data_dir=tmp_path / "data", artifacts_dir=tmp_path / "artifacts"))
+    store.init()
+    reg = PaperRegistry(store)
+    reg.import_paper(title="Validation Preserve Test", paper_id="vp", doi="10.1/vp")
+    ev = reg.add_evidence("vp", {"page_number": 1, "source_text": "R = P_t/P_{t-2}-1"})
+    fspec = {"formula_id": "r2", "evidence_ids": [ev["evidence_id"]], "quantlab_expression": "pct_change(close, n=2)", "variables": [{"paper_symbol": "P", "quantlab_field": "close", "units": "CNY"}], "hand_example": {"inputs": {"close": [10.0, 11.0, 12.1]}, "expected": [None, None, 0.21]}}
+    first = translate_all("vp", [fspec], registry=reg, panel=None)
+    assert first[0]["validation"]["status"] == "PARTIAL"
+    assert first[0]["validation"]["tests"]["reference_vs_engine_numeric"]["status"] == "NOT_RUN"
+    # simulate prior real-panel validation PASS then re-run without panel: evidence must persist
+    import json as _json
+
+    p = reg.root / "formulas" / "vp" / "r2.json"
+    prior = _json.loads(p.read_text(encoding="utf-8"))
+    prior["validation"]["tests"]["reference_vs_engine_numeric"] = {"status": "PASS", "max_abs_diff": 0.0}
+    prior["validation"]["tests"]["reference_truncation"] = {"status": "PASS"}
+    prior["validation"]["tests"]["engine_truncation"] = {"status": "PASS"}
+    p.write_text(_json.dumps(prior), encoding="utf-8")
+    second = translate_all("vp", [fspec], registry=reg, panel=None)
+    t2 = second[0]["validation"]["tests"]
+    assert t2["reference_vs_engine_numeric"]["status"] == "PASS"
+    assert t2["reference_vs_engine_numeric"].get("preserved_from_prior_validation") is True
+    assert second[0]["validation"]["status"] == "PASS"

@@ -115,5 +115,18 @@
     "extraction_method": "pdfplumber",
     "note": "Table 1 caption; Panel B2 Alpha 0.372(3.80) / 0.403(3.12); Panel A Mean 0.635(4.47)/0.430(2.14)",
     "document_version": "published"
+  },
+  {
+    "page_number": 1,
+    "source_text": "This paper explains and extends my 2002 paper. It presents a return factor of illiquid-minus-liquid stocks ( IML), which provides a time- series of the illiquidity premium.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Abstract",
+    "type": null,
+    "evidence_type": "result",
+    "extraction_method": "pdfplumber",
+    "document_version": "published",
+    "equation_number": null,
+    "table_number": null
   }
 ]

@@ -34,13 +34,13 @@
   },
   {
     "page_number": 5,
-    "source_text": "ranked in ascending order on the basis of\nreturns in the past J months. Based on these rankings, ten decile\nportfolios are formed that equally weight",
+    "source_text": "securities are ranked in ascending order on the basis of\ntheir returns in the past J months. Based on these rankings, ten decile\nportfolios are formed that equally weight",
     "verification_status": "VERIFIED",
     "confidence": "high",
     "section": "I. Trading Strategies",
     "evidence_type": "portfolio_construction",
     "extraction_method": "pdfplumber",
-    "note": "decile ranking / equal weighting; exact line split from page 5",
+    "note": "exact substring from PDF p.5 extracted text",
     "document_version": "published"
   },
   {
@@ -145,5 +145,17 @@
     "extraction_method": "pdfplumber",
     "document_version": "published",
     "note": null
+  },
+  {
+    "page_number": 2,
+    "source_text": "This paper documents that strategies which buy stocks that have performedw ell in the past and sell stocks that have performedp oorly in the past generate significant positive returns over 3- to 12-month holding periods.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Abstract",
+    "table_number": null,
+    "equation_number": null,
+    "evidence_type": "result",
+    "extraction_method": "pdfplumber",
+    "document_version": "published"
   }
 ]

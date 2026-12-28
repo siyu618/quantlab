@@ -89,7 +89,8 @@ def test_cli_paper_import_list_extract_read_evidence_render_and_kb(paper_env):
     assert an.exit_code == 0, an.output
     andata = json.loads(an.output)
     assert andata["success"] is True
-    assert andata["formula_translations"][0]["validation_status"] == "PASS"
+    assert andata["formula_translations"][0]["validation_status"] in ("PASS", "PARTIAL")
+    assert andata["formula_translations"][0]["tests"]["hand_example"]["status"] == "PASS"
     fm = _cli(data_dir, art_dir, "paper", "formula", "--paper-id", "cli_synth", "--json")
     assert fm.exit_code == 0 and json.loads(fm.output)["metrics"]["n_formulas"] == 1
     for sub in ("feasibility", "plan", "gaps"):

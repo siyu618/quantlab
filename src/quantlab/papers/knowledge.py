@@ -296,22 +296,23 @@ def populate_from_registry(kb: KnowledgeBase, registry: PaperRegistry, *, study_
             kb.add_relation(ee["entity_id"], "RELATED_TO", paper_ent["entity_id"], paper_id=pid, claim_type="original_paper")
         und = load_understanding(registry, pid)
         if und:
-            for key in ("research_question", "economic_rationale", "hypotheses", "null_hypothesis", "limitations"):
+            for key in ("research_question", "economic_rationale", "hypotheses", "null_hypothesis", "paper_limitations", "limitations"):
                 f = (und.get("fields") or {}).get(key)
                 if not f or f.get("status") == "MISSING":
                     continue
-                etype = {"research_question": "ResearchQuestion", "economic_rationale": "Methodology", "hypotheses": "Hypothesis", "null_hypothesis": "Hypothesis", "limitations": "Limitation"}.get(key, "Methodology")
+                etype = {"research_question": "ResearchQuestion", "economic_rationale": "Methodology", "hypotheses": "Hypothesis", "null_hypothesis": "Hypothesis", "limitations": "Limitation", "paper_limitations": "Limitation"}.get(key, "Methodology")
                 val = f.get("value")
                 name = val if isinstance(val, str) else json.dumps(val, ensure_ascii=False)[:200]
                 ent = kb.add_entity(etype, name, paper_id=pid, claim_type=f.get("claim_type", "original_paper"), evidence_ids=f.get("evidence_ids") or [], data={"field": key, "status": f.get("status")})
-                kb.add_relation(paper_ent["entity_id"], "USES_FACTOR" if etype == "Methodology" else "RELATED_TO", ent["entity_id"], paper_id=pid, claim_type="original_paper")
+                kb.add_relation(paper_ent["entity_id"], "RELATED_TO", ent["entity_id"], paper_id=pid, claim_type="original_paper")
         plan = load_plan(registry, pid)
         if plan:
             rep = kb.add_entity("Replication", f"{pid} replication ({plan.get('classification')})", paper_id=pid, claim_type="quantlab_local", entity_id=f"replication:{pid}", data={
                 "classification": plan.get("classification"), "is_formal_original_market_replication": plan.get("is_formal_original_market_replication"),
                 "dimensions": {k: v.get("status") for k, v in (plan.get("dimensions") or {}).items()},
             })
-            kb.add_relation(rep["entity_id"], "REPLICATES", paper_ent["entity_id"], paper_id=pid, claim_type="quantlab_local", note=plan.get("classification"))
+            rel_type = "REPLICATES" if plan.get("classification") in ("EXACT_REPLICATION", "CLOSE_REPLICATION") else "RELATED_TO"
+            kb.add_relation(rep["entity_id"], rel_type, paper_ent["entity_id"], paper_id=pid, claim_type="quantlab_local", note=f"classification={plan.get('classification')}; cross-market tests do not replicate original-market results" if rel_type != "REPLICATES" else "replication")
             for g in plan.get("data_gaps") or []:
                 ge = kb.add_entity("ResearchGap", f"{pid}: {g['dimension']} {g['status']}", paper_id=pid, claim_type="agent_inference", data=g)
                 kb.add_relation(ge["entity_id"], "DERIVED_FROM", paper_ent["entity_id"], paper_id=pid, claim_type="agent_inference")
@@ -353,6 +354,15 @@ def _populate_counts(kb: KnowledgeBase, paper_ent: dict[str, Any], pid: str, cfg
         dst = kb.find(str(rel.get("dst")), entity_type=rel.get("dst_type")) or (kb.get_entity(str(rel.get("dst"))))
         if src and dst:
             kb.add_relation(src["entity_id"], str(rel.get("rel")), dst["entity_id"], paper_id=pid, claim_type=rel.get("claim_type", "agent_inference"), evidence_ids=rel.get("evidence_ids") or [], note=rel.get("note"))
+        else:
+            gap = kb.add_entity("ResearchGap", f"{pid}: unresolved relation endpoint {rel.get('src')} -> {rel.get('rel')} -> {rel.get('dst')}", paper_id=pid, claim_type="agent_inference", data={"relation_config": rel})
+            kb.add_relation(gap["entity_id"], "DERIVED_FROM", pid_ent, paper_id=pid, claim_type="agent_inference")
+    for res in (cfg.get("comparison") or {}).get("original_results") or []:
+        label = res.get("label") or res.get("id")
+        if not label:
+            continue
+        ent = kb.add_entity("Result", f"{pid}: {label}", paper_id=pid, claim_type="original_paper", evidence_ids=res.get("evidence_ids") or [], entity_id=f"result:{pid}:{res.get('id')}", data={"value": res.get("value"), "unit": res.get("unit"), "period": res.get("period"), "table_number": res.get("table_number"), "page_number": res.get("page_number")})
+        kb.add_relation(ent["entity_id"], "DERIVED_FROM", pid_ent, paper_id=pid, claim_type="original_paper")
     for claim in cfg.get("contradictions") or []:
         # contradictions/support against prior research (structured, citation-backed)
         dst = kb.find(str(claim.get("against")), entity_type=claim.get("against_type") or "Paper")

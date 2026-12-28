@@ -434,9 +434,14 @@ def translate_formula(
                 rec["errors"].append(f"unknown or foreign evidence_id {eid!r}")
         if rec["status"] == "INVALID_EVIDENCE":
             return rec
+    var_errors = 0
     for v in rec["variables"]:
         if not isinstance(v, dict) or not v.get("paper_symbol") or not v.get("quantlab_field") or not v.get("units"):
             rec["errors"].append("variable mapping rows need paper_symbol, quantlab_field and units")
+            var_errors += 1
+    if var_errors:
+        rec["status"] = "INVALID_EVIDENCE"
+        return rec
     expr_src = spec.get("quantlab_expression")
     if not expr_src:
         rec["status"] = "CAPABILITY_GAP"
@@ -487,6 +492,7 @@ def validate_formula(
     hand_example: dict[str, Any] | None = None,
     tol: float = 1e-6,
     feature_arrays: dict[str, np.ndarray] | None = None,
+    prior: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Run hand example, independent reference, numerical consistency and truncation tests."""
     out: dict[str, Any] = {
@@ -546,6 +552,24 @@ def validate_formula(
                 ok = nan_mismatch == 0 and max_diff <= tol
                 out["tests"]["reference_vs_engine_numeric"] = {"status": "PASS" if ok else "FAIL", "nan_pattern_mismatch": nan_mismatch, "max_abs_diff": max_diff, "tolerance": tol, "rows": int(eg.shape[0]), "cols": int(eg.shape[1]), "n_finite": int(np.isfinite(ref_dense).sum())}
                 out["checks"]["reference_max_abs_diff"] = max_diff
+                # engine truncation: recompute engine features on panel truncated at cutoff; past rows unchanged
+                try:
+                    from quantlab.engine.executor import _truncate_panel
+
+                    cutoff_e = max(int(eg.shape[0]) // 2, int(translated.get("max_daily_lookback") or 0) + 2)
+                    cutoff_e = min(cutoff_e, eg.shape[0] - 2)
+                    if cutoff_e > 2:
+                        trunc_panel = _truncate_panel(panel, cutoff_e)
+                        eng_trunc = np.asarray(ex.evaluate_dense(ast, trunc_panel), dtype=np.float64)
+                        a2 = eg[: cutoff_e + 1]
+                        b2 = eng_trunc[: cutoff_e + 1]
+                        nm2 = int(np.sum(np.isnan(a2) != np.isnan(b2)))
+                        d2 = np.where(np.isnan(a2) & np.isnan(b2), 0.0, np.abs(a2 - b2))
+                        md2 = float(np.nanmax(d2)) if np.isfinite(d2).any() else 0.0
+                        ok2 = nm2 == 0 and md2 <= tol
+                        out["tests"]["engine_truncation"] = {"status": "PASS" if ok2 else "FAIL", "cutoff_row": cutoff_e, "nan_pattern_mismatch": nm2, "max_abs_diff": md2}
+                except Exception as exc:  # noqa: BLE001
+                    out["tests"]["engine_truncation"] = {"status": "NOT_RUN", "error": f"{type(exc).__name__}: {exc}"}
                 # reference truncation: prefix invariance on arrays
                 cutoff = max(int(eg.shape[0]) // 2, int(translated.get("max_daily_lookback") or 0) + 2)
                 cutoff = min(cutoff, eg.shape[0] - 1)
@@ -569,13 +593,24 @@ def validate_formula(
             out["tests"]["reference_vs_engine_numeric"] = {"status": "REFERENCE_ONLY", "n_finite": int(np.isfinite(ref_dense).sum()), "note": "no engine panel supplied; independent reference computed on supplied arrays"}
         except Exception as exc:  # noqa: BLE001
             out["tests"]["reference_vs_engine_numeric"] = {"status": "FAIL", "error": f"{type(exc).__name__}: {exc}"}
+    # preserve prior real-panel validation when re-run without panel (same formula expression)
+    if prior:
+        prior_validation = prior.get("validation") or {}
+        prior_hash = (prior.get("translation") or {}).get("expression_hash")
+        if prior_hash == translated.get("expression_hash"):
+            for k in ("reference_vs_engine_numeric", "reference_truncation", "engine_truncation"):
+                old_t = (prior_validation.get("tests") or {}).get(k) or {}
+                new_t = out["tests"].get(k) or {}
+                if new_t.get("status") in ("NOT_RUN", None) and old_t.get("status") == "PASS":
+                    out["tests"][k] = {**old_t, "preserved_from_prior_validation": True}
     statuses = [t.get("status") for t in out["tests"].values()]
+    core = [out["tests"].get(k, {}).get("status") for k in ("hand_example", "reference_vs_engine_numeric", "reference_truncation", "engine_truncation")]
     if "FAIL" in statuses:
         out["status"] = "FAIL"
-    elif all(s in ("NOT_RUN", "NOT_PROVIDED", "REFERENCE_ONLY", "NOT_SUPPORTED_BY_REFERENCE") for s in statuses):
-        out["status"] = "PARTIAL"
-    else:
+    elif all(s in ("PASS",) for s in core):
         out["status"] = "PASS"
+    else:
+        out["status"] = "PARTIAL"
     return out
 
 
@@ -611,9 +646,17 @@ def translate_all(
     feature_arrays: dict[str, np.ndarray] | None = None,
 ) -> list[dict[str, Any]]:
     results: list[dict[str, Any]] = []
+    prior_dir = formula_store_dir(registry, paper_id)
     for spec in formulas:
         tr = translate_formula(spec, paper_id=paper_id, registry=registry)
-        val = validate_formula(tr, panel=panel, hand_example=spec.get("hand_example"), feature_arrays=feature_arrays)
+        prior = None
+        pp = prior_dir / f"{tr['formula_id']}.json"
+        if pp.exists():
+            try:
+                prior = json.loads(pp.read_text(encoding="utf-8"))
+            except Exception:  # noqa: BLE001
+                prior = None
+        val = validate_formula(tr, panel=panel, hand_example=spec.get("hand_example"), feature_arrays=feature_arrays, prior=prior)
         combined = {"translation": tr, "validation": val}
         save_formula_validation(registry, paper_id, tr["formula_id"], combined)
         results.append(combined)

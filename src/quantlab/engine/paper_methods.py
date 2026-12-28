@@ -597,10 +597,21 @@ def run_methodology(
     )
     ctx = EvalContext(panel)
     universe = methodology.get("universe") or {"markets": ["SH", "SZ"], "exclude_st": True, "st_mode": "research", "exclude_suspended": True, "exclude_zero_volume": True, "min_listing_days": 250}
-    me_rows = month_end_indices(panel, start, end)
+    # month-end grid includes warmup history for formation returns, while strategy
+    # returns/eligibility are restricted to the requested in-window months
+    all_me_rows = month_end_indices(panel, panel.calendar[0], end)
+    all_close_me = monthly_close_matrix(panel, all_me_rows)
+    win_pos = [i for i, r in enumerate(all_me_rows) if panel.calendar[r] >= start]
+    me_rows = [all_me_rows[i] for i in win_pos]
     me_dates = [panel.calendar[r] for r in me_rows]
     close_me = monthly_close_matrix(panel, me_rows)
     mret = monthly_returns(close_me)
+
+    def _formation_signal_window(J: int, skip: int) -> np.ndarray:
+        full_sig = formation_return_signal(all_close_me, J, skip)
+        if not win_pos:
+            return np.zeros((0, full_sig.shape[1]), dtype=np.float64)
+        return full_sig[np.asarray(win_pos, dtype=np.int64)]
     elig = eligible_month_mask(panel, universe, me_rows)
     exprs = methodology.get("expressions") or {}
     dense = _expression_dense(exprs, panel, ctx)
@@ -624,7 +635,7 @@ def run_methodology(
                 grid: dict[str, Any] = {}
                 for J in Js:
                     for S in Ss:
-                        sig = formation_return_signal(close_me, int(J), int(S))
+                        sig = _formation_signal_window(int(J), int(S))
                         for K in Ks:
                             res = overlapping_analysis(
                                 sig, mret, elig, holding_months=int(K),
@@ -681,7 +692,7 @@ def run_methodology(
             if sig_cfg == "formation_return" or isinstance(sig_cfg, dict):
                 J = int(a.get("formation_months", 12))
                 S = int(a.get("skip_months", 1))
-                sig = formation_return_signal(close_me, J, S)
+                sig = _formation_signal_window(J, S)
                 sig_label = f"formation_return_J{J}_S{S}"
             else:
                 if sig_cfg not in monthly_expr:
@@ -728,7 +739,7 @@ def run_methodology(
                 if isinstance(v, dict) and v.get("kind") == "monthly_lag":
                     return str(v["name"]), shift_signal(mret, int(v.get("lag", 1)) - 1)
                 if isinstance(v, dict) and v.get("kind") == "formation_return":
-                    return str(v["name"]), formation_return_signal(close_me, int(v.get("months", 12)), int(v.get("skip", 0)))
+                    return str(v["name"]), _formation_signal_window(int(v.get("months", 12)), int(v.get("skip", 0)))
                 if isinstance(v, str):
                     if v not in monthly_expr:
                         raise KeyError(f"analysis {aid_}: unknown variable expression {v!r}")

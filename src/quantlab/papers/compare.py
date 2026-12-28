@@ -8,7 +8,6 @@ configured comparison; missing local data yields INCONCLUSIVE, never support.
 
 from __future__ import annotations
 
-import datetime as dt
 import json
 import math
 from pathlib import Path
@@ -57,7 +56,7 @@ def _compare_value(paper_value: Any, local_value: Any, rule: dict[str, Any]) -> 
         if pv == 0 or lv == 0:
             return {"status": "INCONCLUSIVE", "reason": "zero value"}
         same = (pv > 0) == (lv > 0)
-        return {"status": "SUPPORTS" if same else "CONTRADICTS", "reason": f"paper sign={'+' if pv > 0 else '-'} local sign={'+' if lv > 0 else '-'}{' (local inverted to match paper 5-1 convention)' if rule.get('invert_local') else ''} ({rule.get('note') or 'sign agreement'})"}
+        return {"status": "SUPPORTS" if same else "CONTRADICTS", "reason": f"paper sign={'+' if pv > 0 else '-'} local sign={'+' if lv > 0 else '-'}{' (local inverted to match paper 5-1 convention)' if rule.get('invert_local') else ''} ({'sign agreement' if same else 'sign disagreement'})"}
     if kind == "direction_with_threshold":
         thr = float(rule.get("threshold", 0.0))
         paper_sign = 1 if pv > 0 else (-1 if pv < 0 else 0)
@@ -237,7 +236,6 @@ def build_comparison(
         "paper_id": paper_id,
         "paper_title": paper.get("title"),
         "study_slug": study_cfg.get("study_slug"),
-        "created_at": dt.datetime.now(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "claim_type_legend": {
             "original_paper": "as reported by the paper (evidence-linked)",
             "quantlab_local": "computed locally by QuantLab on A-share data (exploratory)",
@@ -289,16 +287,32 @@ def cross_paper_table(paper_records: list[dict[str, Any]]) -> dict[str, Any]:
         if r.get("series"):
             s = np.asarray([np.nan if v is None else float(v) for v in r["series"]], dtype=np.float64)
             key = f"{r.get('paper_id')}::{r.get('factor')}" if r.get("factor") else str(r.get("paper_id"))
-            series_map[key] = s
+            dates = r.get("series_dates")
+            series_map[key] = (s, dates) if dates else s
     # pairwise monthly long-short return correlations (aligned by position only if same length; else prefix)
     corr: dict[str, dict[str, float | None]] = {}
     ids = sorted(series_map)
+    def _aligned(a_key: str, b_key: str) -> tuple[np.ndarray, np.ndarray]:
+        va, vb = series_map[a_key], series_map[b_key]
+        if isinstance(va, tuple) and isinstance(vb, tuple) and va[1] and vb[1]:
+            da = [str(x) for x in va[1]]
+            db = [str(x) for x in vb[1]]
+            mb = {d: i for i, d in enumerate(db)}
+            ia, ib = [], []
+            for i, d in enumerate(da):
+                if d in mb:
+                    ia.append(i)
+                    ib.append(mb[d])
+            return va[0][ia], vb[0][ib]
+        sa = va[0] if isinstance(va, tuple) else va
+        sb = vb[0] if isinstance(vb, tuple) else vb
+        n = min(len(sa), len(sb))
+        return sa[:n], sb[:n]
+
     for a in ids:
         corr[a] = {}
         for b in ids:
-            sa, sb = series_map[a], series_map[b]
-            n = min(len(sa), len(sb))
-            xa, xb = sa[:n], sb[:n]
+            xa, xb = _aligned(a, b)
             ok = np.isfinite(xa) & np.isfinite(xb)
             if int(ok.sum()) < 12 or np.std(xa[ok]) <= 0 or np.std(xb[ok]) <= 0:
                 corr[a][b] = None

@@ -35,14 +35,14 @@ Every translation emits `unit_timing_audit` flags: raw vs adjusted price use; am
 ## First-batch real formula validation (real panel, data version dv_2718f96460ed)
 | paper | formula | expression | hand example | reference vs engine | truncation |
 |---|---|---|---|---|---|
-| JT 1993 | momentum 12-1 formation | `pct_change(lag(close, 21), n=252)` | PASS | PASS (max abs diff 0.0) | PASS |
-| JT 1993 | overlapping decile long-short | generic `overlapping_analysis` (capability gap as single expression, implemented generically) | n/a | n/a | engine truncation PASS |
-| Amihud revisit | ILLIQ 21-day rolling proxy | `multiply(rolling_mean(divide(abs(daily_return), amount), 21), 1000000000)` | PASS | PASS (max abs diff 4.4e-11) | PASS |
-| Amihud revisit | IML double-sort | generic `bivariate_sort`/cap-weight portfolios (gap as single expression) | n/a | n/a | engine truncation PASS |
-| Ang et al. | total vol 21d | `rolling_std(daily_return, 21)` | PASS | PASS | PASS |
-| Ang et al. | IVOL FF-3 proxy | `rolling_residual_std(daily_return, market_return, window=21)` | PASS | PASS (1-factor market model; FF-3 declared gap) | PASS |
-| Jegadeesh 1990 | S0 multi-lag forecast regression | capability gap (rolling forecast not expressible; Fama-MacBeth tests run generically) | n/a | n/a | engine truncation PASS |
-| Jegadeesh 1990 | S1 one-month reversal | `negate(pct_change(close, n=21))` | PASS | PASS (max abs diff 0.0) | PASS |
-| Jegadeesh 1990 | S12 twelve-month lag | `pct_change(close, n=252)` | PASS | PASS (max abs diff 0.0) | PASS |
+| JT 1993 | momentum 12-1 formation | `pct_change(lag(close, 21), n=252)` | PASS | PASS (max abs diff 0.0) | reference + formula engine truncation PASS |
+| JT 1993 | overlapping decile long-short | generic `overlapping_analysis` (capability gap as single expression, implemented generically) | n/a | n/a | study-level Spec V2 truncation PASS (formula-level n/a) |
+| Amihud revisit | ILLIQ 21-day rolling proxy | `multiply(rolling_mean(divide(abs(daily_return), amount), 21), 1000000000)` | PASS | PASS (max abs diff 4.4e-11) | reference + formula engine truncation PASS |
+| Amihud revisit | IML double-sort | generic `bivariate_sort`/cap-weight portfolios (gap as single expression) | n/a | n/a | study-level Spec V2 truncation PASS (formula-level n/a) |
+| Ang et al. | total vol 21d | `rolling_std(daily_return, 21)` | PASS | PASS | reference + formula engine truncation PASS |
+| Ang et al. | IVOL FF-3 proxy | `rolling_residual_std(daily_return, market_return, window=21)` | PASS | PASS (1-factor market model; FF-3 declared gap) | reference + formula engine truncation PASS |
+| Jegadeesh 1990 | S0 multi-lag forecast regression | capability gap (rolling forecast not expressible; Fama-MacBeth tests run generically) | n/a | n/a | study-level Spec V2 truncation PASS (formula-level n/a) |
+| Jegadeesh 1990 | S1 one-month reversal | `negate(pct_change(close, n=21))` | PASS | PASS (max abs diff 0.0) | reference + formula engine truncation PASS |
+| Jegadeesh 1990 | S12 twelve-month lag | `pct_change(close, n=252)` | PASS | PASS (max abs diff 0.0) | reference + formula engine truncation PASS |
 
 (Exact numbers are stored per paper under `artifacts/papers/formulas/<paper_id>/*.json`.)

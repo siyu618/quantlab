@@ -3,14 +3,14 @@
 - **Paper ID**: `jegadeesh_1990`
 - **Full text**: scanned published article, local 19-page JSTOR PDF (no text layer) from public academic finance archive (`http://finance.martinsewell.com/stylized-facts/dependence/Jegadeesh1990.pdf`; publisher copyright, local research copy only). PDF p.1 = JSTOR cover; article p.881 = PDF p.2 (article page = PDF page + 879).
 - **Metadata**: Journal of Finance 45(3):881-898, 1990, DOI 10.1111/j.1540-6261.1990.tb05110.x.
-- **Evidence**: 12 records (`configs/papers/evidence/jegadeesh_1990.json`) transcribed from rendered page images (PDF p.2–10, journal pp.881–889) with `extraction_method=agent_vision`, `VERIFIED`; no automated text layer/OCR across all 19 pages (documented limitation).
+- **Evidence**: 14 records (`configs/papers/evidence/jegadeesh_1990.json`) transcribed from rendered page images (PDF p.2–10; article page = PDF page + 879, so PDF p.2 = journal p.881) with `extraction_method=agent_vision`, `VERIFIED`; quotes are verbatim-normalized transcriptions; no automated text layer/OCR across all 19 pages (documented limitation).
 - **Replication classification**: **CROSS_MARKET_REPLICATION** (US 1929–1987 study tested on A-shares; original US result NOT replicated). `is_formal_original_market_replication=false`.
 - **Stage/data**: EXPLORATORY; `dv_2718f96460ed`; 2016-01-01..2025-12-31 and aligned 2019-07-08..2025-12-31. Prospective = 0.
 
 ## 1. What the paper does (original_paper claims, with evidence)
 - Sample/design: CRSP monthly returns; serial-correlation tests Jan 1929–Dec 1982 (using Jan 1926–Dec 1987 CRSP and 60-month mean estimation); predictive decile portfolios **1934–1987** (PDF p.2 abstract `7db0a7ba86b010e6`; p.4 footnote 5 `858aed9887c70905`; p.8 `470e4e23b91ded2d`).
 - Model (Eq. 2, PDF p.3–4; `e2511fe5b3a4849d`): cross-sectional monthly OLS R_it − R̄_i = a_0t + Σ_{j=1}^{12} a_jt R_{i,t−j} + a_13t R_{i,t−24} + a_14t R_{i,t−36} + u_it, averaged as in Fama-MacBeth (1973). Note: R̄_i uses ex-post future sample period t+1..t+60 in Eq. 2 (acknowledged look-ahead caveat); the forecasting model uses raw returns instead (footnote 14).
-- Serial-correlation result: **a1 = −0.092 (t = −18.58)**, **a12 = +0.034 (t = 9.09)**; F-test joint 48.97; average adjusted R² 0.108 (PDF p.4; `c868d9d1e829fcd4`); outside January a1 = −0.80%? (coefficient scale in table) −0.80 (t −17.2), a12 = 0.030 (t 7.96) (p.7 `b39c47bca2878f00` context; transcribed a1/a12 from p.4).
+- Serial-correlation result: **a1 = −0.092 (t = −18.58)**, **a12 = +0.034 (t = 9.09)**; F-test joint 48.97; average adjusted R² 0.108 (PDF p.4; `c868d9d1e829fcd4`); outside January a1 = −0.80 (t −17.2), a12 = 0.030 (t 7.96) (PDF p.7; evidence `f7a0cc5ff399a0b2`); F-test joint significance 48.97 (PDF p.5; evidence `29dff55a3d735747`).
 - Strategies: **S0** multi-lag out-of-sample forecast → descending into 10 equal-weight portfolios; **S1** ascending one-month lagged return; **S12** descending twelve-month lagged return; portfolios revised monthly (PDF p.8–9; `470e4e23b91ded2d`, `671716bb516ae66f`).
 - Abnormal return regression (Eq. 3, PDF p.9; `b1dab5e9f031de8e`): R_pt − R_ft = α_p + β_p(R_mt − R_ft) + u_pt, CRSP equal-weighted market proxy, 1-month T-bill risk-free.
 - Main results: S0 extreme decile abnormal spread **2.49%/month** (P1 +1.11% t=12.25, P10 −1.38% t=−16.90); outside January 2.20% (t 15.63), January 4.37% (t 5.42); **S1 1.99%/month**, **S12 0.93%/month** (PDF p.2, p.8–9; `940f538ccbe7a2eb`, `b39c47bca2878f00`, `832a6a3486562aaa`).
@@ -21,8 +21,8 @@
 | formula | expression / implementation | validation |
 |---|---|---|
 | `jg1990_two_lag_cross_sectional` (Eq. 2, S0) | rolling 14-lag cross-sectional forecast regression with monthly coefficient updates | **capability gap**: not expressible as a single static expression/AST; generic monthly Fama-MacBeth coefficients tested instead (`paper_methods`), out-of-sample S0 forecast not packaged as reusable rolling-forecast operator |
-| `jg1990_s1_reversal` | `negate(pct_change(close, n=21))` | hand PASS; reference vs engine real panel PASS (max abs diff **0.0**); reference truncation PASS; engine truncation PASS |
-| `jg1990_s12_momentum_lag` | `pct_change(close, n=252)` | hand PASS; reference vs engine real panel PASS (max abs diff **0.0**); reference truncation PASS; engine truncation PASS |
+| `jg1990_s1_reversal` | `negate(pct_change(close, n=21))` | hand PASS; reference vs engine real panel PASS (max abs diff **0.0**); reference truncation PASS; formula-level engine truncation PASS; study-level Spec V2 truncation PASS |
+| `jg1990_s12_momentum_lag` | `pct_change(close, n=252)` | hand PASS; reference vs engine real panel PASS (max abs diff **0.0**); reference truncation PASS; formula-level engine truncation PASS; study-level Spec V2 truncation PASS |
 
 Unit/timing audit: returns decimal; 21/252 trading days approximate calendar month/year; S1/S12 monthly ranking; no look-ahead; local Fama-MacBeth uses raw returns (paper footnote 14 forecast approach) without ex-post future mean R̄_i. Formula validations at `artifacts/papers/formulas/jegadeesh_1990/`.
 
@@ -95,7 +95,7 @@ All long-only variants lose heavily full sample vs EW +50.16%; aligned EW +119.0
 - After size/style neutralization the Rank IC remains strong (t 8.1) but long-only extreme portfolios still lose (−82% / −72%), confirming the issue is extreme-tail selection + costs/constraints, not absence of cross-sectional signal. Middle quantiles rather than extreme top30 would be needed to harvest reversal gains; this is an agent inference to be tested in a future pre-registered study.
 
 ## 7. Failed/weak & caveats
-- S0 multi-lag rolling forecast regression is a declared capability gap (no rolling cross-sectional forecast operator); S1/S12 and Fama-MacBeth lag coefficients are implemented generically. S12 momentum weak/insignificant locally. Scanned PDF evidence relies on agent-vision transcription of checked pages (p.2–10) with page mapping; exact universe filters remain AMBIGUOUS; original January seasonal results not separately tested locally (no market-model abnormal return replication). QG WARNING (delisting raw FAIL preserved, reproducibility INCONCLUSIVE, tradability INCONCLUSIVE components). All exploratory.
+- S0 multi-lag rolling forecast regression is a declared capability gap (no rolling cross-sectional forecast operator; formula-level engine truncation not applicable); S1/S12 and Fama-MacBeth lag coefficients are implemented generically. Monthly theoretical sorts drop missing/delisted bars without Shumway delisting-return adjustment (declared approximation). S12 momentum weak/insignificant locally. Scanned PDF evidence relies on agent-vision transcription of checked pages (p.2–10) with page mapping; exact universe filters remain AMBIGUOUS; original January seasonal results not separately tested locally (no market-model abnormal return replication). QG WARNING (delisting raw FAIL preserved, reproducibility INCONCLUSIVE, tradability INCONCLUSIVE components). All exploratory.
 
 ## 8. Reproduce
 ```bash

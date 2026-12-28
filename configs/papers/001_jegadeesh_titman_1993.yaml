@@ -794,7 +794,7 @@ formulas:
   page_number: 5
   evidence_ids:
   - b6026b4dc055bc78
-  - ffa3e0c8832aef9e
+  - db38380b8e6adae8
   math: 'Formation return R_i(t-J,t) = P_i,t / P_i,t-J - 1; signal at month t for skip s uses R_i(t-J-s, t-s); local daily analog: pct_change(lag(close, 21), n=252)
     for J=12 months, s=1 month (21 trading days ≈ 1 month).'
   quantlab_expression: pct_change(lag(close, 21), n=252)
@@ -1504,14 +1504,14 @@ understanding:
       status: VERIFIED
       evidence_ids:
       - 7014bc6298630733
-      - ffa3e0c8832aef9e
+      - db38380b8e6adae8
       notes: p.68
     original_formulas:
       value: Formation return over past J months; 10 equal-weight decile portfolios; zero-cost winner minus loser; overlapping K-month holding periods (see formulas
         jt_momentum_formation and jt_overlapping_portfolio_return)
       status: VERIFIED
       evidence_ids:
-      - ffa3e0c8832aef9e
+      - db38380b8e6adae8
       - d20c91a1cad5ee67
       - b6026b4dc055bc78
       notes: null
@@ -1519,7 +1519,7 @@ understanding:
       value: J = formation period (months), K = holding period (months), buy = top past-return decile, sell = bottom decile, equal weight
       status: VERIFIED
       evidence_ids:
-      - ffa3e0c8832aef9e
+      - db38380b8e6adae8
       - 7472378859c74e71
       notes: Table I caption clarifies buy=highest past return decile, sell=lowest; note p.68 text has an apparent top/bottom 'losers/winners' wording inconsistency
         resolved by the caption and return magnitudes
@@ -1534,7 +1534,7 @@ understanding:
       value: J ∈ {3,6,9,12} months; K ∈ {3,6,9,12} months; 1-week skip variant
       status: VERIFIED
       evidence_ids:
-      - ffa3e0c8832aef9e
+      - db38380b8e6adae8
       - 7014bc6298630733
       notes: '32 strategies: 16 no skip + 16 skip-one-week'
     information_availability:
@@ -1549,7 +1549,7 @@ understanding:
       value: At beginning of each month t stocks ranked in ascending order on past J-month returns
       status: VERIFIED
       evidence_ids:
-      - ffa3e0c8832aef9e
+      - db38380b8e6adae8
       notes: p.68
     grouping:
       value: Ten equal-count decile portfolios; equal weight within decile
@@ -1563,7 +1563,7 @@ understanding:
       status: VERIFIED
       evidence_ids:
       - b6026b4dc055bc78
-      - ffa3e0c8832aef9e
+      - db38380b8e6adae8
       notes: p.68; Table I caption p.70
     holding_period:
       value: K months (3,6,9,12) with overlapping cohorts simultaneously held
@@ -1576,7 +1576,7 @@ understanding:
       status: VERIFIED
       evidence_ids:
       - d20c91a1cad5ee67
-      - ffa3e0c8832aef9e
+      - db38380b8e6adae8
       notes: p.68
     long_short_definition:
       value: Zero-cost winner-minus-loser (buy top decile, sell bottom decile), t-statistics reported
@@ -1729,13 +1729,13 @@ factors:
   - adj_factors
   - stock_dividends
   evidence_ids:
-  - ffa3e0c8832aef9e
+  - db38380b8e6adae8
   - 7014bc6298630733
 - name: momentum_6_1
   datasets:
   - close
   evidence_ids:
-  - ffa3e0c8832aef9e
+  - db38380b8e6adae8
 relations:
 - src: jegadeesh_titman_1993
   src_type: Paper

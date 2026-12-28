@@ -16,7 +16,7 @@ Every field carries `value`, `status`, `evidence_ids`, `evidence_refs`, `notes`,
 - `CONFLICTING`: evidence disagrees (record both in notes).
 - Validation rejects: unknown/missing evidence ids, `VERIFIED`/`EXTRACTED` without evidence, `agent_inference` labelled `VERIFIED`/`EXTRACTED`, non-30 fields.
 - `replication_assumptions` is a separate list (status `ASSUMPTION`, claim_type `agent_inference`) so assumptions are never mixed with paper content.
-- `formula_crosscheck_protocol` records 12 checks (signs, lags, sort/group direction, numerator/denominator, return/amount units, variable definitions, price adjustment, rebalance, holding, skip period, information timing, cost treatment).
+- `formula_crosscheck_protocol` stores the 12-item checklist template (signs, lags, sort/group direction, numerator/denominator, return/amount units, variable definitions, price adjustment, rebalance, holding, skip period, information timing, cost treatment). Automated items are exercised by formula reference/hand/truncation tests and study validation; manual confirmation is recorded in independent review. Items remain PENDING in the stored template where no automated mapping exists (not claimed as checked).
 
 ## Formula cross-check protocol
 Before translation acceptance, independently check signs, lags, sort/group direction, numerator/denominator, return/amount units, variable definitions, adjustment, rebalance, holding, skip and information timing against referenced pages/equations/tables; reference implementation + hand example + numerical consistency + truncation tests must be recorded (`FORMULA_TRANSLATION.md`).

@@ -1671,7 +1671,7 @@ class ResearchExecutor:
         pr["cross_validation_vs_engine_ew"] = cv
         with contextlib.suppress(Exception):
             pr["strategy_benchmark_audit"] = audit_benchmark_series(
-                name=f"{self.research_id}_{per['name']}_{per['name']}", daily=daily, role="strategy",
+                name=f"{self.research_id}_baseline_{per['name']}", daily=daily, role="strategy",
                 expected_fully_invested=True,
                 market_vol=float(((pr.get("metrics") or {}).get("annualized_volatility")) or 0.24),
                 benchmark_start=dt.date.fromisoformat(per["start"]),
@@ -1778,11 +1778,21 @@ class ResearchExecutor:
             }
         m = base_rec.get("metrics") or {}
         info = base_rec.get("info") or {}
+        exec_cap = info.get("execution_capacity") if isinstance(info.get("execution_capacity"), dict) else {}
         avg_cash = base_rec.get("avg_cash_weight")
         avg_pos = base_rec.get("avg_positions")
         fill_rate = base_rec.get("fill_rate_proxy")
         rej = base_rec.get("rejected_order_count")
+        if rej is None:
+            rej = exec_cap.get("rejected_order_count")
+        reasons = base_rec.get("rejection_reasons")
+        if reasons is None:
+            reasons = info.get("rejection_reasons")
+        if reasons is None:
+            reasons = exec_cap.get("rejected_by_reason")
         n_trades = m.get("trade_count") if m.get("trade_count") is not None else m.get("n_trades")
+        if fill_rate is None and n_trades is not None and rej is not None and (n_trades + rej) > 0:
+            fill_rate = float(n_trades / (n_trades + rej))
         # capital utilisation
         if avg_cash is None:
             comps["capital_utilization"] = "INCONCLUSIVE"
@@ -1811,11 +1821,11 @@ class ResearchExecutor:
         ev["fills"] = {
             "fill_rate_proxy": fill_rate, "trade_count": n_trades,
             "rejected_order_count": rej,
-            "rejection_reasons": info.get("rejection_reasons"),
-            "note": "fill_rate_proxy = trades / (trades + rejected orders); unfilled orders are tracked as rejected with reasons",
+            "rejection_reasons": reasons,
+            "note": "fill_rate_proxy = trades / (trades + rejected orders); unfilled orders are tracked as rejected with reasons (engine execution_capacity)",
         }
-        if isinstance(info.get("rejection_reasons"), dict) and rej and rej > 0:
-            ev["unfilled_reasons"] = info.get("rejection_reasons")
+        if isinstance(reasons, dict) and rej and rej > 0:
+            ev["unfilled_reasons"] = reasons
         # suspensions
         excl_susp = bool(self.sp["universe"].get("exclude_suspended"))
         comps["suspensions"] = "PASS" if excl_susp else "WARNING"
@@ -2047,7 +2057,7 @@ class ResearchExecutor:
             "transaction_cost": {"status": "PASS" if all(k in self.sp["costs"] for k in ("commission_rate", "min_commission", "slippage_bps")) else "INCONCLUSIVE", "evidence": self.sp["costs"]},
             "liquidity": {"status": "WARNING" if str(self.sp["execution"]["fill_model"]) == "open_full" else "PASS", "evidence": {"fill_model": self.sp["execution"]["fill_model"], "min_avg_amount_20": self.sp["universe"]["min_avg_amount_20"]}},
             "capacity": {"status": "WARNING", "evidence": {"note": "capacity diagnostics are model-conditional; no calibrated market impact"}},
-            "target_vs_actual": {"status": "PASS" if base_rec and base_rec.get("status") == "ok" else "INCONCLUSIVE", "evidence": {"avg_cash_weight": (base_rec or {}).get("avg_cash_weight"), "avg_positions": (base_rec or {}).get("avg_positions"), "rejected_order_count": (base_rec or {}).get("rejected_order_count")}},
+            "target_vs_actual": {"status": "PASS" if base_rec and base_rec.get("status") == "ok" and ((base_rec or {}).get("avg_cash_weight") is not None or ((base_rec or {}).get("info") or {}).get("execution_capacity")) else "INCONCLUSIVE", "evidence": {"avg_cash_weight": (base_rec or {}).get("avg_cash_weight"), "avg_positions": (base_rec or {}).get("avg_positions"), "rejected_order_count": (base_rec or {}).get("rejected_order_count") or (((base_rec or {}).get("info") or {}).get("execution_capacity") or {}).get("rejected_order_count")}},
             "multiple_testing": {"status": "PASS" if mt else "INCONCLUSIVE", "evidence": mt},
             "reproducibility": repro_qg,
             "data_version_consistency": {"run_data_version": self.data_version, "spec_data_version": self.data_version},

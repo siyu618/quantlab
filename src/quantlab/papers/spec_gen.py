@@ -128,7 +128,11 @@ def generate_specs(
 
 
 def update_provenance(artifact_root: Path, study_slug: str, variant: str, updates: dict[str, Any]) -> Path:
-    """Record runtime provenance (plan/spec hashes, experiment/artifact/report ids)."""
+    """Record runtime provenance (plan/spec hashes, experiment/artifact/report ids).
+
+    ``artifact_root`` is the artifacts directory (``<artifacts_dir>``); files live in
+    ``<artifacts_dir>/papers/provenance/<study_slug>__<variant>.json``.
+    """
     d = Path(artifact_root) / "papers" / "provenance"
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"{study_slug}__{variant}.json"

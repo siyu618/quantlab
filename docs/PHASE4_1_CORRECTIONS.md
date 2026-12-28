@@ -57,6 +57,8 @@ Affected by the universe-neutralization fix: any study whose base universe used 
 - Blind test round 2: conclusion must be re-checked after rerun because its transforms previously ignored the base 20m amount floor and the 50m variant reused base transforms. Old artifacts/report preserved; correction addendum appended to `docs/research/blind_test_report.md` / PHASE4_1_CORRECTIONS.
 
 ## 4. Remaining issues
+- Effective-universe fix scope: transforms and experiment backtests use effective variant universe; engine analytics/rank IC/quantiles/attribution/matched-random still use the plan base spec universe (no variant-specific analytics). Current studies share one base universe so numbers unaffected; design claim narrowed accordingly.
+- Report determinism: report payloads no longer embed `generated_at`; dashboard/comparison timestamps removed; large hand-example arrays compacted in reports.
 - Cache reuse after code changes requires recomputation (fingerprints cover code).
 - Independent recompute evidence for reproducibility PASS is produced by `research reproduce --mode full` / `paper reproduce`; routine QG remains INCONCLUSIVE without it (by design).
 - `statistics.params` etc. previously removed fields remain rejected; some Phase 4.1 operator documentation notes persist.

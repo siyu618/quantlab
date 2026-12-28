@@ -646,3 +646,21 @@ def test_monthly_rebalance_benchmark_cache_key_and_cross_validation(tmp_path: Pa
             weekly_aid = res["artifact_ids"][bnode["node_id"]]
     assert monthly_key != weekly_key
     assert monthly_aid != weekly_aid
+
+
+def test_tradability_reads_engine_execution_capacity_fill_and_rejections(env: dict[str, Any]):
+    """F1: rejected orders/reasons live under info.execution_capacity; fill rate must be derived."""
+    plan = compile_spec_v2(env["spec"], store=env["store"], lineage=env["lineage"])
+    ex = ResearchExecutor(env["store"], plan, lineage=env["lineage"])
+    rec = {
+        "status": "ok", "avg_cash_weight": 0.03, "avg_positions": 25.0,
+        "fill_rate_proxy": None, "rejected_order_count": None, "metrics": {"trade_count": 100},
+        "info": {"execution_capacity": {"order_count": 105, "rejected_order_count": 5, "rejected_by_reason": {"missing_bar": 3, "limit_up": 2}}},
+    }
+    res = ex._qg_tradability(rec, {"execution": {"level": "PASS", "metrics": {"limit_status_date_coverage": 0.8}}})
+    comps = res["evidence"]["component_statuses"]
+    assert comps["fill_rate"] == "PASS"
+    assert res["evidence"]["fills"]["rejected_order_count"] == 5
+    assert res["evidence"]["unfilled_reasons"] == {"missing_bar": 3, "limit_up": 2}
+    assert abs(res["evidence"]["fills"]["fill_rate_proxy"] - 100 / 105) < 1e-12
+    assert res["status"] == "WARNING"  # open_full liquidity assumption; no longer INCONCLUSIVE from missing fills

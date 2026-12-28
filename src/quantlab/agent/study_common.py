@@ -608,7 +608,13 @@ def summarize_result(run_id: str, cfg: Any, res: Any, *, data_version: str | Non
                 delist_pnl = ca.get(key)
     avg_cash = float(daily["cash_weight"].mean()) if daily is not None and "cash_weight" in daily.columns else None
     avg_pos = float(daily["n_positions"].mean()) if daily is not None and "n_positions" in daily.columns else None
+    exec_cap = info.get("execution_capacity") if isinstance(info.get("execution_capacity"), dict) else {}
     rej = info.get("rejected_order_count")
+    if rej is None:
+        rej = exec_cap.get("rejected_order_count")
+    reasons = info.get("rejection_reasons")
+    if reasons is None:
+        reasons = exec_cap.get("rejected_by_reason")
     n_trades = m.get("trade_count") or (int(daily["trade_count"].sum()) if daily is not None and "trade_count" in daily.columns else None)
     fill_rate = None
     if n_trades is not None and rej is not None and (n_trades + rej) > 0:
@@ -640,6 +646,7 @@ def summarize_result(run_id: str, cfg: Any, res: Any, *, data_version: str | Non
         "avg_positions": avg_pos,
         "fill_rate_proxy": fill_rate,
         "rejected_order_count": rej,
+        "rejection_reasons": reasons,
         "info": info_keep,
         "delisting_settlement_pnl": delist_pnl,
         "benchmark_ew_metrics": (res.benchmark_metrics or {}).get("equal_weight"),

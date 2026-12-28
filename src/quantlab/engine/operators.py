@@ -436,7 +436,7 @@ _op("month_end_rebalance", "portfolio", "Month-end rebalance schedule (signal at
     implementation="quantlab.universe.calendar:TradingCalendar.rebalance_execution_dates")
 _op("momentum_excluding_last_month", "time_series", "Formation-period cumulative return ending before the most recent skip month (e.g. 12-1 momentum).",
     inputs={"close": "series"}, outputs={"signal": "series"}, params={"formation_months": "int", "skip_months": "int"},
-    examples=[{"expr": "pct_change(lag(close, 21), 231)"}], implementation="quantlab.engine.expressions:pct_change,lag")
+    examples=[{"expr": "pct_change(lag(close, 21), 252)"}], implementation="quantlab.engine.expressions:pct_change,lag")
 _op("formation_period", "time_series", "Formation window length J (calendar months) for signal construction; distinct from holding period.",
     inputs={"close": "series"}, outputs={"signal": "series"}, params={"formation_months": "int"}, examples=[{"formation_months": 12}],
     implementation="quantlab.engine.paper_methods:formation_return_signal")

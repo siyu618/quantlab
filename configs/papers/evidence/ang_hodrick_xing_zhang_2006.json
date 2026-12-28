@@ -141,5 +141,18 @@
     "extraction_method": "pdfplumber",
     "note": "L/M/N formation/wait/holding timing",
     "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 40,
+    "source_text": "The column labelled ’5-1’ refers to the difference in monthly returns between portfolio 5 and portfolio 1.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Table 10",
+    "table_number": "10",
+    "equation_number": null,
+    "evidence_type": "definition",
+    "extraction_method": "pdfplumber",
+    "document_version": "working_paper_preprint",
+    "note": "Table 10 footnote defines 5-1 = portfolio 5 minus portfolio 1; 2003 working paper PDF p.40"
   }
 ]

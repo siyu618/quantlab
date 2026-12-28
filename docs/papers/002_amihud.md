@@ -16,8 +16,8 @@
 ## 2. Formula translation
 | formula | expression | validation |
 |---|---|---|
-| `amihud_illiq_daily_proxy` | `multiply(rolling_mean(divide(abs(daily_return), amount), 21), 1000000000)` | hand example PASS; independent reference vs engine on real panel PASS (max abs diff **4.4e-11**); reference truncation PASS; engine truncation PASS |
-| `amihud_iml_double_sort` | generic `paper_methods.bivariate_sort` / cap-weight overlapping portfolios | NOT a single expression → capability gap declared; generic methods cover double sort / cap-weight evaluation |
+| `amihud_illiq_daily_proxy` | `multiply(rolling_mean(divide(abs(daily_return), amount), 21), 1000000000)` | hand example PASS; independent reference vs engine on real panel PASS (max abs diff **4.4e-11**); reference truncation PASS; formula-level engine truncation PASS; study-level Spec V2 truncation PASS |
+| `amihud_iml_double_sort` | generic `paper_methods.bivariate_sort` / cap-weight overlapping portfolios | NOT a single expression → capability gap declared; generic methods cover double sort / cap-weight evaluation (formula-level engine truncation not applicable) |
 
 Unit/timing audit: uses `amount` (CNY turnover) not volume; returns decimal; **original annual calendar aggregation ending November applied next year is NOT exact** → rolling 21-day (short) / 252-day (annual analog) proxies; Shumway delisting adjustment and exact 2002 filters not identical → capability/data gaps declared. Formula validations at `artifacts/papers/formulas/amihud_2019_revisit/`.
 

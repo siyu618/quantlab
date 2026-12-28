@@ -2,7 +2,7 @@
 
 - **Paper ID**: `ang_hodrick_xing_zhang_2006`
 - **Full text/version**: legal local copy of the **13 August 2003 working paper** (43 pages) hosted on co-author Yuhang Xing's Rice University page (`http://www.ruf.rice.edu/~yxing/vol.pdf`; title page evidence `eb2df32159f65a50`). Published version: Journal of Finance 61(1):259-299, 2006, DOI 10.1111/j.1540-6261.2006.00836.x (NBER WP 10852). Page/equation numbers refer to the 2003 working paper PDF; the published 2006 version may differ.
-- **Evidence**: 13 records (`configs/papers/evidence/ang_hodrick_xing_zhang_2006.json` + Table 10 convention evidence `9dab63404549d9b5`); `pdfplumber`, `VERIFIED`.
+- **Evidence records in `configs/papers/evidence/ang_hodrick_xing_zhang_2006.json` (including Table 10 sign-convention footnote `cb00183e0e4ed22b` and Table 8 p.38 text); `pdfplumber`, `VERIFIED`.
 - **Replication classification**: **CROSS_MARKET_REPLICATION** (A-share test of a US study; original US/FF-3 result NOT replicated). `is_formal_original_market_replication=false`.
 - **Stage/data**: EXPLORATORY; `dv_2718f96460ed`; 2016-01-01..2025-12-31 and aligned 2019-07-08..2025-12-31; SH/SZ PIT universe. Prospective = 0.
 
@@ -11,15 +11,15 @@
 - Equation (12) (PDF p.20; `a77dca84999c9fc1`, `1a9ba1e35b521c23`): r_i = α_i + β_MKT MKT + β_SMB SMB + β_HML HML + ε_i; IVOL = sqrt(var(ε_i)).
 - 1/0/1 strategy (PDF p.20; `bbdc30f9f3f978bb`, `71aa7f5bfd3e05c2`): sort into 5 quintile portfolios on daily IVOL over past month (L=1,M=0,N=1), value-weighted, hold 1 month, rebalance monthly; robustness L/M/N variants (12/1/6 etc.) average overlapping value-weighted portfolios.
 - Sample: US CRSP July 1963–December 2000 for cross-sectional volatility sorts (Table 9/10 notes p.38/40); VIX-based tests Jan 1986–Dec 2000 (p.13).
-- Main results: Table 8 (PDF p.21; `a802d7f7c30f6e2a`, `3b7ab1cab31ccfb9`, `033ce2cc407beabc`, `c4d38a5c16851cde`): high IVOL stocks earn abysmally low returns; FF-3 IVOL quintile 5 average return **−0.02%/month**; raw 5−1 spread **−1.06%/month**; CAPM/FF-3 alpha spreads **−1.38% / −1.31%/month**; total-vol quintile 5 0.09%/month vs quintile 1 1.06%, spread −0.97%/month; momentum control 5−1 alpha −0.66%/month (p.24 `234a9b10364147f2`); abstract p.2 (`1f80a6546bc8955b`); liquidity/small-size concern p.22 (`7afd96acb4889204`).
-- **Sign convention clarified by evidence**: the Table 10/11 footnote (PDF p.40/41; evidence `9dab63404549d9b5`) defines the reported **"5-1"** column as **portfolio 5 (high IVOL) minus portfolio 1 (low IVOL)**; the abstract/p.21 wording "between quintile 1 and 5" is read with this convention (negative = high-IVOL underperformance). Our config labels/comparisons record this and invert local low-minus-high for sign comparison.
+- Main results: Table 8 (table on PDF p.38; narrative on PDF p.21; `a802d7f7c30f6e2a`, `3b7ab1cab31ccfb9`, `033ce2cc407beabc`, `c4d38a5c16851cde`): high IVOL stocks earn abysmally low returns; FF-3 IVOL quintile 5 average return **−0.02%/month**; raw 5−1 spread **−1.06%/month**; CAPM/FF-3 alpha spreads **−1.38% / −1.31%/month**; total-vol quintile 5 0.09%/month vs quintile 1 1.06%, spread −0.97%/month; momentum control 5−1 alpha −0.66%/month (p.24 `234a9b10364147f2`); abstract p.2 (`1f80a6546bc8955b`); liquidity/small-size concern p.22 (`7afd96acb4889204`).
+- **Sign convention clarified by evidence**: the Table 10/11 footnote (PDF p.40/41; evidence `cb00183e0e4ed22b`) defines the reported **"5-1"** column as **portfolio 5 (high IVOL) minus portfolio 1 (low IVOL)**; the abstract/p.21 wording "between quintile 1 and 5" is read with this convention (negative = high-IVOL underperformance). Our config labels/comparisons record this and invert local low-minus-high for sign comparison.
 - Understanding: 30 fields: VERIFIED 20, EXTRACTED 5, AMBIGUOUS 2, INFERRED 2, MISSING 1 (costs); 2 assumptions (2003 working paper version; FF-3/VIX missing → market-model proxy; equal-weight engine approximation).
 
 ## 2. Formula translation (declared proxy, never silently altered)
 | formula | expression | validation |
 |---|---|---|
-| `ang_total_volatility` | `rolling_std(daily_return, 21)` | hand PASS; reference vs engine real panel PASS (max abs diff **6.9e-14**); reference truncation PASS; engine truncation PASS |
-| `ang_ivol_ff3_proxy` (Eq. 12) | `rolling_residual_std(daily_return, market_return, window=21)` | hand PASS; reference vs engine real panel PASS (max abs diff **0.0**); reference truncation PASS; engine truncation PASS |
+| `ang_total_volatility` | `rolling_std(daily_return, 21)` | hand PASS; reference vs engine real panel PASS (max abs diff **6.9e-14**); reference truncation PASS; formula-level engine truncation PASS; study-level Spec V2 truncation PASS |
+| `ang_ivol_ff3_proxy` (Eq. 12) | `rolling_residual_std(daily_return, market_return, window=21)` | hand PASS; reference vs engine real panel PASS (max abs diff **0.0**); reference truncation PASS; formula-level engine truncation PASS; study-level Spec V2 truncation PASS |
 
 **Data/capability gaps declared**: (1) Fama-French SMB/HML daily factor returns unavailable → FF-3 IVOL impossible; local uses a **1-factor market model** on the equal-weight cross-sectional `market_return` field (not an official factor/index). (2) VIX / aggregate volatility innovations unavailable → no aggregate volatility-exposure beta test; VIX/SVOL/RVOL factor replication not possible. Local IVOL and total-vol results are therefore **proxy/approximate** cross-market results, not exact FF-3 replication.
 
@@ -76,7 +76,7 @@ Agreement is qualitative/sign-level: magnitudes are larger locally (A-share IVOL
 
 ## 6. Failed / weak & caveats
 - Original-method total-vol long-only +6.99% full vs EW +50.16%; weekly top30 total-vol +3.72% full; style-neutral full negative. Only aligned window / industry-neutral IVOL shows positive excess, with high turnover/costs.
-- FF-3 SMB/HML and VIX unavailable → cannot reproduce Table 2/4/5 aggregate volatility exposure or FF-3 alphas; 2003 working paper not 2006 published version; value-weighted quintiles approximated by equal-weight engine; QG WARNING (delisting raw FAIL preserved, reproducibility INCONCLUSIVE, trade fill/liquidity INCONCLUSIVE).
+- FF-3 SMB/HML and VIX unavailable → cannot reproduce Table 2/4/5 aggregate volatility exposure or FF-3 alphas; 2003 working paper not 2006 published version; value-weighted quintiles approximated by equal-weight engine; monthly theoretical sorts drop missing/delisted bars without Shumway delisting-return adjustment (declared approximation); QG WARNING (delisting raw FAIL preserved, reproducibility INCONCLUSIVE, trade fill/liquidity components from engine execution capacity).
 
 ## 7. Reproduce
 ```bash
