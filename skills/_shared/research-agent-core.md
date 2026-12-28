@@ -12,7 +12,19 @@ only change how the agent is invoked; they never change rules or evidence standa
 - **Never** let the LLM invent data, metrics, coverage, test results or review records.
   Every number in a report must trace to an artifact under `QUANTLAB_ARTIFACTS_DIR`.
 
-## Standard pipeline (registered study)
+## Phase 4.1 default (declarative generic engine)
+New research within existing capability = Research Spec V2 YAML/JSON only (`apiVersion: quantlab/v2`,
+`kind: Research`; `configs/research/v2/*.yaml`); no new Python module or per-study script; no
+`research_id` dispatch. Pipeline: memory search → capabilities/operators → data coverage → Spec V2 →
+validate → compile/explain/plan budget → register immutable version → execute → quality gate/acceptance →
+report → independent review → memory. Commands: `quantlab capabilities`, `quantlab research
+validate|compile|explain|examples|register|plan|run|status|report|reproduce`, `quantlab operator
+list|describe|search|examples`, `quantlab artifact list|show|lineage|verify` (all `--json`).
+Unsupported capability fails with `UNSUPPORTED_CAPABILITY`; unavailable operators are marked
+`available=false` with a reason, never faked. Reproduce classes: IDENTICAL / NUMERICALLY_EQUIVALENT /
+DIFFERENT / MISSING_ARTIFACT / INVALID / FAILED; modes cache_verification / report / full (isolated dir).
+
+## Standard pipeline (legacy Phase 4 V1 workflow)
 `Data Audit → Universe → Factor Analysis → Bias Audit → Portfolio Construction →
 Backtest → Risk Analysis → Attribution → Robustness → Statistical Validation →
 Quality Gate → Independent Review → Report → Memory`

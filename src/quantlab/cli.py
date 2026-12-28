@@ -188,6 +188,42 @@ def _print_json(payload: Any) -> None:
     typer.echo(json.dumps(payload, ensure_ascii=False, indent=2, default=str))
 
 
+def _is_v2_spec_file(path: Path | str | None) -> bool:
+    if path is None:
+        return False
+    try:
+        import yaml
+
+        text = Path(path).read_text(encoding="utf-8")
+        data = json.loads(text) if Path(path).suffix.lower() == ".json" else yaml.safe_load(text)
+        return isinstance(data, dict) and data.get("apiVersion") == "quantlab/v2"
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def _v2_emit(ctx: typer.Context, payload_fn: Any, as_json: bool) -> bool:  # noqa: ARG001
+    return bool(as_json)
+
+
+def _load_v2_or_fail(store: Any, config: Path) -> dict[str, Any]:
+    from quantlab.engine.spec_v2 import load_spec_v2
+
+    spec = load_spec_v2(config)
+    spec.pop("_config_path", None)
+    return spec
+
+
+def _v2_registered(store: Any, research_id: str | None) -> bool:
+    if not research_id:
+        return False
+    try:
+        from quantlab.engine import registry as ereg
+
+        return ereg.get_spec_record(store, research_id) is not None
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _frame_to_string(frame: pl.DataFrame, fmt: str) -> str:
     if fmt == "csv":
         buf = io.StringIO()
@@ -2785,6 +2821,79 @@ def research_run_cmd(
     """Run (or resume) a factor research experiment (legacy --config) or a Phase 4 study (--study-id)."""
     state = _state(ctx)
     store = state.store()
+    # Phase 4.1 Research Spec V2: --config v2 or registered --study-id v2
+    if config is not None and _is_v2_spec_file(config):
+        from quantlab.agent import envelope as env
+        from quantlab.engine import registry as ereg
+
+        try:
+            spec = _load_v2_or_fail(store, config)
+            rid = research_id or spec["metadata"]["id"]
+            spec["metadata"]["id"] = rid
+            if background:
+                job_dir = state.settings.artifacts_dir / "research" / "phase4_1" / rid
+                job_dir.mkdir(parents=True, exist_ok=True)
+                log_path = job_dir / "run.log"
+                cmd = [
+                    sys.executable, "-m", "quantlab",
+                    "--data-dir", str(state.settings.data_dir), "--artifacts-dir", str(state.settings.artifacts_dir),
+                    "research", "run", "--config", str(config), "--research-id", rid,
+                ]
+                if force:
+                    cmd.append("--force")
+                env_vars = dict(os.environ)
+                env_vars["QUANTLAB_DATA_DIR"] = str(state.settings.data_dir)
+                env_vars["QUANTLAB_ARTIFACTS_DIR"] = str(state.settings.artifacts_dir)
+                with log_path.open("a", encoding="utf-8") as lf:
+                    proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env_vars, start_new_session=True)
+                env.emit(env.ok(f"research {rid} started in background pid={proc.pid}", status="running", metrics={"pid": proc.pid}, artifacts={"log": str(log_path)}, next_actions=[f"uv run quantlab research status --id {rid} --json"]), as_json=as_json)
+                return
+            reg = ereg.register_spec(store, spec, status="REGISTERED", spec_path=str(config))
+            if dry_run:
+                plan = ereg.compile_registered(store, reg["research_id"], reg["version"])
+                env.emit(env.ok(f"dry-run plan for {reg['research_id']}: {len(plan['nodes'])} nodes", status="DRY_RUN", metrics={"plan_hash": plan["plan_hash"], "n_nodes": len(plan["nodes"]), "experiment_plan": plan["experiment_plan"]["stats"]}, artifacts={"plan": plan}, plan_hash=plan["plan_hash"]), as_json=as_json)
+                return
+            res = ereg.run_registered(store, reg["research_id"], reg["version"], force=force)
+            payload = env.ok(
+                f"research {reg['research_id']} run {res.get('status')}",
+                status=str(res.get("status")),
+                metrics={"elapsed_seconds": res.get("elapsed_seconds"), "peak_memory_mb": res.get("peak_memory_mb"), "n_experiments": res.get("n_experiments"), "nodes_cached": res.get("nodes_cached"), "nodes_computed": res.get("nodes_computed"), "plan_hash": res.get("plan_hash")},
+                artifacts={"run_summary": res.get("run_summary_path"), "report_html": (res.get("report_files") or {}).get("html")},
+                next_actions=[f"uv run quantlab research status --id {reg['research_id']} --json", f"uv run quantlab research report --id {reg['research_id']} --json"],
+                run=res,
+            )
+            if res.get("status") != "COMPLETED":
+                payload["success"] = False
+                payload["errors"] = [{"code": res.get("error_code", env.ErrorCode.WORKFLOW_FAILED), "message": str(res.get("error") or res.get("status")), "detail": None}]
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc), detail=getattr(exc, "errors", None)), as_json=as_json)
+        return
+    if study_id is not None and _v2_registered(store, study_id):
+        from quantlab.agent import envelope as env
+        from quantlab.engine import registry as ereg
+
+        try:
+            if dry_run:
+                plan = ereg.compile_registered(store, study_id)
+                env.emit(env.ok(f"dry-run plan for {study_id}: {len(plan['nodes'])} nodes", status="DRY_RUN", metrics={"plan_hash": plan["plan_hash"], "n_nodes": len(plan["nodes"]), "experiment_plan": plan["experiment_plan"]["stats"]}, artifacts={"plan": plan}, plan=plan), as_json=as_json)
+                return
+            res = ereg.run_registered(store, study_id, force=force)
+            payload = env.ok(
+                f"research {study_id} run {res.get('status')}",
+                status=str(res.get("status")),
+                metrics={"elapsed_seconds": res.get("elapsed_seconds"), "peak_memory_mb": res.get("peak_memory_mb"), "n_experiments": res.get("n_experiments"), "nodes_cached": res.get("nodes_cached"), "nodes_computed": res.get("nodes_computed"), "plan_hash": res.get("plan_hash")},
+                artifacts={"run_summary": res.get("run_summary_path"), "report_html": (res.get("report_files") or {}).get("html")},
+                next_actions=[f"uv run quantlab research status --id {study_id} --json"],
+                run=res,
+            )
+            if res.get("status") != "COMPLETED":
+                payload["success"] = False
+                payload["errors"] = [{"code": res.get("error_code", env.ErrorCode.WORKFLOW_FAILED), "message": str(res.get("error") or res.get("status")), "detail": None}]
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc), detail=getattr(exc, "errors", None)), as_json=as_json)
+        return
     if study_id is not None:
         from quantlab.agent import envelope as env
         from quantlab.agent import runner as study_runner
@@ -2926,6 +3035,24 @@ def research_list_cmd(
 
         store = state.store()
         studies = spec_mod.list_studies(store, status=status)
+        try:
+            from quantlab.engine import registry as ereg
+
+            existing_ids = {str(s.get("research_id")) for s in studies}
+            for v in ereg.list_research(store):
+                if status and v.get("status") != status:
+                    continue
+                if v["research_id"] in existing_ids:
+                    continue
+                studies.append({
+                    "research_id": v["research_id"], "version": v["version"], "status": v["status"],
+                    "title": v.get("name"), "research_stage": v.get("research_stage"),
+                    "plan_hash": v.get("plan_hash"), "spec_hash": v.get("spec_hash"),
+                    "data_version": v.get("data_version"), "registered_at": v.get("registered_at"),
+                    "spec_version": "quantlab/v2",
+                })
+        except Exception:  # noqa: BLE001
+            pass
         if search:
             q = search.lower()
             studies = [x for x in studies if q in json.dumps(x, ensure_ascii=False, default=str).lower()]
@@ -2961,6 +3088,19 @@ def research_show_cmd(
     from quantlab.research.manager import show_research
 
     state = _state(ctx)
+    if _v2_registered(state.store(), research_id):
+        from quantlab.agent import envelope as env
+        from quantlab.engine import registry as ereg
+
+        try:
+            st = ereg.research_status(state.store(), research_id)
+            rec = ereg.get_spec_record(state.store(), research_id)
+            st["plan"] = rec["spec"] if rec else None
+            payload = env.ok(f"research {research_id} status={st.get('status')}", status=str(st.get("status")), metrics={"version": st.get("version"), "latest_run_status": (st.get("latest_run") or {}).get("status")}, artifacts={"artifacts_dir": st.get("artifacts_dir")}, study=st)
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.SPEC_NOT_FOUND), str(exc)), as_json=as_json)
+        return
     if research_id.startswith("study_"):
         from quantlab.agent import envelope as env
         from quantlab.agent import runner as study_runner
@@ -3089,13 +3229,26 @@ def research_report_cmd(
     )
 
     state = _state(ctx)
+    _store = state.store()
+    _sid = study_id or research_id
+    if _v2_registered(_store, _sid):
+        from quantlab.agent import envelope as env
+        from quantlab.engine import registry as ereg
+
+        try:
+            res = ereg.regenerate_report(_store, str(_sid), output=output)
+            payload = env.ok(f"research report regenerated for {_sid} ({res.get('n_sections')} sections)", metrics={"n_sections": res.get("n_sections")}, artifacts=res.get("artifacts") or {})
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.SPEC_NOT_FOUND), str(exc)), as_json=as_json)
+        return
     if study_id is not None or (research_id is not None and research_id.startswith("study_")):
         from quantlab.agent import envelope as env
         from quantlab.agent import runner as study_runner
 
         sid = study_id or research_id
         try:
-            res = study_runner.regenerate_report(state.store(), str(sid), output=output)
+            res = study_runner.regenerate_report(_store, str(sid), output=output)
             payload = env.ok(f"study report regenerated for {sid} ({res.get('n_sections')} sections)", metrics={"n_sections": res.get("n_sections")}, artifacts=res.get("artifacts") or {})
             env.emit(payload, as_json=as_json)
         except Exception as exc:  # noqa: BLE001
@@ -4905,6 +5058,32 @@ def research_validate_cmd(
 
     state = _state(ctx)
     store = state.store()
+    if _is_v2_spec_file(config):
+        from quantlab.engine.compiler import compile_spec_v2
+        from quantlab.engine.spec_v2 import load_spec_v2
+        from quantlab.engine.spec_v2 import spec_hash as v2_spec_hash
+
+        try:
+            spec = load_spec_v2(config)
+            spec.pop("_config_path", None)
+            plan = compile_spec_v2(spec, store=store)
+            payload = env.ok(
+                f"spec valid: {spec['metadata']['id']} plan_hash={plan['plan_hash']} spec_hash={plan['spec_hash']}",
+                status="valid",
+                metrics={"plan_hash": plan["plan_hash"], "spec_hash": plan["spec_hash"], "apiVersion": "quantlab/v2", "n_nodes": len(plan["nodes"]), "experiment_plan": plan["experiment_plan"]["stats"], "required_datasets": plan["data_dependencies"]["required_datasets"]},
+                warnings=plan["stages"]["semantic_validation"].get("warnings") or [],
+                artifacts={"config": str(config)},
+                valid=True,
+                research_id=spec["metadata"]["id"],
+                spec_hash=v2_spec_hash(spec),
+                stages=plan["stages"],
+                experiment_plan=plan["experiment_plan"],
+                parameter_bindings=plan["parameter_bindings"],
+            )
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc), detail=getattr(exc, "errors", None), valid=False), as_json=as_json)
+        return
     try:
         raw = spec_mod.load_spec(config)
         missing = [f for f in spec_mod.REQUIRED_FIELDS if f not in raw or raw.get(f) is None or (isinstance(raw.get(f), str) and not raw[f].strip())]
@@ -4941,6 +5120,24 @@ def research_register_cmd(
 
     state = _state(ctx)
     store = state.store()
+    if _is_v2_spec_file(config):
+        from quantlab.engine import registry as ereg
+
+        try:
+            spec = _load_v2_or_fail(store, config)
+            res = ereg.register_spec(store, spec, status=status, parent_version=parent_version, change_reason=reason, spec_path=str(config))
+            payload = env.ok(
+                f"research {res['research_id']} v{res['version']} {res['status']} plan_hash={res['plan_hash']} spec_hash={res['spec_hash']}",
+                status=res["status"],
+                metrics={"version": res["version"], "plan_hash": res["plan_hash"], "spec_hash": res["spec_hash"], "created": res.get("created")},
+                artifacts={"config": str(config)},
+                next_actions=[f"uv run quantlab research compile --config {config} --json", f"uv run quantlab research run --study-id {res['research_id']} --json"],
+                registration=res,
+            )
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc), detail=getattr(exc, "errors", None)), as_json=as_json)
+        return
     try:
         spec = spec_mod.load_spec(config)
         res = spec_mod.register_spec(store, spec, status=status, parent_version=parent_version, change_reason=reason)
@@ -4968,8 +5165,29 @@ def research_plan_cmd(
     from quantlab.agent import runner as study_runner
 
     state = _state(ctx)
+    store = state.store()
+    if _v2_registered(store, research_id):
+        from quantlab.engine import registry as ereg
+
+        try:
+            plan = ereg.compile_registered(store, research_id)
+            payload = env.ok(
+                f"plan for {research_id}: {len(plan['nodes'])} nodes, {len(plan['experiment_plan']['experiments'])} experiment(s)",
+                status="planned",
+                metrics={"n_nodes": len(plan["nodes"]), "plan_hash": plan["plan_hash"], "spec_hash": plan["spec_hash"], "experiment_plan": plan["experiment_plan"]["stats"]},
+                artifacts={"plan": plan},
+                plan=plan,
+                plan_hash=plan["plan_hash"],
+                stages=plan["stages"],
+                parameter_bindings=plan["parameter_bindings"],
+                experiment_plan=plan["experiment_plan"],
+            )
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.SPEC_NOT_FOUND), str(exc)), as_json=as_json)
+        return
     try:
-        plan = study_runner.plan_study(state.store(), research_id)
+        plan = study_runner.plan_study(store, research_id)
         payload = env.ok(
             f"plan for {research_id}: {len(plan['steps'])} steps",
             status="planned",
@@ -4995,8 +5213,26 @@ def research_status_cmd(
     from quantlab.agent import runner as study_runner
 
     state = _state(ctx)
+    store = state.store()
+    if _v2_registered(store, research_id):
+        from quantlab.engine import registry as ereg
+
+        try:
+            st = ereg.research_status(store, research_id)
+            lr = st.get("latest_run") or {}
+            payload = env.ok(
+                f"research {research_id} status={st.get('status')} run={lr.get('run_id')} run_status={lr.get('status')}",
+                status=str(st.get("status")),
+                metrics={"elapsed_seconds": lr.get("elapsed_seconds"), "peak_memory_mb": lr.get("peak_memory_mb"), "n_experiments": lr.get("n_experiments"), "nodes_cached": lr.get("nodes_cached"), "nodes_computed": lr.get("nodes_computed")},
+                artifacts=st.get("report") or {},
+                study=st,
+            )
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.SPEC_NOT_FOUND), str(exc)), as_json=as_json)
+        return
     try:
-        st = study_runner.study_status(state.store(), research_id, run_id=run_id)
+        st = study_runner.study_status(store, research_id, run_id=run_id)
         lr = st.get("latest_run") or {}
         payload = env.ok(
             f"study {research_id} status={st.get('status')} run={lr.get('run_id')} run_status={lr.get('status')}",
@@ -5028,6 +5264,26 @@ def research_resume_cmd(
         research_run_cmd(ctx, config=None, study_id=research_id, background=True, force=False, resume=True, dry_run=False, max_workers=1, as_json=as_json)
         return
     from quantlab.agent import envelope as env
+    if _v2_registered(store, research_id):
+        from quantlab.engine import registry as ereg
+
+        try:
+            res = ereg.run_registered(store, research_id, force=False)
+            payload = env.ok(
+                f"research {research_id} resumed: status={res.get('status')}",
+                status=str(res.get("status", "ok")),
+                metrics={"elapsed_seconds": res.get("elapsed_seconds"), "peak_memory_mb": res.get("peak_memory_mb"), "nodes_cached": res.get("nodes_cached"), "nodes_computed": res.get("nodes_computed")},
+                artifacts={"run_summary": res.get("run_summary_path"), "report_html": (res.get("report_files") or {}).get("html")},
+                next_actions=[f"uv run quantlab research status --id {research_id} --json"],
+                run=res,
+            )
+            if res.get("status") != "COMPLETED":
+                payload["success"] = False
+                payload["errors"] = [{"code": res.get("error_code", env.ErrorCode.WORKFLOW_FAILED), "message": str(res.get("error") or res.get("status")), "detail": None}]
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.WORKFLOW_FAILED), str(exc)), as_json=as_json)
+        return
 
     try:
         res = study_runner.run_study(store, research_id, resume=True, force=False)
@@ -5115,24 +5371,46 @@ def research_review_cmd(
 def research_reproduce_cmd(
     ctx: typer.Context,
     research_id: str = typer.Option(..., "--id", help="Study id to reproduce."),
+    mode: str = typer.Option("cache_verification", "--mode", help="V2 modes: cache_verification | report | full."),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Reproduce a study workflow from recorded plan/data version and compare outputs."""
+    """Reproduce a study from recorded artifacts (classification: IDENTICAL/NUMERICALLY_EQUIVALENT/DIFFERENT/MISSING_ARTIFACT/INVALID/FAILED)."""
     from quantlab.agent import envelope as env
     from quantlab.agent import runner as study_runner
 
     state = _state(ctx)
+    store = state.store()
+    if _v2_registered(store, research_id):
+        from quantlab.engine import registry as ereg
+
+        try:
+            res = ereg.reproduce_research(store, research_id, mode=mode)
+            cls = res.get("classification")
+            payload = env.ok(
+                f"reproduce {research_id}: {cls}",
+                status=str(cls),
+                metrics={"classification": cls, "identical": res.get("identical"), "elapsed_seconds": res.get("elapsed_seconds")},
+                reproduce=res,
+            )
+            if cls not in ("IDENTICAL", "NUMERICALLY_EQUIVALENT"):
+                payload["success"] = False
+                payload["errors"] = [{"code": env.ErrorCode.WORKFLOW_FAILED, "message": f"{cls}: {res.get('reason') or '; '.join(res.get('diffs') or [])}", "detail": res}]
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.WORKFLOW_FAILED), str(exc)), as_json=as_json)
+        return
     try:
-        res = study_runner.reproduce_study(state.store(), research_id)
+        res = study_runner.reproduce_study(store, research_id)
+        cls = res.get("classification") or ("IDENTICAL" if res.get("identical") else "DIFFERENT")
         payload = env.ok(
-            f"reproduce {research_id}: identical={res.get('identical')}",
-            status="reproduced" if res.get("identical") else "diff",
-            metrics={"identical": res.get("identical"), "n_cached_steps": len(res.get("steps_cached") or []), "elapsed_seconds": res.get("elapsed_seconds")},
+            f"reproduce {research_id}: {cls}",
+            status="reproduced" if cls in ("IDENTICAL", "NUMERICALLY_EQUIVALENT") else "diff",
+            metrics={"classification": cls, "identical": res.get("identical"), "n_cached_steps": len(res.get("steps_cached") or []), "elapsed_seconds": res.get("elapsed_seconds")},
             reproduce=res,
         )
-        if not res.get("identical"):
+        if cls not in ("IDENTICAL", "NUMERICALLY_EQUIVALENT"):
             payload["success"] = False
-            payload["errors"] = [{"code": env.ErrorCode.WORKFLOW_FAILED, "message": "; ".join(res.get("diffs") or []), "detail": None}]
+            payload["errors"] = [{"code": env.ErrorCode.WORKFLOW_FAILED, "message": "; ".join(res.get("diffs") or [res.get("reason") or cls]), "detail": None}]
         env.emit(payload, as_json=as_json)
     except Exception as exc:  # noqa: BLE001
         env.emit(env.fail(getattr(exc, "code", env.ErrorCode.WORKFLOW_FAILED), str(exc)), as_json=as_json)
@@ -5511,6 +5789,333 @@ def shadow_evaluate_cmd(
         env.emit(payload, as_json=as_json)
     except Exception as exc:  # noqa: BLE001
         env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INTERNAL), str(exc)), as_json=as_json)
+
+
+
+
+# ------------------------------------------------ Phase 4.1 generic engine CLI
+@research_app.command("compile")
+def research_compile_cmd(
+    ctx: typer.Context,
+    config: Path | None = typer.Option(None, "--config", "-c", help="Research Spec V2 YAML/JSON path."),
+    research_id: str | None = typer.Option(None, "--id", help="Registered V2 research id."),
+    version: int | None = typer.Option(None, "--version", help="Registered version (default latest)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Compile a Research Spec V2 (or registered spec) into a typed DAG execution plan."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine import registry as ereg
+    from quantlab.engine.compiler import compile_spec_v2, explain_plan
+    from quantlab.engine.lineage import LineageStore
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        if config is not None:
+            spec = _load_v2_or_fail(store, config)
+            plan = compile_spec_v2(spec, store=store, lineage=LineageStore(store))
+        elif research_id:
+            plan = ereg.compile_registered(store, research_id, version)
+        else:
+            env.emit(env.fail(env.ErrorCode.INVALID_SPEC, "pass --config or --id"), as_json=as_json)
+            return
+        payload = env.ok(
+            f"compiled {plan['research_id']}: {len(plan['nodes'])} nodes, {len(plan['experiment_plan']['experiments'])} experiment(s), plan_hash={plan['plan_hash']}",
+            status="compiled",
+            metrics={"plan_hash": plan["plan_hash"], "spec_hash": plan["spec_hash"], "n_nodes": len(plan["nodes"]), "n_experiments": len(plan["experiment_plan"]["experiments"]), "experiment_plan": plan["experiment_plan"]["stats"]},
+            artifacts={"plan": plan},
+            plan=plan,
+            plan_hash=plan["plan_hash"],
+            spec_hash=plan["spec_hash"],
+            stages=plan["stages"],
+            experiment_plan=plan["experiment_plan"],
+            parameter_bindings=plan["parameter_bindings"],
+            explanation=explain_plan(plan),
+        )
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc), detail=getattr(exc, "errors", None)), as_json=as_json)
+
+
+@research_app.command("explain")
+def research_explain_cmd(
+    ctx: typer.Context,
+    config: Path | None = typer.Option(None, "--config", "-c", help="Research Spec V2 YAML/JSON path."),
+    research_id: str | None = typer.Option(None, "--id", help="Registered V2 research id."),
+    version: int | None = typer.Option(None, "--version"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Explain the compiled plan in human-readable form (stages, experiments, nodes, parameter bindings)."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine import registry as ereg
+    from quantlab.engine.compiler import compile_spec_v2, explain_plan
+    from quantlab.engine.lineage import LineageStore
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        if config is not None:
+            spec = _load_v2_or_fail(store, config)
+            plan = compile_spec_v2(spec, store=store, lineage=LineageStore(store))
+        elif research_id:
+            plan = ereg.compile_registered(store, research_id, version)
+        else:
+            env.emit(env.fail(env.ErrorCode.INVALID_SPEC, "pass --config or --id"), as_json=as_json)
+            return
+        text = explain_plan(plan)
+        if as_json:
+            env.emit(env.ok(f"explained {plan['research_id']}", status="explained", metrics={"plan_hash": plan["plan_hash"]}, explanation=text, plan=plan), as_json=True)
+        else:
+            typer.echo(text)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc), detail=getattr(exc, "errors", None)), as_json=as_json)
+
+
+@research_app.command("examples")
+def research_examples_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """List executable Research Spec V2 example configs under configs/research/v2."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine import registry as ereg
+
+    items = ereg.examples()
+    payload = env.ok(f"{len(items)} Research Spec V2 example(s)", metrics={"count": len(items)}, examples=items)
+    if as_json:
+        env.emit(payload, as_json=True)
+    else:
+        for it in items:
+            if it.get("error"):
+                console.print(f"  [{it['path']}] ERROR {it['error']}")
+            else:
+                console.print(f"  {it['research_id']} ({it['experiment_type']}, features={it['n_features']})  {it['path']}")
+
+
+# ---------------------------------------------------------- operator commands
+operator_app = typer.Typer(help="Phase 4.1 unified operator registry (list/describe/search/examples).", no_args_is_help=True)
+app.add_typer(operator_app, name="operator")
+
+
+@operator_app.command("list")
+def operator_list_cmd(
+    ctx: typer.Context,
+    category: str | None = typer.Option(None, "--category"),
+    available: bool | None = typer.Option(None, "--available/--unavailable"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """List registered operators (availability flagged; unavailable ones carry a reason)."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine import operators as ops
+
+    items = ops.list_operators(category=category, available=available)
+    summary = ops.get_registry().summary()
+    payload = env.ok(f"{len(items)} operator(s)", metrics={"count": len(items), **summary}, operators=items)
+    if as_json:
+        env.emit(payload, as_json=True)
+    else:
+        for it in items:
+            flag = "OK " if it["available"] else "N/A"
+            console.print(f"  [{flag}] {it['category']:14s} {it['name']}  ({it['description'][:90]})")
+
+
+@operator_app.command("describe")
+def operator_describe_cmd(
+    ctx: typer.Context,
+    name: str = typer.Argument(..., help="Operator name."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Describe one operator (schemas, params, deps, cache policy, resources, examples, availability)."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine import operators as ops
+
+    try:
+        op = ops.describe_operator(name)
+        env.emit(env.ok(f"operator {name}: available={op['available']}", metrics={"available": op["available"]}, operator=op), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.SPEC_NOT_FOUND, str(exc)), as_json=as_json)
+
+
+@operator_app.command("search")
+def operator_search_cmd(
+    ctx: typer.Context,
+    query: str = typer.Argument(..., help="Search text."),
+    category: str | None = typer.Option(None, "--category"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Search operators by name/category/description."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine import operators as ops
+
+    items = ops.search_operators(query, category=category)
+    payload = env.ok(f"{len(items)} match(es) for {query!r}", metrics={"count": len(items)}, operators=items)
+    if as_json:
+        env.emit(payload, as_json=True)
+    else:
+        for it in items:
+            print_flag = "OK " if it["available"] else "N/A"
+            console.print(f"  [{print_flag}] {it['category']:14s} {it['name']}  {it['description'][:90]}")
+
+
+@operator_app.command("examples")
+def operator_examples_cmd(
+    ctx: typer.Context,
+    name: str | None = typer.Argument(None, help="Operator name (default all)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show operator usage examples."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine import operators as ops
+
+    try:
+        items = ops.operator_examples(name)
+        env.emit(env.ok(f"{len(items)} example(s)", metrics={"count": len(items)}, examples=items), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.SPEC_NOT_FOUND, str(exc)), as_json=as_json)
+
+
+@app.command("capabilities")
+def capabilities_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show what the platform/data can currently do (operators, fields, benchmarks, data gaps)."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine import operators as ops
+    from quantlab.engine.expressions import FIELDS
+    from quantlab.engine.spec_v2 import SUPPORTED_BENCHMARKS
+
+    registry = ops.get_registry()
+    summary = registry.summary()
+    unavailable = [o for o in ops.list_operators(available=False)]
+    payload = env.ok(
+        f"quantlab capabilities: {summary['n_available']} available / {summary['n_total'] if 'n_total' in summary else summary['n_operators']} operators",
+        status="ok",
+        metrics=summary,
+        operators_by_category=summary["categories"],
+        available_by_category=summary["available_by_category"],
+        unavailable_operators=[{"name": o["name"], "category": o["category"], "reason": o["unavailable_reason"]} for o in unavailable],
+        fields={k: {"unit": v.unit, "adjustment": v.adjustment, "available_at": v.available_at, "deps": list(v.deps)} for k, v in FIELDS.items()},
+        supported_benchmarks=sorted(SUPPORTED_BENCHMARKS),
+        experiment_types=["baseline", "grid", "one_factor_at_a_time", "paired_comparison", "ablation", "seed_repetition", "parameter_sensitivity", "walk_forward"],
+        data_gaps=[
+            "float shares for 2016+ delisted SH/SZ are Tencent turnover-implied estimates (overlay, never official)",
+            "ST history legacy SZSE only (SH/BJ unknown; research mode keeps unknown; strict mode excludes unknown)",
+            "PIT industry CSRC snapshots start 2015-01-30 (~49 quarterly snapshots; early coverage limited)",
+            "historical limit prices, opening-auction volume, delisting announcement dates, calibrated market impact unavailable",
+            "true prospective shadow record count = 0 (latest warehouse bar 2026-12-23; no broker/live orders)",
+        ],
+        notes=[
+            "New research within current capability needs only a Research Spec V2 YAML/JSON; no per-study Python file.",
+            "Unsupported capabilities fail compile with UNSUPPORTED_CAPABILITY; unavailable operators are never silently substituted.",
+        ],
+    )
+    if as_json:
+        env.emit(payload, as_json=True)
+    else:
+        console.print(f"[bold]quantlab capabilities[/bold]  available={summary['n_available']}/{summary['n_operators']}")
+        console.print(f"  categories: {summary['available_by_category']}")
+        console.print(f"  unsupported: {', '.join(o['name'] for o in unavailable)}")
+        console.print(f"  benchmarks: {', '.join(sorted(SUPPORTED_BENCHMARKS))}")
+        console.print(f"  fields: {', '.join(sorted(FIELDS))}")
+
+
+# ---------------------------------------------------------- artifact commands
+artifact_app = typer.Typer(help="Phase 4.1 artifact lineage/cache registry (list/show/lineage/verify).", no_args_is_help=True)
+app.add_typer(artifact_app, name="artifact")
+
+
+@artifact_app.command("list")
+def artifact_list_cmd(
+    ctx: typer.Context,
+    kind: str | None = typer.Option(None, "--kind"),
+    limit: int = typer.Option(200, "--limit"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """List recorded artifacts with producer, content hash, data version and inputs."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine.lineage import LineageStore
+
+    state = _state(ctx)
+    try:
+        lin = LineageStore(state.store())
+        items = lin.list_artifacts(kind=kind, limit=limit)
+        payload = env.ok(f"{len(items)} artifact(s)", metrics={"count": len(items)}, artifacts_list=items)
+        if as_json:
+            env.emit(payload, as_json=True)
+        else:
+            for a in items:
+                console.print(f"  {a['artifact_id']}  kind={a['kind']}  op={a['producer_operator']}@{a['producer_version']}  hash={a['content_hash'][:12]}  inputs={len(a['inputs'])}")
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.INTERNAL, str(exc)), as_json=as_json)
+
+
+@artifact_app.command("show")
+def artifact_show_cmd(
+    ctx: typer.Context,
+    artifact_id: str = typer.Option(..., "--id", help="Artifact id."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show one artifact record and verification status."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine.lineage import LineageStore
+
+    state = _state(ctx)
+    try:
+        lin = LineageStore(state.store())
+        rec = lin.get_record(artifact_id)
+        ver = lin.verify_artifact(artifact_id)
+        payload = env.ok(f"artifact {artifact_id} ({rec['kind']}) verify={ver['status']}", metrics={"verified": ver["ok"]}, artifact=rec, verification=ver)
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.SPEC_NOT_FOUND), str(exc)), as_json=as_json)
+
+
+@artifact_app.command("lineage")
+def artifact_lineage_cmd(
+    ctx: typer.Context,
+    artifact_id: str = typer.Option(..., "--id", help="Artifact id."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show artifact lineage graph (inputs → artifact)."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine.lineage import LineageStore
+
+    state = _state(ctx)
+    try:
+        lin = LineageStore(state.store())
+        lin_graph = lin.lineage(artifact_id)
+        payload = env.ok(f"lineage for {artifact_id}: {lin_graph['n_nodes']} node(s), {lin_graph['n_edges']} edge(s)", metrics={"n_nodes": lin_graph["n_nodes"], "n_edges": lin_graph["n_edges"]}, lineage=lin_graph)
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.SPEC_NOT_FOUND), str(exc)), as_json=as_json)
+
+
+@artifact_app.command("verify")
+def artifact_verify_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Verify all recorded artifacts (missing/corrupted detection)."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine.lineage import LineageStore
+
+    state = _state(ctx)
+    try:
+        lin = LineageStore(state.store())
+        res = lin.verify_all()
+        payload = env.ok(
+            f"artifact verify: ok={res['ok']} n={res['n_artifacts']} missing={len(res['missing'])} corrupted={len(res['corrupted'])}",
+            status="ok" if res["ok"] else "failed",
+            metrics={"ok": res["ok"], "n_artifacts": res["n_artifacts"], "n_ok": res["n_ok"], "n_missing": len(res["missing"]), "n_corrupted": len(res["corrupted"])},
+            missing=res["missing"], corrupted=res["corrupted"],
+        )
+        if not res["ok"]:
+            payload["success"] = False
+            payload["errors"] = [{"code": env.ErrorCode.INTERNAL, "message": f"missing={len(res['missing'])} corrupted={len(res['corrupted'])}", "detail": None}]
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.INTERNAL, str(exc)), as_json=as_json)
 
 
 __all__ = ["app"]

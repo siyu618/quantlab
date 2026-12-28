@@ -36,3 +36,5 @@ Read study artifacts:
 ## Output format
 Exposure percentiles, industry weights, drawdown/rolling stats, attribution contributions
 with method note, capacity/cost stress table, limitations.
+
+> **Phase 4.1**: attribution/exposure via spec `attribution` block (`style_controls`, `industry`, `rolling_months`); generated report includes style/industry exposure, capacity diagnostic (model-conditional), attribution approximation (specific residual ≠ alpha).

@@ -117,3 +117,27 @@ report node. Corrupted/missing artifacts are detected by hash/schema verificatio
   `IDENTICAL | NUMERICALLY_EQUIVALENT | DIFFERENT | MISSING_ARTIFACT | INVALID | FAILED` with
   separate cache verification / report regeneration / full uncached recompute into a distinct dir;
   matched-random modes separated; benchmark doc tables generated from artifacts.
+
+
+## 8. Implementation notes (as built)
+
+- Implemented package `src/quantlab/engine/`: `spec_v2.py`, `expressions.py`, `operators.py`,
+  `expander.py`, `lineage.py`, `compiler.py`, `executor.py`, `analytics.py`, `matched_random.py`,
+  `report.py`, `registry.py`.
+- Operator registry: 109 operators, 96 available, 13 unavailable with explicit reasons
+  (`ic_weight`, `icir_weight`, `linear_regression`, `ridge`, `lasso`, `elasticnet`, `lightgbm`,
+  `inverse_volatility`, `minimum_variance`, `risk_parity`, `mean_variance`,
+  `cost_aware_optimization`, `industry_constraint`).
+- Matched random: legacy engine nearest implementation is deterministic (1e-9 jitter); generic
+  `deterministic_nearest_match` vs `randomized_matched_sampling` separated with match error,
+  candidate pool, effective independent draws, duplicate prevention and Jaccard diagnostics.
+- Reproduce classes/modes implemented in `engine/registry.py`; full recompute isolated under
+  `artifacts/research/phase4_1/reproductions/<id>/full` and never overwrites baseline.
+- Benchmark doc single source: `scripts/generate_benchmark_tables.py` recomputes from
+  `artifacts/experiments/phase3_5_benchmark_v2/` (both volatility conventions explained: 24.64%
+  incl. first-day return vs 24.47% NAV-only) and updates `docs/BENCHMARK_TABLES_GENERATED.md`,
+  `docs/BENCHMARK_AUDIT.md`, `docs/PHASE4_RESULTS.md` marked blocks.
+- Migration: 001 core A–F exact parity (metrics + daily parquet fields); 002 single-factor leg exact,
+  ML leg (C1/C5/Ridge/LightGBM) documented capability gap (unavailable generic operators).
+- Studies 003–006 executed via Spec V2 only; results in `docs/GENERIC_ENGINE_ACCEPTANCE.md` and
+  `docs/research/003..006.md`.

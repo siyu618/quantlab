@@ -1,0 +1,120 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: study_002_single_vs_multifactor_v2
+  name: "研究 002 (V2 迁移) — 单因子与多因子/ML 同期对齐比较（单因子腿）"
+  version: 1
+  description: "Phase 4.1 migration of Research 002 generic-expressible leg (low_amount, min_total_cap, min_float_cap + controls/benchmarks) aligned 2019-07-08..2025-12-31. Multi-factor/ML models (C1/C5/Ridge/LightGBM) are NOT expressible with currently available generic operators (ridge/lightgbm/icir_weight unavailable) and remain documented capability gap; old Phase 4 artifacts preserved."
+  tags: [migration, single_vs_multifactor, exploratory]
+  parent_research: study_002_single_vs_multifactor
+  created_at: "2026-12-28"
+spec:
+  question: "在对齐的 2019-07-08..2025-12-31 测试期、相同 capital/universe/交易规则/调仓日/成本/基准下，简单单因子（低成交额、最小总市值、修复后最小流通市值）与基准/控制的表现差异如何？"
+  hypothesis: "H1: 简单单因子与多因子/ML 表现存在差异，可能源于执行/成本/换手/暴露差异；单因子腿以相同对齐口径可复现。"
+  null_hypothesis: "在统一同期和相同交易规则下，单因子组合与基准/控制无显著差异，或差异来自口径不对齐。"
+  economic_rationale: "若弱因子稀释强因子且高换手成本显著，简单强因子可能在净收益上占优；需在同一对齐期间严格比较。"
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_2718f96460ed
+    start: 2016-01-01
+    end: 2025-12-31
+    warmup_days: 400
+    markets: [SH, SZ]
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets: [SH, SZ]
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  features:
+    low_amount:
+      expr: 'existing_factor(factor="amount_mean_20")'
+      description: "Low 20-day average traded amount (ascending = low liquidity)"
+    min_total_cap:
+      expr: 'existing_factor(factor="market_cap")'
+      description: "PIT total market capitalisation (ascending = smallest total cap)"
+    min_float_cap:
+      expr: 'existing_factor(factor="float_market_cap")'
+      description: "PIT float market capitalisation with remediation overlay (ascending = smallest float cap)"
+  signals:
+    primary: {feature: low_amount, direction: ascending}
+  portfolio:
+    method: top_n
+    top_n: 30
+    weighting: equal_weight
+    rebalance: weekly
+    max_weight: 0.10
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+    - theoretical_equal_weight
+    - csi500
+    - {name: random_top_n, top_n: 30, seed: 0}
+    - {name: random_top_n, top_n: 30, seed: 1}
+    - {name: random_top_n, top_n: 30, seed: 2}
+    - {name: deterministic_nearest_match, match_variables: [market_cap, industry, amount_mean_20, volatility_20], target_feature: low_amount, max_distance: 0.25, top_n: 30, seed: 0}
+    - {name: randomized_matched_sampling, match_variables: [market_cap, industry, amount_mean_20, volatility_20], target_feature: low_amount, max_distance: 0.25, top_n: 30, seed: 0, sampling: random_eligible}
+    - {name: randomized_matched_sampling, match_variables: [market_cap, industry, amount_mean_20, volatility_20], target_feature: low_amount, max_distance: 0.25, top_n: 30, seed: 1, sampling: random_eligible}
+  experiments:
+    type: paired_comparison
+    baseline: {}
+    variations:
+      - name: min_total_cap
+        overrides: {signals: {primary: {feature: min_total_cap, direction: ascending}}}
+      - name: min_float_cap
+        overrides: {signals: {primary: {feature: min_float_cap, direction: ascending}}}
+      - name: low_amount_cost0
+        overrides: {costs: {cost_multiplier: 0.0}}
+      - name: min_float_cap_cost0
+        overrides: {signals: {primary: {feature: min_float_cap, direction: ascending}}, costs: {cost_multiplier: 0.0}}
+    periods:
+      - {name: aligned, start: 2019-07-08, end: 2025-12-31}
+  validation:
+    walk_forward: {enabled: false, train_years: 3, validation_months: 6, test_months: 6, step_months: 6, embargo_days: 5}
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics: [rank_ic, ic, icir, hac_t, quantile_analysis, multiple_testing]
+  attribution:
+    enabled: true
+    style_controls: [log_market_cap, log_float_market_cap, amount_mean_20, volatility_20, momentum_20, reversal_20]
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates: [all]
+  acceptance_criteria:
+    - "Aligned period identical for all generic-expressible single-factor models"
+    - {metric: "metrics.cumulative_return", op: ">=", value: -1.0, period: aligned, description: "low_amount baseline computed"}
+  rejection_criteria:
+    - "Reject any cross-period comparison or unaligned benchmark convention"
+  resources:
+    max_experiments: 20
+    max_total_backtests: 40
+    threads: 1
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats: [html, markdown, json]
+    title: "研究 002 (V2) — 单因子腿迁移验证 (2019-07..2025-12 对齐)"
+    note: "Multi-factor/ML leg (C1/C5/Ridge/LightGBM) not expressible with currently available generic operators (capability gap documented); single-factor leg migrated and compared to old study_002 artifacts."

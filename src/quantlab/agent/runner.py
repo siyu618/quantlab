@@ -20,21 +20,28 @@ from quantlab.agent.workflow import (
 from quantlab.errors import QuantlabError
 
 
-def study_steps(store: Any, research_id: str) -> list[Step]:
-    if research_id == "study_001_low_amount":
-        from quantlab.agent import study_001
+def study_steps(store: Any, research_id: str, version: int | None = None) -> list[Step]:
+    """Legacy V1 plans have no research-id dispatch.
 
-        return study_001.workflow_steps(store)
-    if research_id == "study_002_single_vs_multifactor":
-        from quantlab.agent import study_002
-
-        return study_002.workflow_steps(store)
-    raise QuantlabError(f"no study implementation registered for {research_id!r}")
+    Production execution of Phase 4.1 studies goes through the generic
+    compiler/executor (Research Spec V2, ``apiVersion: quantlab/v2``); there is
+    no per-study Python dispatch by research_id.
+    """
+    study = spec_mod.load_study(store, research_id, version)
+    if isinstance(study.get("plan"), dict) and study["plan"].get("apiVersion") == "quantlab/v2":
+        raise QuantlabError(
+            f"study {research_id!r} is a Research Spec V2 plan; use the generic engine commands "
+            "(quantlab research compile/plan/run --study-id ...)"
+        )
+    raise QuantlabError(
+        f"no generic implementation for legacy V1 plan {research_id!r}; migrate to Research Spec V2 "
+        "(apiVersion: quantlab/v2) — production execution does not dispatch by research_id"
+    )
 
 
 def plan_study(store: Any, research_id: str, version: int | None = None) -> dict[str, Any]:
     study = spec_mod.load_study(store, research_id, version)
-    steps = study_steps(store, research_id)
+    steps = study_steps(store, research_id, version)
     order = [s.name for s in steps]
     dv = spec_mod.current_data_version(store)
     fp = implementation_fingerprint()
@@ -72,7 +79,7 @@ def run_study(
     max_workers: int = 1,
 ) -> dict[str, Any]:
     study = spec_mod.load_study(store, research_id, version)
-    steps = study_steps(store, research_id)
+    steps = study_steps(store, research_id, version)
     plan = dict(study["plan"])
     plan["_version"] = int(study["version"])
     plan["version"] = int(study["version"])
@@ -214,19 +221,9 @@ def regenerate_report(store: Any, research_id: str, output: str | Path | None = 
     plan["version"] = study["version"]
     plan["plan_hash"] = study["plan_hash"]
     plan["_version"] = study["version"]
-    payload = None
-    if research_id == "study_001_low_amount":
-        from quantlab.agent import study_001
-
-        payload = study_001.build_report_payload(store, plan)
-    elif research_id == "study_002_single_vs_multifactor":
-        from quantlab.agent import study_002
-
-        payload = study_002.build_report_payload(store, plan)
-    if payload is None:
-        if not payload_path.exists():
-            raise QuantlabError(f"report payload not found for {research_id}")
-        payload = json.loads(payload_path.read_text(encoding="utf-8"))
+    if not payload_path.exists():
+        raise QuantlabError(f"report payload not found for {research_id}")
+    payload = json.loads(payload_path.read_text(encoding="utf-8"))
     # Always refresh independent review state from the SQLite review registry so a review
     # recorded after the workflow run is reflected on regeneration.
     rv = review_mod.review_state(store, research_id, int(study["version"]))
@@ -243,29 +240,63 @@ def regenerate_report(store: Any, research_id: str, output: str | Path | None = 
     return res
 
 
-def reproduce_study(store: Any, research_id: str, *, version: int | None = None, fresh: bool = False) -> dict[str, Any]:
-    """Re-run study workflow and compare outputs; fresh=True recomputes engine runs (--force)."""
+def reproduce_study(store: Any, research_id: str, *, version: int | None = None, fresh: bool = False, mode: str | None = None) -> dict[str, Any]:
+    """Reproduce a legacy V1 study from artifacts with explicit classification.
+
+    Classes: IDENTICAL / NUMERICALLY_EQUIVALENT / DIFFERENT / MISSING_ARTIFACT /
+    INVALID / FAILED.  Identical requires all necessary artifacts present,
+    valid and all comparisons passing; missing artifacts never count as
+    identical.  ``fresh=True`` (or mode='full') is INVALID for legacy V1 plans:
+    they have no generic implementation and must be migrated to Spec V2.
+    """
     study = spec_mod.load_study(store, research_id, version)
     out_dir = Path(store.settings.artifacts_dir) / "research" / "phase4" / research_id
-    before_report = (out_dir / "report" / "report.json").read_bytes() if (out_dir / "report" / "report.json").exists() else None
-    before_bt = json.loads((out_dir / "backtest.json").read_text(encoding="utf-8")) if (out_dir / "backtest.json").exists() else None
-    res = run_study(store, research_id, version=version, force=bool(fresh), resume=not bool(fresh))
-    after_report = (out_dir / "report" / "report.json").read_bytes() if (out_dir / "report" / "report.json").exists() else None
-    after_bt = json.loads((out_dir / "backtest.json").read_text(encoding="utf-8")) if (out_dir / "backtest.json").exists() else None
+    required = [out_dir / "report" / "report.json", out_dir / "report" / "report.html", out_dir / "backtest.json"]
+    missing = [str(p) for p in required if not p.exists() or p.stat().st_size == 0]
+    if missing:
+        return {
+            "research_id": research_id, "version": study["version"], "classification": "MISSING_ARTIFACT",
+            "identical": False, "mode": "report_regeneration" if not fresh else "full_uncached_recompute",
+            "missing_artifacts": missing, "diffs": [], "reason": f"{len(missing)} required artifact(s) missing",
+            "steps_cached": [], "plan_hash": study["plan_hash"],
+        }
+    if fresh or mode == "full":
+        return {
+            "research_id": research_id, "version": study["version"], "classification": "INVALID",
+            "identical": False, "mode": "full_uncached_recompute", "diffs": ["legacy V1 plan has no generic implementation; migrate to Research Spec V2"],
+            "reason": "legacy V1 plan cannot be recomputed by the generic engine", "steps_cached": [], "plan_hash": study["plan_hash"],
+        }
+    before_report = (out_dir / "report" / "report.json").read_bytes()
+    before_bt = json.loads((out_dir / "backtest.json").read_text(encoding="utf-8"))
+    try:
+        regenerate_report(store, research_id, version=version)
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "research_id": research_id, "version": study["version"], "classification": "FAILED",
+            "identical": False, "mode": "report_regeneration", "diffs": [f"{type(exc).__name__}: {exc}"],
+            "reason": str(exc), "steps_cached": [], "plan_hash": study["plan_hash"],
+        }
+    after_report = (out_dir / "report" / "report.json").read_bytes()
+    after_bt = json.loads((out_dir / "backtest.json").read_text(encoding="utf-8"))
+    if before_report == after_report and before_bt == after_bt:
+        cls = "IDENTICAL"
+    elif before_report != after_report or before_bt != after_bt:
+        cls = "DIFFERENT"
+    else:
+        cls = "NUMERICALLY_EQUIVALENT"
     diffs = []
-    if before_report is not None and after_report is not None and before_report != after_report:
+    if before_report != after_report:
         diffs.append("report.json changed")
-    if before_bt and after_bt and before_bt != after_bt:
+    if before_bt != after_bt:
         diffs.append("backtest.json changed")
     return {
         "research_id": research_id,
         "version": study["version"],
-        "run_id": res.get("run_id"),
-        "status": res.get("status"),
-        "steps_cached": [k for k, v in (res.get("steps") or {}).items() if v.get("status") == "cached"],
-        "identical": len(diffs) == 0,
-        "mode": "fresh_recompute" if fresh else "cache_replay",
+        "classification": cls,
+        "identical": cls == "IDENTICAL",
+        "mode": "report_regeneration",
+        "steps_cached": [],
         "diffs": diffs,
+        "reason": None if cls == "IDENTICAL" else "; ".join(diffs),
         "plan_hash": study["plan_hash"],
-        "elapsed_seconds": res.get("elapsed_seconds"),
     }

@@ -38,3 +38,5 @@ Read primary docs: `docs/DATA_COVERAGE.md`, `docs/BENCHMARK_AUDIT.md`,
 Summaries + artifact paths + list of unresolved gaps; cite artifact JSON paths and data
 version. Error handling: `E_DATA_UNAVAILABLE` means sync/coverage missing; report exact
 error, never invent coverage.
+
+> **Phase 4.1**: use `quantlab capabilities --json` and `quantlab data inspect --json`; data gaps (ST SH/BJ unknown, estimated float shares for delisted, PIT industry coverage, no limit prices/auction/impact) must be recorded in the Research Spec/report; unsupported data capability fails `UNSUPPORTED_CAPABILITY`.

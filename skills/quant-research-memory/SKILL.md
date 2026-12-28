@@ -33,3 +33,5 @@ DB: `artifacts/research/phase4/research.sqlite`; never record speculation as ver
 ## Output format
 Matching memory items with kind, conclusion, failure reasons, biases, regimes, confidence,
 artifact refs and relations; duplicate risk advice.
+
+> **Phase 4.1**: generic-engine studies auto-write memory `phase4_1:<research_id>`; search/duplicates before writing a Spec V2; failed/negative pre-registered criteria are retained and recorded.

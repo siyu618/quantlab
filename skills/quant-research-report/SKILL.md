@@ -36,3 +36,5 @@ Commands.
 
 ## Output format
 Artifact paths (HTML/MD/JSON), n_sections=26, summary of quality gate/review/conclusion.
+
+> **Phase 4.1**: reports are generated from generic artifacts/plan (`quantlab research report --id <id> --json`), deterministic and offline; report style/config changes do not rerun backtests; benchmark tables generated from artifacts by `scripts/generate_benchmark_tables.py`.

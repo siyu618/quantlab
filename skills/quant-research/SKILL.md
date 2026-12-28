@@ -6,7 +6,37 @@ description: Unified Phase 4 research entry point (and legacy Phase 3 factor res
 > Detailed docs: `docs/RESEARCH_AGENT.md`, `RESEARCH_SPEC.md`, `RESEARCH_WORKFLOW.md`, `RESEARCH_MEMORY.md`, `RESEARCH_QUALITY_GATE.md`, `AGENT_TOOLS.md`, `BENCHMARK_AUDIT.md`, `PHASE35_CORRECTIONS.md`, `docs/research/001_low_amount.md`, `002_single_vs_multifactor.md`.
 > Legacy Phase 3 factor research commands (`research run --config`, `factor ...`) remain supported below.
 
-# quant-research — unified Phase 4 research entry
+# quant-research — unified Phase 4 / Phase 4.1 research entry
+
+## Phase 4.1 default workflow (declarative generic engine — preferred for all new research)
+
+**Rule: new research within existing capability needs only a valid Research Spec V2 YAML/JSON — no new Python module/files, no per-study script, no edits to `src/`.** Never dispatch research by `research_id`/title/filename/keywords. Only extend the platform with a generic operator when a genuinely new reusable capability is missing; mark unavailable operators unavailable (never fake).
+
+Default agent steps:
+1. **Understand question** → write falsifiable question/hypothesis/null/rationale; 2016–2025 is already viewed → `research_stage: EXPLORATORY` (never claim true OOS).
+2. **Search memory** → `uv run quantlab memory search --query "<...>" --json`; `memory duplicates --question "<...>" --json`.
+3. **Check operators & capabilities** → `uv run quantlab capabilities --json`; `quantlab operator list|describe|search|examples ... --json`; `quantlab research examples --json`. If an operator is `available=false` (e.g. ridge/lightgbm/icir_weight/risk_parity), record the capability gap; do not fake it.
+4. **Check data coverage/gaps** → `uv run quantlab data inspect --json`; confirm data version (`dv_2718f96460ed`) and documented gaps (ST SH/BJ unknown, float delisted estimated, PIT industry coverage, no limit prices/auction/impact).
+5. **Write Research Spec V2** (`apiVersion: quantlab/v2`, `kind: Research`, `metadata`, `spec`; see `docs/RESEARCH_SPEC_V2.md`; examples `configs/research/v2/`): data, universe filters, composable factor expressions (`rolling_*`, cross-section, arithmetic), transformations (`neutralize`/`industry_neutralize`/...), signals direction, portfolio, execution (next_open, lag_days), costs, benchmarks (`theoretical_equal_weight`, `csi500`, `random_top_n`, `deterministic_nearest_match`, `randomized_matched_sampling`), experiments (baseline/grid/one_factor_at_a_time/paired_comparison/ablation/seed_repetition/parameter_sensitivity/walk_forward + periods), statistics, attribution, validation (truncation test), quality gates, structured acceptance/rejection criteria, resources budget, reporting.
+6. **Validate** → `uv run quantlab research validate --config <spec.yaml> --json` (strict schema + semantic + capability + data deps; unknown keys/unsupported capabilities fail explicitly; `UNSUPPORTED_CAPABILITY`).
+7. **Compile & show budget** → `uv run quantlab research compile --config <spec.yaml> --json` / `explain` (DAG nodes, cache keys, experiment plan total/unique/duplicates/cache-reusable estimate/budget, parameter binding trace config field → operator → node).
+8. **Register immutable version** → `uv run quantlab research register --config <spec.yaml> --json` (changes require `--parent-version N --reason "..."` → new version).
+9. **Execute** → `uv run quantlab research run --study-id <id> [--background] --json` (or `--config <v2.yaml>` which registers if needed); generic compiler/executor caches artifacts by content/params/code/data; `artifact verify` detects missing/corrupted.
+10. **Quality gate + acceptance** → inspect `research status --id <id> --json` / `run_summary.json` / `quality_gate.json`; critical FAIL blocks formal Alpha; WARNING allows exploratory disclosure; metric acceptance status ACCEPTED/NOT_MET/REJECTED/INCONCLUSIVE/TEXTUAL_ONLY; retain all failed cells.
+11. **Report** → `uv run quantlab research report --id <id> --json` (deterministic 26-section HTML/MD/JSON from artifacts; report style changes do not rerun backtests).
+12. **Independent review** → separate-context reviewer via `quant-research-review`; record with `research review --id <id> --verdict ... --independent-context --json`; never fabricate.
+13. **Reproduce & memory** → `research reproduce --id <id> --mode cache_verification|report|full --json` (classes IDENTICAL / NUMERICALLY_EQUIVALENT / DIFFERENT / MISSING_ARTIFACT / INVALID / FAILED; `full` uses isolated output dir and never overwrites baseline); memory is written automatically (`phase4_1:<id>`).
+
+Useful discovery commands:
+```bash
+uv run quantlab capabilities --json
+uv run quantlab research examples --json
+uv run quantlab operator list --category cross_section --json
+uv run quantlab operator describe rolling_corr --json
+uv run quantlab operator examples neutralize --json
+uv run quantlab artifact list|verify|show --id <id>|lineage --id <id> --json
+```
+V2 CLI contract: `research validate|compile|explain|examples|register|plan|run|status|show|report|reproduce`; all support `--json` envelope. Artifacts under `artifacts/research/phase4_1/<id>/` + lineage SQLite `artifacts/research/phase4_1/lineage.sqlite`. Legacy Phase 4 V1 specs/artifacts remain readable; production runner no longer dispatches by research_id.
 
 ## When to use
 - "研究 A 股低成交额策略是否具有独立 Alpha" → `study_001_low_amount`.

@@ -621,3 +621,38 @@ Read [docs/RESEARCH_AGENT.md](docs/RESEARCH_AGENT.md), [docs/RESEARCH_SPEC.md](d
   `quant-research-memory`, `quant-research-report`, shared core
   `skills/_shared/research-agent-core.md`; runtime adapters: Claude Code / Codex / Orca
   use the same CLI/JSON contract.
+
+## Phase 4.1 — Declarative generic quant research engine
+
+* **Rule:** new research within existing operator capability needs **only** a valid Research Spec V2
+  YAML/JSON (`apiVersion: quantlab/v2`, `kind: Research`, `configs/research/v2/*.yaml`) — no new Python
+  module/files, no per-study script, no edits to `src/`. Research ID is identity only; **never** add
+  `research_id`/title/filename/keyword business dispatch. Only extend the platform with a generic
+  operator when a genuinely new reusable capability is missing; unavailable operators are registered
+  `available=false` with a reason and never faked.
+* Docs: `docs/PHASE4_1_DESIGN.md`, `PHASE4_1_ARCHITECTURE_AUDIT.md`, `PHASE4_1_PROGRESS.md`,
+  `PHASE4_1_RESULTS.md`, `PHASE4_1_REVIEW.md`, `RESEARCH_SPEC_V2.md`, `RESEARCH_COMPILER.md`,
+  `OPERATOR_REGISTRY.md`, `FACTOR_EXPRESSION.md`, `ARTIFACT_LINEAGE.md`, `REPRODUCIBILITY.md`,
+  `GENERIC_ENGINE_ACCEPTANCE.md`, `BENCHMARK_TABLES_GENERATED.md`, `docs/research/003..006*.md`,
+  `docs/research/001_002_migration_report.md`, `docs/research/blind_test_report.md`.
+* Code: `src/quantlab/engine/{spec_v2,expressions,operators,expander,lineage,compiler,executor,analytics,matched_random,report,registry}.py`;
+  CLI adds `operator list|describe|search|examples`, `capabilities`, `artifact list|show|lineage|verify`,
+  `research compile|explain|examples`, and V2 routing for
+  `research validate|register|plan|run|status|resume|show|report|reproduce`.
+* Default agent workflow: understand question → memory search/duplicates → `capabilities` + `operator list/describe`
+  → data coverage/gaps → write Spec V2 → `research validate --config` → `research compile` / `explain`
+  (budget + parameter bindings) → `research register` (immutable version) → `research run --study-id`
+  → quality gate/acceptance → `research report` → independent review → memory (automatic `phase4_1:<id>`).
+  Forbidden: per-study Python files; calling legacy `study_001.py`/`study_002.py` for new/migrated runs;
+  fake unavailable operators; look-ahead; tuning on viewed history; relabelling viewed history OOS.
+* Artifacts: generic runs under `artifacts/research/phase4_1/<id>/` + content-addressed lineage
+  `artifacts/research/phase4_1/lineage.sqlite`; legacy `artifacts/research/phase4/` preserved.
+* Reproduce classes: `IDENTICAL | NUMERICALLY_EQUIVALENT | DIFFERENT | MISSING_ARTIFACT | INVALID | FAILED`;
+  modes `cache_verification | report | full` (full recompute isolated, never overwrites baseline).
+  Matched random modes separated: `deterministic_nearest_match` vs `randomized_matched_sampling` with
+  match error/candidate/effective independent draws diagnostics.
+* Benchmark docs are generated from artifacts by `scripts/generate_benchmark_tables.py` (reconciles
+  theoretical EW +55.85% vs +56.93% and volatility 24.64% incl. first-day vs 24.47% NAV-only).
+* Freeze + independent blind test: `scripts/phase41_source_hash.py` hashes `src/quantlab`, `scripts`,
+  `skills` before/after the blind test; blind test adds only a new Spec V2 + artifacts/docs, standard
+  CLI, no source/script changes. Source hash must be unchanged (otherwise honest failure / re-freeze).

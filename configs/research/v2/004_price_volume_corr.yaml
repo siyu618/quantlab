@@ -1,0 +1,244 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: research_004_price_volume_corr
+  name: Research 004 — Price-Volume Correlation (5/10/20/60d; universes; costs; quantiles)
+  version: 1
+  description: Generic declarative Phase 4.1 acceptance study (no dedicated Python
+    module); 2016-2025 exploratory.
+  tags:
+  - phase4_1
+  - generic_engine
+  - exploratory
+  parent_research: null
+  created_at: '2026-12-28'
+spec:
+  question: Is the trailing return-volume correlation predictive cross-sectionally
+    across 5/10/20/60-day windows, different universes and cost assumptions, and what
+    do quantile returns show?
+  hypothesis: 'H1: high return-volume correlation predicts higher subsequent returns
+    (positive Rank IC); H2: signal is robust across windows and universe/cost variants;
+    H3: quantile spread is monotone.'
+  null_hypothesis: Return-volume correlation has no cross-sectional predictive power
+    after costs (Rank IC = 0).
+  economic_rationale: Price-volume confirmation reflects informed trading / attention
+    and may predict continuation; relationship may vary with liquidity and universe.
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_2718f96460ed
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 400
+    markets:
+    - SH
+    - SZ
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  features:
+    corr_5:
+      expr: rolling_corr(daily_return, volume, 5)
+      description: 5-day trailing return-volume Pearson correlation
+    corr_10:
+      expr: rolling_corr(daily_return, volume, 10)
+    corr_20:
+      expr: rolling_corr(daily_return, volume, 20)
+    corr_60:
+      expr: rolling_corr(daily_return, volume, 60)
+  transformations: []
+  signals:
+    primary:
+      feature: corr_20
+      direction: descending
+  portfolio:
+    method: top_n
+    top_n: 30
+    weighting: equal_weight
+    rebalance: weekly
+    max_weight: 0.1
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    max_participation: 0.1
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+  - theoretical_equal_weight
+  - csi500
+  - name: random_top_n
+    top_n: 30
+    seed: 0
+  - name: deterministic_nearest_match
+    match_variables:
+    - market_cap
+    - industry
+    - amount_mean_20
+    target_feature: corr_20
+    max_distance: 0.25
+    top_n: 30
+    seed: 0
+  - name: randomized_matched_sampling
+    match_variables:
+    - market_cap
+    - industry
+    - amount_mean_20
+    target_feature: corr_20
+    max_distance: 0.25
+    top_n: 30
+    seed: 0
+    sampling: random_eligible
+  - name: randomized_matched_sampling
+    match_variables:
+    - market_cap
+    - industry
+    - amount_mean_20
+    target_feature: corr_20
+    max_distance: 0.25
+    top_n: 30
+    seed: 1
+    sampling: random_eligible
+  experiments:
+    type: paired_comparison
+    baseline: {}
+    variations:
+    - name: corr_5
+      overrides:
+        signals:
+          primary:
+            feature: corr_5
+            direction: ascending
+    - name: corr_10
+      overrides:
+        signals:
+          primary:
+            feature: corr_10
+            direction: ascending
+    - name: corr_60
+      overrides:
+        signals:
+          primary:
+            feature: corr_60
+            direction: ascending
+    - name: corr_20_liquid20m
+      overrides:
+        universe:
+          min_avg_amount_20: 20000000.0
+    - name: corr_20_SH
+      overrides:
+        universe:
+          markets:
+          - SH
+    - name: corr_20_SZ
+      overrides:
+        universe:
+          markets:
+          - SZ
+    - name: corr_20_cost0
+      overrides:
+        costs:
+          cost_multiplier: 0.0
+    - name: corr_20_cost2
+      overrides:
+        costs:
+          cost_multiplier: 2.0
+    periods:
+    - name: full
+      start: '2016-01-01'
+      end: '2025-12-31'
+    - name: aligned
+      start: '2019-07-08'
+      end: '2025-12-31'
+  validation:
+    walk_forward:
+      enabled: false
+      train_years: 3
+      validation_months: 6
+      test_months: 6
+      step_months: 6
+      embargo_days: 5
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics:
+  - rank_ic
+  - ic
+  - icir
+  - hac_t
+  - quantile_analysis
+  - multiple_testing
+  - bootstrap
+  - permutation_test
+  attribution:
+    enabled: true
+    style_controls:
+    - log_market_cap
+    - log_float_market_cap
+    - amount_mean_20
+    - volatility_20
+    - momentum_20
+    - reversal_20
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates:
+  - all
+  acceptance_criteria:
+  - metric: analytics.corr_20.ic.rank_ic.hac_t
+    op: '>='
+    value: 2.0
+    period: full
+    description: 'Pre-registered primary: 20d return-volume corr RankIC HAC t >= 2
+      full'
+  - metric: analytics.corr_20.ic.rank_ic.hac_t
+    op: '>='
+    value: 2.0
+    period: aligned
+    description: Pre-registered primary aligned
+  - 'Secondary: window/universe/cost variants and quantile group returns'
+  rejection_criteria:
+  - metric: analytics.corr_20.ic.rank_ic.hac_t
+    op: <
+    value: 2.0
+    period: aligned
+    description: Reject if aligned HAC t < 2
+  - Reject causal claim if only one window/universe significant
+  resources:
+    max_experiments: 60
+    max_total_backtests: 120
+    threads: 1
+    memory_budget_mb: 0
+    timeout_seconds: 0
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats:
+    - html
+    - markdown
+    - json
+    title: Research 004 — Price-Volume Correlation (5/10/20/60d; universes; costs;
+      quantiles)
+    note: 2016-2025 and 2019-07..2025-12 history already viewed -> EXPLORATORY only;
+      no true OOS claim. Pre-registered parameter ranges; all variants retained.

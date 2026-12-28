@@ -39,3 +39,5 @@ searched and anomalies reviewed in the review payload.
 ## Output format
 Review record JSON (status, verdict, independent_context, checklist, findings,
 disconfirming_evidence, conclusion) + concise summary of severe issues.
+
+> **Phase 4.1**: review reproducibility via `quantlab research reproduce --id <id> --mode cache_verification|report|full --json` (IDENTICAL/NUMERICALLY_EQUIVALENT/DIFFERENT/MISSING_ARTIFACT/INVALID/FAILED); verify `quantlab artifact verify --json`; never fabricate review records; blind tests require source hash unchanged.

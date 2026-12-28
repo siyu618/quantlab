@@ -284,3 +284,25 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
   −15.71%/C5 +30.49%/Ridge +20.32%/LightGBM +5.03%; execution/cost/turnover losses).
 * True prospective shadow records = 0 (stale: latest bar 2026-12-23, target passed);
   no broker/live orders; no timers installed without owner approval.
+
+## Phase 4.1 (declarative generic research engine) quick reference
+
+* **New research within existing capability = Spec V2 YAML only** (`configs/research/v2/`, `apiVersion: quantlab/v2`);
+  no per-study Python, no `research_id` dispatch. Production path: Spec → validate/compile/plan (typed DAG,
+  parameter-binding trace, budget, stable hash) → register immutable version → generic executor (shared
+  PIT panel + Phase 2/3 engine, next-open/lots/T+1/costs/delisting) → analytics/benchmarks/matched random
+  → quality gate/acceptance → deterministic 26-section report → memory; artifact lineage SQLite cache.
+* Code: `src/quantlab/engine/{spec_v2,expressions,operators,expander,lineage,compiler,executor,analytics,matched_random,report,registry}.py`;
+  dev/extra scripts: `scripts/{phase41_source_hash,summarize_phase41,compare_phase41_migration,generate_benchmark_tables}.py`.
+* Commands: `quantlab capabilities [--json]`; `quantlab operator list|describe|search|examples`;
+  `quantlab artifact list|show|lineage|verify`; `quantlab research validate|compile|explain|examples|register|plan|run|status|report|reproduce`.
+  Reproduce `--mode cache_verification|report|full` → classes IDENTICAL/NUMERICALLY_EQUIVALENT/DIFFERENT/
+  MISSING_ARTIFACT/INVALID/FAILED. Existing V1 commands/artifacts remain backward compatible.
+* Studies: 001/002 V2 migration (`001_low_amount_v2`, `002_single_vs_multifactor_v2`; 001 A–F exact parity;
+  002 single-factor leg exact, ML leg unavailable capability gap); 003 low vol, 004 price-volume corr,
+  005 Amihud, 006 reversal+momentum all generic specs (no dedicated Python), EXPLORATORY.
+* Tests: `tests/unit/test_phase4_1_engine.py`, `tests/integration/test_phase4_1_cli.py`,
+  `tests/integration/test_phase4_1_migration.py`, `tests/phase41_helpers.py` (synthetic TEST DATA only).
+* Docs: `docs/PHASE4_1_*.md`, `RESEARCH_SPEC_V2.md`, `RESEARCH_COMPILER.md`, `OPERATOR_REGISTRY.md`,
+  `FACTOR_EXPRESSION.md`, `ARTIFACT_LINEAGE.md`, `REPRODUCIBILITY.md`, `GENERIC_ENGINE_ACCEPTANCE.md`,
+  `BENCHMARK_TABLES_GENERATED.md`, `docs/research/{001_002_migration_report,003..006,blind_test_report}.md`.

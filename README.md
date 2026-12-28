@@ -691,3 +691,34 @@ target open). Not investment advice.
   `quant-backtest`, `quant-risk-analysis`, `quant-research-review`,
   `quant-research-memory`, `quant-research-report`; shared core
   `skills/_shared/research-agent-core.md`.
+
+## Phase 4.1 — Declarative generic research engine
+
+New research within existing capability is expressed as a **Research Spec V2** YAML/JSON
+(`apiVersion: quantlab/v2`, examples under `configs/research/v2/`) and executed by a generic
+compiler/executor — no per-study Python module, no `research_id` dispatch:
+
+```bash
+export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+uv run quantlab capabilities --json                      # usable/unavailable operators, fields, benchmarks, data gaps
+uv run quantlab operator list --json                     # unified registry (109 ops; unavailable ones have reasons)
+uv run quantlab research examples --json                 # executable example specs
+uv run quantlab research validate --config configs/research/v2/003_low_volatility.yaml --json
+uv run quantlab research compile  --config configs/research/v2/003_low_volatility.yaml --json
+uv run quantlab research explain  --config configs/research/v2/003_low_volatility.yaml --json
+uv run quantlab research register --config configs/research/v2/003_low_volatility.yaml --json
+uv run quantlab research run --study-id research_003_low_volatility --json
+uv run quantlab research status --id research_003_low_volatility --json
+uv run quantlab research report --id research_003_low_volatility --json
+uv run quantlab research reproduce --id research_003_low_volatility --mode cache_verification --json
+uv run quantlab artifact verify --json
+```
+
+Core modules: `src/quantlab/engine/` (`spec_v2`, `expressions`, `operators`, `expander`,
+`lineage`, `compiler`, `executor`, `analytics`, `matched_random`, `report`, `registry`).
+Artifacts: `artifacts/research/phase4_1/` (runs, reports, lineage SQLite). Legacy Phase 4
+artifacts under `artifacts/research/phase4/` are preserved; V1 commands remain backward
+compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEARCH_COMPILER.md`,
+`docs/OPERATOR_REGISTRY.md`, `docs/FACTOR_EXPRESSION.md`, `docs/ARTIFACT_LINEAGE.md`,
+`docs/REPRODUCIBILITY.md`, `docs/GENERIC_ENGINE_ACCEPTANCE.md`, `docs/research/003..006*.md`.

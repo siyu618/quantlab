@@ -1,0 +1,130 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: study_001_low_amount_v2
+  name: "研究 001 (V2 迁移) — A股低成交额策略独立 Alpha 验证"
+  version: 1
+  description: "Phase 4.1 migration of Research 001 core variants A-F to the generic declarative engine; old Phase 4 artifacts preserved as baseline. EXPLORATORY."
+  tags: [migration, low_liquidity, low_amount, exploratory]
+  parent_research: study_001_low_amount
+  created_at: "2026-12-28"
+spec:
+  question: "A股低成交额（amount_mean_20 最低 Top30）策略 2016-2025 的历史收益是否具有独立 Alpha，还是主要来自小市值/行业/流动性风险溢价、regime 与成本/容量约束？"
+  hypothesis: "H1: 低成交额因子在控制总市值/行业/波动率/动量/反转后仍具有独立预测力；H2: 收益主要来自小市值暴露；H4: 收益集中于少数年份/regime；H5: 现实成本/流动性约束下显著衰减。"
+  null_hypothesis: "控制规模、行业与风格暴露后，低成交额因子残差 RankIC 为零且未转化为稳健可交易多头独立 Alpha。"
+  economic_rationale: "低流动性资产可能要求流动性风险溢价，也可能只是小市值/微盘风格的代理变量或受成本/容量约束支配。"
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_2718f96460ed
+    start: 2016-01-01
+    end: 2025-12-31
+    warmup_days: 400
+    markets: [SH, SZ]
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets: [SH, SZ]
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  features:
+    amount_mean_20:
+      expr: 'existing_factor(factor="amount_mean_20")'
+      description: "Trailing 20-day average traded amount (ascending = low liquidity); registered factor library, trading-days window."
+  transformations:
+    - {op: neutralize, input: amount_mean_20, controls: [log_market_cap], output: B_total_cap_neutral, include_industry: false, rank: true, min_names: 50}
+    - {op: neutralize, input: amount_mean_20, controls: [log_float_market_cap], output: C_float_cap_neutral, include_industry: false, rank: true, min_names: 50}
+    - {op: industry_neutralize, input: amount_mean_20, output: D_industry_neutral, rank: true, min_names: 50}
+    - {op: neutralize, input: amount_mean_20, controls: [log_market_cap, industry], output: E_cap_industry_neutral, include_industry: true, rank: true, min_names: 50}
+    - {op: neutralize, input: amount_mean_20, controls: [volatility_20, momentum_20, reversal_20], output: F_vol_mom_rev_control, include_industry: false, rank: true, min_names: 50}
+    - {op: neutralize, input: amount_mean_20, controls: [log_market_cap, volatility_20, momentum_20, reversal_20, industry], output: F_all_controls, include_industry: true, rank: true, min_names: 50}
+  signals:
+    primary: {feature: amount_mean_20, direction: ascending}
+  portfolio:
+    method: top_n
+    top_n: 30
+    weighting: equal_weight
+    rebalance: weekly
+    max_weight: 0.10
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+    - theoretical_equal_weight
+    - csi300
+    - csi500
+    - csi1000
+    - csi2000
+    - {name: random_top_n, top_n: 30, seed: 0}
+    - {name: deterministic_nearest_match, match_variables: [market_cap, industry], target_feature: amount_mean_20, max_distance: 0.25, top_n: 30, seed: 0}
+    - {name: randomized_matched_sampling, match_variables: [market_cap, industry], target_feature: amount_mean_20, max_distance: 0.25, top_n: 30, seed: 0, sampling: random_eligible}
+    - {name: randomized_matched_sampling, match_variables: [market_cap, industry], target_feature: amount_mean_20, max_distance: 0.25, top_n: 30, seed: 1, sampling: random_eligible}
+    - {name: randomized_matched_sampling, match_variables: [market_cap, industry], target_feature: amount_mean_20, max_distance: 0.25, top_n: 30, seed: 2, sampling: random_eligible}
+  experiments:
+    type: paired_comparison
+    baseline: {}
+    variations:
+      - name: B_total_cap_neutral
+        overrides: {signals: {primary: {feature: B_total_cap_neutral, direction: ascending}}}
+      - name: C_float_cap_neutral
+        overrides: {signals: {primary: {feature: C_float_cap_neutral, direction: ascending}}}
+      - name: D_industry_neutral
+        overrides: {signals: {primary: {feature: D_industry_neutral, direction: ascending}}}
+      - name: E_cap_industry_neutral
+        overrides: {signals: {primary: {feature: E_cap_industry_neutral, direction: ascending}}}
+      - name: F_vol_mom_rev_control
+        overrides: {signals: {primary: {feature: F_vol_mom_rev_control, direction: ascending}}}
+      - name: F_all_controls
+        overrides: {signals: {primary: {feature: F_all_controls, direction: ascending}}}
+    periods:
+      - {name: full, start: 2016-01-01, end: 2025-12-31}
+      - {name: aligned, start: 2019-07-08, end: 2025-12-31}
+  validation:
+    walk_forward: {enabled: false, train_years: 3, validation_months: 6, test_months: 6, step_months: 6, embargo_days: 5}
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics: [rank_ic, ic, icir, hac_t, quantile_analysis, multiple_testing]
+  attribution:
+    enabled: true
+    style_controls: [log_market_cap, log_float_market_cap, amount_mean_20, volatility_20, momentum_20, reversal_20]
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates: [all]
+  acceptance_criteria:
+    - {metric: "analytics.E_cap_industry_neutral.ic.rank_ic.hac_t", op: "<=", value: -2.0, period: full, description: "Residual (cap+industry) RankIC HAC t <= -2 (favorable sign for low-amount long)"}
+    - {metric: "analytics.E_cap_industry_neutral.ic.rank_ic.hac_t", op: "<=", value: -2.0, period: aligned, description: "Residual RankIC HAC t <= -2 in aligned period"}
+    - "E must beat theoretical EW and matched random consistently; see report"
+  rejection_criteria:
+    - {metric: "analytics.E_cap_industry_neutral.ic.rank_ic.hac_t", op: ">", value: -2.0, period: aligned, description: "Residual IC not significant in aligned period"}
+    - "Reject treating historical cumulative return as proof of independent Alpha without neutralisation/cost/capacity controls"
+  resources:
+    max_experiments: 30
+    max_total_backtests: 60
+    threads: 1
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats: [html, markdown, json]
+    title: "研究 001 (V2) — 低成交额独立 Alpha 迁移验证"
+    note: "Migrated core variants A-F; old Phase 4 study_001 artifacts preserved as baseline. 2016-2025 already viewed -> exploratory."

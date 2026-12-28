@@ -212,3 +212,5 @@ Phase 3 checklist:
 - [ ] Honesty: exploratory vs confirmatory labelled; 2023–2025 contamination
       disclosed; no parameter tuning on OOS; costs/lots/cash drag noted when
       comparing research labels to engine backtests.
+
+> **Phase 4.1**: production research execution is generic (Research Spec V2 → compiler → operator DAG → executor with artifact lineage/cache); no research_id dispatch; review spec rather than per-study Python; see `docs/PHASE4_1_REVIEW.md`.

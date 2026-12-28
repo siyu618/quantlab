@@ -36,3 +36,5 @@ double sort, correlations, direction drift). Prefer reusing study artifacts.
 ## Output format
 Tables of RankIC/ICIR/HAC t/p, quantile group means/monotonicity, coverage; label
 EXPLORATORY; artifact paths.
+
+> **Phase 4.1**: factor expressions are declarative in Research Spec V2 (`features`: `rolling_std`, `rolling_corr`, `pct_change`, `neutralize`, ...) — no new Python per factor; inspect `quantlab operator describe <op> --json`; use `analytics.ic.<feature>.ic.rank_ic.hac_t` acceptance metrics; truncation test enforced.
