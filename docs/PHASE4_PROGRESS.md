@@ -6,8 +6,8 @@ Branch `phase4-ai-research-agent` (base `main` @ b7e93e8). Updated after every s
 |---|---|---|
 | 0. Pre-work & baseline | DONE | Read docs/skills/code; baseline tests 354 passed / 1 skipped, ruff clean; branch created |
 | 1. Design docs | DONE | `docs/PHASE4_DESIGN.md`, `docs/PHASE4_PROGRESS.md` |
-| 2. P0 benchmark anomaly | IN PROGRESS | Root cause confirmed: A3/A4 equal_weight_all over ~4k names at 1M CNY with 100-share lots → ~98% idle cash; true gross EW benchmark +55.85%, vol 24.6% |
-| 3. Benchmark system + audit | PENDING | |
+| 2. P0 benchmark anomaly | DONE | Root cause confirmed: A3/A4 equal_weight_all over ~4k names at 1M CNY with 100-share lots → ~98% idle cash; theoretical gross EW +55.85% (independent +56.93%, corr 0.999996); capital sweep 10万-10亿 done; old artifacts preserved |
+| 3. Benchmark system + audit | DONE | `agent/benchmark.py`, `agent/phase35_corrections.py`, docs `BENCHMARK_AUDIT.md`, `PHASE35_CORRECTIONS.md`; artifacts `phase3_5_benchmark_v2/` |
 | 4. Research spec/registry | PENDING | |
 | 5. Workflow DAG | PENDING | |
 | 6. Agent tools + CLI + skills | PENDING | |
