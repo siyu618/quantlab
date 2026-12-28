@@ -28,7 +28,7 @@ Read primary docs: `docs/DATA_COVERAGE.md`, `docs/BENCHMARK_AUDIT.md`,
   turnover-implied, all `estimated`, overlay only.
 - Known gaps: free-float shares, historical limit prices, opening-auction volume,
   delisting announcement dates, calibrated impact, BJ/ST (legacy only SZ), industry PIT
-  starts 2019; true prospective count 0.
+  snapshots exist from 2015-01-30 (~99% known coverage; unknown ~0.1%); true prospective count 0.
 - Theoretical EW benchmark must pass independent cross-validation; CSI indices are price
   indices (exclude dividends); A3/A4 legacy equal_weight_all@1M are cash-constrained and
   FAIL benchmark audit.

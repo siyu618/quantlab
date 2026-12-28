@@ -26,7 +26,7 @@ Read study artifacts:
 ## Constraints
 - Capacity and impact are model-conditional stress tests, not real capacity; missing
   calibrated impact/opening-auction volume/historical limit prices must be disclosed.
-- Industry PIT starts 2019 (earlier unknown category); ST legacy SZ only.
+- Industry PIT snapshots exist from 2015-01-30 (49 quarterly snapshots; ~99% known coverage among eligible, unknown ~0.1%; categories change PIT); ST legacy SZ only.
 - Never present specific residual or high return/low vol anomaly as alpha without audit.
 
 ## Failure handling
