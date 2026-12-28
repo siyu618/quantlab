@@ -116,19 +116,19 @@ def ledoit_wolf_shrinkage(
     # pi_hat = sum_{i,j} pi_ij with pi_ij = mean_t (x_ti x_tj - S_ij)^2
     y2 = xc**2
     sumsq = y2.T @ y2 / float(t)
-    pi_mat = sumsq - 2.0 * sample * sample + sample * sample
+    pi_mat = sumsq - sample * sample
+    pi_mat = 0.5 * (pi_mat + pi_mat.T)
     pi_hat = float(pi_mat.sum())
     if target == "diagonal":
         rho_hat = float(np.diag(pi_mat).sum())
     else:
-        pi_ii = np.diag(pi_mat)
-        ratio = np.outer(np.sqrt(diag), 1.0 / np.sqrt(diag))  # sqrt(S_jj/S_ii)
-        # rho_hat = sum_i pi_ii + sum_{i!=j} (rbar/2)*(sqrt(S_jj/S_ii)*pi_ii + sqrt(S_ii/S_jj)*pi_jj)
-        off = 0.5 * rbar * (
-            ratio.T @ pi_ii[:, None] + (1.0 / ratio.T) @ pi_ii[:, None]
-        )
+        # Ledoit-Wolf (2004) constant-correlation rho_hat:
+        # diag(pi) + sum_{i!=j} (rbar/2) * (sqrt(S_jj/S_ii) + sqrt(S_ii/S_jj)) * pi_ij
+        # where the ordered double sum equals rbar * sum_{i!=j} sqrt(S_jj/S_ii) * pi_ij.
+        sqrt_ratio = np.sqrt(np.outer(1.0 / diag, diag))  # [i,j] = sqrt(S_jj/S_ii)
+        off = 0.5 * rbar * (sqrt_ratio + sqrt_ratio.T) * pi_mat
         np.fill_diagonal(off, 0.0)
-        rho_hat = float(pi_ii.sum() + off.sum())
+        rho_hat = float(np.diag(pi_mat).sum() + off.sum())
     gamma_hat = float(((target_m - sample) ** 2).sum())
     if gamma_hat <= 0:
         delta = 0.0

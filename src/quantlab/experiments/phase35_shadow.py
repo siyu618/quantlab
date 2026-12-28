@@ -382,6 +382,8 @@ def generate_shadow(
     try:
         if RISK_CACHE.exists() and (RISK_CACHE / "style.npy").exists() and (RISK_CACHE / "factor_history.npz").exists():
             meta = json.loads((RISK_CACHE / "meta.json").read_text(encoding="utf-8"))
+            if list(meta.get("symbols") or []) != list(panel.symbols):
+                raise QuantlabError("risk cache symbols do not match current shadow panel symbols")
             cached_dates = [dt.date.fromisoformat(x) for x in meta["dates"]]
             style_names = tuple(meta["style_names"])
             ind_names = tuple(meta["industry_names"])
@@ -521,7 +523,7 @@ def generate_shadow(
                 fvals = {symbols[int(c)]: float(vals[int(c)]) for c in sel}
                 gate = _audit_gate(store, [f])
                 if cid.startswith("float_cap"):
-                    gate = {**gate, "status": "bias_diagnostic", "passes_required_audit": gate.get("passes_required_audit", False), "note": "min float cap diagnostic; remediation overlay is estimated, never official; observation-only"}
+                    gate = {**gate, "status": "bias_diagnostic", "passes_required_audit": False, "note": "min float cap diagnostic; remediation overlay is estimated, never official; observation-only"}
                     obs = True
                 else:
                     obs = bool(spec["observation_only"] or not gate.get("passes_required_audit", False))

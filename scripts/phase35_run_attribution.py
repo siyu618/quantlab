@@ -294,18 +294,39 @@ def main() -> None:
         net_total = float(final / initial - 1.0) if initial > 0 else None
         gross_est = (net_total + cost_drag_total) if net_total is not None and cost_drag_total is not None else None
         nav0_ratio = float(nav[-1] / nav[0] - 1.0) if len(nav) > 1 and nav[0] > 0 else None
+        attributed_gap = (
+            float(nav0_ratio - compounded)
+            if nav0_ratio is not None and compounded is not None
+            else None
+        )
         reconciliation = {
             "portfolio_compounded_realized": compounded,
             "nav_first_to_last_return": nav0_ratio,
             "net_total_from_initial_capital": net_total,
+            "unattributed_first_week_and_tail_gap": attributed_gap,
             "initial_day_gap": (
                 float(net_total - nav0_ratio) if net_total is not None and nav0_ratio is not None else None
+            ),
+            "total_reconciliation_gap": (
+                float(net_total - compounded)
+                if net_total is not None and compounded is not None
+                else None
             ),
             "sum_realized_simple_returns": float(realized_sum),
             "sum_factor_returns": float(factor_sum),
             "sum_specific_returns": float(specific_sum),
             "additivity_error": float(abs(factor_sum + specific_sum - realized_sum)),
-            "note": "Net return is measured from initial capital; factor attribution covers weekly periods after the first rebalance day (positions first available on the first signal date after execution), so initial_day_gap captures first-day execution/mark-to-market plus compounding differences.",
+            "note": (
+                "Factor/specific totals in the factor_attribution block are ADDITIVE simple sums of weekly "
+                "returns, not compounded returns. Net return is measured from initial capital (1,000,000). "
+                "Attribution periods start on the first available position signal date after the first execution "
+                "day and end before the last days without a next exposure date, so: "
+                "total_reconciliation_gap = net_total - compounded_attributed = "
+                "unattributed_first_week_and_tail_gap (nav first->last minus compounded attributed periods, "
+                "including excluded first week/tail) + initial_day_gap (net_total minus nav first->last, first-day "
+                "execution/mark-to-market). Additive sums reconcile exactly to additive realized sum (additivity_error ~0); "
+                "compounding interaction explains the difference between additive and compounded."
+            ),
         }
         return clean({
             "schema": "phase3_5_attribution_model_v1",

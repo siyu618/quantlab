@@ -129,10 +129,29 @@ def solve_portfolio(
 
     # Non-convex cardinality heuristic: preselect top alpha candidates when
     # max_positions limits the active set (frozen names excluded from count).
-    if c.max_positions is not None and len(active) > c.max_positions:
+    n_frozen = int((fixed > 0).sum())
+    if c.max_positions is not None:
+        allowed_active = max(0, int(c.max_positions) - n_frozen)
+        if len(active) > allowed_active:
+            alpha_a = np.nan_to_num(problem.alpha[active], nan=-1e18)
+            order = np.argsort(-alpha_a, kind="mergesort")
+            keep = active[order[:allowed_active]]
+            drop = np.setdiff1d(active, keep)
+            fixed = fixed.copy()
+            fixed[drop] = 0.0
+            active = keep
+
+            def x_to_w(x: np.ndarray) -> np.ndarray:
+                w = fixed.copy()
+                w[active] = x
+                return w
+
+            diagnostics = dict(diagnostics or {})
+            diagnostics["cardinality_heuristic"] = "preselected top (max_positions - frozen) by alpha"
+    if max_candidates is not None and len(active) > int(max_candidates):
         alpha_a = np.nan_to_num(problem.alpha[active], nan=-1e18)
         order = np.argsort(-alpha_a, kind="mergesort")
-        keep = active[order[: c.max_positions]]
+        keep = active[order[: int(max_candidates)]]
         drop = np.setdiff1d(active, keep)
         fixed = fixed.copy()
         fixed[drop] = 0.0
@@ -144,7 +163,7 @@ def solve_portfolio(
             return w
 
         diagnostics = dict(diagnostics or {})
-        diagnostics["cardinality_heuristic"] = "preselected top max_positions by alpha"
+        diagnostics["candidate_limit"] = f"preselected top {int(max_candidates)} active candidates by alpha"
 
     caps = problem.liquidity_weight_caps()
     budget = problem.investable_budget

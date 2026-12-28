@@ -14,7 +14,6 @@ import polars as pl
 from quantlab.data.remediation import load_overlay
 from quantlab.experiments.batch import BatchContext
 from quantlab.experiments.phase33 import _base, load_phase33_config
-from quantlab.experiments.phase33_groups import _forced_no_sell_stress
 from quantlab.experiments.phase35_alpha_pipeline import CACHE_DIR, SCORE_DIR
 from quantlab.experiments.phase35_common import (
     ART,
@@ -328,7 +327,11 @@ def main() -> None:
                     "max_drawdown_in_window": mdd,
                 }
             stress["extreme_windows"] = extreme
-            # forced no-sell stress using actual baseline trades + bars window
+            # sell-delay / forced no-sell diagnostic: trade-level price impact
+            # only (delayed exit price vs actual exec price), with an explicit
+            # coherent construction that does NOT add overlapping NAV deltas
+            # (the legacy _forced_no_sell_stress overlay double-counted
+            # reinvested proceeds; excluded here).
             try:
                 syms = sorted(set(trades["symbol"].to_list()))
                 d0 = daily["date"].min() - dt.timedelta(days=10)
@@ -337,10 +340,78 @@ def main() -> None:
                     pl.col("symbol").is_in(syms)
                     & pl.col("date").is_between(d0, d1)
                 ).select(["symbol", "date", "open", "close"])
-                forced = _forced_no_sell_stress(daily, trades, bars, [3, 5, 10])
-                stress["forced_no_sell"] = forced
+                dates = sorted(daily["date"].to_list())
+                date_idx = {d: i for i, d in enumerate(dates)}
+                open_map: dict[str, dict[dt.date, float]] = {}
+                close_map: dict[str, dict[dt.date, float]] = {}
+                for r in bars.to_dicts():
+                    if r["open"] is not None and r["open"] > 0:
+                        open_map.setdefault(str(r["symbol"]), {})[r["date"]] = float(r["open"])
+                    if r["close"] is not None and r["close"] > 0:
+                        close_map.setdefault(str(r["symbol"]), {})[r["date"]] = float(r["close"])
+                sells = trades.filter(pl.col("side") == "SELL")
+                sell_list = sells.to_dicts()
+                sell_impact = []
+                for delay in (3, 5, 10):
+                    pnl_diffs = []
+                    notionals = []
+                    n_priced = 0
+                    for r in sell_list:
+                        sym = str(r["symbol"])
+                        d = r["date"]
+                        i0 = date_idx.get(d)
+                        if i0 is None:
+                            continue
+                        sh = float(r.get("shares") or 0)
+                        entry = float(r.get("exec_price") or 0)
+                        if sh <= 0 or entry <= 0:
+                            continue
+                        target_i = min(len(dates) - 1, i0 + int(delay))
+                        exit_price = None
+                        for j in range(target_i, min(len(dates), target_i + 11)):
+                            p = open_map.get(sym, {}).get(dates[j])
+                            if p is not None and p > 0:
+                                exit_price = p
+                                break
+                        if exit_price is None:
+                            for j in range(min(len(dates) - 1, target_i + 10), i0 - 1, -1):
+                                p = close_map.get(sym, {}).get(dates[j])
+                                if p is not None and p > 0:
+                                    exit_price = p
+                                    break
+                        if exit_price is None:
+                            continue
+                        n_priced += 1
+                        diff = sh * (exit_price - entry)
+                        pnl_diffs.append(diff)
+                        notionals.append(sh * entry)
+                    tot_pnl = float(np.sum(pnl_diffs)) if pnl_diffs else 0.0
+                    tot_not = float(np.sum(notionals)) if notionals else 0.0
+                    arr = np.asarray(pnl_diffs, dtype=np.float64)
+                    sell_impact.append(
+                        {
+                            "sell_delay_days": int(delay),
+                            "n_blocked_sells": len(sell_list),
+                            "n_sells_priced": int(n_priced),
+                            "pct_sells_blocked": 1.0 if len(sell_list) else 0.0,
+                            "sum_pnl_difference_cny": tot_pnl,
+                            "weighted_avg_price_impact": (tot_pnl / tot_not) if tot_not > 0 else None,
+                            "mean_price_impact": float(arr.mean()) if len(arr) else None,
+                            "median_price_impact": float(np.median(arr)) if len(arr) else None,
+                            "pct_negative_impact": float((arr < 0).mean()) if len(arr) else None,
+                            "caveat": (
+                                "Trade-level diagnostic only: compares delayed exit price vs actual exec price for each SELL; "
+                                "does NOT construct a revised NAV (no reinvestment/proceeds overlap assumed) and is not an engine backtest."
+                            ),
+                        }
+                    )
+                stress["sell_delay_impact"] = sell_impact
+                stress["sell_delay_note"] = (
+                    "Replaces the legacy forced-no-sell NAV overlay whose Markov deltas double-counted reinvested proceeds; "
+                    "this is a transparent per-sell delayed-exit price impact diagnostic."
+                )
             except Exception as exc:  # noqa: BLE001
-                stress["forced_no_sell"] = {"error": f"{type(exc).__name__}: {exc}"}
+                stress["sell_delay_impact"] = {"error": f"{type(exc).__name__}: {exc}"}
             # limit-down shock scenario (model, not backtest)
             nav = daily["nav"].to_numpy().astype(float)
             ew = daily["benchmark_ew_nav"].to_numpy().astype(float)

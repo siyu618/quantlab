@@ -106,12 +106,12 @@ Top 20 factors by |5d RankIC HAC t| (descriptive/exploratory):
 | D5_lightgbm | 5.03% | 0.79% | 27.74% | 0.1676045591 | 0.2294904025 | 0.0127597252 | -61.77% | -0.7114530767139713 | 15.75% | 62.8078003145 | 386,061 | 4 | 10 | exploratory_walkforward_historical_simulation |
 | E1_equal_weight | -17.01% | -2.94% | 26.03% | 0.0162857415 | 0.0223170194 | -0.0465117077 | -63.15% | -1.0673925623076421 | 14.56% | 69.9300776132 | 416,424 | 2 | - | exploratory_walkforward_historical_simulation |
 | E2_alpha_rank_weight | -28.08% | -5.13% | 26.75% | -0.0625685271 | -0.0857911089 | -0.0768130945 | -66.85% | -1.1052749792877068 | 16.02% | 72.1831797998 | 417,664 | 3 | - | exploratory_walkforward_historical_simulation |
-| E3_inverse_volatility | 3.03% | 0.48% | 25.67% | 0.14764365 | 0.2033061484 | 0.008744228 | -54.65% | -0.8593752364977983 | 14.17% | 72.0149043844 | 475,722 | 3 | - | exploratory_walkforward_historical_simulation |
-| E4_minimum_variance | -25.01% | -4.50% | 21.33% | -0.1083613334 | -0.1458796742 | -0.0787419116 | -57.11% | -1.3421745375125607 | 13.65% | 78.917295631 | 491,510 | 2 | - | exploratory_walkforward_historical_simulation |
-| E5_mean_variance | -44.38% | -8.95% | 29.38% | -0.1715735475 | -0.2348317485 | -0.1282386191 | -69.82% | -1.0553796959083714 | 20.01% | 78.8107875127 | 423,698 | 1 | - | exploratory_walkforward_historical_simulation |
-| E6_risk_parity | -3.48% | -0.56% | 23.88% | 0.0963963981 | 0.131942798 | -0.0102488655 | -55.06% | -1.101031352800233 | 12.38% | 66.8665075946 | 442,661 | 2 | - | exploratory_walkforward_historical_simulation |
-| E7_risk_constrained_alpha | -40.22% | -7.90% | 28.68% | -0.1428691911 | -0.1970240637 | -0.1213861085 | -65.07% | -1.0449785394381745 | 19.30% | 78.7917885155 | 436,782 | 1 | - | exploratory_walkforward_historical_simulation |
-| E8_transaction_cost_aware | -45.72% | -9.31% | 29.37% | -0.1850116973 | -0.2530886899 | -0.131811834 | -70.62% | -1.074900014469254 | 20.01% | 78.4378596165 | 417,438 | 1 | - | exploratory_walkforward_historical_simulation |
+| E3_inverse_volatility | 5.77% | 0.90% | 25.85% | 0.164693654 | 0.2270168773 | 0.016482696 | -54.68% | -0.8256738984490684 | 14.17% | 71.8329544924 | 475,508 | 3 | - | exploratory_walkforward_historical_simulation |
+| E4_minimum_variance | -8.90% | -1.48% | 22.97% | 0.0507695647 | 0.0683196056 | -0.0288535111 | -51.27% | -1.2909859011415676 | 11.39% | 80.2205502934 | 545,750 | 2 | - | exploratory_walkforward_historical_simulation |
+| E5_mean_variance | -47.27% | -9.73% | 29.46% | -0.1992812114 | -0.2725517235 | -0.1340941442 | -72.54% | -1.0948242289761358 | 20.05% | 78.412729296 | 407,549 | 2 | - | exploratory_walkforward_historical_simulation |
+| E6_risk_parity | 2.96% | 0.47% | 24.33% | 0.1415362349 | 0.194154679 | 0.0086363781 | -54.21% | -1.0123783405052726 | 12.32% | 66.7969561413 | 443,768 | 3 | - | exploratory_walkforward_historical_simulation |
+| E7_risk_constrained_alpha | -44.69% | -9.03% | 28.83% | -0.183762452 | -0.2541562904 | -0.1291715024 | -69.94% | -1.1166708262221994 | 19.14% | 78.622241288 | 410,046 | 2 | - | exploratory_walkforward_historical_simulation |
+| E8_transaction_cost_aware | -44.41% | -8.96% | 29.45% | -0.1708842629 | -0.2341018537 | -0.1258685818 | -71.20% | -1.0526935631689875 | 20.05% | 78.2088421257 | 415,251 | 2 | - | exploratory_walkforward_historical_simulation |
 
 Index benchmarks (price index, excludes dividends): A1_CSI500 cum 6.90%, ann 0.67%; A2_CSI1000 cum -21.66%, ann -2.41%.
 
@@ -121,21 +121,21 @@ Walk-forward models (Group C/D) use rolling 3y/6m/6m (purge + 5d embargo) on wee
 
 | Model | Net total | EW benchmark | Net alpha | Est gross alpha | Costs (CNY) | Cost drag ann | Cash drag opp | Unfilled count | Unfilled opp proxy | Delist P&L | Factor sum | Specific residual |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| B1_min_float_cap_remediated | 115.93% | 71.27% | 44.66% | 60.52% | 211,467 | 1.59% | -0.72% | 1469 | 104,642 | -1,854,397 | 1.3576432399505274 | 0.004540749264790658 |
-| C1_equal_weight | -15.71% | 133.72% | -149.43% | -94.04% | 422,501 | 8.54% | -1.46% | 447 | -36,211 | -171,305 | 1.1501506872844593 | -1.0397693928860015 |
-| C3_family_equal_weight | -15.71% | 133.72% | -149.43% | -94.04% | 422,501 | 8.54% | -1.46% | 447 | -36,211 | -171,305 | 1.1501506872844593 | -1.0397693928860015 |
-| C4_historical_ic_weight | -30.39% | 133.72% | -164.11% | -110.01% | 381,662 | 8.34% | -1.49% | 543 | -31,549 | -201,084 | 1.0949102080730815 | -1.1669343180109057 |
-| D2_ridge | 20.32% | 133.72% | -113.40% | -64.94% | 402,113 | 7.47% | 6.21% | 441 | 6,040 | -59,233 | 1.4035842239280967 | -0.886782056742583 |
-| E1_equal_weight | -17.01% | 133.72% | -150.73% | -95.72% | 416,424 | 8.48% | 0.88% | 369 | -45,807 | -163,649 | 1.142059211064025 | -1.0528337781989925 |
-| E4_minimum_variance | -25.01% | 133.72% | -158.73% | -96.03% | 491,510 | 9.67% | 0.76% | 163 | -6,952 | -7,883 | 1.2860188069701228 | -1.3884876738589154 |
-| E7_risk_constrained_alpha | -40.22% | 133.72% | -173.94% | -112.10% | 436,782 | 9.54% | 2.92% | 270 | -40,255 | -113,395 | 0.9471184576462722 | -1.1450472917685361 |
-| E8_transaction_cost_aware | -45.72% | 133.72% | -179.44% | -117.86% | 417,438 | 9.50% | 3.63% | 186 | -44,493 | -149,192 | 0.9992928268863523 | -1.2805022259971652 |
+| B1_min_float_cap_remediated | 115.93% | 71.27% | 44.66% | 60.52% | 211,467 | 1.59% | -0.72% | 1469 | 104,642 | -1,854,397 | 1.3225554941465025 | 0.03962849506881555 |
+| C1_equal_weight | -15.71% | 133.72% | -149.43% | -94.04% | 422,501 | 8.54% | -1.46% | 447 | -36,211 | -171,305 | 1.1574109631282667 | -1.047029668729809 |
+| C3_family_equal_weight | -15.71% | 133.72% | -149.43% | -94.04% | 422,501 | 8.54% | -1.46% | 447 | -36,211 | -171,305 | 1.1574109631282667 | -1.047029668729809 |
+| C4_historical_ic_weight | -30.39% | 133.72% | -164.11% | -110.01% | 381,662 | 8.34% | -1.49% | 543 | -31,549 | -201,084 | 1.0739352587487259 | -1.1459593686865512 |
+| D2_ridge | 20.32% | 133.72% | -113.40% | -64.94% | 402,113 | 7.47% | 6.21% | 441 | 6,040 | -59,233 | 1.397810072038356 | -0.8810079048528429 |
+| E1_equal_weight | -17.01% | 133.72% | -150.73% | -95.72% | 416,424 | 8.48% | 0.88% | 369 | -45,807 | -163,649 | 1.150098807791199 | -1.0608733749261654 |
+| E4_minimum_variance | -8.90% | 133.72% | -142.62% | -77.75% | 545,750 | 10.01% | 1.87% | 372 | -20,203 | -2,877 | 1.4294585376604896 | -1.3225446659870157 |
+| E7_risk_constrained_alpha | -44.69% | 133.72% | -178.41% | -116.63% | 410,046 | 9.53% | 3.20% | 263 | -47,842 | -106,348 | 0.9493329202408325 | -1.226022748780917 |
+| E8_transaction_cost_aware | -44.41% | 133.72% | -178.13% | -116.76% | 415,251 | 9.47% | 3.35% | 189 | -53,047 | -151,863 | 1.0022109065224978 | -1.258977661113244 |
 
 Specific residual is NOT Alpha; reconciliation and factor/style/industry split in `attribution/*.json`.
 
 ## 5. Robustness & stress
 
-- Robustness runs: 38; design: stratified: full matrix baseline -> representative C3 robustness -> cost/liquidity/risk stress; no test-set cherry-picking.
+- Robustness unique runs: 38 (artifact files incl. baseline: 39); design: stratified: full matrix baseline -> representative C3 robustness -> cost/liquidity/risk stress; no test-set cherry-picking.
 - RB_positions_: RB_positions_20 cum -28.93% Sharpe -0.0608655512; RB_positions_30 cum -15.71% Sharpe 0.02890805; RB_positions_50 cum 0.88% Sharpe 0.130616318; RB_positions_100 cum 11.04% Sharpe 0.1889775534; RB_positions_200 cum 24.52% Sharpe 0.2730192199; RB_positions_300 cum 15.93% Sharpe 0.2204745402
 - RB_rebalance_: RB_rebalance_weekly cum -15.71% Sharpe 0.02890805; RB_rebalance_biweekly cum 25.15% Sharpe 0.2682073546; RB_rebalance_monthly cum 37.53% Sharpe 0.3281040808; RB_rebalance_quarterly cum 65.16% Sharpe 0.4477956301
 - RB_capital_: RB_capital_100000 cum -69.33% Sharpe -1.0290112696; RB_capital_300000 cum -30.14% Sharpe -0.1243723856; RB_capital_500000 cum -22.26% Sharpe -0.033223848; RB_capital_1000000 cum -16.16% Sharpe 0.0254695516; RB_capital_5000000 cum -16.51% Sharpe 0.0314775122; RB_capital_10000000 cum -15.12% Sharpe 0.0419050487
@@ -147,13 +147,14 @@ Specific residual is NOT Alpha; reconciliation and factor/style/industry split i
 - RB_universe_missing: RB_universe_missing_10pct cum -4.12% Sharpe 0.1066587418
 
 Extreme windows: 2016-01_selloff strategy - vs EW -; 2018-10_selloff strategy - vs EW -; 2020-02_03_covid strategy 7.32% vs EW 6.18%; 2024-01_02_microcap_crash strategy -17.19% vs EW -13.20%; 2024-09_rally strategy 45.08% vs EW 34.09%; 2025-04_tariff strategy -0.08% vs EW -3.39%
-Forced no-sell overlay: {'annualized_return': 0.030377554915866023, 'blocked_sell_days': 3, 'cumulative_return': 0.20566717122289058, 'final_nav': 1179576.2533200101, 'max_drawdown': -0.6143384156554131, 'note': 'Artificial post-hoc stress overlay on observed SELL trades (delayed exit at first valid open N trading days later, marked-to-market in between); not an engine backtest.', 'scenario': 'forced_no_sell_3d_posthoc_overlay', 'sharpe': 0.10229064001055595}; {'annualized_return': 0.033315362138181204, 'blocked_sell_days': 5, 'cumulative_return': 0.22731357442088385, 'final_nav': 1200754.2233200101, 'max_drawdown': -0.614259220689644, 'note': 'Artificial post-hoc stress overlay on observed SELL trades (delayed exit at first valid open N trading days later, marked-to-market in between); not an engine backtest.', 'scenario': 'forced_no_sell_5d_posthoc_overlay', 'sharpe': 0.09002592111640743}; {'annualized_return': 0.05465593621404774, 'blocked_sell_days': 10, 'cumulative_return': 0.39457703458764737, 'final_nav': 1364398.0633200104, 'max_drawdown': -0.7872490906401848, 'note': 'Artificial post-hoc stress overlay on observed SELL trades (delayed exit at first valid open N trading days later, marked-to-market in between); not an engine backtest.', 'scenario': 'forced_no_sell_10d_posthoc_overlay', 'sharpe': 0.10024290236706247}
+Sell-delay price-impact diagnostic (trade-level, not NAV overlay): delay=3d weighted_impact=0.0020095278426203534 sum_pnl=336689.3711899907; delay=5d weighted_impact=0.0021359283886630237 sum_pnl=357867.3411899905; delay=10d weighted_impact=0.003112635350308527 sum_pnl=521511.1811899908
+B1 full-period extreme windows: 2016-01_selloff -21.55% vs EW -22.91%; 2018-10_selloff 12.90% vs EW -6.01%; 2020-02_03_covid 10.39% vs EW 6.18%; 2024-01_02_microcap_crash -26.33% vs EW -13.20%; 2024-09_rally 25.75% vs EW 34.09%; 2025-04_tariff 0.21% vs EW -3.39%
 Consecutive limit-down scenario (model): {"description": "Model scenario: equity market falls -10% on 3 consecutive days; no forced liquidation modelled; beta-scaled first-order shock.", "estimated_nav_shock": -0.2548594560308668, "market_shock_3d": -0.2709999999999999, "note": "This is a first-order beta scenario, NOT an engine backtest; forced-no-sell overlay is the trade-replay stress.", "strategy_beta_to_ew": 0.9404407971618703}
 
 ## 6. Shadow forward validation
 
-- Latest warehouse bar `2026-12-23`; signal `2026-12-23` -> target `2026-12-24`; generated_at `2026-12-28T02:14:21+00:00`; provenance class **backfilled_post_target**; true prospective count **0**.
-- Candidates: {"cost_optimized_multi_factor_30": "written", "family_equal_multi_factor_30": "already_identical", "float_cap_30": "already_identical", "float_cap_50": "already_identical", "low_amount_30": "already_identical", "random_benchmark_30": "already_identical", "ridge_multi_factor_30": "already_identical", "risk_constrained_multi_factor_30": "written"}
+- Latest warehouse bar `2026-12-23`; signal `2026-12-23` -> target `2026-12-24`; generated_at `2026-12-28T02:27:26+00:00`; provenance class **backfilled_post_target**; true prospective count **0**.
+- Candidates: {"cost_optimized_multi_factor_30": "written", "family_equal_multi_factor_30": "written", "float_cap_30": "written", "float_cap_50": "written", "low_amount_30": "written", "random_benchmark_30": "written", "ridge_multi_factor_30": "written", "risk_constrained_multi_factor_30": "written"}
 - No true prospective prediction exists yet; historical replay/backfilled records are NOT independent forward evidence. See `artifacts/research/phase3_5/shadow/report.md` and `docs/FORWARD_VALIDATION.md`.
 
 ## 7. Model registry
@@ -162,12 +163,16 @@ Consecutive limit-down scenario (model): {"description": "Model scenario: equity
 
 ## 8. Runtime & experiment count
 
-- Matrix run artifacts: 31; revalidation runs: 18; robustness runs: 39; shadow prediction files: 8; factor screening factor evaluations: 64; **total deterministic run artifacts ≈ 160**.
-- Runtime artifacts: {"cd_runtime.json": {"elapsed_seconds": 294.48, "groups": ["C", "D"]}, "e_runtime.json": {"elapsed_seconds": 36.39}}; robustness elapsed: 4.34s; screening elapsed: 836.75s (recorded before audit; audit additional).
+- Matrix run artifacts: 31; revalidation runs: 18; robustness run files (incl. baseline): 39; robustness unique variants: 38; shadow prediction files: 8; factor screening factor evaluations: 64; **total deterministic run artifacts ≈ 160**.
+- Runtime artifacts: {"cd_runtime.json": {"elapsed_seconds": 294.48, "groups": ["C", "D"]}, "e_runtime.json": {"elapsed_seconds": 44.19}}; robustness elapsed: 0.08s; screening elapsed: 836.75s (recorded before audit; audit additional).
 
 ## 9. Independent review conclusion
 
-- Review pending / see `docs/PHASE3_5_REVIEW.md`.
+- Reviewer: fresh-context read-only subagent (general-purpose, separate context, no file writes); post-fix verification by implementer
+- Conclusion: No unresolved P0/P1 issues after fixes. Independent review found one substantive P0 (risk-model market/reference parameterization) and four P1 issues (Ledoit-Wolf rho_hat bug, industry-data documentation error, attribution reconciliation opacity, flawed stress overlay); all were fixed and affected risk cache, Group E, attribution, shadow, robustness stress, registry, report and docs regenerated. Historical results remain exploratory and not investment advice.
+- P0 issues: [{"evidence": "intercept + omitted reference industry dummy gave market mean +0.045/week, max +0.459 on 2016-07-15; B1 attribution market +22.69 vs industry -22.00.", "files": ["src/quantlab/risk/factor_risk.py", "src/quantlab/risk/exposures.py"], "fix_applied": "Market factor = cross-sectional EW mean weekly return; styles + relative industry returns (reference sector 0, explicit unknown dummy) from excess returns without intercept; all CSRC sectors deterministic; risk cache/factor history recomputed; Group E/attribution/shadow rerun; post-fix market mean 0.00166/week std 0.0331; B1 attribution market 0.978 style 0.631 industry -0.286.", "id": "P0-1", "title": "Factor-return regression parameterization made 'market' factor the omitted small reference sector group, not the market"}]
+- P1 issues: [{"files": ["src/quantlab/risk/covariance.py"], "fix_applied": "Full (k,k) rho_hat formula; direct nested-loop reference test; risk cache/E/attribution rerun.", "id": "P1-1", "title": "Ledoit-Wolf constant-correlation rho_hat broadcasting bug weakened shrinkage"}, {"files": ["src/quantlab/risk/exposures.py", "docs/RISK_MODEL.md", "docs/RETURN_ATTRIBUTION.md", "docs/PHASE3_5_RESULTS.md", "report"], "fix_applied": "Updated to 49 quarterly snapshots from 2015-01-30; 23.7% of all panel symbol-days unknown (mostly pre-listing/unmatched; ~99% listed coverage) with explicit unknown dummy.", "id": "P1-2", "title": "Docs/meta wrongly said industry CSRC snapshots begin 2019"}, {"files": ["scripts/phase35_run_attribution.py", "src/quantlab/report/phase35_html.py", "docs/RETURN_ATTRIBUTION.md"], "fix_applied": "Explicit additive vs compounded reconciliation fields; B1 unattributed_first_week_and_tail_gap -23.0%, initial_day_gap -19.6%, total_reconciliation_gap -42.6%, additivity_error ~2e-15; report note/docs updated.", "id": "P1-3", "title": "Attribution reconciliation opaque (additive sums vs compounded/net; first week excluded not named)"}, {"files": ["scripts/phase35_run_robustness.py", "src/quantlab/report/phase35_html.py", "docs/PHASE3_5_RESULTS.md"], "fix_applied": "Removed flawed NAV overlay; replaced with per-sell delayed-exit price-impact diagnostic (delay 3/5/10d, weighted impact 0.20%/0.21%/0.31%, caveat not NAV/backtest); report/doc updated.", "id": "P1-4", "title": "Legacy forced-no-sell NAV overlay double-counted reinvested proceeds and mislabeled delay horizon"}]
+- Fixes applied: null
 
 ## 10. 20 core questions
 
@@ -176,14 +181,14 @@ Consecutive limit-down scenario (model): {"description": "Model scenario: equity
 3. **756.57% 修复后还剩多少？** 最小流通市值策略修复前 756.57% → 修复后 115.93%（年化 24.95% → 8.31%，Sharpe 0.898 → 0.423，MDD -48.34% → -48.40%）；修复后仍持有退市股，结算亏损 -1,854,397 元。剩余收益不等于 Alpha。
 4. **318.73% 受影响了吗？** 低成交额策略修复前后均为 318.73% / 318.73%（持仓 Jaccard=1.000），覆盖层未改变其选股；该策略本就可持有退市股（退市结算亏损 -150,321 元），因此不存在同一流通股本缺失偏差，但仍有退市/成本/流动性风险。
 5. **61 个因子有多少通过数据审计？** 注册表实际 64 个因子（其中 1 个 data_availability=unavailable 的 free_float_market_cap 无法计算）；筛选状态 valid 58；Bias Audit 级别计数 {"FAIL": 4, "WARNING": 60}；被禁止进入正式候选Alpha 4 个（free_float_market_cap, turnover_mean_20, turnover_mean_60, zero_volume_ratio_20）。
-6. **多少因子有独立预测力？** 筛选 valid 且 |5d RankIC|>0.005 的因子 58 个；但多数因子横截面高相关/同家族多窗口重复；Walk-Forward 训练窗口仅保留每家族/每个相关簇代表（见选因子记录），真正独立增量预测力有限；数值见第 4、5、6 节。
+6. **多少因子有独立预测力？** 筛选 valid 且 |5d RankIC|>0.005 的因子 58 个；但约 10 组同公式多窗口（momentum/reversal/volatility/amount_mean/ma_bias/volume_ratio/amihud/max_drawdown/suspension_days/turnover_mean）与 11 个家族高度重复；基于相关矩阵的近似增量 IC 中 |incremental|>0.005 仅 30/64（且为全样本近似，非因果）。13 个 Walk-Forward 训练窗口各选 7–11 个（合计仅 25 个不同因子，最高频 recent_missing_ratio / volume_ratio_20 13/13），方向上以反转/低流动性/低上行波动/缺失风险为主，但测试期未产生稳健独立 Alpha。
 7. **多因子比单因子好吗？** 测试期（2019-07..2025-12）C3家族等权累计 -15.71% / Sharpe 0.029；单因子低成交额全期(2016-2025) 318.73% / Sharpe 0.798；不可直接同时期比较；同测试期A/B基准与多因子对照见总表。多因子未显示出稳定、稳健超过单因子的证据。
 8. **IC 加权比等权好吗？** C4历史IC权重 -30.39% / Sharpe -0.094，C5历史ICIR 30.49% / 0.295，对比 C1等权 -15.71% / 0.029、C2等秩 -42.17% / -0.233；未观察到 IC 加权稳定优于简单等权。
 9. **Ridge 比简单组合好吗？** D2 Ridge 20.32% / Sharpe 0.246，Linear 19.73% / 0.244；对比 C3 -15.71% / 0.029。若未稳健改进则按预先规则记录，不强制保留为正式Alpha。
 10. **LightGBM 有增量吗？** D5 LightGBM 5.03% / Sharpe 0.168，对比 D2 Ridge 20.32% / 0.246；LightGBM 是否可用与特征重要性见第 8、模型对比表。结论以净值与风险调整后是否稳健改善为准，当前未见稳定显著增量。
-11. **风险模型能解释风险吗？** 风险模型为轻量级周频风格因子模型 Sigma=XFX^T+D（非商业Barra）；归因中因子贡献占比与特定风险占比见第 18、19 节及 attribution.json；特定残差是未解释收益，不是 Alpha；行业分类 2019 前缺失。
-12. **优化能降低回撤吗？** 固定Alpha C3 下：E1等权 MDD -63.15%；E4最小方差 MDD -57.11%；E5均值方差 -69.82%；E6风险平价 -55.06%；E7风险约束 -65.07%；E8成本感知 -70.62%。是否降低取决于方法与约束；见第 21 节。
-13. **成本约束改善净收益了吗？** E8成本感知累计 -45.72% / Sharpe -0.185 vs E1等权 -17.01% / 0.016；成本归因显示佣金/印花税/滑点与换手拖累显著，见第 20 节。
+11. **风险模型能解释风险吗？** 风险模型为轻量级周频风格因子模型 Sigma=XFX^T+D（非商业Barra）；market 为截面等权市场收益，风格+行业(含 unknown 哑变量，参考行业省略)相对收益回归识别；归因因子贡献占比与特定风险占比见第 18、19 节及 attribution.json；特定残差是未解释收益，不是 Alpha；行业为 2015-01 起季度 PIT 快照，缺失用 unknown 披露（全样本 symbol-day 缺分类约 23.7%，含上市前行）。
+12. **优化能降低回撤吗？** 固定Alpha C3 下：E1等权 MDD -63.15%；E4最小方差 MDD -51.27%；E5均值方差 -72.54%；E6风险平价 -54.21%；E7风险约束 -69.94%；E8成本感知 -71.20%。是否降低取决于方法与约束；见第 21 节。
+13. **成本约束改善净收益了吗？** E8成本感知累计 -44.41% / Sharpe -0.171 vs E1等权 -17.01% / 0.016；成本归因显示佣金/印花税/滑点与换手拖累显著，见第 20 节。
 14. **哪个模型跨年最稳定？** 按分年度收益/年度RankIC一致性见第 4、12 节；C3 窗口内 RankIC 与正收益年数见总表；无任何模型在所有年份稳定为正，2016-2025为探索性。
 15. **有明显过拟合吗？** 存在显著探索性风险：2016-2025 已被反复查看、因子库/窗口/模型参数经过多轮研究；Walk-Forward 训练窗口内做因子选择/方向/缩放，但测试期与历史研究重叠；未看到可被证明的稳健样本外超额。
 16. **10万/30万/100万资金结果？** 资金压力（ADV 10%参与率上限模型）：10万累计 -69.33% / Sharpe -1.029；30万 -30.14% / -0.124；100万 -16.16% / 0.025；小资金受最低佣金影响、大资金受流动性参与约束影响，详见第 23 节。

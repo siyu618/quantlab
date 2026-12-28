@@ -24,7 +24,6 @@ class TransactionCostAwareOptimizer(PortfolioOptimizer):
 
     def optimize(self, problem: OptimizationProblem) -> OptimizationResult:
         fc = problem.forecast
-        n = len(problem.symbols)
         a_std, a_diag = standardize_alpha(problem.alpha)
         lam = float(problem.risk_aversion)
         gamma_turn = float(problem.turnover_aversion)
@@ -132,7 +131,6 @@ class TransactionCostAwareOptimizer(PortfolioOptimizer):
                     "impact_coefficient": impact_y,
                 },
                 "capital": capital,
-                "cost_function": cost_weight_and_grad(problem.prev_weights.copy() if prev is not None else np.zeros(n))[0],
                 "prev_turnover_one_way": one_way_turnover(problem.prev_weights, prev),
             },
         )

@@ -116,10 +116,26 @@ def main() -> None:
                 info = fm.get(f) or {}
                 if info.get("eligible_for_formal_alpha") is False or info.get("bias_audit_overall") == "FAIL":
                     failed_factors.append(f)
+        selected_levels = [str((fm.get(f) or {}).get("bias_audit_overall") or "") for f in selected]
+        if any(lv == "FAIL" for lv in selected_levels):
+            worst_factor_level = "FAIL"
+        elif any(lv == "WARNING" for lv in selected_levels):
+            worst_factor_level = "WARNING"
+        elif any(lv == "PASS" for lv in selected_levels):
+            worst_factor_level = "PASS"
+        elif selected:
+            worst_factor_level = "INCONCLUSIVE"
+        else:
+            worst_factor_level = "INCONCLUSIVE"
         bias_audit = {
-            "overall_level": "FAIL" if (rid.startswith("B1_min_float_cap_pre") or rid.startswith("B1_pre")) else ("WARNING" if failed_factors else "PASS"),
+            "overall_level": (
+                "FAIL"
+                if (rid.startswith("B1_min_float_cap_pre") or rid.startswith("B1_pre"))
+                else (worst_factor_level if grp in ("B", "C", "D", "E") else "INCONCLUSIVE")
+            ),
             "eligible_for_formal_alpha": not (rid.startswith("B1_min_float_cap_pre") or rid.startswith("B1_pre")) and not failed_factors,
             "failed_factors": failed_factors,
+            "worst_selected_factor_level": worst_factor_level,
             "source": "factor_bias_audit.json / artifact review",
         }
         defects = [
@@ -220,7 +236,13 @@ def main() -> None:
                 parameters=_clean({"candidate_id": cid, "model_version": payload.get("model_version"), "signal_date": sd, "target_date": payload.get("target_date"), "observation_only": payload.get("observation_only"), "formal_candidate": payload.get("formal_candidate")}),
                 metrics={},
                 risk_exposure={},
-                bias_audit=_clean(gate),
+                bias_audit=_clean({
+                    "overall_level": {"pass": "WARNING", "fail": "FAIL", "bias_diagnostic": "WARNING", "benchmark_only": "INCONCLUSIVE", "audit_artifact_missing": "INCONCLUSIVE"}.get(str(gate.get("status")), "INCONCLUSIVE"),
+                    "eligible_for_formal_alpha": bool(gate.get("passes_required_audit", False)) and not payload.get("observation_only"),
+                    "gate_status": gate.get("status"),
+                    "gate_details": gate,
+                    "source": "factor_bias_audit.json gate at shadow generation",
+                }),
                 status="shadow",
                 created_at=dt.datetime.now(dt.UTC).isoformat(),
                 known_defects=[

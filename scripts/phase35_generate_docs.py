@@ -123,7 +123,7 @@ def main() -> None:
         L.append("\nSpecific residual is NOT Alpha; reconciliation and factor/style/industry split in `attribution/*.json`.\n")
     L.append("## 5. Robustness & stress\n")
     if rb_all:
-        L.append(f"- Robustness runs: {rb_all.get('n_runs')}; design: {rb_all.get('design')}.")
+        L.append(f"- Robustness unique runs: {rb_all.get('n_runs')} (artifact files incl. baseline: {len(rb_files)}); design: {rb_all.get('design')}.")
         for prefix in ("RB_positions_", "RB_rebalance_", "RB_capital_", "RB_slippage_", "RB_doubled_costs", "RB_B1_float_delay_", "RB_rank_perturbation_", "RB_factor_random_failure", "RB_universe_missing"):
             sub = [r for r in (rb_all.get("rows") or []) if str(r.get("run_id", "")).startswith(prefix)]
             if sub:
@@ -131,8 +131,10 @@ def main() -> None:
     st = D.get("stress") or {}
     if st.get("extreme_windows"):
         L.append("\nExtreme windows: " + "; ".join(f"{k} strategy {_pct(v.get('strategy_return'))} vs EW {_pct(v.get('ew_benchmark_return'))}" for k, v in sorted(st["extreme_windows"].items())))
-    if isinstance(st.get("forced_no_sell"), list) and st["forced_no_sell"]:
-        L.append("Forced no-sell overlay: " + "; ".join(str(x) for x in st["forced_no_sell"][:3]))
+    if isinstance(st.get("sell_delay_impact"), list) and st["sell_delay_impact"]:
+        L.append("Sell-delay price-impact diagnostic (trade-level, not NAV overlay): " + "; ".join(f"delay={x.get('sell_delay_days')}d weighted_impact={x.get('weighted_avg_price_impact')} sum_pnl={x.get('sum_pnl_difference_cny')}" for x in st["sell_delay_impact"]))
+    if isinstance(st.get("extreme_windows_b1_full_period"), dict):
+        L.append("B1 full-period extreme windows: " + "; ".join(f"{k} {_pct(v.get('strategy_return'))} vs EW {_pct(v.get('ew_benchmark_return'))}" for k, v in sorted(st["extreme_windows_b1_full_period"].items())))
     if st.get("consecutive_limit_down_scenario"):
         L.append("Consecutive limit-down scenario (model): " + json.dumps(st["consecutive_limit_down_scenario"], ensure_ascii=False))
     L.append("\n## 6. Shadow forward validation\n")
@@ -146,7 +148,7 @@ def main() -> None:
     L.append(f"- Registered records: {len(recs)} (statuses: {json.dumps({s: sum(1 for r in recs if r.get('status') == s) for s in sorted({r.get('status') for r in recs})}, ensure_ascii=False)}). No auto-promotion; B1 pre-remediation rejected; shadow candidates explicit.")
     L.append("\n## 8. Runtime & experiment count\n")
     total_backtests = len(matrix_files) + len(rb_files) + len(rev_files) + len(shadow_files)
-    L.append(f"- Matrix run artifacts: {len(matrix_files)}; revalidation runs: {len(rev_files)}; robustness runs: {len(rb_files)}; shadow prediction files: {len(shadow_files)}; factor screening factor evaluations: {screen.get('n_factors_registered', 0)}; **total deterministic run artifacts ≈ {total_backtests + int(screen.get('n_factors_registered') or 0)}**.")
+    L.append(f"- Matrix run artifacts: {len(matrix_files)}; revalidation runs: {len(rev_files)}; robustness run files (incl. baseline): {len(rb_files)}; robustness unique variants: {rb_all.get('n_runs')}; shadow prediction files: {len(shadow_files)}; factor screening factor evaluations: {screen.get('n_factors_registered', 0)}; **total deterministic run artifacts ≈ {total_backtests + int(screen.get('n_factors_registered') or 0)}**.")
     L.append(f"- Runtime artifacts: {json.dumps(rt, ensure_ascii=False)}; robustness elapsed: {rb_all.get('elapsed_seconds')}s; screening elapsed: {screen.get('elapsed_seconds')}s (recorded before audit; audit additional).")
     L.append("\n## 9. Independent review conclusion\n")
     if review:

@@ -168,18 +168,28 @@ def compute_exposures(
     label_sector = ["unknown"] + [
         _sector_of_code(i + 1, p.industry_labels) for i in range(len(p.industry_labels) - 1)
     ]
-    # limit to top max_industries by frequency in the first requested date
-    first_row = date_to_row[dates[0]]
-    cnt: dict[str, int] = {}
-    ind_row = p.industry_code[first_row]
-    for code in ind_row:
-        if int(code) > 0:
-            sname = label_sector[int(code)]
-            cnt[sname] = cnt.get(sname, 0) + 1
-    top_sectors = [s for s, _ in sorted(cnt.items(), key=lambda kv: (-kv[1], kv[0]))][: max(1, spec.max_industries)]
-    # keep a stable reference sector (first alphabetically) and other top sectors
-    ref_sector = top_sectors[-1] if len(top_sectors) > 1 else None
-    ind_names = tuple(s for s in top_sectors if s != ref_sector)
+    # Use the full set of CSRC broad sectors (stable independent of date) and
+    # include an explicit "unknown" dummy when any requested date has missing
+    # industry classification, so unknown-industry stocks are not pooled with
+    # the omitted reference sector.  Reference sector is deterministic
+    # (alphabetically last known sector) and omitted from the dummy columns.
+    known_sectors = sorted({s for s in label_sector[1:] if s and s != "unknown"})
+    date_rows_for_check = [int(date_to_row[d]) for d in dates]
+    has_unknown = any(bool((p.industry_code[r] <= 0).any()) for r in date_rows_for_check)
+    all_sectors = list(known_sectors)
+    if has_unknown:
+        all_sectors.append("unknown")
+    if len(all_sectors) > max(1, int(spec.max_industries)):
+        # deterministic cap: keep alphabetically first known sectors (+ unknown)
+        limited = sorted(all_sectors)[: max(1, int(spec.max_industries))]
+        if "unknown" in all_sectors and "unknown" not in limited:
+            limited = limited[:-1] + ["unknown"]
+        all_sectors = sorted(set(limited))
+    if known_sectors:
+        ref_sector: str | None = sorted(known_sectors)[-1]
+    else:
+        ref_sector = all_sectors[-1] if all_sectors else None
+    ind_names = tuple(s for s in all_sectors if s != ref_sector)
     ind_index = {s: j for j, s in enumerate(ind_names)}
     sector_to_ind = np.full(len(p.industry_labels), -1, dtype=np.int64)
     for code_i in range(1, len(p.industry_labels)):
@@ -265,10 +275,15 @@ def compute_exposures(
             z, miss = _zscore_winsor(arr.astype(np.float64), cap=spec.winsor_z)
             style_arr[di, :, si] = z.astype(np.float32)
             miss_acc[name].append(miss)
-        # industry dummies
+        # industry dummies (unknown index when available; reference sector -> -1)
         codes = p.industry_code[r]
-        mapped = np.where((codes > 0) & (codes < len(sector_to_ind)), sector_to_ind[np.clip(codes, 0, len(sector_to_ind) - 1)], -1)
-        unk = float((mapped < 0).mean()) if n_syms else 0.0
+        known_code = (codes > 0) & (codes < len(sector_to_ind))
+        mapped = np.where(known_code, sector_to_ind[np.clip(codes, 0, len(sector_to_ind) - 1)], -1)
+        unknown_missing = (~known_code)
+        unk_idx = ind_index.get("unknown")
+        if unk_idx is not None:
+            mapped = np.where(unknown_missing, unk_idx, mapped)
+        unk = float(unknown_missing.mean()) if n_syms else 0.0
         ind_unknown_frac.append(unk)
         for j in range(len(ind_names)):
             ind_arr[di, :, j] = (mapped == j).astype(np.float32)
@@ -284,8 +299,9 @@ def compute_exposures(
         "industry_reference": ref_sector,
         "industry_missing_fraction_mean": float(np.mean(ind_unknown_frac)) if ind_unknown_frac else 0.0,
         "industry_gap_note": (
-            "Historical industry_csrc snapshots begin 2019; before the first snapshot industry_code is 0 "
-            "(unknown, all dummies 0, treated as reference group). This is a documented gap, not backfilled."
+            "PIT CSRC industry snapshots are available as 49 quarterly files starting 2015-01-30 (genuinely "
+            "historical, not backfilled). Unknown/missing industry (primarily names before their first snapshot) "
+            "uses an explicit 'unknown' dummy when present; coverage and unknown fractions are reported."
         ),
         "missing_style_rates": miss_rates,
         "standardization": f"cross-sectional per date, winsorized z-score cap={spec.winsor_z}, missing->0",

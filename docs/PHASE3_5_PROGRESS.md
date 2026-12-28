@@ -87,7 +87,7 @@
 | 13 | Model Registry (40 records: 31 experimental, 1 rejected, 8 shadow) | DONE | `artifacts/models/`; no auto-promotion; checksum/schema verified |
 | 14 | CLI + Skills (audit/alpha/risk/portfolio/model/walkforward/shadow/phase35 + 7 new skills) | DONE | `quantlab --help`; skills dirs |
 | 15 | Chinese 30-section HTML report + headless Chrome inspection | DONE | `artifacts/experiments/phase3_5/report.html` (8.4MB, byte-identical regeneration), inspected screenshots |
-| 16 | Tests (350 collected = 325 existing + 25 new) + independent review + final docs | IN_PROGRESS | tests/unit/test_phase35.py 24 tests; independent review running; review doc pending |
+| 16 | Tests (355 collected = 326 baseline incl. 1 skipped + 29 new) + independent review + final docs | DONE | tests/unit/test_phase35.py 29 tests; independent fresh-context review completed; P0-1 + P1-1..P1-4 fixed; artifacts rerun; docs/PHASE3_5_REVIEW.md written |
 
 ### Key observed pitfalls/fixes
 - `share_capital` duplicate `available_date` tie-break was nondeterministic under truncation; fixed deterministic (official > latest effective > larger shares); affected 7 share-reference factors; screening/audit/cache updated.
@@ -97,3 +97,10 @@
 - `TradingCalendar.rebalance_execution_dates` monthly branch could pick month-start before window start; clipped to start/end; monthly robustness fixed (+37.53%).
 - Attribution initial base changed from first-day NAV to initial capital; initial-day gap disclosed.
 - Shadow 2026 exposure alignment by column name fixed (cached sectors 17 vs new 18); all 8 candidates generated.
+
+## Review-fix rerun log (2026-12-28 ~10:20–10:30 UTC)
+
+- Independent fresh-context read-only review identified 1 P0 + 4 P1 + 10 P2 issues; all fixed.
+- P0-1 risk factor parameterization: market = cross-sectional EW mean; styles+industry relative (reference 0, unknown dummy); risk cache recomputed (market mean 0.00166/wk std 0.0331, industry ref S, 19 dummies incl unknown, missing symbol-days 23.7% overall).
+- P1-1 Ledoit-Wolf constant-correlation rho_hat corrected (outer-matrix formula; direct-reference test); P1-2 industry docs corrected to 49 quarterly snapshots from 2015-01-30; P1-3 attribution reconciliation fields added (B1 unattributed first-week/tail −23.0%, initial-day −19.6%, total gap −42.6%); P1-4 flawed forced-no-sell NAV overlay replaced by per-sell delayed-exit price-impact diagnostic.
+- Reran after fixes: Group E all 8 methods (E3 +5.77%, E4 −8.90% MDD −51.27%, E6 +2.96%, E7 332 optimal/1 explicit fallback max_portfolio_vol), attribution 9 models, shadow ledger 8 candidates (pre-fix ledger archived under shadow_pre_review_fix; pre-fix registry under models_pre_review_v1), robustness/stress, registry re-seeded (40 records), docs/report regenerated; report bytes identical regeneration.

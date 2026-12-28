@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import math
 from pathlib import Path
 
 import numpy as np
@@ -635,3 +636,139 @@ def test_optimizer_max_positions_preselection():
 
 def test_batch_float_share_delay_changes_reference():
     from quantlab.experiments.batch import BatchContext  # noqa: F401  (import smoke only)
+
+
+def test_calendar_monthly_rebalance_clips_to_window_start():
+    from quantlab.universe.calendar import TradingCalendar
+
+    dates = _business_days(dt.date(2024, 6, 1), dt.date(2024, 9, 30))
+    cal = TradingCalendar(tuple(dates))
+    pairs = cal.rebalance_execution_dates(
+        start=dt.date(2024, 7, 8), end=dt.date(2024, 9, 30), frequency="monthly"
+    )
+    assert pairs
+    assert pairs[0][0] >= dt.date(2024, 7, 8)
+    assert all(exec_d <= dt.date(2024, 9, 30) for exec_d, _ in pairs)
+
+
+def test_ledoit_wolf_constant_correlation_matches_direct_formula():
+    rng = np.random.default_rng(17)
+    A = rng.normal(size=(5, 5))
+    L = np.linalg.cholesky(A @ A.T + np.eye(5) * 0.1)
+    x = rng.normal(size=(80, 5)) @ L.T
+    xc = x - x.mean(axis=0)
+    t, k = xc.shape
+    S = xc.T @ xc / t
+    diag = np.diag(S)
+    sd = np.sqrt(diag)
+    corr = S / np.outer(sd, sd)
+    np.fill_diagonal(corr, 1.0)
+    rbar = (corr.sum() - k) / (k * (k - 1))
+    F = rbar * np.outer(sd, sd)
+    np.fill_diagonal(F, diag)
+    pi = np.zeros((k, k))
+    for i in range(k):
+        for j in range(k):
+            pi[i, j] = np.mean((xc[:, i] * xc[:, j] - S[i, j]) ** 2)
+    rho = np.trace(pi)
+    for i in range(k):
+        for j in range(k):
+            if i != j:
+                rho += 0.5 * rbar * (
+                    math.sqrt(S[j, j] / S[i, i]) + math.sqrt(S[i, i] / S[j, j])
+                ) * pi[i, j]
+    gamma = np.sum((F - S) ** 2)
+    delta = min(1.0, max(0.0, (pi.sum() - rho) / (t * gamma))) if gamma > 0 else 0.0
+    expected = delta * F + (1 - delta) * S
+    got, diag_info = ledoit_wolf_shrinkage(x, target="constant_correlation")
+    assert diag_info["shrinkage_intensity"] == pytest.approx(delta, rel=1e-10, abs=1e-12)
+    assert np.allclose(got, expected, atol=1e-12)
+    # diagonal target intensity is pi trace over variance only
+    got_d, info_d = ledoit_wolf_shrinkage(x, target="diagonal")
+    delta_d = min(1.0, max(0.0, (pi.sum() - np.trace(pi)) / (t * np.sum((np.diag(diag) - S) ** 2)))) if np.sum((np.diag(diag) - S) ** 2) > 0 else 0.0
+    assert info_d["shrinkage_intensity"] == pytest.approx(delta_d, rel=1e-10, abs=1e-12)
+
+
+def test_factor_history_market_factor_is_ew_market_return():
+    from types import SimpleNamespace
+
+    from quantlab.risk.exposures import ExposurePanel
+    from quantlab.risk.factor_risk import estimate_factor_return_history
+
+    rng = np.random.default_rng(23)
+    n_days, n_syms = 12, 60
+    dates = [dt.date(2024, 1, 2) + dt.timedelta(days=7 * i) for i in range(n_days)]
+    rets = rng.normal(scale=0.02, size=(n_days - 1, n_syms))
+    adj = np.ones((n_days, n_syms))
+    for i in range(1, n_days):
+        adj[i] = adj[i - 1] * (1.0 + rets[i - 1])
+    _row_map = {d: i for i, d in enumerate(dates)}
+    panel = SimpleNamespace(
+        n_syms=n_syms,
+        calendar=dates,
+        adj_close=adj,
+        tradable=np.ones((n_days, n_syms), dtype=bool),
+        date_row=lambda d: _row_map.get(d),
+    )
+    styles = rng.normal(size=(n_days, n_syms, 2))
+    ind = np.zeros((n_days, n_syms, 2))
+    ind[:, :30, 0] = 1
+    ind[:, 30:, 1] = 1
+    # reference sector omitted -> use only one industry dummy + one unknown-like
+    ep = ExposurePanel(
+        dates=dates,
+        symbols=[f"S{i}" for i in range(n_syms)],
+        style_names=("market_beta", "log_market_cap"),
+        style=styles.astype(np.float32),
+        industry_names=("J",),
+        industry=ind[:, :, :1].astype(np.float32),
+    )
+    hist = estimate_factor_return_history(panel, ep, min_stocks=20, ridge=1e-10)
+    assert hist.factor_names == ("market", "market_beta", "log_market_cap", "industry:J")
+    for row, idx in enumerate(hist.dates):
+        prev = dates[dates.index(idx) - 1]
+        r_prev = panel.date_row(prev)
+        r_cur = panel.date_row(idx)
+        y = adj[r_cur] / adj[r_prev] - 1.0
+        assert hist.factor_returns[row, 0] == pytest.approx(float(np.mean(y)), rel=1e-9)
+    # identity reconstruction: market + X @ f_rel equals fitted values
+    assert hist.factor_returns.shape[1] == 4
+
+
+def test_attribution_reconciliation_with_realized_returns():
+    from quantlab.risk.exposures import ExposurePanel
+
+    dates = [dt.date(2024, 1, 5)]
+    ep = ExposurePanel(
+        dates=dates, symbols=["A", "B", "C"],
+        style_names=("market_beta",),
+        style=np.array([[[0.1], [-0.1], [0.0]]], dtype=np.float32),
+        industry_names=("J",),
+        industry=np.zeros((1, 3, 1), dtype=np.float32),
+    )
+    w = np.array([0.5, 0.3, 0.2])
+    f = np.array([0.02, 0.01])
+    spec = np.array([0.001, -0.002, 0.003])
+    res = factor_return_attribution(
+        [(dates[0], w)], ep, [f], [spec], realized_returns_by_period=[0.05]
+    )
+    assert res["realized_total"] == pytest.approx(0.05)
+    assert res["additivity_error"] == pytest.approx(
+        abs(0.05 - (res["factor_total"] + res["specific_total"]))
+    )
+
+
+def test_optimizer_max_positions_with_frozen_positions():
+    fc = _forecast(12, 4)
+    rng = np.random.default_rng(31)
+    alpha = rng.normal(size=12)
+    frozen = np.zeros(12)
+    frozen[0] = 0.2
+    cons = PortfolioConstraints(max_weight=0.25, max_positions=4, min_positions=1, cash_reserve=0.0)
+    prob = OptimizationProblem(
+        symbols=fc.symbols, alpha=alpha, forecast=fc, constraints=cons, frozen_weights=frozen,
+        risk_aversion=0.5,
+    )
+    res = RiskParityOptimizer().optimize(prob)
+    assert res.status in ("optimal", "fallback")
+    assert int((res.weights > 1e-8).sum()) <= 4

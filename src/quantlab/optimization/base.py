@@ -338,9 +338,11 @@ def resolve_fallback(
     else:
         # equal weight over tradeable active candidates (or all active)
         active = np.flatnonzero(frozen <= 0)
-        if c.max_positions is not None and len(active) > c.max_positions:
-            order = np.argsort(-np.nan_to_num(problem.alpha[active], nan=-1e18), kind="mergesort")
-            active = active[order[: c.max_positions]]
+        if c.max_positions is not None:
+            allowed_active = max(0, int(c.max_positions) - int((frozen > 0).sum()))
+            if len(active) > allowed_active:
+                order = np.argsort(-np.nan_to_num(problem.alpha[active], nan=-1e18), kind="mergesort")
+                active = active[order[:allowed_active]]
         w = frozen.copy()
         if len(active) and remaining > 0:
             caps = problem.liquidity_weight_caps()[active]

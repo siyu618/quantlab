@@ -97,6 +97,7 @@ def factor_return_attribution(
     exposures: ExposurePanel,
     factor_returns_by_period: list[np.ndarray],
     specific_returns_by_period: list[np.ndarray],
+    realized_returns_by_period: list[float] | None = None,
 ) -> dict[str, Any]:
     """Decompose realized portfolio returns into factor + specific components.
 
@@ -111,7 +112,7 @@ def factor_return_attribution(
         return {"n_periods": 0, "periods": [], "additivity_error": None}
     rows: list[dict[str, Any]] = []
     factor_names = exposures.factor_names
-    totals = {"factor": 0.0, "specific": 0.0, "portfolio": 0.0}
+    totals = {"factor": 0.0, "specific": 0.0, "portfolio": 0.0, "realized": 0.0}
     for t in range(n_p):
         d, w = weights_by_period[t]
         w = np.asarray(w, dtype=np.float64)
@@ -125,12 +126,17 @@ def factor_return_attribution(
         # If some weights lack specific returns use 0; reconciliation compares
         # against the same stock-level decomposition where both are defined.
         port_ret = factor_ret + specific_ret
+        realized = None
+        if realized_returns_by_period is not None and t < len(realized_returns_by_period):
+            realized = float(realized_returns_by_period[t])
         rows.append(
             {
                 "date": str(d),
                 "factor_return": factor_ret,
                 "specific_return": specific_ret,
                 "sum_return": port_ret,
+                "realized_return": realized,
+                "reconciliation_gap": (realized - port_ret) if realized is not None else None,
                 "gross_exposure": float(np.abs(w).sum()),
                 "net_exposure": float(w.sum()),
                 "factor_names": list(factor_names),
@@ -139,14 +145,25 @@ def factor_return_attribution(
         totals["factor"] += factor_ret
         totals["specific"] += specific_ret
         totals["portfolio"] += port_ret
+        if realized is not None:
+            totals["realized"] += realized
     return {
         "n_periods": len(rows),
         "periods": rows,
         "factor_total": totals["factor"],
         "specific_total": totals["specific"],
         "portfolio_total": totals["portfolio"],
-        "additivity_error": float(abs(totals["portfolio"] - (totals["factor"] + totals["specific"]))),
-        "note": "Specific residual is NOT Alpha; it is unexplained return after style/industry exposures.",
+        "realized_total": totals["realized"] if realized_returns_by_period is not None else None,
+        "additivity_error": (
+            float(abs(totals["realized"] - (totals["factor"] + totals["specific"])))
+            if realized_returns_by_period is not None
+            else 0.0
+        ),
+        "note": (
+            "Specific residual is NOT Alpha; it is unexplained return after style/industry exposures. "
+            "When realized_returns_by_period is supplied, additivity_error measures realized - (factor + specific); "
+            "otherwise portfolio_total is defined as factor + specific and the error is algebraically zero."
+        ),
     }
 
 

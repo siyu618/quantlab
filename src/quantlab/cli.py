@@ -4128,16 +4128,12 @@ def alpha_train_cmd(
         dataset = load_cached_alpha_dataset(horizon=horizon, include_risk_features=ml)
         cands = candidate_factors_from_screening()
         ic_pre = precompute_weekly_ic(dataset, cands)
-        splits = make_splits(None, mode="rolling", horizon=horizon)
-        # make_splits uses panel.calendar; rebuild calendar from cache dates is not
-        # enough; require a lightweight calendar from warehouse
+        # require a lightweight trading calendar from the warehouse
         store = _state(ctx).store()
         cal_frame = store.read_dataset("trade_calendar")
         calendar = sorted(d for d in cal_frame["trade_date"].to_list() if isinstance(d, dt.date))
-        splits = make_splits(type("P", (), {"calendar": calendar})(), mode="rolling", horizon=horizon)
-        # map cached dataset to a panel-like object with date_row
-        date_row = {d: int(r) for d, r in zip(dataset.dates, dataset.rows, strict=True)}
-        panel_like = type("P", (), {"calendar": calendar, "date_row": lambda self, d: (None if d not in date_row else next(i for i, x in enumerate(dataset.dates) if x == d))})()
+        panel_like = type("P", (), {"calendar": calendar})()
+        splits = make_splits(panel_like, mode="rolling", horizon=horizon)
         sel_cache, _ = build_selection_cache(dataset, panel_like, cands, ic_pre, splits=splits, config=DEFAULT_SELECTION, max_factors=max_factors)
         from quantlab.validation.walk_forward import WalkForwardTrainer
 

@@ -240,28 +240,33 @@ def estimate_factor_return_history(
         if gap_days > 20 or gap_days < 1:
             continue
         y = _weekly_returns(panel, int(r_prev), int(r_cur))
-        x_prev = exposures.matrix(d_prev)
+        x_prev = exposures.matrix(d_prev)  # styles + industry dummies (reference sector omitted)
         if x_prev.shape[0] != n_syms:
             continue
-        x_full = np.hstack([np.ones((n_syms, 1)), x_prev])
         ok = np.isfinite(y) & (panel.tradable[int(r_prev)] | panel.tradable[int(r_cur)])
-        # also require some exposure information (at least one style or industry known)
-        mask = ok & np.isfinite(x_full).all(axis=1)
+        mask = ok & np.isfinite(x_prev).all(axis=1)
         idx = np.flatnonzero(mask)
         if len(idx) < max(min_stocks, k * 3):
             continue
-        xm = x_full[idx]
+        xm = x_prev[idx]
         ym = y[idx]
-        # ridge-stabilized normal equations
-        gram = xm.T @ xm + ridge * np.eye(k)
-        rhs = xm.T @ ym
+        # Identified parameterization: market factor m_t = cross-sectional EW
+        # mean return of the regression sample; then regress excess returns
+        # (y - m_t) on style exposures + industry dummies (reference sector
+        # relative effect 0) WITHOUT an intercept.  This avoids the old bug where
+        # an intercept plus omitted reference sector made the "market" factor
+        # the return of one small/reference sector group.
+        mkt = float(ym.mean())
+        y_excess = ym - mkt
+        gram = xm.T @ xm + ridge * np.eye(xm.shape[1])
+        rhs = xm.T @ y_excess
         try:
-            f = np.linalg.solve(gram, rhs)
+            f_rel = np.linalg.solve(gram, rhs)
         except np.linalg.LinAlgError:
-            f, *_ = np.linalg.lstsq(xm, ym, rcond=None)
-        pred = xm @ f
+            f_rel, *_ = np.linalg.lstsq(xm, y_excess, rcond=None)
+        f = np.concatenate([[mkt], f_rel])
         resid = np.full(n_syms, np.nan, dtype=np.float64)
-        resid[idx] = ym - pred
+        resid[idx] = ym - (mkt + xm @ f_rel)
         f_list.append(f)
         res_list.append(resid)
         used_dates.append(d_cur)

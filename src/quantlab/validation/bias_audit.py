@@ -1198,6 +1198,12 @@ class BiasAuditEngine:
         severely = bool(barred) or checks["survivorship"]["level"] == "FAIL" or checks["selection"]["level"] == "FAIL"
         if checks["universe_construction"]["level"] == "FAIL":
             severely = True
+        if checks["selection"]["level"] == "FAIL" and "selection: FAIL" not in barred:
+            barred.append("selection: FAIL")
+        if checks["delisting"]["level"] == "FAIL" and "delisting: FAIL" not in barred and severely:
+            barred.append("delisting: FAIL")
+        if checks["corporate_action"]["level"] == "FAIL" and "corporate_action: FAIL" not in barred:
+            barred.append("corporate_action: FAIL")
         result = {
             "target": "factor",
             "factor": key,

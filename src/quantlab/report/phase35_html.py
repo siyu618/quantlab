@@ -648,7 +648,7 @@ def _build_html(D: dict[str, Any], store: DataStore) -> str:
         figwf = go.Figure(go.Waterfall(x=[c[0] for c in comps] + ["合计"], y=[c[1] for c in comps] + [0.0], measure=["relative"] * len(comps) + ["total"], connector={"line": {"color": "#888"}}))
         body19 += _fig(figwf, f"归因瀑布图 — {rid0}（简单和分解）", height=360)
         rec0 = (attr_models.get(rid0) or {}).get("reconciliation") or {}
-        body19 += f"<p class='muted'>归因口径：净收益从初始资金计量；因子归因从首次调仓后可获得持仓的周度区间开始，初始日缺口={_pct(rec0.get('initial_day_gap'))}（含首日成交/盯市与复利差异）；additivity_error={_ratio(rec0.get('additivity_error'), 8)}。</p>"
+        body19 += f"<p class='muted'>归因口径：表中“因子/特质合计”是周度收益的<strong>加法简单和</strong>，不是复利收益；净收益从初始资金计量。归因周度区间复利收益={_pct(rec0.get('portfolio_compounded_realized'))}，首周/尾部未覆盖缺口={_pct(rec0.get('unattributed_first_week_and_tail_gap'))}，初始日执行/盯市缺口={_pct(rec0.get('initial_day_gap'))}，总对账缺口(net−attributed)={_pct(rec0.get('total_reconciliation_gap'))}；加法加总误差={_ratio(rec0.get('additivity_error'), 8)}。</p>"
     else:
         body19 = MISSING
     sections.append(("s19", "19. 收益归因", body19))
@@ -793,11 +793,15 @@ def _build_html(D: dict[str, Any], store: DataStore) -> str:
     if ext_b1:
         rows25b = [[k, str(v.get("start")), str(v.get("end")), _pct(v.get("strategy_return")), _pct(v.get("ew_benchmark_return")), _pct(v.get("max_drawdown_in_window"))] for k, v in sorted(ext_b1.items())]
         body25 += "<h3>B1 最小流通市值（修复后）全期 2016–2025 极端窗口</h3>" + _table(["极端窗口", "开始", "结束", "策略收益", "EW基准收益", "窗口内最大回撤"], rows25b, numeric_from=2)
-    fn = st.get("forced_no_sell") or []
+    fn = st.get("sell_delay_impact") or []
     if isinstance(fn, list) and fn:
-        body25 += "<h3>连续跌停/无法卖出压力（交易回放叠加）</h3>" + _table(["延迟交易日", "压力后累计收益", "压力后最大回撤"], [[str(x.get("blocked_sell_days", x.get("n_days"))), _pct(x.get("cumulative_return")), _pct(x.get("max_drawdown"))] for x in fn], numeric_from=1)
+        body25 += "<h3>卖出延迟/无法卖出压力（交易级价格影响诊断，非净值叠加）</h3>" + _table(
+            ["卖出延迟(交易日)", "卖出笔数", "定价笔数", "加权平均价格影响", "价格影响合计(元)", "负向影响占比"],
+            [[str(x.get("sell_delay_days")), str(x.get("n_blocked_sells")), str(x.get("n_sells_priced")), _pct(x.get("weighted_avg_price_impact")), _num(x.get("sum_pnl_difference_cny"), 0), _pct(x.get("pct_negative_impact"))] for x in fn],
+            numeric_from=1,
+        ) + f"<p class='muted'>{_esc(fn[0].get('caveat') or '')}</p>"
     elif isinstance(fn, dict) and fn.get("error"):
-        body25 += f"<p class='muted'>forced_no_sell unavailable: {_esc(fn.get('error'))}</p>"
+        body25 += f"<p class='muted'>sell_delay_impact unavailable: {_esc(fn.get('error'))}</p>"
     cl = st.get("consecutive_limit_down_scenario") or {}
     if cl:
         body25 += "<div class='callout'>连续跌停情景（一阶Beta情景，非引擎回测）：市场3日累计 " + _pct(cl.get("market_shock_3d")) + "，策略Beta=" + _ratio(cl.get("strategy_beta_to_ew")) + "，估算净值冲击=" + _pct(cl.get("estimated_nav_shock")) + "。</div>"
@@ -848,7 +852,7 @@ def _build_html(D: dict[str, Any], store: DataStore) -> str:
         "总股本对部分退市股为 Baidu 反推估算（is_estimated），但流通市值修复后策略已持有退市股并承担结算亏损，结果仍为历史模拟。",
         "SH/BJ 历史 ST 状态缺失（三态 UNKNOWN）；研究模式保留未知 ST，严格模式排除，均非干净状态。",
         "历史涨跌停池仅近期覆盖；历史区间使用理论涨跌停模型（近似）。",
-        "行业分类 CSRC 快照从 2019 年起，之前行业暴露为 unknown（哑变量全 0）；报告未回填当前行业。",
+        "行业分类 CSRC 季度快照自 2015-01-30 起（49 个真实历史快照）；全样本 symbol-day 中约 23.7% 缺分类（主要含上市前/未匹配行；已上市股票覆盖约99%）使用显式 unknown 哑变量并披露缺失率，未回填当前行业。",
         "风险模型为轻量级周频风格因子模型（非商业 Barra），行业暴露与特定风险为估计值；未包含自由流通股本。",
         "组合优化目标权重为连续权重，实际成交受整手/涨跌停/停牌/现金/成本限制而偏离；持仓数约束使用预选启发式，非精确MILP。",
         "前瞻验证真实 prospective 目前为 0；历史回放/回填记录不计入独立前瞻证据。",
@@ -952,12 +956,12 @@ def _build_answers(D: dict[str, Any]) -> list[tuple[str, str]]:
         ("756.57% 修复后还剩多少？", f"最小流通市值策略修复前 {_pct(b1.get('cumulative_pre'))} → 修复后 {_pct(b1.get('cumulative_post'))}（年化 {_pct(b1.get('annualized_pre'))} → {_pct(b1.get('annualized_post'))}，Sharpe {_ratio(b1.get('sharpe_pre'))} → {_ratio(b1.get('sharpe_post'))}，MDD {_pct(b1.get('max_drawdown_pre'))} → {_pct(b1.get('max_drawdown_post'))}）；修复后仍持有退市股，结算亏损 {_num(b1.get('delisting_settlement_pnl_post'), 0)} 元。剩余收益不等于 Alpha。"),
         ("318.73% 受影响了吗？", f"低成交额策略修复前后均为 {_pct(lo.get('cumulative_pre'))} / {_pct(lo.get('cumulative_post'))}（持仓 Jaccard={_ratio(lo.get('holdings_jaccard_mean'))}），覆盖层未改变其选股；该策略本就可持有退市股（退市结算亏损 {_num(lo.get('delisting_settlement_pnl_post'), 0)} 元），因此不存在同一流通股本缺失偏差，但仍有退市/成本/流动性风险。"),
         ("61 个因子有多少通过数据审计？", f"注册表实际 {screen.get('n_factors_registered', '-')} 个因子（其中 1 个 data_availability=unavailable 的 free_float_market_cap 无法计算）；筛选状态 valid {n_valid}；Bias Audit 级别计数 {json.dumps(audit.get('level_counts'), ensure_ascii=False)}；被禁止进入正式候选Alpha {audit.get('n_barred_from_formal_alpha')} 个（{', '.join(audit.get('barred_factors') or [])[:300]}）。"),
-        ("多少因子有独立预测力？", f"筛选 valid 且 |5d RankIC|>0.005 的因子 {n_indep} 个；但多数因子横截面高相关/同家族多窗口重复；Walk-Forward 训练窗口仅保留每家族/每个相关簇代表（见选因子记录），真正独立增量预测力有限；数值见第 4、5、6 节。"),
+        ("多少因子有独立预测力？", f"筛选 valid 且 |5d RankIC|>0.005 的因子 {n_indep} 个；但约 10 组同公式多窗口（momentum/reversal/volatility/amount_mean/ma_bias/volume_ratio/amihud/max_drawdown/suspension_days/turnover_mean）与 11 个家族高度重复；基于相关矩阵的近似增量 IC 中 |incremental|>0.005 仅 30/64（且为全样本近似，非因果）。13 个 Walk-Forward 训练窗口各选 7–11 个（合计仅 25 个不同因子，最高频 recent_missing_ratio / volume_ratio_20 13/13），方向上以反转/低流动性/低上行波动/缺失风险为主，但测试期未产生稳健独立 Alpha。"),
         ("多因子比单因子好吗？", f"测试期（2019-07..2025-12）C3家族等权累计 {_pct(c3.get('cumulative_return'))} / Sharpe {_ratio(c3.get('sharpe'))}；单因子低成交额全期(2016-2025) {_pct(lo.get('cumulative_post'))} / Sharpe {_ratio(lo.get('sharpe_post'))}；不可直接同时期比较；同测试期A/B基准与多因子对照见总表。多因子未显示出稳定、稳健超过单因子的证据。"),
         ("IC 加权比等权好吗？", f"C4历史IC权重 {_pct(c4.get('cumulative_return'))} / Sharpe {_ratio(c4.get('sharpe'))}，C5历史ICIR {_pct(c5.get('cumulative_return'))} / {_ratio(c5.get('sharpe'))}，对比 C1等权 {_pct(c1.get('cumulative_return'))} / {_ratio(c1.get('sharpe'))}、C2等秩 {_pct(c2.get('cumulative_return'))} / {_ratio(c2.get('sharpe'))}；未观察到 IC 加权稳定优于简单等权。"),
         ("Ridge 比简单组合好吗？", f"D2 Ridge {_pct(d2.get('cumulative_return'))} / Sharpe {_ratio(d2.get('sharpe'))}，Linear {_pct(d1.get('cumulative_return'))} / {_ratio(d1.get('sharpe'))}；对比 C3 {_pct(c3.get('cumulative_return'))} / {_ratio(c3.get('sharpe'))}。若未稳健改进则按预先规则记录，不强制保留为正式Alpha。"),
         ("LightGBM 有增量吗？", f"D5 LightGBM {_pct(d5.get('cumulative_return'))} / Sharpe {_ratio(d5.get('sharpe'))}，对比 D2 Ridge {_pct(d2.get('cumulative_return'))} / {_ratio(d2.get('sharpe'))}；LightGBM 是否可用与特征重要性见第 8、模型对比表。结论以净值与风险调整后是否稳健改善为准，当前未见稳定显著增量。"),
-        ("风险模型能解释风险吗？", "风险模型为轻量级周频风格因子模型 Sigma=XFX^T+D（非商业Barra）；归因中因子贡献占比与特定风险占比见第 18、19 节及 attribution.json；特定残差是未解释收益，不是 Alpha；行业分类 2019 前缺失。"),
+        ("风险模型能解释风险吗？", "风险模型为轻量级周频风格因子模型 Sigma=XFX^T+D（非商业Barra）；market 为截面等权市场收益，风格+行业(含 unknown 哑变量，参考行业省略)相对收益回归识别；归因因子贡献占比与特定风险占比见第 18、19 节及 attribution.json；特定残差是未解释收益，不是 Alpha；行业为 2015-01 起季度 PIT 快照，缺失用 unknown 披露（全样本 symbol-day 缺分类约 23.7%，含上市前行）。"),
         ("优化能降低回撤吗？", f"固定Alpha C3 下：E1等权 MDD {_pct(e1.get('max_drawdown'))}；E4最小方差 MDD {_pct(e4.get('max_drawdown'))}；E5均值方差 {_pct(e5.get('max_drawdown'))}；E6风险平价 {_pct(e6.get('max_drawdown'))}；E7风险约束 {_pct(e7.get('max_drawdown'))}；E8成本感知 {_pct(e8.get('max_drawdown'))}。是否降低取决于方法与约束；见第 21 节。"),
         ("成本约束改善净收益了吗？", f"E8成本感知累计 {_pct(e8.get('cumulative_return'))} / Sharpe {_ratio(e8.get('sharpe'))} vs E1等权 {_pct(e1.get('cumulative_return'))} / {_ratio(e1.get('sharpe'))}；成本归因显示佣金/印花税/滑点与换手拖累显著，见第 20 节。"),
         ("哪个模型跨年最稳定？", "按分年度收益/年度RankIC一致性见第 4、12 节；C3 窗口内 RankIC 与正收益年数见总表；无任何模型在所有年份稳定为正，2016-2025为探索性。"),
