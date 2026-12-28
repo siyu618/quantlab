@@ -76,3 +76,9 @@ Details `docs/research/002_single_vs_multifactor.md`; artifacts `artifacts/resea
 
 ## 12. Git commits / branch
 Branch `phase4-ai-research-agent` (base `main` @ `b7e93e8`), pushed to `https://github.com/siyu618/quantlab/tree/phase4-ai-research-agent`; commit list in `docs/PHASE4_PROGRESS.md` / git log. Artifacts and warehouse remain git-ignored.
+
+
+## 13. Tests, lint & reproducibility
+- Full test suite: **374 passed, 1 skipped** (26.6s) — baseline 354 passed / 1 skipped plus 20 new Phase 4 tests (`tests/unit/test_phase4_core.py` 10, `tests/unit/test_phase4_benchmark.py` 6, `tests/integration/test_phase4_cli.py` 4) covering spec validation/registration/versioning, workflow DAG/resume/retry/timeout/cancel/cache invalidation, memory add/search/relations/duplicates/import idempotency, 20-check quality gate & formal-alpha semantics, independent review states, 26-section offline deterministic report, tools discovery/envelope, benchmark independent EW/cash-lowvol-definition audit/real correction artifact preservation, CLI JSON contracts, shadow TRUE_PROSPECTIVE/BACKFILLED/MISSED/INVALID classification & write-once, and synthetic E2E workflow reproducibility.
+- `ruff check .` clean.
+- Report byte-identical regeneration verified via sha256 for both studies; `research reproduce --id` identical=true for both; HTML inspected with headless Chrome.

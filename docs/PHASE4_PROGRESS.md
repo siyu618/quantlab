@@ -17,7 +17,7 @@ Branch `phase4-ai-research-agent` (base `main` @ b7e93e8). Updated after each st
 | 10. Research 002 single vs multi | DONE | `study_002_single_vs_multifactor` v1 plan_hash 70dcb72b42b9f2e0: 27 runs/attempts, 108s, 14.9GB; QG WARNING formal false; review INCONCLUSIVE; report 26 sections |
 | 11. Shadow forward validation | DONE | generate/status/evaluate/report; true prospective = 0 (latest bar 2026-12-23, target passed); 8 BACKFILLED + 8 MISSED; schedule example only |
 | 12. Report (26 sections) | DONE | HTML/MD/JSON offline; byte-identical regeneration verified; headless Chrome inspected |
-| 13. Tests & lint | DONE | Existing + Phase 4 tests pass; ruff clean; full suite 380 tests? updated final count below |
+| 13. Tests & lint | DONE | Full suite **374 passed, 1 skipped** (baseline 354 passed + 20 new Phase 4 unit/integration tests); `ruff check .` clean |
 | 14. Independent reviews & fixes | DONE | 001 & 002 independent review findings fixed and revalidated; final code+quant review in `PHASE4_REVIEW.md` |
 | 15. Docs & delivery | DONE | All required docs, README/AGENTS/CLAUDE updated; branch pushed and verified `git ls-remote` |
 
