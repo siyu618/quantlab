@@ -30,7 +30,7 @@ Every engine model run both **after-cost (1x)** and **tradable gross (cost_multi
 | 2 | style_matched_random | +156.32% | 16.25% | 24.84% | 0.750 | −38.30% | +2.33% | 0.231 | 60.6 | 666,847 | 1.77% | 29.4 |
 | 3 | theoretical_EW | +127.96% | 14.09% | 23.25% | 0.706 | −32.30% | 0 | — | — | — | — | — |
 | 4 | min_float_cap_remediated | +67.66% | 8.62% | 27.82% | 0.451 | −48.27% | −3.75% | −0.258 | 12.0 | 120,182 | 2.69% | 30.5 |
-| 5 | csi500_price_index (price index) | +53.27% | 7.07%* | 21.22% | 0.428* | −41.81% | — | — | — | — | — | — |
+| 5 | csi500_price_index (price index) | +48.46% | 6.52%* | 22.51% | 0.404* | −41.81% | — | — | — | — | — | — |
 | 6 | icir_weight_C5 | +30.49% | 4.35% | 25.66% | 0.307 | −46.32% | −8.43% | −0.607 | 74.2 | 558,447 | 3.90% | 30.0 |
 | 7 | ridge_D2 | +20.32% | 3.00% | 27.84% | 0.254 | −56.86% | −9.25% | −0.626 | 62.0 | 402,113 | 5.42% | 29.6 |
 | 8 | lightgbm_D5 | +5.03% | 0.79% | 27.72% | 0.184 | −61.77% | −11.20% | −0.711 | 62.8 | 386,061 | 10.14% | 28.5 |
@@ -56,13 +56,13 @@ Theoretical frictionless cache-fwd-h5 universe EW cumulative **+147.89%** (ann 1
 
 | Model | RankIC | Theoretical top30 cum (332 label weeks) | Tradable gross (0x) cum | After-cost (1x) cum | Ranking vs cache-EW gap | Theoretical→tradable gap* | Cost loss (gross−net) | Total loss (theo−net) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
-| low_amount | 0.0577 | +252.14% | +294.55% | +235.03% | +104.01% | −42.41%* | +59.52% | +17.12% |
-| min_float_cap_remediated | 0.0256 | +300.75% | +87.19% | +67.66% | +152.62% | +213.56% | +19.54% | +233.10% |
-| min_total_cap | 0.0307 | +126.15% | −21.91% | −31.71% | −21.97% | +148.06% | +9.80% | +157.86% |
-| C1 factor equal weight | 0.0640 | +203.19% | +50.28% | −15.71% | +55.06% | +152.91% | +65.99% | +218.90% |
-| C5 ICIR weight | 0.0645 | +211.59% | +126.68% | +30.49% | +63.46% | +84.91% | +96.18% | +181.09% |
-| Ridge D2 | 0.0503 | +202.28% | +98.21% | +20.32% | +54.16% | +104.07% | +77.89% | +181.96% |
-| LightGBM D5 | 0.0496 | +125.22% | +70.99% | +5.03% | −22.90% | +54.23% | +65.96% | +120.19% |
+| low_amount | 0.0577 | +252.14% | +294.55% | +235.03% | +104.25% | −42.41%* | +59.52% | +17.12% |
+| min_float_cap_remediated | 0.0256 | +300.75% | +87.19% | +67.66% | +152.86% | +213.56% | +19.54% | +233.10% |
+| min_total_cap | 0.0307 | +126.15% | −21.91% | −31.71% | −21.74% | +148.06% | +9.80% | +157.86% |
+| C1 factor equal weight | 0.0640 | +203.19% | +50.28% | −15.71% | +55.30% | +152.91% | +65.99% | +218.90% |
+| C5 ICIR weight | 0.0645 | +211.59% | +126.68% | +30.49% | +63.70% | +84.91% | +96.18% | +181.09% |
+| Ridge D2 | 0.0503 | +202.28% | +98.21% | +20.32% | +54.39% | +104.07% | +77.89% | +181.96% |
+| LightGBM D5 | 0.0496 | +125.22% | +70.99% | +5.03% | −22.67% | +54.23% | +65.96% | +120.19% |
 
 *cache-fwd-h5 universe EW = +147.89% (332 cutoff-valid label weeks, next-open entry to close t+5) vs independent theoretical_EW benchmark = +127.96% (weekly open-to-open fractional EW). The two conventions are labelled separately. Theoretical→tradable gap mixes holding-window/rebalance-timing/accounting convention differences (e.g., close t+5 vs engine open→next-rebalance-open; independent review recomputed low_amount open→next-signal-open 293.05% vs engine gross 294.55%, close to engine) with lots/limits/cash/suspension frictions; it is NOT a pure execution-constraint loss.
 
@@ -76,9 +76,9 @@ Theoretical frictionless cache-fwd-h5 universe EW cumulative **+147.89%** (ann 1
 3. **Objective mismatch (evidence-supported)**: Ridge/LightGBM are trained on 5d excess-return MSE, while the portfolio objective is Top30 equal-weight after costs. Their rank IC (0.050–0.065) is similar/higher than low_amount (0.058), yet Top30 theoretical returns are lower (C1 +203%, C5 +212%, Ridge +202%, LGBM +125% vs low_amount +252%) — ranking quality does not translate to tail/top30 portfolio return.
 4. **Correlated factors / selected-factor instability (weak-factor dilution is NOT supported by IC here)**: signal correlations C1–C5 0.968, Ridge–C1 0.711, C5–Ridge 0.694; mean |corr| 0.438; 13/13 ordered-tuple distinct sets but sorted 12/13, consecutive Jaccard 0.634, core factors persistent. min_total_cap/min_float_cap have weaker IC (0.031/0.026), 4 drift years, and large theoretical→tradable gaps.
 5. **Direction drift / instability (evidence-supported)**: LightGBM yearly RankIC flips negative in 2021 (2-year drift; sign consistency 0.714); min_total_cap/min_float_cap positive in only 3/7 years (sign consistency 0.429). First-half 2019–2022 ML models lost 17–38% while low_amount gained +48%.
-6. **Style exposure change (evidence-supported)**: low_amount is deep small-cap/low-amount (cap pct 6.1%, amount pct 0.4%, vol 19.3%); ML/multi-factor scores sit mid-cap/mid-amount with much higher volatility exposure (vol pct 33.7–64.1%). Their excess return vs EW is negative (−7.6% to −11.2%/yr).
+6. **Style exposure change (evidence-supported)**: low_amount is deep small-cap/low-amount (cap pct 6.1%, amount pct 0.4%, vol 19.3%); ML/multi-factor scores sit mid-cap/mid-amount with much higher volatility exposure (vol pct 33.7–64.1%). Their excess return vs EW is negative (C1 −15.20%, C5 −8.43%, Ridge −9.25%, LGBM −11.20%/yr).
 7. **Not supported causes**: weak factor dilution (ML IC 0.049–0.064 vs low_amount 0.057, comparable/higher); untradable-stock predictive power (eligible-vs-all-finite IC gap 0.0 for C1/C5/Ridge/LGBM; low_amount −0.0002); universe coverage differences (aligned finite eligible names 4,248 vs low_amount 4,221). min_float_cap has +0.0081 IC gap (part of its IC in filtered names).
-8. **Benchmark conventions**: CSI500 price index +53.3% excludes dividends; theoretical EW total return +128.0%; tradable EW at 1M with lots is 98.1% cash and −0.76% (study audit FAIL — cash-constrained reference, NOT a market benchmark; disclosed in report §7 and gate evidence). Comparing single-factor 10y +318.7% against ML 6.5y is invalid; this study aligns everything to 2019-07..2025-12.
+8. **Benchmark conventions**: CSI500 price index +48.46% (first-open entry incl. first-day return) excludes dividends; theoretical EW total return +127.96%; tradable EW at 1M with lots is 98.1% cash and −0.76% (study audit FAIL — cash-constrained reference, NOT a market benchmark; disclosed in report §7 and gate evidence). Comparing single-factor 10y +318.7% against ML 6.5y is invalid; this study aligns everything to 2019-07..2025-12.
 
 ## 4. Quality gate & status
 - Quality gate **WARNING**, formal_alpha_allowed=false (formal Alpha requires overall PASS + prospective), exploratory_allowed=true; 11 PASS / 9 WARNING (selection, data_snooping, overfitting, benchmark_validity (tradable EW audit FAIL disclosed), liquidity, capacity, missing_data, multiple_testing, holdout_used_check); all 10 engine model series + tradable EW audited; look-ahead truncation tests PASS for low_amount and C5 (diff 0.0).

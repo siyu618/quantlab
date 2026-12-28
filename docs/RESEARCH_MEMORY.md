@@ -30,7 +30,7 @@ uv run quantlab memory relate --src 5 --dst 1 --relation EXTENDS --note "..." --
 context (e.g. asking about 20d reversal surfaces severe losses, causes, regimes, biases).
 
 ## Historical import (idempotent)
-`memory import` writes 14 structured records with `source_key` idempotency and 9 relations,
+`memory import` writes 14 structured records with `source_key` idempotency and 10 historical relations,
 reading real artifacts when present:
 20d reversal failure, momentum failure, random selection loss, low-amount performance,
 min-float-cap survivorship bias (756.57% → 115.93%), delisted share remediation (253/253

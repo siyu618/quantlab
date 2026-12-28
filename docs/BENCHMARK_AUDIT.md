@@ -43,24 +43,24 @@ All series carry `return_type` (`total_return_portfolio` / `price_index` / `cash
 
 | # | Benchmark | Definition | 2016–2025 Cum | Ann | Vol | Sharpe | MDD | Return type |
 |---|---|---|---:|---:|---:|---:|---:|---|
-| 1 | Theoretical Equal Weight (independent) | fractional shares, zero costs/lots, weekly open rebalance, dividends on ex-date, bonus shares, delist at last close | +56.93% | 4.61% | 24.47% | 0.355 | −48.35% | total return |
+| 1 | Theoretical Equal Weight (independent) | fractional shares, zero costs/lots, weekly open rebalance, dividends on ex-date, bonus shares, delist at last close | +56.93% | 4.78% | 24.64% | 0.314 | −48.35% | total return |
 | 1b | Engine gross EW `benchmark_ew_nav` | same rules inside portfolio engine | +55.85% | 4.71% | 24.64% | 0.311 | −49.81% | total return |
 | 2 | Tradable Equal Weight (1M CNY, lots/costs) | real cash account, board lots, fees, slippage, limits | −0.75% | −0.08% | 0.57% | −0.119 | −2.21% | total return (cash-constrained) |
-| 3 | CSI300 (`000300`) | official price index | +33.46% | 2.93% | 18.86% | 0.253 | −45.60% | price index (excl. dividends) |
-| 4 | CSI500 (`000905`) | official price index | +6.90% | 0.67% | 22.35% | 0.143 | −43.13% | price index |
-| 5 | CSI1000 (`000852`) | official price index | −21.66% | −2.41% | 24.78% | 0.023 | −57.26% | price index |
-| 5b | CSI2000 (`932000`) | official price index | +8.47% | 0.82% | 26.10% | 0.164 | −56.49% | price index |
+| 3 | CSI300 (`000300`) | official price index; first-day open entry (matches engine, includes first-day return) | +24.27% | 2.28% | 18.99% | 0.214 | −45.60% | price index (excl. dividends) |
+| 4 | CSI500 (`000905`) | official price index; first-day open entry | −1.97% | −0.21% | 22.51% | 0.104 | −43.13% | price index |
+| 5 | CSI1000 (`000852`) | official price index; first-day open entry | −28.33% | −3.40% | 24.93% | −0.013 | −57.26% | price index |
+| 5b | CSI2000 (`932000`) | official price index; first-day open entry | −0.24% | −0.02% | 26.22% | 0.132 | −56.49% | price index |
 | 6 | Random Top30 (seed 0) | deterministic uniform random, weekly | −68.16% | −10.82% | 22.96% | −0.359 | −79.40% | total return portfolio |
 | 7 | Style-matched random | matched_random nearest (market_cap, industry, amount20, vol20), seed 0 | +109.21% | 7.67% | 24.69% | 0.471 | −52.01% | total return portfolio |
 | 8 | Cash | 0% annual | 0.00% | 0% | 0% | — | 0% | cash |
 
-Note CSI price indices exclude dividends; comparisons to total-return portfolio series must state this convention.
+Note CSI price indices exclude dividends; comparisons to total-return portfolio series must state this convention. All index/portfolio series now enter at first trading-day open and mark at close, so first-day return is included consistently (previously index NAV used first close as base, omitting the large first-day 2016 move; fixed after final review; e.g. CSI500 2016–2025 is −1.97% matching engine benchmark_index_metrics, not +6.90%).
 
 ### Independent cross-validation of Theoretical EW
 
-`independent_theoretical_ew` reads raw standardized Parquet (`stock_bars`, `stock_dividends`, `st_status`, `stock_list`, `delistings`) directly and re-implements fractional-share EW accounting without calling engine code. Same-rule comparison vs engine `benchmark_ew_nav`:
+`independent_theoretical_ew` reads raw standardized Parquet (`stock_bars`, `stock_dividends`, `st_status`, `stock_list`, `delistings`) directly and re-implements fractional-share EW accounting without calling engine code. Same-rule comparison vs engine `benchmark_ew_nav` (both include first-day return with trading-day 252/N annualization):
 
-- Cumulative return: independent **+56.93%** vs engine **+55.85%** (diff 1.08%)
+- Cumulative return: independent **+56.93%** vs engine **+55.85%** (diff 1.08%); vol 24.64% vs 24.64%
 - Mean absolute daily return diff **3.21e-6**; daily return correlation **0.9999965**
 - Status **PASS** (thresholds: mean daily diff >0.002 warn / >0.01 fail; cum diff >2% warn / >5% fail)
 - Residual difference comes from eligibility edge cases (IPO listing-age boundary, suspension/corporate-action ordering) and is disclosed, not hidden.

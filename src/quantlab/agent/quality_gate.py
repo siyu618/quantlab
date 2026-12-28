@@ -306,11 +306,14 @@ def run_quality_gate(store: Any, spec: dict[str, Any], context: dict[str, Any] |
         overall = "INCONCLUSIVE" if any(r["critical"] for r in inconclusive) else "WARNING"
     else:
         overall = "PASS"
-    # Formal Alpha conclusion requires an overall PASS (all critical checks PASS) AND
-    # prospective validation (tracked outside this gate); any WARNING/INCONCLUSIVE/FAIL
-    # keeps formal_alpha_allowed false while exploratory disclosure may still proceed.
-    formal_alpha_allowed = overall == "PASS" and not any(
-        r["critical"] and r["status"] != "PASS" for r in results
+    # Formal Alpha conclusion requires an overall PASS (all critical checks PASS) AND a
+    # genuine PROSPECTIVE stage with declared prospective_protocol; viewed history
+    # (EXPLORATORY / HISTORICAL_VALIDATION) can never receive formal_alpha_allowed=True.
+    prospective_ok = str(spec.get("research_stage") or "").upper() == "PROSPECTIVE" and bool(spec.get("prospective_protocol"))
+    formal_alpha_allowed = (
+        overall == "PASS"
+        and prospective_ok
+        and not any(r["critical"] and r["status"] != "PASS" for r in results)
     )
     exploratory_allowed = not critical_fail
     return {

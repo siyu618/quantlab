@@ -673,16 +673,16 @@ target open). Not investment advice.
   statuses DRAFT→REGISTERED→RUNNING→COMPLETED/REVIEWED (independent) and stage
   EXPLORATORY (2016–2025 already viewed). Workflow DAG with checkpoints/resume/retry/
   timeout/cancel/parallel/cache invalidation; SQLite research memory (FTS5 + Chinese
-  substring, 14 imported Phase 2–3.5 records, 9 relations); 20-check quality gate;
+  substring, 14 imported Phase 2–3.5 records, 10 historical relations); 20-check quality gate;
   independent review records; 26-section offline HTML/MD/JSON reports.
 * Commands: `uv run quantlab research init|validate|register|plan|run --study-id|status|
   resume|review|reproduce|report [--json]`; `benchmark audit [--run-id]`;
   `memory search|show|list|import|duplicates|relate`; `tools list|describe`;
   `data inspect`; `factor describe`; `shadow status|generate|validate|evaluate|report`.
-* Real studies (exploratory): `study_001_low_amount` (62 experiments, 217s) — A +318.73%
+* Real studies (exploratory): `study_001_low_amount` (65 unique engine runs / 66 recorded attempts, 217s) — A +318.73%
   full / +235.03% aligned vs EW +56.93% / +127.96%; cap+industry neutral E +99.36% /
   +97.60% (aligned below EW), F controls negative; residual RankIC strong statistically
-  but not tradable independent Alpha; `study_002_single_vs_multifactor` (24 experiments,
+  but not tradable independent Alpha; `study_002_single_vs_multifactor` (27 engine runs / 27 attempts,
   107s) — aligned 2019-07..2025-12 low_amount +235.03% vs C1 −15.71%, C5 +30.49%,
   Ridge +20.32%, LightGBM +5.03%; decomposition shows execution/cost/turnover losses.
 * True prospective shadow records = 0 (latest bar 2026-12-23, target 2026-12-24 passed;

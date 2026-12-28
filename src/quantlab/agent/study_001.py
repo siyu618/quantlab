@@ -59,8 +59,8 @@ from quantlab.timeutil import parse_date
 
 RESEARCH_ID = "study_001_low_amount"
 PERIODS = {
-    "full": {"label": "2016-2025 full-history exploratory", "engine_start": "2016-01-01", "engine_end": "2025-12-31", "signal_start": "2015-12-31"},
-    "aligned": {"label": "2019-07..2025-12 same-period comparison", "engine_start": "2019-07-08", "engine_end": "2025-12-31", "signal_start": "2019-07-05"},
+    "full": {"label": "2016-2025 full-history exploratory", "engine_start": "2016-01-01", "engine_end": "2025-12-31", "signal_start": "2015-12-31", "first_trading_day": "2016-01-04"},
+    "aligned": {"label": "2019-07..2025-12 same-period comparison", "engine_start": "2019-07-08", "engine_end": "2025-12-31", "signal_start": "2019-07-05", "first_trading_day": "2019-07-08"},
 }
 RESIDUAL_VARIANTS: dict[str, dict[str, Any]] = {
     "B_total_cap_neutral": {"exposures": ("log_market_cap",), "include_industry": False},
@@ -473,7 +473,7 @@ def step_backtest(ctx: dict[str, Any]) -> StepResult:
                 df = pl.read_parquet(dp)
                 audits[aid] = audit_benchmark_series(
                     name=f"s001_{rid}", daily=df, role=role, expected_fully_invested=True,
-                    market_vol=mv, benchmark_start=df["date"].min(), benchmark_end=df["date"].max(),
+                    market_vol=mv, benchmark_start=parse_date(meta.get("first_trading_day", meta["engine_start"])), benchmark_end=parse_date(meta["engine_end"]),
                 )
         benchmarks[period] = clean({
             "theoretical_equal_weight": {
@@ -996,7 +996,7 @@ def _build_gate_context(store: Any, out: Path, plan: dict[str, Any]) -> dict[str
         bench_audit = audit_benchmark_series(
             name="s001_A_low_amount_full", daily=df, role="strategy", expected_fully_invested=True,
             market_vol=float(mv) if mv else None,
-            benchmark_start=df["date"].min(), benchmark_end=df["date"].max(),
+            benchmark_start=dt.date(2016, 1, 4), benchmark_end=dt.date(2025, 12, 31),
         )
     except Exception:  # noqa: BLE001
         bench_audit = {"overall_status": "INCONCLUSIVE", "reason": "audit unavailable"}
@@ -1019,13 +1019,17 @@ def _build_gate_context(store: Any, out: Path, plan: dict[str, Any]) -> dict[str
         target_status = "WARNING"
     fba = read_json(Path(store.settings.artifacts_dir) / "research" / "phase3_5" / "factor_bias_audit.json") or {}
     amt_audit = (fba.get("factor_audits") or {}).get("amount_mean_20") or {}
-    surv_status = "PASS"
-    if not amt_audit:
-        surv_status = "INCONCLUSIVE"
-    elif str(amt_audit.get("level") or amt_audit.get("overall") or "").upper() == "FAIL":
-        surv_status = "FAIL"
-    elif str(amt_audit.get("level") or amt_audit.get("overall") or "").upper() == "WARNING":
-        surv_status = "WARNING"
+    surv_status = "INCONCLUSIVE"
+    if amt_audit:
+        _checks = amt_audit.get("checks") or {}
+        _surv = (_checks.get("survivorship") or {}).get("level") if isinstance(_checks, dict) else None
+        _lvl = str(_surv or amt_audit.get("overall_level") or amt_audit.get("level") or "").upper()
+        if amt_audit.get("severely_biased") or _lvl == "FAIL":
+            surv_status = "FAIL"
+        elif _lvl in ("WARNING", "INCONCLUSIVE"):
+            surv_status = _lvl
+        elif _lvl == "PASS":
+            surv_status = "PASS"
     len(load_attempts(store, RESEARCH_ID, int(plan.get("_version", 1)))) if plan.get("_version") else stat.get("all_attempts_recorded", 0)
     ctx = {
         "look_ahead": {"passed": bool((bias.get("look_ahead_truncation_test") or {}).get("passed")), "evidence": bias.get("look_ahead_truncation_test")},
@@ -1108,6 +1112,7 @@ def step_quality_gate(ctx: dict[str, Any]) -> StepResult:
         artifacts={"quality_gate": str(out / "quality_gate.json")},
         outputs={"quality_gate": qg},
         gate=qg["overall_status"],
+        blocking=(qg["overall_status"] == "FAIL"),
     )
 
 
@@ -1258,27 +1263,29 @@ def build_report_payload(store: Any, plan: dict[str, Any], ctx: dict[str, Any] |
     # E active vs EW weekly HAC from risk_analysis (for conclusion)
     e_active = ((risk.get("risk") or {}).get("periods", {}).get("full", {}).get("E_cap_industry_neutral") or {}).get("weekly_active_vs_ew_hac") or {}
     e_active_al = ((risk.get("risk") or {}).get("periods", {}).get("aligned", {}).get("E_cap_industry_neutral") or {}).get("weekly_active_vs_ew_hac") or {}
+    e_res_mean = ((residual_ic.get("E_cap_industry_neutral") or {}).get("full") or {}).get("mean_rank_ic")
+    ds_full = ((fa.get("double_sort_low_amount_by_small_cap") or {}).get("full") or {}).get("cell_00_low_low_cum")
     conclusion = (
         f"低成交额策略 A 全期(2016-2025) 累计 {_pct_s(a_full)}，同期理论等权 EW {_pct_s(ew_full)}；"
         f"2019-07..2025-12 同期 A {_pct_s(a_al)} vs EW {_pct_s(ew_al)}。"
         "方向说明：策略做多低成交额（amount 低），因此 amount_mean_20 的负 RankIC 代表低成交额预测更高收益（符号有利）。"
-        f"中性化后残差 RankIC 仍有显著统计预测力：E 总市值+行业中性全期 mean={_fmt_s(((residual_ic.get('E_cap_industry_neutral') or {}).get('full') or {}).get('mean_rank_ic'),4)}、"
+        f"中性化后残差 RankIC 仍有显著统计预测力：E 总市值+行业中性全期 mean={_fmt_s(e_res_mean,4)}、"
         f"HAC t={_fmt_s(e_ic_t,2)}，同期 t={_fmt_s(residual_t('E_cap_industry_neutral','aligned'),2)}；"
         f"但转化为多头 Top30 可交易组合并不稳健：E 全期 {_pct_s(e_cum_full)}、同期 {_pct_s(e_cum_al)}（低于同期 EW {_pct_s(ew_al)} 与匹配随机 G {_pct_s(g_al)}），"
         f"E 相对 EW 周度主动收益不显著（全期 t={_fmt_s(e_active.get('hac_t'),2)}，同期 t={_fmt_s(e_active_al.get('hac_t'),2)}）；"
         "控制波动/动量/反转的 F/F2 全期为负（-52.9%/-16.6%），同期 F 为负（-21.2%）；"
         f"A 显著跑赢 cap+industry 匹配随机 G（全期 {_pct_s(a_full)} vs {_pct_s(g_full)}, t=-2.63；同期 {_pct_s(a_al)} vs {_pct_s(g_al)}, t=-1.00 不显著），"
         "匹配随机并未复制 A 的大部分收益。318.73% 主要来自小市值/规模/低流动性/风格暴露与样本期 regime（amount 与 log_market_cap 秩相关 +0.64，A 市值暴露中位分位 10%，cap+industry 中性后降至 99.36%；"
-        "low-amount×small-cap 双排序理论 802%），而非稳健可交易的多头独立残差 Alpha；成本 0x-3x 衰减明显、min_avg_amount 50M 约束转负、容量为模型条件压力测试。"
+        f"low-amount×small-cap 双排序理论 {_pct_s(ds_full)}），而非稳健可交易的多头独立残差 Alpha；成本 0x-3x 衰减明显、min_avg_amount 50M 约束转负、容量为模型条件压力测试。"
         "结论：统计残差预测信号存在且显著，但未转化为稳健可交易多头独立 Alpha；仅值得纳入真实前瞻 shadow 观察，不构成正式 Alpha（探索性，历史已被查看）。"
     )
     answers = {
         "does_low_amount_have_independent_alpha": (
-            "Statistical residual predictive power exists (E residual RankIC mean -0.0497, HAC t -8.66 full / -5.94 aligned; negative sign is favorable for low-amount long), "
+            f"Statistical residual predictive power exists (E residual RankIC mean {_fmt_s(e_res_mean,4)}, HAC t {_fmt_s(e_ic_t,2)} full / {_fmt_s(residual_t('E_cap_industry_neutral','aligned'),2)} aligned; negative sign is favorable for low-amount long), "
             f"but long-only tradable independent Alpha is not established: E full {_pct_s(e_cum_full)} vs EW {_pct_s(ew_full)}, aligned {_pct_s(e_cum_al)} vs EW {_pct_s(ew_al)}; "
             f"E active vs EW weekly HAC t {_fmt_s(e_active.get('hac_t'),2)} full / {_fmt_s(e_active_al.get('hac_t'),2)} aligned; F/F2 negative; matched random G full {_pct_s(g_full)} / aligned {_pct_s(g_al)} does not replicate A."
         ),
-        "sources_of_318_73pct": "Mainly small-cap/size/low-liquidity/style exposure and viewed-history regime concentration: amount_mean_20 vs log_market_cap rank corr +0.64; A median cap exposure percentile 10%; B total-cap neutral +93.4%, E cap+industry +99.4% vs A +318.7%; double-sort low-amount x small-cap theoretical 802%; G matched random +37.7% full / +137.6% aligned (does not replicate A's excess).",
+        "sources_of_318_73pct": f"Mainly small-cap/size/low-liquidity/style exposure and viewed-history regime concentration: amount_mean_20 vs log_market_cap rank corr +0.64; A median cap exposure percentile 10%; B total-cap neutral {_pct_s(ans_full.get('B_total_cap_neutral_cumulative'))}, E cap+industry {_pct_s(e_cum_full)} vs A {_pct_s(a_full)}; double-sort low-amount x small-cap theoretical {_pct_s(ds_full)}; G matched random {_pct_s(g_full)} full / {_pct_s(g_al)} aligned (does not replicate A's excess).",
         "small_cap_exposure": f"Cap exposure vs universe (full) = {style_exposure.get('A_low_amount', {}).get('log_market_cap_median_pct', {}).get('mean')}; matched random G full {_pct_s(g_full)} vs A {_pct_s(a_full)}; aligned G {_pct_s(g_al)} vs A {_pct_s(a_al)}.",
         "concentrated_in_few_years": f"Yearly returns: {runs.get('A_low_amount', {}).get('full', {}).get('yearly_returns')}; full-window rolling 12m/36m in section 13 (2021 +55.5%, 2025 +64.9% carry much of the full-period gain; 2017 -19.4%, 2018 -13.8%).",
         "covers_costs_and_capacity": "Cost 0x/0.5x/1x/2x/3x full: +456.6%/+383.8%/+318.7%/+215.8%/+135.9%; capital 10万-1亿 full +232.7%..+321.9% (model-conditional open_full, top30 100-share lots not binding; costs rise to 42.1M CNY at 1亿); min_avg_amount_50M full -6.1%; calibrated impact unavailable.",
@@ -1477,7 +1484,9 @@ def step_memory(ctx: dict[str, Any]) -> StepResult:
         "known_defects": "No pristine holdout; true prospective records = 0; results are historical simulation.",
         "suitable_regimes": "Small-cap/low-liquidity favorable regimes historically; not proven out-of-sample.",
         "unsuitable_regimes": "Large capital (liquidity/capacity), high cost stress, style reversals.",
-        "conclusion": "研究 001 完成：低成交额 318.73% 主要来自小市值/规模/低流动性/风格暴露与样本期 regime；残差 RankIC 统计显著（E 全期 HAC t=-8.66，同期 -5.94；负号对低成交额多头有利）但未转化为稳健可交易多头独立 Alpha：E 全期 99.36% 低于 A，同期 97.60% 低于理论 EW 127.96% 与匹配随机 G 137.65%，E 相对 EW 周度主动收益不显著（全期 t=0.25，同期 t=-0.81），F/F2 为负；匹配随机 G 未复制 A 的收益。318.73% 不可直接视为独立 Alpha，仅适合真实前瞻 shadow 观察。详见 docs/research/001_low_amount.md 与报告。",
+        "conclusion": (
+            f"研究 001 完成：低成交额 {_pct_s(af.get('A_cumulative'))} 主要来自小市值/规模/低流动性/风格暴露与样本期 regime；残差 RankIC 统计显著（E 全期 HAC t={_fmt_s(((stat.get('residual_rank_ic') or {}).get('E_cap_industry_neutral') or {}).get('full', {}).get('hac_t'),2)}，同期 {_fmt_s(((stat.get('residual_rank_ic') or {}).get('E_cap_industry_neutral') or {}).get('aligned', {}).get('hac_t'),2)}；负号对低成交额多头有利）但未转化为稳健可交易多头独立 Alpha：E 全期 {_pct_s(af.get('E_cap_industry_cumulative'))} 低于 A，同期 {_pct_s(aa.get('E_cap_industry_cumulative'))} 低于理论 EW {_pct_s(aa.get('theoretical_EW_cumulative'))} 与匹配随机 G {_pct_s(aa.get('G_matched_random_cumulative'))}，F/F2 为负；匹配随机 G 未复制 A 的收益。不可直接视为独立 Alpha，仅适合真实前瞻 shadow 观察。详见 docs/research/001_low_amount.md 与报告。"
+        ),
         "future_suggestions": "真实前瞻 shadow 观察；补齐数据缺口；预注册新假设而非调参。",
         "linked_experiments": ["B3_low_amount", "p32_exp1_A_low_liquidity", "p33_exp0_A", "study_001_low_amount"],
         "evidence_sources": ["docs/research/001_low_amount.md", "docs/PHASE4_RESULTS.md", f"artifacts/research/phase4/{RESEARCH_ID}/report/report.html"],
@@ -1504,7 +1513,7 @@ def step_memory(ctx: dict[str, Any]) -> StepResult:
     rels = []
     if prior:
         rels.append(memory_mod.add_relation(store, int(res["memory_id"]), int(prior["id"]), "EXTENDS", "研究 001 对低成交额 318.73% 做注册化分解与中性化检验"))
-    for key, rel in (("phase3_3_3_5:min_float_cap_survivorship_bias", "DEPENDS_ON"), ("phase3_5:cost_impact", "SUPPORTS"), ("phase3_5:capacity", "DEPENDS_ON")):
+    for key, rel in (("phase3_3_3_5:min_float_cap_survivorship_bias", "DEPENDS_ON"), ("phase3_5:cost_impact", "SUPPORTS"), ("phase3_2:capacity", "DEPENDS_ON")):
         other = memory_mod.find_item_by_source_key(store, key)
         if other:
             rels.append(memory_mod.add_relation(store, int(res["memory_id"]), int(other["id"]), rel))
@@ -1529,7 +1538,7 @@ def workflow_steps(store: Any) -> list[Step]:
         Step("robustness", step_robustness, deps=("attribution",), description="H-L robustness sweeps (window/topN/freq/liquidity/capital/cost)"),
         Step("statistical_validation", step_statistical_validation, deps=("robustness",), description="HAC tests, BH-FDR, all-attempts accounting"),
         Step("quality_gate", step_quality_gate, deps=("statistical_validation",), description="20-check research quality gate"),
-        Step("independent_review", step_independent_review, deps=("quality_gate",), description="independent review record or pending-review"),
-        Step("report", step_report, deps=("independent_review",), description="26-section offline HTML/MD/JSON report"),
+        Step("independent_review", step_independent_review, deps=("quality_gate",), cacheable=False, description="independent review record or pending-review"),
+        Step("report", step_report, deps=("independent_review",), cacheable=False, description="26-section offline HTML/MD/JSON report"),
         Step("memory", step_memory, deps=("report",), description="write study conclusion into research memory + relations"),
     ]

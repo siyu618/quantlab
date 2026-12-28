@@ -9,7 +9,7 @@ Old artifacts under `artifacts/experiments/phase3_5/` and docs `docs/PHASE3_5_RE
 | A3 "EW universe gross" cum / vol / avg cash / avg positions | +4.00% / 0.63% / 97.69% / 98.7 | same definition rerun: +4.00% / 0.63% / 97.69% / 98.7; **audit FAIL** | mislabelled: cash-constrained tradable EW at 1M, not theoretical EW |
 | A4 "EW tradable" cum / vol / avg cash / avg positions | −0.75% / 0.57% / 97.94% / 87.8 | same (reproduced): −0.75% / 0.57% / 97.94% / 87.8; **audit FAIL** | tradable small-capital EW (lots), not a market benchmark |
 | Theoretical gross EW (fractional, zero costs/lots) | not reported as benchmark row | **+55.85% / 24.64% vol** (engine `benchmark_ew_nav`); independent implementation **+56.93% / 24.47%**; cross-validation PASS | replacement benchmark |
-| CSI300 / CSI500 / CSI1000 price indices | A1/A2 only (CSI500/CSI1000) | CSI300 +33.46% / CSI500 +6.90% / CSI1000 −21.66% / CSI2000 +8.47% | added; labelled price index |
+| CSI300 / CSI500 / CSI1000 price indices | A1/A2 only (CSI500/CSI1000) | CSI300 +24.27% / CSI500 −1.97% / CSI1000 −28.33% / CSI2000 −0.24% (first-day open entry matching engine, includes first-day return; price index excludes dividends) | added; labelled price index |
 | Random Top30 / style-matched random / cash | A5 −68.16% / A6 +109.27% | rerun new version: A5 −68.16% / A6 +109.21% / cash 0% | new version artifacts `p35v2_*` |
 
 Legacy A3/A4 reproduction matches old metrics to rounding; the numerical results were **not** an engine bug — they were the correct output of an inappropriate benchmark definition at 1M capital with 100-share lots. The correction reclassifies them, adds the true theoretical EW benchmark and an independent cross-validation, and adds benchmark audit gates.

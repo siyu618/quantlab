@@ -484,6 +484,11 @@ class StudyEngine:
     def make_config(self, overrides: dict[str, Any]):
         return _base(self.exp, **overrides)
 
+    def code_fingerprint(self) -> str:
+        from quantlab.agent.codefp import engine_code_fingerprint
+
+        return engine_code_fingerprint()
+
     def run(
         self,
         run_id: str,
@@ -510,6 +515,7 @@ class StudyEngine:
             if canon.height:
                 h.update(canon.hash_rows(seed=0).to_numpy().tobytes())
             ovh = h.hexdigest()[:16]
+        code_fp = self.code_fingerprint()
         if not force and rec_path.exists() and nav_path.exists():
             rec = read_json(rec_path)
             if (
@@ -518,6 +524,7 @@ class StudyEngine:
                 and rec.get("data_version") == dv
                 and rec.get("input_hash") == self.input_hash()
                 and rec.get("override_hash", "") == ovh
+                and rec.get("code_fingerprint") == code_fp
                 and rec.get("status") == "ok"
             ):
                 return rec
@@ -530,6 +537,7 @@ class StudyEngine:
                 factor_override_panel=override_panel,
             )
             rec = summarize_result(run_id, cfg, res, data_version=dv, input_hash=self.input_hash(), extra=extra, override_hash=ovh, override_id=override_id)
+            rec["code_fingerprint"] = code_fp
             rec["elapsed_seconds"] = round(time.time() - t0, 2)
             rec["status"] = "ok"
             daily = res.daily
@@ -545,7 +553,8 @@ class StudyEngine:
         except Exception as exc:  # noqa: BLE001
             rec = {
                 "run_id": run_id, "status": "error", "error": f"{type(exc).__name__}: {exc}",
-                "config_hash": cfg.config_hash(), "data_version": dv, "override_hash": ovh,
+                "config_hash": cfg.config_hash(), "data_version": dv, "input_hash": self.input_hash(),
+                "code_fingerprint": code_fp, "override_hash": ovh,
                 "metrics": {}, "period": {"start": str(cfg.start_date), "end": str(cfg.end_date)},
                 "elapsed_seconds": round(time.time() - t0, 2),
                 **(extra or {}),

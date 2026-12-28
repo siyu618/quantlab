@@ -52,7 +52,7 @@ ResearchWorkflow (lightweight DAG, checkpoints, resume/retry/cache)
 | `review.py` | Independent review protocol & records; pending state if no independent agent |
 | `report.py` | Self-contained offline HTML/Markdown/JSON report (26 sections) |
 | `runner.py` | Study orchestration: wires spec → workflow → existing experiments/engine → gate/review/report/memory |
-| `studies.py` | Real research 001 (low-amount independent alpha) & 002 (single vs multi-factor/ML) definitions and experiments |
+| `study_001.py`, `study_002.py` | Real research 001 (low-amount independent alpha) & 002 (single vs multi-factor/ML) definitions and experiments |
 
 ### Benchmark correction (P0)
 

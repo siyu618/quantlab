@@ -260,6 +260,13 @@ def test_quality_gate_20_checks_and_rules(store: DataStore):
     assert res["overall_status"] == "WARNING"  # data_snooping warning for EXPLORATORY
     assert res["formal_alpha_allowed"] is False  # formal Alpha requires overall PASS + prospective
     assert res["exploratory_allowed"] is True
+    # PROSPECTIVE with protocol and all checks PASS can allow formal alpha
+    spec_p = _base_spec(research_stage="PROSPECTIVE", prospective_protocol={"generated_before_open": True})
+    ctx_p = {**ctx, "data_snooping": {"status": "PASS"}, "holdout_used": {"status": "PASS"}}
+    res_p = qg.run_quality_gate(store, spec_p, {**ctx_p, "data_version_consistency": {"run_data_version": spec_mod.current_data_version(store) or "dv_test"}})
+    assert res_p["formal_alpha_allowed"] is False  # empty-store dv_store missing -> INCONCLUSIVE critical
+    # exploratory spec remains false regardless of context
+    assert qg.run_quality_gate(store, spec, ctx_p)["formal_alpha_allowed"] is False
     # critical failure blocks formal alpha
     bad = dict(ctx)
     bad["look_ahead"] = {"passed": False}
@@ -344,3 +351,55 @@ def test_envelope_contract():
     assert ok["success"] is True
     fail = env.fail("E_INVALID_SPEC", "bad")
     assert fail["success"] is False and fail["errors"][0]["code"] == "E_INVALID_SPEC"
+
+
+def test_workflow_critical_gate_fail_blocks_downstream_and_marks_blocked(store: DataStore):
+    ran = []
+
+    def gate(ctx):
+        ran.append("gate")
+        return StepResult(summary="gate fail", status="completed", gate="FAIL", blocking=True)
+
+    def report(ctx):
+        ran.append("report")
+        return StepResult(summary="should not run")
+
+    steps = [Step("quality_gate", gate), Step("report", report, deps=("quality_gate",))]
+    res = run_workflow(store, research_id="study_test_gate", version=1, plan=_base_spec(), steps=steps, force=True)
+    assert res["status"] == "BLOCKED"
+    assert ran == ["gate"]
+    assert res["steps"]["report"]["status"] == "blocked"
+
+
+def test_workflow_real_parallel_independent_steps(store: DataStore):
+    import threading
+
+    barrier = threading.Barrier(2, timeout=1.5)
+
+    def step_a(ctx):
+        barrier.wait()
+        return StepResult(summary="a")
+
+    def step_b(ctx):
+        barrier.wait()
+        return StepResult(summary="b")
+
+    t0 = time.time()
+    res = run_workflow(
+        store, research_id="study_test_parallel", version=1, plan=_base_spec(),
+        steps=[Step("a", step_a), Step("b", step_b)], max_workers=2, force=True,
+    )
+    assert res["status"] == "COMPLETED"
+    assert time.time() - t0 < 1.5
+    assert res["steps"]["a"]["status"] == "completed" and res["steps"]["b"]["status"] == "completed"
+
+
+def test_review_non_independent_stays_pending(store: DataStore):
+    rec = review_mod.record_review(
+        store, research_id="study_test_synthetic", version=1, reviewer="self-review",
+        independent_context=False, verdict="SUPPORTED",
+    )
+    assert rec["status"] == "pending-review"
+    assert review_mod.review_state(store, "study_test_synthetic", 1)["status"] == "pending-review"
+    with pytest.raises(review_mod.ReviewError):
+        review_mod.record_review(store, research_id="x", version=1, reviewer="unknown", independent_context=True, verdict="SUPPORTED")

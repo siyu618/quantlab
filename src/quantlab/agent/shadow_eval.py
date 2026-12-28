@@ -51,6 +51,9 @@ def _classify(p: dict[str, Any], latest_bar: dt.date | None) -> tuple[str, list[
     for k in required:
         if k not in p or p.get(k) is None:
             reasons.append(f"missing_field:{k}")
+    cutoff_raw = p.get("data_cutoff") or p.get("input_cutoff") or p.get("inputs_max_date")
+    if cutoff_raw is None:
+        reasons.append("missing_field:data_cutoff")
     weights = p.get("weights") or {}
     if not isinstance(weights, dict) or len(weights) == 0:
         reasons.append("empty_weights")
@@ -74,7 +77,6 @@ def _classify(p: dict[str, Any], latest_bar: dt.date | None) -> tuple[str, list[
         else:
             if gen < dt.datetime(sig.year, sig.month, sig.day, 7, 0, tzinfo=dt.UTC):
                 reasons.append("generated_before_signal_close")
-            cutoff_raw = p.get("data_cutoff") or p.get("input_cutoff") or p.get("inputs_max_date")
             if cutoff_raw:
                 try:
                     cutoff = parse_date(str(cutoff_raw))
@@ -176,7 +178,7 @@ def evaluate_shadow(store: Any) -> dict[str, Any]:
             "classification": cls,
             "classification_reasons": reasons,
             "generated_at": p.get("generated_at"),
-            "data_cutoff": p.get("input_cutoff") or p.get("inputs_max_date"),
+            "data_cutoff": p.get("data_cutoff") or p.get("input_cutoff") or p.get("inputs_max_date"),
             "signal_date": p.get("signal_date"),
             "target_execution_date": p.get("target_date"),
             "target_execution_open_utc": p.get("execution_time") or (_exec_timestamp_utc(tgt).isoformat() if tgt else None),
@@ -228,6 +230,12 @@ def evaluate_shadow(store: Any) -> dict[str, Any]:
                         "reason": "target_open_passed_before_true_prospective_generation",
                         "existing_record_classification": "BACKFILLED",
                     })
+    for mrec in missed:
+        cid = str(mrec.get("candidate_id"))
+        sig = str(mrec.get("expected_signal_date"))
+        mrec["schema"] = "phase4_shadow_missed_record_v1"
+        mrec["note"] = "No true-prospective prediction existed for this legal signal date before target execution open; stale/gap marked, never fabricated."
+        mrec["write_status"] = _write_once(out_root / "missed" / cid / f"{sig}.json", mrec)
     counts["MISSED"] = len(missed)
     true_count = sum(1 for r in records if r.get("classification") == "TRUE_PROSPECTIVE")
     summary = {

@@ -4878,14 +4878,15 @@ def research_init_cmd(
         if research_id:
             spec["research_id"] = research_id
         norm = spec_mod.validate_spec(spec)
-        res = spec_mod.register_spec(store, {**norm, "_config_path": str(config)}, status="DRAFT")
+        ph = spec_mod.plan_hash(norm)
+        # Scaffold only: do NOT register an immutable plan yet so the user can edit the YAML
+        # and then run `research register` without E_SPEC_IMMUTABLE.
         payload = env.ok(
-            f"study draft {res['research_id']} v{res['version']} ready; edit the YAML then run research register",
+            f"study draft {norm['research_id']} scaffold ready (plan_hash={ph}); edit the YAML then run research register",
             status="DRAFT",
-            metrics={"version": res["version"], "plan_hash": res["plan_hash"]},
+            metrics={"plan_hash": ph},
             artifacts={"config": str(config)},
             next_actions=[f"uv run quantlab research validate --config {config} --json", f"uv run quantlab research register --config {config} --json"],
-            registration=res,
         )
         env.emit(payload, as_json=as_json)
     except Exception as exc:  # noqa: BLE001
@@ -5096,7 +5097,8 @@ def research_review_cmd(
             artifact_refs=evidence.get("artifact_refs"),
             conclusion=conclusion,
         )
-        spec_mod.set_study_status(store, research_id, "REVIEWED", int(study["version"]))
+        if rec.get("status") == "reviewed":
+            spec_mod.set_study_status(store, research_id, "REVIEWED", int(study["version"]))
         payload = env.ok(
             f"review recorded for {research_id}: {verdict} (independent_context={independent_context})",
             status="reviewed",

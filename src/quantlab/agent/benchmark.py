@@ -117,11 +117,18 @@ def series_metrics(
         return {"n_days": int(ok.sum()), "error": "insufficient observations"}
     d = [x for x, k in zip(dates, ok, strict=True) if k]
     v = nav[ok]
-    r = np.diff(v) / v[:-1]
     base = float(initial_nav) if initial_nav is not None else float(v[0])
+    if initial_nav is not None and base > 0:
+        # include the first-day return from initial capital to first observed NAV
+        full = np.r_[base, v]
+        r = np.diff(full) / full[:-1]
+        n_ret = len(r)
+    else:
+        r = np.diff(v) / v[:-1]
+        n_ret = max(len(r), 1)
     cum = float(v[-1] / base - 1.0)
     # Trading-day annualization 252/N (consistent with the portfolio engine).
-    ann = float((v[-1] / base) ** (252.0 / max(len(r), 1)) - 1.0) if v[-1] / base > 0 else -1.0
+    ann = float((v[-1] / base) ** (252.0 / max(n_ret, 1)) - 1.0) if v[-1] / base > 0 else -1.0
     vol = float(np.std(r, ddof=1) * math.sqrt(252.0)) if len(r) > 1 else 0.0
     mean_excess = float(np.mean(r) * 252.0 - risk_free_rate)
     sharpe = mean_excess / vol if vol > 0 else None
@@ -365,13 +372,17 @@ def index_benchmark(store: DataStore, symbol: str, start_date: dt.date, end_date
             "note": "official price index excludes dividends",
         }
     df = df.sort("date")
-    dates = [d for d in df["date"].to_list() if isinstance(d, dt.date)]
+    dates_raw = df["date"].to_list()
     closes = df["close"].to_numpy().astype(np.float64)
-    ok = np.isfinite(closes) & (closes > 0)
-    dates = [d for d, k in zip(dates, ok, strict=True) if k]
+    opens = df["open"].to_numpy().astype(np.float64) if "open" in df.columns else closes
+    ok = np.isfinite(closes) & (closes > 0) & np.isfinite(opens) & (opens > 0)
+    dates = [d for d, k in zip(dates_raw, ok, strict=True) if isinstance(d, dt.date) and k]
     closes = closes[ok]
-    nav = closes / closes[0]
-    metrics = series_metrics(dates, nav)
+    opens = opens[ok]
+    # align with the portfolio engine: enter at first trading day OPEN, mark at close
+    base_open = float(opens[0]) if len(opens) else 1.0
+    nav = closes / base_open
+    metrics = series_metrics(dates, nav, initial_nav=1.0)
     return {
         "benchmark_id": f"csi_{symbol}",
         "return_type": "price_index",
@@ -379,6 +390,7 @@ def index_benchmark(store: DataStore, symbol: str, start_date: dt.date, end_date
         "dates": dates,
         "nav": nav,
         "metrics": metrics,
+        "convention": "entry at first trading day open, mark at close; includes first-day return (matches engine index benchmark); price index excludes dividends",
         "note": "Official price index (excludes dividends); not directly comparable to total-return portfolios without disclosure.",
     }
 
@@ -673,7 +685,7 @@ def audit_benchmark_series(
     failed = [c["check"] for c in checks if c["status"] == "FAIL"]
     warned = [c["check"] for c in checks if c["status"] == "WARNING"]
     inconclusive = [c["check"] for c in checks if c["status"] == "INCONCLUSIVE"]
-    overall = "FAIL" if failed else ("WARNING" if warned else ("INCONCLUSIVE" if inconclusive and len(inconclusive) == len(checks) else "PASS"))
+    overall = "FAIL" if failed else ("WARNING" if warned else ("INCONCLUSIVE" if inconclusive else "PASS"))
     return {
         "name": name,
         "role": role,
@@ -734,10 +746,13 @@ def audit_backtest_artifact(
             m = run_json.get("metrics") or {}
             cw = m.get("avg_cash_weight")
             ap = m.get("avg_position_count")
-            daily = daily.with_columns(
-                pl.lit(float(cw) if cw is not None else 1.0).alias("cash_weight"),
-                pl.lit(float(ap) if ap is not None else 0.0).alias("n_positions"),
-            )
+            if cw is not None or ap is not None:
+                exprs = []
+                if cw is not None:
+                    exprs.append(pl.lit(float(cw)).alias("cash_weight"))
+                if ap is not None:
+                    exprs.append(pl.lit(float(ap)).alias("n_positions"))
+                daily = daily.with_columns(exprs)
             evidence_source = f"compact nav + run JSON metrics {run_json.get('run_id')}"
             if not cfg:
                 cfg = run_json.get("config") or {"strategy": "equal_weight_all" if run_id.startswith("A3") or run_id.startswith("A4") else run_id}

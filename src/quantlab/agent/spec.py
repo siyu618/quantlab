@@ -295,12 +295,15 @@ def register_spec(
         if ex["plan_hash"] == h:
             # identical content: idempotent; allow process status transition only if not changing plan
             if study is not None and status != study["status"] and allow_status_update:
+                reg_at = ex.get("registered_at")
+                if status == "REGISTERED" and not reg_at:
+                    reg_at = now
                 conn.execute(
                     "UPDATE studies SET status=?, updated_at=? WHERE research_id=?", (status, now, rid)
                 )
                 conn.execute(
-                    "UPDATE plan_versions SET status=?, updated_at=? WHERE research_id=? AND version=?",
-                    (status, now, rid, ex["version"]),
+                    "UPDATE plan_versions SET status=?, registered_at=?, updated_at=? WHERE research_id=? AND version=?",
+                    (status, reg_at, now, rid, ex["version"]),
                 )
                 conn.commit()
             return {

@@ -454,7 +454,7 @@ def step_backtest(ctx: dict[str, Any]) -> StepResult:
                 role = "tradable_equal_weight" if model == "tradable_EW" else "strategy"
                 audits[model] = audit_benchmark_series(
                     name=f"s002_{rid}", daily=df, role=role, expected_fully_invested=True,
-                    market_vol=mv, benchmark_start=df["date"].min(), benchmark_end=df["date"].max(),
+                    market_vol=mv, benchmark_start=dt.date(2019, 7, 8), benchmark_end=dt.date(2025, 12, 31),
                 )
     except Exception:  # noqa: BLE001
         audits = {}
@@ -637,7 +637,7 @@ def step_attribution(ctx: dict[str, Any]) -> StepResult:
         "universe_theoretical_EW_cache_fwd_h5": {"cumulative_return": univ_cum, "annualized_return": univ_ann, "n_weeks": len(univ_rets), "convention": "weekly cache execution-aware fwd h5 (next-open entry to close at t+5) equal-weight over eligible names; NOT the same series as independent theoretical_EW benchmark (weekly open-to-open rebalanced fractional EW)"},
         "theoretical_EW_independent_benchmark_cumulative": ((bt.get("benchmarks") or {}).get("theoretical_EW") or {}).get("metrics", {}).get("cumulative_return"),
         "models": stages,
-        "note": "theoretical_to_tradable_gap = theoretical top30 (cache fwd h5, next-open entry to close t+5) minus engine tradable gross 0x (open-to-next-rebalance-open). The gap therefore mixes holding-window/accounting convention differences (e.g. close t+5 vs next rebalance open, weekend/holiday gaps) with lots/limits/cash/suspension frictions; it is NOT a pure execution-constraint estimate. Cache universe EW (+154.64%) differs from independent theoretical_EW (+127.96%) because of this holding-window/rebalance convention; both labelled. Specific residual and differences are model-conditional.",
+        "note": f"theoretical_to_tradable_gap = theoretical top30 (cache fwd h5, next-open entry to close t+5) minus engine tradable gross 0x (open-to-next-rebalance-open). The gap therefore mixes holding-window/accounting convention differences (e.g. close t+5 vs next rebalance open, weekend/holiday gaps) with lots/limits/cash/suspension frictions; it is NOT a pure execution-constraint estimate. Cache-fwd-h5 universe EW ({_p(univ_cum)}) differs from independent theoretical_EW ({_p(((bt.get('benchmarks') or {}).get('theoretical_EW') or {}).get('metrics', {}).get('cumulative_return'))}) because of this holding-window/rebalance convention; both labelled. Specific residual and differences are model-conditional.",
     })
     write_json(out / "attribution.json", payload)
     return StepResult(summary="decomposition computed: IC → theoretical top30 → tradable gross → after-cost", metrics={"n_models": len(stages)}, artifacts={"attribution": str(out / "attribution.json")})
@@ -886,7 +886,7 @@ def _diagnose_causes(fa: dict[str, Any], attr: dict[str, Any], models: dict[str,
         "total_costs": {m: ((models.get(m) or {}).get("engine_metrics") or {}).get("total_costs") for m in MODEL_ORDER if m in models},
         "trading_cost_loss": {m: (stages.get(m) or {}).get("trading_cost_loss") for m in stages},
         "cost_share_of_low_amount_net_advantage": cost_share,
-        "evidence": "Cost/turnover is higher for ML models, but most of low_amount's gross advantage vs ML already exists at 0x cost (cost difference explains ~3-18% of net gap vs ML); vs style-matched random low_amount gross (294.6%) is lower than style-matched gross (312.7%), so cost is key only against that control.",
+        "evidence": "Cost/turnover is higher for ML models, but most of low_amount's gross advantage vs ML already exists at 0x cost (see cost_share_of_low_amount_net_advantage); vs style-matched random low_amount gross is lower than style-matched gross (cost is key for that control).",
     }
     # 7) predictive power in untradable / filtered names
     out["predictive_power_untradable"] = {
@@ -895,7 +895,7 @@ def _diagnose_causes(fa: dict[str, Any], attr: dict[str, Any], models: dict[str,
     }
     # 8) portfolio construction loss
     out["portfolio_construction_loss"] = {
-        "execution_constraint_loss": {m: (stages.get(m) or {}).get("execution_constraint_loss") for m in stages},
+        "theoretical_to_tradable_gap": {m: (stages.get(m) or {}).get("theoretical_to_tradable_gap") for m in stages},
         "evidence": "Theoretical frictionless top30 vs tradable gross (0x cost, integer lots/limits/cash): gap = lot/cash/limit/execution loss.",
     }
     # 9) style exposure change
@@ -924,10 +924,14 @@ def _diagnose_causes(fa: dict[str, Any], attr: dict[str, Any], models: dict[str,
         "multi_factor_ml_cumulative": ml_ret,
         "simple_single_beats_ml_observed": bool(single_best[1] is not None and any(v is not None and single_best[1] > v for v in ml_ret.values())),
         "supported_causes": [
-            "theoretical-to-tradable gap (cache fwd h5 top30 vs engine 0x; includes holding-window/accounting convention + lots/limits/cash; C1 156.96pp, Ridge 111.20pp, C5 90.77pp, LGBM 62.10pp; low_amount -32.27pp)",
-            "high turnover and transaction-cost drag (C1 70.5x/yr cost loss 65.99pp; C5 74.2x/96.18pp; Ridge 62.0x/77.89pp; LGBM 62.8x/65.96pp vs low_amount 19.1x/59.52pp)",
+            "theoretical-to-tradable gap (cache fwd h5 top30 vs engine 0x; includes holding-window/accounting convention + lots/limits/cash; "
+            + ", ".join(f"{m}={100.0 * float((stages.get(m) or {}).get('theoretical_to_tradable_gap') or 0):.2f}pp" for m in ("factor_equal_weight_C1", "ridge_D2", "icir_weight_C5", "lightgbm_D5", "low_amount"))
+            + ")",
+            "higher ML turnover and transaction-cost drag ("
+            + ", ".join(f"{m} {((models.get(m) or {}).get('engine_metrics') or {}).get('turnover_annualized', 0):.1f}x/{(stages.get(m) or {}).get('trading_cost_loss', 0) * 100:.2f}pp" for m in ("factor_equal_weight_C1", "icir_weight_C5", "ridge_D2", "lightgbm_D5", "low_amount"))
+            + ")",
             "training objective vs portfolio return mismatch (5d excess-return MSE vs top30 after-cost; ML IC similar/higher but top30 theoretical lower)",
-            "high factor correlation / selection churn (C1-C5 signal rank corr 0.968, mean |corr| 0.438; 13/13 distinct selected factor sets)",
+            "high factor correlation / selected-factor instability (C1-C5 signal rank corr 0.968, mean |corr| 0.438; sorted distinct 12/13, consecutive Jaccard 0.634)",
             "direction drift & subperiod instability (LightGBM negative 2021, 2 drift years; ML -17% to -38% in first half vs low_amount +48%)",
             "style exposure differences (low_amount cap pct 6.1% vs C1 48.2%/C5 52.7%/Ridge 28.7%/LGBM 37.4%; vol pct 19.3% vs 33.7-64.1%)",
         ],
@@ -939,10 +943,15 @@ def _diagnose_causes(fa: dict[str, Any], attr: dict[str, Any], models: dict[str,
         ],
         "caveats": [
             "execution/theoretical gap confounded by holding-window convention (cache fwd next-open→close t+5 vs engine open→next rebalance open) plus lots/limits/cash; not a pure execution-constraint loss",
-            "style-matched random +156.32% statistically indistinguishable from low_amount (annualized diff -3.97%, t -1.02, p 0.309); random seeds -1.2%/+1.1%/+68.9%/+22.4%; min_total_cap -31.71% loses to all ML models",
+            f"style-matched random {_p((stages.get('style_matched_random') or {}).get('engine_tradable_after_cost_cumulative'))} statistically indistinguishable from low_amount {_p(low_net)} (paired ann diff / t / p in paired tests); random seeds disperse; min_total_cap {_p((stages.get('min_total_cap') or {}).get('engine_tradable_after_cost_cumulative'))} loses to all ML models",
             "only C1 survives BH-FDR at q<0.05 among ML vs low_amount; single-factor group mixed",
             "low_amount was best of three single factors post hoc; this is descriptive exploratory evidence, not a pre-registered single-factor-vs-ML test",
         ],
+        "ew_conventions": {
+            "cache_fwd_h5_ew": (attr.get("universe_theoretical_EW_cache_fwd_h5") or {}).get("cumulative_return"),
+            "independent_theoretical_ew": attr.get("theoretical_EW_independent_benchmark_cumulative"),
+            "note": "different holding-window/rebalance conventions; both labelled",
+        },
     }
     return clean(out)
 
@@ -963,7 +972,7 @@ def step_quality_gate(ctx: dict[str, Any]) -> StepResult:
     try:
         df = pl.read_parquet(out / "runs" / f"{low.get('run_id')}.parquet")
         mv = ((bench.get("theoretical_EW") or {}).get("metrics") or {}).get("annualized_volatility")
-        bench_audit = audit_benchmark_series(name="s002_low_amount", daily=df, role="strategy", expected_fully_invested=True, market_vol=float(mv) if mv else None, benchmark_start=df["date"].min(), benchmark_end=df["date"].max())
+        bench_audit = audit_benchmark_series(name="s002_low_amount", daily=df, role="strategy", expected_fully_invested=True, market_vol=float(mv) if mv else None, benchmark_start=dt.date(2019, 7, 8), benchmark_end=dt.date(2025, 12, 31))
     except Exception:  # noqa: BLE001
         bench_audit = {"overall_status": "INCONCLUSIVE"}
     cross = bench.get("theoretical_ew_cross_validation") or {}
@@ -1109,8 +1118,8 @@ def build_report_payload(store: Any, plan: dict[str, Any], ctx: dict[str, Any] |
         "cause_evidence": causes,
         "same_period_ranking": [[r.get("model"), r.get("cumulative_return"), r.get("sharpe")] for r in ranking],
         "aligned_window": f"{ENGINE_START}..{ENGINE_END} (signals {SIGNAL_START}..{SIGNAL_END})",
-        "benchmark_conventions": "CSI500 is price index (excludes dividends); theoretical EW is gross total-return fractional (independent cross-validated); tradable EW at 1M is cash-constrained (avg cash 98.1%, audit FAIL) and is a disclosed reference only; cache-fwd-h5 universe EW (+154.64%) used only for internal theoretical-top30 ranking gap differs from independent theoretical_EW (+127.96%) due to holding-window convention",
-        "statistical_caveats": "BH-FDR across paired vs low_amount tests: only C1 among ML survives q<0.05; style-matched random not statistically distinguishable from low_amount (p=0.309); min_total_cap loses to all ML; random seed dispersion high; low_amount chosen as best of three single factors post hoc.",
+        "benchmark_conventions": f"CSI500 is price index (excludes dividends, first-open entry matching engine); theoretical EW is gross total-return fractional (independent cross-validated); tradable EW at 1M is cash-constrained (avg cash ~98%, audit FAIL) and disclosed reference only; cache-fwd-h5 universe EW ({_p((attr.get('universe_theoretical_EW_cache_fwd_h5') or {}).get('cumulative_return'))}) used only for internal theoretical-top30 ranking gap differs from independent theoretical_EW ({_p(attr.get('theoretical_EW_independent_benchmark_cumulative'))}) due to holding-window convention",
+        "statistical_caveats": "BH-FDR across paired vs low_amount tests: only C1 among ML survives q<0.05; style-matched random not statistically distinguishable from low_amount; min_total_cap loses to all ML; random seed dispersion high; low_amount chosen as best of three single factors post hoc.",
     }
     payload = {
         "research_id": RESEARCH_ID,
@@ -1142,7 +1151,7 @@ def build_report_payload(store: Any, plan: dict[str, Any], ctx: dict[str, Any] |
         "rolling_sharpe": rolling,
         "style_exposure": style_exposure,
         "industry_exposure": industry_exposure,
-        "trading_cost": {"gross_vs_net": {"headers": ["Model", "Gross0xCum", "NetCum", "Turnover", "TotalCosts"], "rows": cost_rows}, "decomposition": {"headers": ["Model", "RankIC", "ICIR", "IC HAC t", "TheoTop30 Cum", "TradableGross Cum", "AfterCost Cum", "RankingVsEW(cache fwd h5)", "TheoToTradableGap* (incl timing/accounting)", "CostLoss", "TotalLoss"], "rows": attr_rows}, "note": "*TheoToTradableGap mixes holding-window/rebalance timing convention differences (cache fwd next-open→close t+5 vs engine open→next rebalance open) with lots/limits/cash frictions; not a pure execution-constraint estimate. cache universe EW=+154.64% vs independent theoretical_EW=+127.96% are two conventions."},
+        "trading_cost": {"gross_vs_net": {"headers": ["Model", "Gross0xCum", "NetCum", "Turnover", "TotalCosts"], "rows": cost_rows}, "decomposition": {"headers": ["Model", "RankIC", "ICIR", "IC HAC t", "TheoTop30 Cum", "TradableGross Cum", "AfterCost Cum", "RankingVsEW(cache fwd h5)", "TheoToTradableGap* (incl timing/accounting)", "CostLoss", "TotalLoss"], "rows": attr_rows}, "note": "*TheoToTradableGap mixes holding-window/rebalance timing convention differences (cache fwd next-open→close t+5 vs engine open→next rebalance open) with lots/limits/cash frictions; not a pure execution-constraint estimate. Cache-fwd-h5 universe EW and independent theoretical_EW are two labelled conventions (see attribution.json)."},
         "capacity": {"note": "1M capital fixed for all models in 002; model-conditional capacity/capital sweep is in study 001."},
         "attribution": {"decomposition": attr, "cause_evidence": causes},
         "robustness": {"random_seed_sensitivity": rob.get("random_seed_sensitivity"), "subperiod_robustness": rob.get("subperiod_robustness"), "failed_or_negative_models": rob.get("failed_or_negative_models"), "notes": ["random_top30 seeds 0-3 cumulative -1.2%/+1.1%/+68.9%/+22.4% (high dispersion); style-matched random seed 1 identical to seed 0 because nearest matching is deterministic with only 1e-9 tie jitter — seed robustness untested for this control"], "table": {"headers": ["Model", "Cum", "Ann", "Vol", "Sharpe", "MDD", "ExcessAnn", "IR", "Turnover", "Costs", "Positions", "Cash", "ReturnType"], "rows": table_rows}},
@@ -1153,7 +1162,7 @@ def build_report_payload(store: Any, plan: dict[str, Any], ctx: dict[str, Any] |
             "look_ahead_truncation_test_c5": stat.get("look_ahead_truncation_test_c5"),
             "bh_fdr_note": stat.get("bh_fdr_note"),
             "all_attempts_recorded": stat.get("all_attempts_recorded"),
-            "ew_convention_note": "excess_vs_EW_ann / IR use arithmetic daily active return vs engine gross EW benchmark; independent theoretical_EW benchmark (+127.96%) differs from cache-fwd-h5 universe EW (+154.64%) due to holding-window/rebalance convention.",
+            "ew_convention_note": f"excess_vs_EW_ann / IR use arithmetic daily active return vs engine gross EW benchmark; independent theoretical_EW ({_p((((bt.get('benchmarks') or {}).get('theoretical_EW') or {}).get('metrics') or {}).get('cumulative_return'))}) differs from cache-fwd-h5 universe EW ({_p((attr.get('universe_theoretical_EW_cache_fwd_h5') or {}).get('cumulative_return'))})) due to holding-window/rebalance convention.",
         },
         "failed_experiments": rob.get("failed_or_negative_models") or [],
         "independent_review": rv,
@@ -1184,31 +1193,20 @@ def _conclusion_text(summary_c: dict[str, Any], causes: dict[str, Any], ranking:
     ml = summary_c.get("multi_factor_ml_cumulative") or {}
     ml_best = max([(k, v) for k, v in ml.items() if v is not None], key=lambda kv: kv[1], default=(None, None))
     top = ranking[0] if ranking else {}
-    supported = causes.get("supported_causes") or [
-        "portfolio construction / theoretical-to-tradable gap (confounded by holding-window convention + lots/limits/cash)",
-        "higher ML turnover/cost drag (but cost difference explains only ~3-18% of net gap vs ML)",
-        "training-objective vs portfolio-return mismatch",
-        "high signal correlation (~0.97 C1-C5; mean |corr| 0.438) and selected-factor instability/churn",
-        "direction drift & subperiod instability (ML negative in 2019-07..2022-09)",
-        "style exposure differences (ML mid-cap/higher-vol vs low_amount deep small-cap/low-amount)",
-    ]
-    not_supported = causes.get("unsupported_or_weak_causes") or [
-        "untradable-stock predictive-power leakage (eligible-vs-all-finite IC gap ~0 for ML; finite-return names only)",
-        "weak rank IC of ML models (C1/C5 IC 0.064 vs low_amount 0.057; Ridge 0.050; LGBM 0.049)",
-        "universe coverage differences (~same finite eligible names)",
-        "turnover/cost as the main driver vs ML (most gross advantage persists at 0x cost)",
-    ]
+    src = causes.get("summary") if isinstance(causes.get("summary"), dict) else causes
+    supported = src.get("supported_causes") or []
+    not_supported = src.get("unsupported_or_weak_causes") or []
+    caveats = src.get("caveats") or []
+    ew_conv = src.get("ew_conventions") or {}
     lines = [
         f"同期 2019-07..2025-12 排名第一为 {top.get('model')}（累计 {_p(top.get('cumulative_return'))}）。",
         f"单因子组最佳 {best_single} 累计 {_p(best_single_cum)}；多因子/ML 组最佳 {ml_best[0]} 累计 {_p(ml_best[1])}。",
         f"描述性结果：low_amount 跑赢 ML 多因子组合；但“简单单因子跑赢 ML”并非普遍/统计稳健结论：min_total_cap {_p(next((r.get('cumulative_return') for r in ranking if r.get('model')=='min_total_cap'), None))} 跑输所有 ML 模型；"
-        "style_matched_random +156.32% 与 low_amount 在统计上不可区分（年化差 -3.97%，t=-1.02，p=0.309）；随机 Top30 种子 0-3 累计 -1.2%/+1.1%/+68.9%/+22.4% 高度分散；"
-        "BH-FDR 调整后 ML 中仅 C1 与 low_amount 差异显著（q<0.05），C5/Ridge/LightGBM 不显著。",
-        "证据支持的差异来源：" + "；".join(supported) + "。",
-        "证据不支持或较弱的解释：" + "；".join(not_supported) + "。",
-        "分解说明：理论 top30 使用缓存 fwd h5（next-open→close t+5），engine 0x/1x 使用 open→next-rebalance-open，二者存在持有窗口/会计口径差异；theoretical_to_tradable_gap 混合了口径差异与整手/限制/现金/停牌摩擦，不能当作纯执行约束损失。"
-        "cache universe EW (+154.64%) 与独立 theoretical_EW (+127.96%) 是两种口径，均已标注。"
-        "成本差异仅解释 low_amount 对 ML 净优势的约 3-18%（对 style-matched random 毛收益 294.6% vs 312.7% 时成本才是关键）。",
+        "style_matched_random 与 low_amount 统计上不可区分；随机 Top30 种子 0-3 累计高度分散；BH-FDR 调整后 ML 中仅 C1 与 low_amount 差异显著（q<0.05）。",
+        "证据支持的差异来源：" + ("；".join(supported) if supported else "见 cause_evidence") + "。",
+        "证据不支持或较弱的解释：" + ("；".join(not_supported) if not_supported else "见 cause_evidence") + "。",
+        "Caveats：" + ("；".join(caveats) if caveats else "见 cause_evidence") + "。",
+        f"分解口径说明：理论 top30 使用缓存 fwd h5（next-open→close t+5），engine 0x/1x 使用 open→next-rebalance-open；theoretical_to_tradable_gap 混合口径差异与整手/限制/现金/停牌摩擦，不是纯执行约束损失。cache universe EW {_p(ew_conv.get('cache_fwd_h5_ew'))} 与独立 theoretical_EW {_p(ew_conv.get('independent_theoretical_ew'))} 是两种口径，均已标注。",
         "所有结果均为已查看历史的探索性模拟，不是正式 Alpha 或前瞻验证；需要真实前瞻记录验证。",
     ]
     return " ".join(lines)
@@ -1292,7 +1290,7 @@ def workflow_steps(store: Any) -> list[Step]:
         Step("robustness", step_robustness, deps=("attribution",), description="seed sensitivity + subperiod stability"),
         Step("statistical_validation", step_statistical_validation, deps=("robustness",), description="paired HAC tests + cause diagnosis + attempts accounting"),
         Step("quality_gate", step_quality_gate, deps=("statistical_validation",), description="20-check research quality gate"),
-        Step("independent_review", step_independent_review, deps=("quality_gate",), description="independent review record or pending-review"),
-        Step("report", step_report, deps=("independent_review",), description="26-section offline report"),
+        Step("independent_review", step_independent_review, deps=("quality_gate",), cacheable=False, description="independent review record or pending-review"),
+        Step("report", step_report, deps=("independent_review",), cacheable=False, description="26-section offline report"),
         Step("memory", step_memory, deps=("report",), description="write study conclusion into research memory"),
     ]

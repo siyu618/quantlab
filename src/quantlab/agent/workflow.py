@@ -125,9 +125,9 @@ def _clean(obj: Any) -> Any:
 
 def implementation_fingerprint() -> str:
     try:
-        from quantlab.experiments.fingerprint import compute_implementation_fingerprint
+        from quantlab.agent.codefp import combined_implementation_fingerprint
 
-        return compute_implementation_fingerprint().fingerprint
+        return combined_implementation_fingerprint()
     except Exception:  # noqa: BLE001
         return git_commit() or "unknown"
 
@@ -228,7 +228,7 @@ def run_workflow(
     git_sha = git_commit()
     t_start = time.time()
     ctx = dict(context or {})
-    ctx.update({"store": store, "research_id": research_id, "version": version, "plan": plan, "run_id": run_id, "run_dir": str(run_dir)})
+    ctx.update({"store": store, "research_id": research_id, "version": version, "plan": plan, "run_id": run_id, "run_dir": str(run_dir), "force": bool(force)})
 
     conn = connect(store)
     try:
@@ -268,13 +268,65 @@ def run_workflow(
     def deps_done(n: str) -> bool:
         return all(statuses.get(d) in ("completed", "skipped", "cached") for d in by_name[n].deps)
 
+    def _execute_step(s: Step, n: str, step_ctx: dict[str, Any], n_retries: int, timeout: float | None) -> tuple[StepResult, float, int]:
+        t0 = time.time()
+        res: StepResult | None = None
+        err_text: str | None = None
+        attempts = 0
+        for attempt in range(1, n_retries + 2):
+            attempts = attempt
+            if cancel_flag.exists():
+                res = StepResult(status="cancelled", summary=f"cancelled before {n}", error="cancelled")
+                break
+            try:
+                _fn_run = s.fn
+                _ctx_run = step_ctx
+                raw = _run_with_timeout(lambda _f=_fn_run, _c=_ctx_run: _f(_c), timeout)
+                if isinstance(raw, StepResult):
+                    res = raw
+                elif isinstance(raw, dict):
+                    res = StepResult(
+                        status=str(raw.get("status", "completed")),
+                        summary=str(raw.get("summary", "")),
+                        metrics=raw.get("metrics") or {},
+                        artifacts=raw.get("artifacts") or {},
+                        outputs=raw.get("outputs") or {},
+                        gate=raw.get("gate"),
+                        blocking=bool(raw.get("blocking", False)),
+                        error=raw.get("error"),
+                    )
+                else:
+                    res = StepResult(summary=str(raw or ""))
+                if res.status == "failed" and attempt <= n_retries:
+                    raise RuntimeError(res.error or "step returned failed")
+                break
+            except TimeoutError as exc:
+                err_text = str(exc)
+                res = StepResult(status="timeout", summary=f"{n} timeout: {err_text}", error=err_text)
+                if attempt <= n_retries:
+                    continue
+                break
+            except Exception as exc:  # noqa: BLE001
+                err_text = f"{type(exc).__name__}: {exc}"
+                res = StepResult(status="failed", summary=f"{n} failed: {err_text}", error=err_text)
+                if attempt <= n_retries:
+                    time.sleep(min(0.2 * attempt, 1.0))
+                    continue
+                break
+        dur = round(time.time() - t0, 3)
+        assert res is not None
+        if res.status == "failed":
+            import traceback
+
+            res.outputs.setdefault("traceback", traceback.format_exc(limit=5) if err_text else None)
+        return res, dur, attempts
+
     pending = list(order)
     while pending and not stopped:
         if cancel_flag.exists():
             stopped = True
             stop_reason = "cancelled"
             break
-        # choose all currently runnable steps
         runnable = [n for n in pending if deps_done(n)]
         if not runnable:
             stopped = True
@@ -283,17 +335,21 @@ def run_workflow(
         batch = runnable[:max(1, max_workers)] if max_workers > 1 else runnable[:1]
         for n in batch:
             pending.remove(n)
+        # prepare each step; cached/blocked handled now, executing steps may run in parallel
+        to_run: list[tuple[str, Step, dict[str, Any], str, Path, str, int, float | None]] = []
+        for n in batch:
             s = by_name[n]
             if any(statuses.get(d) not in ("completed", "skipped", "cached") for d in s.deps):
                 results[n] = StepResult(status="blocked", summary=f"dependency failed for {n}", error="dependency_failed")
                 statuses[n] = "blocked"
+                _record_step(store, run_id, n, results[n], 0.0, dv, "", "", inputs=_clean({"deps": list(s.deps)}), status="blocked", attempts=0, started_at=now_utc(), recoverable=s.recoverable)
                 if not s.recoverable:
                     stopped = True
                     stop_reason = f"step {n} blocked"
                 continue
-            ck = step_cache_key(step_name=n, plan=plan, data_version=dv, inputs=ctx.get("step_inputs", {}).get(n) if isinstance(ctx.get("step_inputs"), dict) else None, code_fingerprint=code_fp)
+            step_inputs = ctx.get("step_inputs", {}).get(n) if isinstance(ctx.get("step_inputs"), dict) else None
+            ck = step_cache_key(step_name=n, plan=plan, data_version=dv, inputs=step_inputs, code_fingerprint=code_fp)
             ckpt = ckpt_dir / f"{n}.json"
-            # resume / cache hit
             if resume and not force and s.cacheable and ckpt.exists():
                 try:
                     saved = json.loads(ckpt.read_text(encoding="utf-8"))
@@ -304,77 +360,41 @@ def run_workflow(
                     results[n] = res
                     statuses[n] = "cached"
                     durations[n] = 0.0
-                    _record_step(store, run_id, n, res, 0.0, dv, ck, str(ckpt), inputs=None, status="cached", attempts=0)
+                    _record_step(store, run_id, n, res, 0.0, dv, ck, str(ckpt), inputs=_clean({"deps": list(s.deps), **(step_inputs or {})}), status="cached", attempts=0, started_at=now_utc(), recoverable=s.recoverable)
                     continue
-            if not s.recoverable:
-                pass
             step_ctx = dict(ctx)
             step_ctx["step_outputs"] = {k: v.outputs for k, v in results.items()}
             step_ctx["step_metrics"] = {k: v.metrics for k, v in results.items()}
             step_ctx["step_artifacts"] = {k: v.artifacts for k, v in results.items()}
             step_ctx["deps"] = {d: results[d] for d in s.deps if d in results}
-            t0 = time.time()
             n_retries = max(s.retries, default_retries)
             timeout = s.timeout_seconds if s.timeout_seconds is not None else default_timeout
-            res: StepResult | None = None
-            err_text: str | None = None
-            attempts = 0
-            for attempt in range(1, n_retries + 2):
-                attempts = attempt
-                if cancel_flag.exists():
-                    res = StepResult(status="cancelled", summary=f"cancelled before {n}", error="cancelled")
-                    break
-                try:
-                    _fn_run = s.fn
-                    _ctx_run = step_ctx
-                    raw = _run_with_timeout(lambda _f=_fn_run, _c=_ctx_run: _f(_c), timeout)
-                    if isinstance(raw, StepResult):
-                        res = raw
-                    elif isinstance(raw, dict):
-                        res = StepResult(
-                            status=str(raw.get("status", "completed")),
-                            summary=str(raw.get("summary", "")),
-                            metrics=raw.get("metrics") or {},
-                            artifacts=raw.get("artifacts") or {},
-                            outputs=raw.get("outputs") or {},
-                            gate=raw.get("gate"),
-                            blocking=bool(raw.get("blocking", False)),
-                            error=raw.get("error"),
-                        )
-                    else:
-                        res = StepResult(summary=str(raw or ""))
-                    if res.status == "failed" and attempt <= n_retries:
-                        raise RuntimeError(res.error or "step returned failed")
-                    break
-                except TimeoutError as exc:
-                    err_text = str(exc)
-                    res = StepResult(status="timeout", summary=f"{n} timeout: {err_text}", error=err_text)
-                    if attempt <= n_retries:
-                        continue
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    err_text = f"{type(exc).__name__}: {exc}"
-                    res = StepResult(status="failed", summary=f"{n} failed: {err_text}", error=err_text)
-                    if attempt <= n_retries:
-                        time.sleep(min(0.2 * attempt, 1.0))
-                        continue
-                    break
-            dur = round(time.time() - t0, 3)
+            to_run.append((n, s, step_ctx, ck, ckpt, str(ckpt), n_retries, timeout))
+        executed: dict[str, tuple[StepResult, float, int]] = {}
+        if len(to_run) > 1 and max_workers > 1:
+            with cf.ThreadPoolExecutor(max_workers=min(max_workers, len(to_run))) as ex:
+                futs = {
+                    ex.submit(_execute_step, s, n, step_ctx, n_retries, timeout): n
+                    for (n, s, step_ctx, ck, ckpt, ckpt_s, n_retries, timeout) in to_run
+                }
+                for fut, n in futs.items():
+                    executed[n] = fut.result()
+        else:
+            for (n, s, step_ctx, _ck, _ckpt, _ckpt_s, n_retries, timeout) in to_run:
+                executed[n] = _execute_step(s, n, step_ctx, n_retries, timeout)
+        for item in to_run:
+            n, s, ck, ckpt, ckpt_s = item[0], item[1], item[3], item[4], item[5]
+            res, dur, attempts = executed[n]
             durations[n] = dur
             attempts_log[n] = attempts
-            assert res is not None
-            if res.status == "failed":
-                import traceback
-
-                res.outputs.setdefault("traceback", traceback.format_exc(limit=5) if err_text else None)
             results[n] = res
             statuses[n] = res.status
             ckpt.write_text(
                 json.dumps(_clean({"cache_key": ck, "step": n, "status": res.status, "result": res.to_dict(), "completed_at": now_utc()}), ensure_ascii=False, indent=2, sort_keys=True),
                 encoding="utf-8",
             )
-            _record_step(store, run_id, n, res, dur, dv, ck, str(ckpt), inputs=None, status=res.status, attempts=attempts)
-            if res.status != "completed" and (not s.recoverable or res.blocking):
+            _record_step(store, run_id, n, res, dur, dv, ck, ckpt_s, inputs=_clean({"deps": list(s.deps)}), status=res.status, attempts=attempts, started_at=None, recoverable=s.recoverable)
+            if res.status != "completed" and ((not s.recoverable) or res.blocking or res.status in ("failed", "timeout")):
                 stopped = True
                 stop_reason = f"step {n} {res.status}"
                 break
@@ -395,12 +415,16 @@ def run_workflow(
         final_status = "CANCELLED"
     elif failed:
         final_status = "FAILED" if any(statuses.get(n) in ("failed", "timeout") for n in order) else "BLOCKED"
+    elif stopped and stop_reason:
+        final_status = "BLOCKED"
     else:
         final_status = "COMPLETED"
+    # experiment counts across steps double-count cached/aggregated metrics; use max per-step
+    # count (steps report total attempts/experiments for their stage).
     n_exp = 0
     for r in results.values():
         if isinstance(r.metrics, dict):
-            n_exp += int(r.metrics.get("n_experiments", 0) or 0)
+            n_exp = max(n_exp, int(r.metrics.get("n_experiments", 0) or 0))
     _finish_run(store, run_id, final_status, elapsed, peak_mb, results, dv, error=stop_reason if failed else None, n_experiments=n_exp)
     return {
         "run_id": run_id,
@@ -431,6 +455,7 @@ def run_workflow(
 def _record_step(
     store: Any, run_id: str, name: str, res: StepResult, dur: float, dv: str | None,
     ck: str, ckpt: str, *, inputs: Any, status: str, attempts: int,
+    started_at: str | None = None, recoverable: bool = True,
 ) -> None:
     conn = connect(store)
     try:
@@ -440,11 +465,11 @@ def _record_step(
              inputs_json, outputs_json, artifacts_json, recoverable, gate, data_version, cache_key, checkpoint_path)
             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
-                run_id, name, status, None, now_utc(), dur, attempts, res.error,
-                json.dumps(_clean(inputs), default=str) if inputs is not None else None,
+                run_id, name, status, started_at or now_utc(), now_utc(), dur, attempts, res.error,
+                json.dumps(_clean(inputs), ensure_ascii=False, default=str) if inputs is not None else None,
                 json.dumps(_clean(res.outputs), ensure_ascii=False, default=str),
                 json.dumps(_clean(res.artifacts), ensure_ascii=False, default=str),
-                1, res.gate, dv, ck, ckpt,
+                1 if recoverable else 0, res.gate, dv, ck, ckpt,
             ),
         )
         conn.commit()

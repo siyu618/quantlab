@@ -8,6 +8,7 @@ no review record is fabricated.
 from __future__ import annotations
 
 import contextlib
+import uuid
 from typing import Any
 
 from quantlab.agent.envelope import ErrorCode
@@ -73,11 +74,13 @@ def record_review(
 ) -> dict[str, Any]:
     if verdict is not None and verdict not in VERDICTS:
         raise ReviewError(f"verdict must be one of {VERDICTS}")
-    if not reviewer:
-        raise ReviewError("reviewer identity is required")
+    if not reviewer or not str(reviewer).strip() or str(reviewer).strip().lower() == "unknown":
+        raise ReviewError("reviewer identity is required (cannot be empty/unknown)")
     checklist = checklist or {k: {"checked": False, "note": ""} for k in CHECKLIST}
-    status = "reviewed" if verdict in VERDICTS else "pending-review"
-    review_id = f"review_{research_id}_v{version}_{now_utc().replace(':', '').replace('-', '')}"
+    # Only an independent-context review completes the review; otherwise it is recorded as
+    # a non-independent preliminary note and the study stays pending-review.
+    status = "reviewed" if (verdict in VERDICTS and bool(independent_context)) else "pending-review"
+    review_id = f"review_{research_id}_v{version}_{now_utc().replace(':', '').replace('-', '')}_{uuid.uuid4().hex[:8]}"
     payload = {
         "review_id": review_id,
         "research_id": research_id,
@@ -100,7 +103,7 @@ def record_review(
     conn = connect(store)
     try:
         conn.execute(
-            """INSERT OR REPLACE INTO reviews
+            """INSERT INTO reviews
             (review_id, research_id, version, status, reviewer_role, independent_context, verdict, payload_json, created_at)
             VALUES (?,?,?,?,?,?,?,?,?)""",
             (

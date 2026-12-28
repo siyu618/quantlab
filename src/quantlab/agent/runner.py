@@ -81,7 +81,16 @@ def run_study(
         raise QuantlabError(f"study {research_id} status {study['status']} cannot run (register first)")
     if study["status"] in ("DRAFT",):
         raise QuantlabError(f"study {research_id} is DRAFT; register it before running")
-    spec_mod.set_study_status(store, research_id, "RUNNING", int(study["version"]))
+    if force and not dry_run:
+        import contextlib
+
+        runs_dir = Path(store.settings.artifacts_dir) / "research" / "phase4" / research_id / "runs"
+        if runs_dir.exists():
+            for f in list(runs_dir.glob("*.json")) + list(runs_dir.glob("*.parquet")):
+                with contextlib.suppress(OSError):
+                    f.unlink()
+    if not dry_run:
+        spec_mod.set_study_status(store, research_id, "RUNNING", int(study["version"]))
     res = run_workflow(
         store,
         research_id=research_id,
@@ -200,25 +209,30 @@ def study_compare(store: Any, id_a: str, id_b: str) -> dict[str, Any]:
 def regenerate_report(store: Any, research_id: str, output: str | Path | None = None) -> dict[str, Any]:
     out_dir = Path(store.settings.artifacts_dir) / "research" / "phase4" / research_id
     payload_path = out_dir / "report_payload.json"
-    if not payload_path.exists():
-        # fallback: rebuild from study module if available
-        study = spec_mod.load_study(store, research_id)
-        plan = dict(study["plan"])
-        plan["version"] = study["version"]
-        plan["plan_hash"] = study["plan_hash"]
-        plan["_version"] = study["version"]
-        if research_id == "study_001_low_amount":
-            from quantlab.agent import study_001
+    study = spec_mod.load_study(store, research_id)
+    plan = dict(study["plan"])
+    plan["version"] = study["version"]
+    plan["plan_hash"] = study["plan_hash"]
+    plan["_version"] = study["version"]
+    payload = None
+    if research_id == "study_001_low_amount":
+        from quantlab.agent import study_001
 
-            payload = study_001.build_report_payload(store, plan)
-        elif research_id == "study_002_single_vs_multifactor":
-            from quantlab.agent import study_002
+        payload = study_001.build_report_payload(store, plan)
+    elif research_id == "study_002_single_vs_multifactor":
+        from quantlab.agent import study_002
 
-            payload = study_002.build_report_payload(store, plan)
-        else:
+        payload = study_002.build_report_payload(store, plan)
+    if payload is None:
+        if not payload_path.exists():
             raise QuantlabError(f"report payload not found for {research_id}")
-        payload_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
-    payload = json.loads(payload_path.read_text(encoding="utf-8"))
+        payload = json.loads(payload_path.read_text(encoding="utf-8"))
+    # Always refresh independent review state from the SQLite review registry so a review
+    # recorded after the workflow run is reflected on regeneration.
+    rv = review_mod.review_state(store, research_id, int(study["version"]))
+    if rv.get("status") == "reviewed" or "independent_review" not in payload:
+        payload["independent_review"] = rv
+    payload_path.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
     res = report_mod.write_report(payload, out_dir / "report")
     if output is not None:
         out_p = Path(output)
@@ -229,13 +243,13 @@ def regenerate_report(store: Any, research_id: str, output: str | Path | None = 
     return res
 
 
-def reproduce_study(store: Any, research_id: str, *, version: int | None = None) -> dict[str, Any]:
-    """Re-run study workflow (cache-aware) in a new run id and compare report/metrics."""
+def reproduce_study(store: Any, research_id: str, *, version: int | None = None, fresh: bool = False) -> dict[str, Any]:
+    """Re-run study workflow and compare outputs; fresh=True recomputes engine runs (--force)."""
     study = spec_mod.load_study(store, research_id, version)
     out_dir = Path(store.settings.artifacts_dir) / "research" / "phase4" / research_id
     before_report = (out_dir / "report" / "report.json").read_bytes() if (out_dir / "report" / "report.json").exists() else None
     before_bt = json.loads((out_dir / "backtest.json").read_text(encoding="utf-8")) if (out_dir / "backtest.json").exists() else None
-    res = run_study(store, research_id, version=version, force=False, resume=True)
+    res = run_study(store, research_id, version=version, force=bool(fresh), resume=not bool(fresh))
     after_report = (out_dir / "report" / "report.json").read_bytes() if (out_dir / "report" / "report.json").exists() else None
     after_bt = json.loads((out_dir / "backtest.json").read_text(encoding="utf-8")) if (out_dir / "backtest.json").exists() else None
     diffs = []
@@ -250,6 +264,7 @@ def reproduce_study(store: Any, research_id: str, *, version: int | None = None)
         "status": res.get("status"),
         "steps_cached": [k for k, v in (res.get("steps") or {}).items() if v.get("status") == "cached"],
         "identical": len(diffs) == 0,
+        "mode": "fresh_recompute" if fresh else "cache_replay",
         "diffs": diffs,
         "plan_hash": study["plan_hash"],
         "elapsed_seconds": res.get("elapsed_seconds"),

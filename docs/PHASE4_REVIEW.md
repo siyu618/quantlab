@@ -33,5 +33,29 @@ Both studies were reviewed by fresh-context independent reviewers instructed to 
 - HTML inspected with headless Chrome screenshots (26 sections, offline, no external URLs).
 - Old Phase 3.5 artifacts preserved; benchmark correction new version separated; warehouse untouched.
 
-## 3. Final independent code + quant review
-(Recorded after final branch state; see below.)
+## 3. Final independent code + quant review (reviewer `abbbc671756f29421`, fresh context)
+
+**Verdict: APPROVE_WITH_FIXES** — Phase 4 layer structurally sound, P0 benchmark correction real and independently cross-validated, both studies' core conclusions/caveats supported; fixes required before delivery.
+
+### P1/P2 issues raised and fixed
+- **Quality-gate FAIL never stopped workflow** → `step_quality_gate` now sets `blocking=True` on overall FAIL; workflow marks run `BLOCKED`, stops downstream steps, runner sets study `BLOCKED`; regression test added (`test_workflow_critical_gate_fail_blocks_downstream_and_marks_blocked`).
+- **Workflow/StudyEngine cache invalidation, `--force`, `reproduce`** → new `agent/codefp.py` combines base implementation fingerprint with hashes of agent modules + CLI for workflow checkpoints; StudyEngine run cache includes engine/factor/data/execution fingerprint + study_common wrapper; `--force` clears study engine run cache and workflow checkpoints; `research reproduce` reports mode (`cache_replay` by default, `--fresh` recomputes); docs updated.
+- **Fake parallelism/timeout** → workflow now executes independent ready steps concurrently with `ThreadPoolExecutor` when `max_workers>1`; regression test uses a 2-thread barrier proving concurrency; timeout remains explicitly documented as thread-level (worker thread may finish in background; no process isolation).
+- **Dry-run mutates status** → runner only sets RUNNING after dry-run guard; dry-run leaves study status untouched.
+- **Metadata/counts** → workflow records started_at, inputs/deps, recoverable flag; experiment count uses max per-step total (not sum) so runs table reports 66/27 instead of 130/51; review/report steps are non-cacheable so reviews are reflected.
+- **Prospective guard & survivorship key** → `formal_alpha_allowed` requires overall PASS AND research_stage=PROSPECTIVE with prospective_protocol (EXPLORATORY always false); survivorship gate reads factor-audit `checks.survivorship.level` / `overall_level` / `severely_biased`.
+- **`init` → edit → `register` broken** → `research init` scaffolds/validates without registering an immutable draft; DRAFT→REGISTERED identical-plan transition sets `registered_at`; integration test passes.
+- **Review guards** → unique uuid review IDs, append-only INSERT (no replace), reject empty/unknown reviewer, non-independent reviews stay `pending-review`; tests updated.
+- **Memory** → FTS kind filter applied to hits; `created_at` preserved on overwrite; missing historical relation key fixed (`phase3_2:capacity`) so import adds all 10 historical relations (DB now 10 historical relations; docs updated).
+- **Tool contracts** → legacy raw-JSON tools marked `json_contract: legacy_raw_json`; `memory_duplicates` maps to `memory duplicates`; AGENT_TOOLS note.
+- **Shadow** → cutoff required/read via `data_cutoff`/`input_cutoff`/`inputs_max_date`; MISSED records persisted write-once under `shadow_evaluations/missed/<cid>/<signal>.json`; docs clarify existing 2026-12-23 predictions predate new optional schema fields and are preserved (write-once) while evaluation normalizes required fields.
+- **Report regeneration refresh** → `regenerate_report` rebuilds payload from current artifacts and refreshes `independent_review` from SQLite review registry; byte-identical regeneration preserved.
+- **First-day benchmark/metric convention (quant P1)** → `index_benchmark` enters at first trading-day open (matches engine; includes first-day return; CSI500 2016–2025 −1.97% matching engine benchmark_index_metrics, previously +6.90% from close-base); `series_metrics` includes initial-capital→first-NAV return when `initial_nav` set and uses trading-day 252/N; independent theoretical EW vs engine cross-validation still PASS (cum diff 1.08%, mean daily diff 3.2e-6, corr 0.9999965; vol 24.64% vs 24.64%); benchmark correction artifacts/docs regenerated.
+- **Stale hardcoded numbers (quant P1/P2)** → study_002 conclusion/cause/answers/attribution notes now derive from artifacts (no stale 154.64%/156.96pp/111.20pp/90.77pp/62.10pp/-32.27pp); study_001 report answers/memory derive residual IC t/mean and double-sort from artifacts; dead `execution_constraint_loss` key removed/renamed; docs refreshed.
+- **Benchmark audit PASS with INCONCLUSIVE / fabricated fallback** → overall returns INCONCLUSIVE if any check inconclusive; compact-artifact fallback no longer invents cash=1/positions=0; study audit date alignment compares against expected period start/end (2016-01-04 / 2019-07-08 .. 2025-12-31).
+- **Docs** → README/CLAUDE experiment counts corrected (65 unique runs/66 attempts; 27/27), research 002 table/coverage/excess numbers corrected, research 001 IC/double-sort numbers corrected, PHASE4_RESULTS series_metrics/shadow/relations statements corrected, DESIGN removed nonexistent studies.py, RESEARCH_MEMORY relations count corrected to 10 historical relations.
+
+### Revalidation after fixes
+- Full tests: **377 passed, 1 skipped**; `ruff check .` clean.
+- Benchmark correction rerun (`--force`): theoretical EW +56.93% (ann 4.78%, vol 24.64%), CSI300 +24.27%, CSI500 −1.97%, CSI1000 −28.33%, CSI2000 −0.24%, cross-validation PASS, A3/A4 audit FAIL, capital sweep (cached checkpoints) unchanged 10万–10亿.
+- Both studies rerun with final code and review records embedded; reports regenerated with byte-identical verification; shadow evaluate 8 BACKFILLED + 8 MISSED (0 TRUE_PROSPECTIVE), missed records persisted.

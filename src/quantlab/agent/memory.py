@@ -143,6 +143,7 @@ def add_memory_item(store: Any, item: dict[str, Any], *, overwrite: bool = False
                 row = dict(existing)
                 return {"memory_id": int(row["id"]), "created": False, "updated": False, "source_key": source_key}
             vals["updated_at"] = now
+            vals["created_at"] = existing["created_at"]
             sets = ", ".join(f"{f}=?" for f in fields if f != "source_key")
             params = [vals[f] for f in fields if f != "source_key"] + [int(existing["id"])]
             conn.execute(f"UPDATE memory_items SET {sets} WHERE id=?", params)
@@ -247,9 +248,11 @@ def search_memory(
         tokens = _query_tokens(q)
         rows = conn.execute("SELECT * FROM memory_items").fetchall()
         qlow = q.lower()
+        allowed_ids: set[int] = set()
         for row in rows:
             if kind and row["kind"] != kind:
                 continue
+            allowed_ids.add(int(row["id"]))
             d = _decode(dict(row))
             hay_parts = [
                 str(d.get("title") or ""), str(d.get("question") or ""), str(d.get("hypothesis") or ""),
@@ -269,6 +272,7 @@ def search_memory(
             score += 2.0 * t_hits
             if score > 0:
                 scores[int(d["id"])] = score
+        scores = {mid: sc for mid, sc in scores.items() if mid in allowed_ids}
         ranked = sorted(scores.items(), key=lambda kv: (-kv[1], kv[0]))[:limit]
         results = []
         for mid, sc in ranked:
@@ -859,7 +863,7 @@ def import_historical_memory(store: Any, *, artifacts_dir: Path | str | None = N
     # relations (idempotent)
     rels = [
         ("phase3_5:delisted_share_remediation", "phase3_3_3_5:min_float_cap_survivorship_bias", "SUPPORTS", "修复层消除了幸存者偏差并量化前后差异"),
-        ("phase3_5:delisted_share_remediation", "phase3_5:capacity", "DEPENDS_ON", "低流动性/小盘结论依赖修复后的股本覆盖"),
+        ("phase3_5:delisted_share_remediation", "phase3_2:capacity", "DEPENDS_ON", "低流动性/小盘结论依赖修复后的股本覆盖"),
         ("phase3_5:low_amount_performance", "phase3_5:delisted_share_remediation", "DEPENDS_ON", "低成交额策略退市结算与流通口径依赖数据修复层"),
         ("phase3_5:lightgbm_ml", "phase3_5:multifactor_combos", "EXTENDS", "ML 模型建立在多因子/因子筛选之上"),
         ("phase3_5:ridge_ml", "phase3_5:multifactor_combos", "EXTENDS", "Ridge 使用相同 walk-forward 因子集"),

@@ -278,9 +278,9 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
 * P0 benchmark fix: legacy A3/A4 equal_weight_all@1M (lots) ~98% cash is NOT market EW;
   theoretical gross EW +55.85% (independent +56.93%); new version
   `artifacts/experiments/phase3_5_benchmark_v2/`; old artifacts preserved.
-* Real studies (EXPLORATORY): 001 low-amount (62 experiments; +318.73% full → E cap+industry
+* Real studies (EXPLORATORY): 001 low-amount (65 unique engine runs / 66 recorded attempts; +318.73% full → E cap+industry
   +99.36%, aligned +97.60% < EW +127.96%; residual IC strong but not tradable independent
-  Alpha); 002 single vs multi-factor aligned (24 experiments; low_amount +235.03% vs C1
+  Alpha); 002 single vs multi-factor aligned (27 engine runs / 27 attempts; low_amount +235.03% vs C1
   −15.71%/C5 +30.49%/Ridge +20.32%/LightGBM +5.03%; execution/cost/turnover losses).
 * True prospective shadow records = 0 (stale: latest bar 2026-12-23, target passed);
   no broker/live orders; no timers installed without owner approval.

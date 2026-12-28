@@ -21,6 +21,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "quantlab.data_coverage",
+        "json_contract": "legacy_raw_json",
         "category": "data",
         "description": "Existing data coverage report (symbols, dates, missing partitions).",
         "cli": "uv run quantlab data coverage --report --json",
@@ -29,6 +30,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "quantlab.data_audit",
+        "json_contract": "legacy_raw_json",
         "category": "data",
         "description": "Existing unified data audit of warehouse partitions.",
         "cli": "uv run quantlab data audit --json",
@@ -36,6 +38,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "quantlab.factor_list",
+        "json_contract": "legacy_raw_json",
         "category": "factor",
         "description": "List all registered factors with metadata, direction and availability.",
         "cli": "uv run quantlab factor list --json",
@@ -50,6 +53,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "quantlab.factor_analyze",
+        "json_contract": "legacy_raw_json",
         "category": "factor",
         "description": "Factor IC/RankIC/quantile/decay diagnostics through existing factor research analytics.",
         "cli": "uv run quantlab factor analyze --factor reversal_20 --start 2016-01-01 --end 2025-12-31 --json",
@@ -57,6 +61,7 @@ TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "quantlab.factor_compare",
+        "json_contract": "legacy_raw_json",
         "category": "factor",
         "description": "Compare multiple factors (IC, decay, quantile spreads).",
         "cli": "uv run quantlab factor compare reversal_10 reversal_20 --json",
@@ -191,8 +196,8 @@ TOOLS: list[dict[str, Any]] = [
         "name": "quantlab.memory_duplicates",
         "category": "memory",
         "description": "Check duplicate research risk for a question/factors and surface prior failures.",
-        "cli": "uv run quantlab memory search --query '20日反转' --json",
-        "returns": ["duplicate_risk", "matches"],
+        "cli": "uv run quantlab memory duplicates --question '20日反转' --json",
+        "returns": ["duplicate_check", "metrics"],
     },
     {
         "name": "quantlab.shadow_generate",
