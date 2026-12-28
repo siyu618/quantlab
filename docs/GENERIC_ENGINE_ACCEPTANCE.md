@@ -45,6 +45,4 @@ Daily/NAV/best details, IC tables, quantile groups, matched-random diagnostics a
 
 ## Independent blind test
 
-See `docs/research/blind_test_report.md` (filled after freezing platform source hash and running an
-independent-context reviewer agent using only a new Spec V2 + standard CLI; source hash before/after
-recorded there; no source/scripts changes allowed).
+**Round 2 (final)**: brand-new question `blind_test_r2_overnight_intraday` (overnight vs intraday return spread) run by an independent-context reviewer agent using only Spec V2 + standard CLI against frozen source hash `18bc9e77...` (unchanged before/after). Result: COMPLETED, 20 experiments, proposal hypothesis REJECTED honestly (tug_20_style RankIC HAC t +9.12 full / +7.15 aligned vs required <= -2), full-period benchmark cross-validation PASS (1.14pp), fixed report verified (non-null benchmarks, no false failed/MISSING rows), reproduce IDENTICAL, quality gate WARNING 0 FAIL, artifact verify 1,494/1,494 ok, memory item 25 without spurious relation. Details in `docs/research/blind_test_report.md`. Round-1 report archived as superseded after review fixes (`docs/research/blind_test_report_round1_superseded.md`).

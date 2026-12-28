@@ -47,3 +47,17 @@
   is run against this freeze #2, with source hash verified before/after.
 - Round-2 blind report target: `docs/research/blind_test_report.md`; new spec under
   `configs/research/v2/blind_test_*.yaml` (must be a new question, not 001–006 or round-1).
+
+
+## Round-2 blind test outcome (against freeze #2)
+
+- Spec: `configs/research/v2/blind_test_r2_overnight_intraday.yaml` (brand-new question: overnight-minus-intraday
+  return spread composite, PIT cap/amount/vol/industry neutralisation, boards+price+liquidity universe filters,
+  parameter sensitivity + component controls + matched random/benchmarks, full backtest, quality audit, report, memory).
+- Independent-context reviewer agent; source hash before and after:
+  `18bc9e775373ca135e4b8b35a85ecddb8b53e988c207a63484b411ac0beaac60` (equal, matches freeze #2).
+- Run COMPLETED (182.3s, peak 14,620 MB, 20 experiments); plan hash `467c4118db71a194`, spec hash `f2ddd7cfca79f882`;
+  report fixed benchmark fields non-null; full-period theoretical EW cross-validation PASS (1.14pp diff);
+  reproduce cache_verification IDENTICAL; artifact verify 1,494/1,494 ok; quality gate WARNING 0 FAIL.
+- Pre-registered hypothesis REJECTED honestly (tug_20_style RankIC HAC t +9.12 full / +7.15 aligned vs
+  required <= -2; no post-hoc direction flip). Report: `docs/research/blind_test_report.md`.

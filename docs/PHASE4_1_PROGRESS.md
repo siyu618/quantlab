@@ -17,8 +17,8 @@ All studies exploratory. Baseline: 377 passed, 1 skipped; `ruff check .` clean.
 - [x] Step 9 — Migrate 001/002: V2 specs (`001_low_amount_v2.yaml`, `002_single_vs_multifactor_v2.yaml`); 001 A–F exact parity all metrics/parquet fields; matched-random recheck; 002 single-factor leg exact, ML leg honest capability gap; report `docs/research/001_002_migration_report.md`.
 - [x] Step 10 — Parameter mutation tests (`tests/unit/test_phase4_1_engine.py`): top_n, window, capital, rebalance, cost, direction, neutralization, market, min_listing_days, seed, lag, benchmark, report style; independent accounting/fees/NAV/selection reference; 10 unit tests + 2 CLI integration tests.
 - [x] Step 11 — Studies 003–006 via Spec V2 only (no per-study Python): configs + runs + `docs/research/003..006.md` + summary JSON.
-- [ ] Step 12 — Freeze source hash + independent blind test.
-- [ ] Step 13 — Independent code/research review, skills/AGENTS/CLAUDE/README/docs, full regression, final 18-answer report.
+- [x] Step 12 — Freeze #1 (`747c5e4` / `a8b085c4...`) + round-1 blind test (passed hash check; superseded after review fixes); review fixes commit `4b29528`; freeze #2 (`18bc9e77...`) + brand-new round-2 blind test (`blind_test_r2_overnight_intraday`, hash unchanged, hypothesis REJECTED).
+- [x] Step 13 — Independent review (`docs/PHASE4_1_REVIEW.md`, verdict ACCEPT WITH FIXES; resolution addendum added), skills/AGENTS/CLAUDE/README/docs updated, full regression 390 passed/1 skipped + ruff clean, final 18-answer report in `docs/PHASE4_1_RESULTS.md`; visual benchmark docs regenerated (`BENCHMARK_TABLES_GENERATED.md`).
 
 ## Key artifacts / commits
 

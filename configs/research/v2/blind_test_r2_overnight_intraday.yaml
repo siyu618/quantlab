@@ -1,0 +1,372 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: blind_test_r2_overnight_intraday
+  name: "Blind Test R2 — Overnight vs Intraday Return Decomposition (tug-of-war sentiment reversal)"
+  version: 1
+  description: >-
+    Independent-context blind acceptance study (round 2) under Research Spec V2.
+    New question (not 001-006, not round-1 volatility asymmetry): does the trailing
+    cross-sectional spread between average overnight returns and average intraday
+    returns predict subsequent returns among liquid SH/SZ main-board and ChiNext
+    stocks above a price floor, after PIT size/liquidity/volatility/industry
+    neutralisation, with parameter sensitivity and matched-random controls?
+    2016-2025 exploratory.
+  tags:
+    - phase4_1
+    - generic_engine
+    - blind_test
+    - round2
+    - exploratory
+    - overnight_intraday
+  parent_research: null
+  created_at: "2026-12-28"
+spec:
+  question: >-
+    Among liquid SH/SZ main-board and ChiNext stocks above a price floor, does the
+    trailing 20-day cross-sectional spread between average overnight returns
+    (open vs prior close) and average intraday returns (close vs same-day open)
+    predict subsequent cross-sectional returns — with the overnight-gap
+    sentiment/attention hypothesis predicting that high overnight-minus-intraday
+    returns precede lower future returns — and does any relation survive PIT
+    market-cap, liquidity, volatility and CSRC industry neutralisation as well as
+    window, portfolio and liquidity parameter sensitivity?
+  hypothesis: >-
+    H1: a high trailing 20-day overnight-minus-intraday mean return spread (tug_20)
+    predicts lower subsequent 5-day returns (negative Rank IC), consistent with
+    overnight-gap retail sentiment/attention overpricing and subsequent reversal;
+    H2: the negative relation survives PIT log_market_cap, amount_mean_20 and CSRC
+    industry neutralisation and remains incremental after adding volatility_20
+    (i.e. is not merely the low-volatility anomaly); H3: a low-tug long-only
+    equal-weight top30 weekly portfolio is robust across 20/60-day windows,
+    top_n 15/30 and liquidity floors 20m/50m and differs from the overnight-only
+    and intraday-only component controls and matched-random controls after costs.
+  null_hypothesis: >-
+    The overnight-minus-intraday return spread has zero cross-sectional Rank IC
+    after size/liquidity/industry/volatility controls, and a low-tug long-only
+    portfolio earns no significant net excess return after costs relative to
+    theoretical EW, index and matched-random benchmarks and component controls.
+  economic_rationale: >-
+    Overnight and intraday returns are shaped by different investor clienteles and
+    information flows: overnight gaps absorb after-hours news and opening retail
+    attention/sentiment, while intraday returns reflect continuous institutional
+    trading and liquidity provision. Sentiment-driven overnight price pressure can
+    overprice stocks, so stocks whose recent gains are concentrated overnight
+    relative to intraday may subsequently reverse. This open-to-open vs open-to-close
+    decomposition is a different construct from low volatility (003), price-volume
+    correlation (004), Amihud illiquidity (005), reversal+momentum (006), low amount
+    (001), single vs multi-factor (002) and round-1 upside/downside volatility
+    asymmetry (which uses signed semivariances of close-to-close returns, not the
+    open/close decomposition). Price, liquidity and board floors reduce
+    microstructure/shell noise; PIT size/liquidity/volatility/industry controls and
+    component-leg controls test whether any relation is independent and not
+    mechanical.
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_2718f96460ed
+    start: "2016-01-01"
+    end: "2025-12-31"
+    warmup_days: 400
+    markets: [SH, SZ]
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets: [SH, SZ]
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+    min_price: 5.0
+    min_avg_amount_20: 20000000.0
+    boards: [main, chinext]
+  features:
+    tug_20:
+      expr: >-
+        subtract(rolling_mean(subtract(divide(adj_open, lag(close, 1)), 1), 20),
+        rolling_mean(subtract(divide(close, adj_open), 1), 20))
+      description: >-
+        20-day mean overnight return (adj_open/lag(adjusted_close,1)-1) minus 20-day
+        mean intraday return (adjusted_close/adj_open-1); positive = gains
+        concentrated overnight relative to intraday.
+    tug_60:
+      expr: >-
+        subtract(rolling_mean(subtract(divide(adj_open, lag(close, 1)), 1), 60),
+        rolling_mean(subtract(divide(close, adj_open), 1), 60))
+      description: "60-day overnight-minus-intraday mean return spread (window sensitivity)."
+    overnight_20:
+      expr: "rolling_mean(subtract(divide(adj_open, lag(close, 1)), 1), 20)"
+      description: "20-day mean overnight gap return (component control leg)."
+    intraday_20:
+      expr: "rolling_mean(subtract(divide(close, adj_open), 1), 20)"
+      description: "20-day mean intraday open-to-close return (component control leg)."
+  transformations:
+    - op: neutralize
+      input: tug_20
+      controls: [log_market_cap, amount_mean_20, industry]
+      include_industry: true
+      output: tug_20_style
+      rank: true
+      min_names: 50
+      description: >-
+        PIT rank-OLS residual of tug_20 on log_market_cap, amount_mean_20 and CSRC
+        industry dummies (primary).
+    - op: market_cap_neutralize
+      input: tug_20
+      output: tug_20_cap_neutral
+      rank: true
+      min_names: 50
+    - op: industry_neutralize
+      input: tug_20
+      output: tug_20_industry_neutral
+      rank: true
+      min_names: 50
+    - op: neutralize
+      input: tug_20
+      controls: [log_market_cap, amount_mean_20, volatility_20, industry]
+      include_industry: true
+      output: tug_20_style_vol
+      rank: true
+      min_names: 50
+      description: >-
+        Style-neutral residual with volatility_20 added (incremental-over-low-vol
+        control).
+    - op: neutralize
+      input: tug_60
+      controls: [log_market_cap, amount_mean_20, industry]
+      include_industry: true
+      output: tug_60_style
+      rank: true
+      min_names: 50
+    - op: neutralize
+      input: overnight_20
+      controls: [log_market_cap, amount_mean_20, industry]
+      include_industry: true
+      output: overnight_20_style
+      rank: true
+      min_names: 50
+    - op: neutralize
+      input: intraday_20
+      controls: [log_market_cap, amount_mean_20, industry]
+      include_industry: true
+      output: intraday_20_style
+      rank: true
+      min_names: 50
+  signals:
+    primary:
+      feature: tug_20_style
+      direction: ascending
+  portfolio:
+    method: top_n
+    top_n: 30
+    weighting: equal_weight
+    rebalance: weekly
+    max_weight: 0.10
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    max_participation: 0.1
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+    - theoretical_equal_weight
+    - csi500
+    - name: random_top_n
+      top_n: 30
+      seed: 0
+    - name: deterministic_nearest_match
+      match_variables: [market_cap, industry, amount_mean_20]
+      target_feature: tug_20
+      max_distance: 0.25
+      top_n: 30
+      seed: 0
+    - name: randomized_matched_sampling
+      match_variables: [market_cap, industry, amount_mean_20]
+      target_feature: tug_20
+      max_distance: 0.25
+      top_n: 30
+      seed: 0
+      sampling: random_eligible
+    - name: randomized_matched_sampling
+      match_variables: [market_cap, industry, amount_mean_20]
+      target_feature: tug_20
+      max_distance: 0.25
+      top_n: 30
+      seed: 1
+      sampling: random_eligible
+  experiments:
+    type: parameter_sensitivity
+    baseline: {}
+    variations:
+      - name: tug_20_raw
+        overrides:
+          signals:
+            primary:
+              feature: tug_20
+              direction: ascending
+      - name: tug_20_cap_neutral
+        overrides:
+          signals:
+            primary:
+              feature: tug_20_cap_neutral
+              direction: ascending
+      - name: tug_20_industry_neutral
+        overrides:
+          signals:
+            primary:
+              feature: tug_20_industry_neutral
+              direction: ascending
+      - name: tug_20_style_vol
+        overrides:
+          signals:
+            primary:
+              feature: tug_20_style_vol
+              direction: ascending
+      - name: tug_60_style
+        overrides:
+          signals:
+            primary:
+              feature: tug_60_style
+              direction: ascending
+      - name: overnight_20_style
+        overrides:
+          signals:
+            primary:
+              feature: overnight_20_style
+              direction: ascending
+      - name: intraday_20_style
+        overrides:
+          signals:
+            primary:
+              feature: intraday_20_style
+              direction: ascending
+      - name: tug_20_top15
+        overrides:
+          portfolio:
+            top_n: 15
+      - name: tug_20_liquid50m
+        overrides:
+          universe:
+            min_avg_amount_20: 50000000.0
+    periods:
+      - name: full
+        start: "2016-01-01"
+        end: "2025-12-31"
+      - name: aligned
+        start: "2019-07-08"
+        end: "2025-12-31"
+  validation:
+    walk_forward:
+      enabled: false
+      train_years: 3
+      validation_months: 6
+      test_months: 6
+      step_months: 6
+      embargo_days: 5
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics:
+    - rank_ic
+    - ic
+    - icir
+    - hac_t
+    - quantile_analysis
+    - multiple_testing
+    - bootstrap
+    - permutation_test
+  attribution:
+    enabled: true
+    style_controls:
+      - log_market_cap
+      - log_float_market_cap
+      - amount_mean_20
+      - volatility_20
+      - momentum_20
+      - reversal_20
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates:
+    - all
+  acceptance_criteria:
+    - metric: analytics.tug_20_style.ic.rank_ic.hac_t
+      op: "<="
+      value: -2.0
+      period: full
+      description: >-
+        Pre-registered primary: style-neutral 20d overnight-minus-intraday spread
+        RankIC HAC t <= -2 (full 2016-2025).
+    - metric: analytics.tug_20_style.ic.rank_ic.hac_t
+      op: "<="
+      value: -2.0
+      period: aligned
+      description: >-
+        Pre-registered primary: style-neutral 20d spread RankIC HAC t <= -2
+        (aligned 2019-07..2025-12).
+    - metric: analytics.tug_20_style_vol.ic.rank_ic.hac_t
+      op: "<="
+      value: -2.0
+      period: full
+      description: >-
+        Pre-registered H2 incremental control: style+volatility-neutral 20d spread
+        RankIC HAC t <= -2 (full), i.e. not merely total low volatility.
+    - >-
+      Secondary: compare 20/60d windows, raw/cap/industry/style/style+vol
+      neutralisation, overnight-only and intraday-only component controls, top_n
+      15/30, liquidity floor 20m/50m, matched-random controls and quantile group
+      monotonicity.
+  rejection_criteria:
+    - metric: analytics.tug_20_style.ic.rank_ic.hac_t
+      op: ">"
+      value: -2.0
+      period: aligned
+      description: >-
+        Reject the overnight-sentiment reversal claim if aligned style-neutral
+        RankIC HAC t is not <= -2.
+    - >-
+      Reject an independent overnight-sentiment claim if the sign is unstable
+      across 20/60d windows, decomposition legs or neutralisation levels; if
+      quantile groups are non-monotone; if the effect vanishes after adding the
+      volatility_20 control; or if the long-only low-tug portfolio fails to beat
+      theoretical EW and matched-random controls after costs.
+  resources:
+    max_experiments: 24
+    max_total_backtests: 60
+    threads: 1
+    memory_budget_mb: 0
+    timeout_seconds: 0
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats: [html, markdown, json]
+    title: "Blind Test R2 — Overnight vs Intraday Return Decomposition"
+    note: >-
+      2016-2025 and 2019-07..2025-12 history was already viewed in earlier phases ->
+      EXPLORATORY only; no true OOS or prospective claim (true prospective shadow
+      records = 0). Question, hypotheses, acceptance/rejection criteria and parameter
+      ranges were pre-registered in this spec before running; all variants and
+      failures are retained. Universe uses engine-supported filters (markets SH/SZ,
+      boards main+chinext, min_price 5, min_avg_amount_20 20m, min_listing_days 250);
+      no selection-layer market-cap mask is used, so the theoretical EW benchmark and
+      its cross-validation share the engine universe. Data version dv_2718f96460ed.
+      Known data gaps: ST history legacy SZSE-only (SH/BJ unknown kept in research
+      mode), PIT CSRC industry coverage limited early, float shares for delisted
+      SH/SZ are estimated overlay (never official), historical limit prices,
+      opening-auction volume, delisting announcement dates and calibrated impact
+      unavailable. Not investment advice.

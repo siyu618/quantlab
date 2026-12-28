@@ -182,3 +182,30 @@ Severity scale: P0 = critical (invalidates results/claims); P1 = major correctne
 3. **Minor/cleanup (P3)**: F11 warnings/CLI JSON fragility; F12 dead `_classify`; F13 failed-record caching; F14 tests for DIFFERENT/NUMERICALLY_EQUIVALENT, universe/period cache invalidation, multi-period report; F15 industry-unknown encoding consistency.
 
 Because fixes touch frozen `src/quantlab/**` and `scripts/**`, they require a new freeze commit + recomputed source hash; after fixes, at minimum re-run migration parity, 003–006/blind regression and ideally a fresh independent blind check. No finding invalidates the exploratory nature/negative H3 conclusion of the delivered studies, and no fabricated results or hidden dispatch were found.
+
+---
+
+## Coordinator resolution addendum (post-review fixes, freeze #2)
+
+The findings above were reviewed by the implementation coordinator. Fixes were applied in commit
+`4b29528` and re-frozen as source hash
+`18bc9e775373ca135e4b8b35a85ecddb8b53e988c207a63484b411ac0beaac60`; the round-1 blind question was
+archived as superseded and a **brand-new** round-2 blind test (`blind_test_r2_overnight_intraday`)
+passed with source hash unchanged before/after. Resolution:
+
+- **F1, F2, F3 (P1)**: fixed (report benchmark/multi-period wiring; universe+periods in transform and
+  analytics cache keys; universe-filter-aware independent theoretical EW; cross-validation PASS on
+  custom-universe round-2). Tests added; 001/002/003–006 artifacts regenerated with fixed code.
+- **F4, F5, F6, F8, F9 (most), F10, F11 (expression warnings), F12, F13, F15**: fixed or improved as
+  detailed in `docs/PHASE4_1_RESULTS.md` §2/§6; benchmark tables regenerated; migration benchmark
+  checks numerically verified (incl. seed3).
+- **F7**: round-1 report retained as `docs/research/blind_test_report_round1_superseded.md`; round-2
+  report replaces `docs/research/blind_test_report.md`.
+- **F14**: added multi-period report, report benchmark wiring, universe/period cache invalidation and
+  compare-record classification tests; full end-to-end real-artifact DIFFERENT/NUMERICALLY_EQUIVALENT
+  reproduce tests remain a small gap.
+- **Residual known items (documented honestly)**: QG `benchmark_validity` evidence status-key mismatch
+  (WARNING despite PASS cross-validation), aligned-period cross-validation absent for multi-period
+  baselines, report matched-random seed naming collapse, occasional NumPy empty-slice warning, and
+  variant universe overrides not re-neutralising transforms in the variant cross-section. None block
+  the generic engine, blind test, or the exploratory conclusions.
