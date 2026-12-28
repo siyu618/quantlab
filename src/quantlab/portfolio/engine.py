@@ -661,6 +661,7 @@ def run_portfolio_backtest(
     factor_reference: dict[str, Any] | None = None,
     trading_status_history: pl.DataFrame | None = None,
     factor_panel_override: pl.DataFrame | None = None,
+    target_weight_panel: pl.DataFrame | None = None,
 ) -> PortfolioBacktestResult:
     t_start = time.perf_counter()
     timings: dict[str, float] = {}
@@ -1069,6 +1070,27 @@ def run_portfolio_backtest(
     if not plans:
         notes.append("No rebalance execution dates were scheduled in the window.")
     signal_dates = sorted({p.signal_date for p in plans})
+    # Phase 3.5: pre-indexed PIT target-weight panel (date = signal date).
+    target_weights_by_date: dict[dt.date, dict[str, float]] = {}
+    if target_weight_panel is not None and target_weight_panel.height:
+        twp = target_weight_panel
+        required_cols = {"date", "symbol", "target_weight"}
+        if not required_cols <= set(twp.columns):
+            raise BacktestError(
+                "target_weight_panel must contain date, symbol, target_weight"
+            )
+        for rec in twp.select(
+            pl.col("date").cast(pl.Date),
+            pl.col("symbol").cast(pl.String),
+            pl.col("target_weight").cast(pl.Float64),
+        ).to_dicts():
+            d = rec["date"]
+            if not isinstance(d, dt.date):
+                continue
+            w = rec["target_weight"]
+            if w is None or not np.isfinite(float(w)) or float(w) <= 0:
+                continue
+            target_weights_by_date.setdefault(d, {})[str(rec["symbol"])] = float(w)
 
     # ---------------------------------------- signal-date snapshot & factor
     t0 = time.perf_counter()
@@ -1799,6 +1821,45 @@ def run_portfolio_backtest(
                             "selected_count": n_sel,
                         }
                     )
+            else:
+                sel_weights = np.array([], dtype=np.float64)
+        elif spec.selection_mode == "weight_panel":
+            eligible_plan = int(allowed.sum())
+            wmap = target_weights_by_date.get(plan.signal_date, {})
+            if candidates_plan and wmap:
+                cand_cols = universe_cols[allowed]
+                keep_cols = []
+                keep_w = []
+                for c in cand_cols:
+                    sym = symbols[int(c)]
+                    if sym in wmap and wmap[sym] > 0:
+                        keep_cols.append(int(c))
+                        keep_w.append(float(wmap[sym]))
+                if keep_cols:
+                    order = sorted(range(len(keep_cols)), key=lambda i: (-keep_w[i], keep_cols[i]))
+                    sel_cols = np.asarray([keep_cols[i] for i in order], dtype=np.int64)
+                    sel_weights = np.asarray([keep_w[i] for i in order], dtype=np.float64)
+                    n_sel = len(sel_cols)
+                    for rank_i, (c, w) in enumerate(
+                        zip(sel_cols, sel_weights, strict=True), start=1
+                    ):
+                        c_int = int(c)
+                        selection_info[c_int] = (float(w), None, rank_i)
+                        sel_signal_rows.append(
+                            {
+                                "date": plan.signal_date,
+                                "execution_date": plan.date,
+                                "symbol": symbols[c_int],
+                                "factor": None,
+                                "factor_value": None,
+                                "rank": rank_i,
+                                "selected": True,
+                                "target_weight": float(w),
+                                "candidates": candidates_plan,
+                                "eligible": eligible_plan,
+                                "selected_count": n_sel,
+                            }
+                        )
             else:
                 sel_weights = np.array([], dtype=np.float64)
         else:  # custom_weights

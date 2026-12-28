@@ -55,23 +55,38 @@ class BatchTask:
     seed: int | None = None
     tags: dict[str, Any] = field(default_factory=dict)
     factor_override_panel: pl.DataFrame | None = None
+    target_weight_panel: pl.DataFrame | None = None
     override_id: str = ""
 
     @property
     def override_hash(self) -> str:
-        if self.factor_override_panel is None:
-            return ""
-        frame = self.factor_override_panel.select(
-            pl.col("symbol").cast(pl.String),
-            pl.col("date").cast(pl.Date),
-            pl.col("factor_value").cast(pl.Float64),
-        ).sort(["symbol", "date"])
         h = hashlib.sha256()
-        h.update(str(frame.height).encode("utf-8"))
-        if frame.height:
-            row_hashes = frame.hash_rows(seed=0)
-            h.update(row_hashes.to_numpy().tobytes())
-        return h.hexdigest()[:16]
+        any_frame = False
+        if self.factor_override_panel is not None:
+            frame = self.factor_override_panel.select(
+                pl.col("symbol").cast(pl.String),
+                pl.col("date").cast(pl.Date),
+                pl.col("factor_value").cast(pl.Float64),
+            ).sort(["symbol", "date"])
+            h.update(b"factor:")
+            h.update(str(frame.height).encode("utf-8"))
+            if frame.height:
+                row_hashes = frame.hash_rows(seed=0)
+                h.update(row_hashes.to_numpy().tobytes())
+            any_frame = True
+        if self.target_weight_panel is not None:
+            frame = self.target_weight_panel.select(
+                pl.col("symbol").cast(pl.String),
+                pl.col("date").cast(pl.Date),
+                pl.col("target_weight").cast(pl.Float64),
+            ).sort(["symbol", "date"])
+            h.update(b"weights:")
+            h.update(str(frame.height).encode("utf-8"))
+            if frame.height:
+                row_hashes = frame.hash_rows(seed=0)
+                h.update(row_hashes.to_numpy().tobytes())
+            any_frame = True
+        return h.hexdigest()[:16] if any_frame else ""
 
     @property
     def config_hash(self) -> str:
@@ -144,6 +159,7 @@ class BatchContext:
         warmup_calendar_days: int = 250,
         benchmark_index: str = "000905",
         universe_symbols: tuple[str, ...] = (),
+        float_shares_overlay: pl.DataFrame | None = None,
     ) -> None:
         t0 = time.perf_counter()
         self.store = store
@@ -151,6 +167,7 @@ class BatchContext:
         self.end_date = end_date
         self.warmup_calendar_days = int(warmup_calendar_days)
         self.benchmark_index = benchmark_index
+        self.float_shares_overlay = float_shares_overlay
         self.portal = DataPortal(store)
         self.inputs = self.portal.load_portfolio_inputs(
             start_date=start_date,
@@ -207,9 +224,14 @@ class BatchContext:
         if self._share_capital is None:
             self._share_capital = self.portal.share_capital(symbols)
         if need_float_daily and self._float_shares_daily is None:
-            self._float_shares_daily = self.portal.float_shares_daily(
+            fsd = self.portal.float_shares_daily(
                 symbols, self.inputs.warmup_start, self.end_date
             )
+            if self.float_shares_overlay is not None and getattr(self.float_shares_overlay, "height", 0):
+                from quantlab.data.remediation import merge_float_overlay
+
+                fsd = merge_float_overlay(fsd, self.float_shares_overlay)
+            self._float_shares_daily = fsd
         ref: dict[str, Any] = {
             "share_capital": self._share_capital,
             "float_shares_daily": (
@@ -238,6 +260,7 @@ class BatchContext:
         factor_window_mode: str = "trading_days",
         factor_max_calendar_span: int | None = None,
         factor_override_panel: pl.DataFrame | None = None,
+        target_weight_panel: pl.DataFrame | None = None,
     ):
         """Run one backtest using shared caches; returns the engine result."""
         prepared, prep_stats, prep_notes = self._prepared(config)
@@ -300,6 +323,7 @@ class BatchContext:
             factor_reference=factor_reference,
             trading_status_history=trading_status,
             factor_panel_override=factor_override_panel,
+            target_weight_panel=target_weight_panel,
         )
 
 
@@ -549,6 +573,7 @@ class BatchJobRunner:
                         factor_window_mode=task.factor_window_mode,
                         factor_max_calendar_span=task.factor_max_calendar_span,
                         factor_override_panel=task.factor_override_panel,
+                        target_weight_panel=task.target_weight_panel,
                     )
                     elapsed = time.perf_counter() - t0
                     err = None

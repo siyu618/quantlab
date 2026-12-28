@@ -300,7 +300,13 @@ def _config_factor_names(config: PortfolioConfig) -> list[str]:
     return names
 
 
-def _portal_factor_reference(portal: DataPortal, inputs: Any, config: PortfolioConfig) -> dict[str, Any] | None:
+def _portal_factor_reference(
+    portal: DataPortal,
+    inputs: Any,
+    config: PortfolioConfig,
+    *,
+    float_shares_overlay: pl.DataFrame | None = None,
+) -> dict[str, Any] | None:
     ref_kinds = {
         "market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap",
         "float_ratio", "restricted_ratio", "share_change_60d", "listing_age",
@@ -321,6 +327,10 @@ def _portal_factor_reference(portal: DataPortal, inputs: Any, config: PortfolioC
         if need_float
         else pl.DataFrame()
     )
+    if need_float and float_shares_overlay is not None and getattr(float_shares_overlay, "height", 0):
+        from quantlab.data.remediation import merge_float_overlay
+
+        float_daily = merge_float_overlay(float_daily, float_shares_overlay)
     ref = {
         "share_capital": portal.share_capital(symbols),
         "float_shares_daily": float_daily,
@@ -348,6 +358,8 @@ def run_portfolio_from_store(
     factor_window_mode: str = "valid_observations",
     factor_max_calendar_span: int | None = None,
     factor_override_panel: pl.DataFrame | None = None,
+    float_shares_overlay: pl.DataFrame | None = None,
+    target_weight_panel: pl.DataFrame | None = None,
 ) -> PortfolioRunResult:
     started_at = now_iso()
     wall_t0 = time.perf_counter()
@@ -363,7 +375,9 @@ def run_portfolio_from_store(
     # historical ST intervals must reach the engine for standalone runs too —
     # BatchContext already wires these, but the single-run path previously
     # passed neither, leaving market-cap factor strategies with an empty panel.
-    factor_reference = _portal_factor_reference(portal, inputs, config)
+    factor_reference = _portal_factor_reference(
+        portal, inputs, config, float_shares_overlay=float_shares_overlay
+    )
     trading_status = (
         portal.trading_status_history(inputs.universe["symbol"].to_list())
         if str(getattr(config, "st_data_source", "legacy")) != "legacy"
@@ -402,6 +416,7 @@ def run_portfolio_from_store(
         factor_reference=factor_reference,
         trading_status_history=trading_status,
         factor_panel_override=factor_override_panel,
+        target_weight_panel=target_weight_panel,
     )
     created_at = now_iso()
     if run_id is None:

@@ -253,6 +253,19 @@ STRATEGY_SPECS: dict[str, StrategySpec] = {
         default_top_n=30,
         default_window=0,
     ),
+    "optimized_weights": StrategySpec(
+        name="optimized_weights",
+        description=(
+            "Portfolio-optimization strategy: use precomputed PIT per-signal-date target "
+            "weights supplied through target_weight_panel (Phase 3.5 optimizer output); "
+            "execution, costs, lots, limits and accounting are handled by the shared engine."
+        ),
+        factor=None,
+        direction="equal",
+        selection_mode="weight_panel",
+        default_top_n=0,
+        default_window=0,
+    ),
 }
 
 STRATEGY_ALIASES: dict[str, str] = {
@@ -299,6 +312,8 @@ STRATEGY_ALIASES: dict[str, str] = {
     "random_weekly": "random_selection",
     "random_buy_hold": "random_buy_and_hold",
     "buy_and_hold_random": "random_buy_and_hold",
+    "optimized_weights": "optimized_weights",
+    "weight_panel": "optimized_weights",
     "high_vol": "high_volatility",
     "low_liq": "low_liquidity",
     "high_liq": "high_liquidity",

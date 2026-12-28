@@ -282,6 +282,7 @@ def load_research_panel(
     label_buffer_days: int = 40,
     symbols_filter: tuple[str, ...] = (),
     progress: Any = None,
+    float_shares_overlay: pl.DataFrame | None = None,
 ) -> LLResearchPanel:
     def log(msg: str) -> None:
         if progress is not None:
@@ -436,6 +437,10 @@ def load_research_panel(
     log("loading PIT share capital / float shares")
     share_cap = portal.share_capital(symbols)
     fsd = portal.float_shares_daily(symbols, warmup_start, label_end)
+    if float_shares_overlay is not None and getattr(float_shares_overlay, "height", 0):
+        from quantlab.data.remediation import merge_float_overlay
+
+        fsd = merge_float_overlay(fsd, float_shares_overlay)
     reference = {
         "prepared": prepared,
         "share_capital": share_cap,
