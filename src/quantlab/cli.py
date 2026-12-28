@@ -6118,6 +6118,831 @@ def artifact_verify_cmd(
         env.emit(env.fail(env.ErrorCode.INTERNAL, str(exc)), as_json=as_json)
 
 
+# ------------------------------------------------ Phase 5 paper research CLI
+paper_app = typer.Typer(help="Paper research pipeline: registry, reader/evidence, understanding, formulas, planner, Spec V2, reports.", no_args_is_help=True)
+knowledge_app = typer.Typer(help="Paper knowledge base queries (local SQLite, no vector DB).", no_args_is_help=True)
+app.add_typer(paper_app, name="paper")
+app.add_typer(knowledge_app, name="knowledge")
+
+
+def _csv_list(val: str | None) -> list[str]:
+    if not val:
+        return []
+    return [x.strip() for x in val.split(",") if x.strip()]
+
+
+@paper_app.command("import")
+def paper_import_cmd(
+    ctx: typer.Context,
+    file: Path | None = typer.Option(None, "--file", "-f", help="Local PDF full text (stored under artifacts/papers/files; never committed)."),
+    paper_id: str | None = typer.Option(None, "--paper-id"),
+    title: str | None = typer.Option(None, "--title"),
+    authors: str | None = typer.Option(None, "--authors", help="Comma-separated author names."),
+    year: int | None = typer.Option(None, "--year"),
+    journal: str | None = typer.Option(None, "--journal"),
+    doi: str | None = typer.Option(None, "--doi"),
+    arxiv_id: str | None = typer.Option(None, "--arxiv-id"),
+    ssrn_id: str | None = typer.Option(None, "--ssrn-id"),
+    source_url: str | None = typer.Option(None, "--source-url"),
+    publication_version: str | None = typer.Option(None, "--publication-version", help="published|working_paper|working_paper_preprint|preprint|other"),
+    abstract: str | None = typer.Option(None, "--abstract"),
+    keywords: str | None = typer.Option(None, "--keywords"),
+    research_topics: str | None = typer.Option(None, "--research-topics"),
+    asset_class: str | None = typer.Option(None, "--asset-class"),
+    market: str | None = typer.Option(None, "--market"),
+    sample_period: str | None = typer.Option(None, "--sample-period"),
+    data_sources: str | None = typer.Option(None, "--data-sources"),
+    license: str | None = typer.Option(None, "--license"),
+    fetch_metadata: str | None = typer.Option(None, "--fetch-metadata", help="Explicit network metadata lookup: crossref|openalex (no full-text download)."),
+    notes: str | None = typer.Option(None, "--notes"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Import paper metadata and/or local PDF (idempotent; dedupe by DOI/hash/title similarity)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.registry import PaperRegistry
+
+    state = _state(ctx)
+    try:
+        reg = PaperRegistry(state.store())
+        res = reg.import_paper(
+            file_path=file, paper_id=paper_id, title=title, authors=_csv_list(authors) or None,
+            publication_year=year, journal=journal, doi=doi, arxiv_id=arxiv_id, ssrn_id=ssrn_id,
+            source_url=source_url, publication_version=publication_version, abstract=abstract,
+            keywords=_csv_list(keywords) or None, research_topics=_csv_list(research_topics) or None,
+            asset_class=asset_class, market=market, sample_period=sample_period,
+            data_sources=_csv_list(data_sources) or None, license=license,
+            fetch_metadata=fetch_metadata, notes=notes,
+        )
+        payload = env.ok(
+            f"paper {res['paper_id']} {'duplicate' if res.get('duplicate') else 'imported'}"
+            + (f" ({res.get('dedupe_reason')})" if res.get("duplicate") else ""),
+            status="duplicate" if res.get("duplicate") else "imported",
+            metrics={"created": res.get("created"), "duplicate": res.get("duplicate"), "title_similarity": res.get("title_similarity")},
+            artifacts={"registry_db": str(reg.db_path), "local_file": (res.get("paper") or {}).get("local_file")},
+            paper=res.get("paper"), result={k: v for k, v in res.items() if k != "paper"},
+        )
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc)), as_json=as_json)
+
+
+@paper_app.command("list")
+def paper_list_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """List registered papers."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.registry import PaperRegistry
+
+    state = _state(ctx)
+    reg = PaperRegistry(state.store())
+    papers = reg.list_papers()
+    if as_json:
+        env.emit(env.ok(f"{len(papers)} paper(s)", metrics={"n_papers": len(papers)}, papers=papers), as_json=True)
+    else:
+        tbl = Table("paper_id", "year", "title", "extraction", "replication")
+        for p in papers:
+            tbl.add_row(str(p["paper_id"]), str(p.get("publication_year") or ""), str(p.get("title") or "")[:60], str(p.get("extraction_status")), str(p.get("replication_status")))
+        console.print(tbl)
+
+
+@paper_app.command("show")
+def paper_show_cmd(ctx: typer.Context, paper_id: str = typer.Option(..., "--paper-id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show one paper record (metadata, versions, statuses)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.registry import PaperRegistry
+
+    try:
+        reg = PaperRegistry(_state(ctx).store())
+        p = reg.get_paper(paper_id)
+        if p is None:
+            raise KeyError(f"unknown paper {paper_id}")
+        env.emit(env.ok(f"{paper_id}: {p.get('title')}", paper=p, versions=reg.list_versions(paper_id)), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.SPEC_NOT_FOUND, str(exc)), as_json=as_json)
+
+
+@paper_app.command("search")
+def paper_search_cmd(ctx: typer.Context, query: str = typer.Option("", "--query", "-q"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Search papers by title/abstract/keywords/topics/authors."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.registry import PaperRegistry
+
+    reg = PaperRegistry(_state(ctx).store())
+    res = reg.search(query)
+    env.emit(env.ok(f"{len(res)} match(es) for {query!r}", metrics={"n_results": len(res)}, results=res), as_json=as_json)
+
+
+@paper_app.command("inspect")
+def paper_inspect_cmd(ctx: typer.Context, paper_id: str = typer.Option(..., "--paper-id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Inspect paper file/versions/evidence/extracted artifacts."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.registry import PaperRegistry
+
+    try:
+        reg = PaperRegistry(_state(ctx).store())
+        info = reg.inspect(paper_id)
+        env.emit(env.ok(
+            f"paper {paper_id}: file={info['local_file_exists']} evidence={info['n_evidence']} extraction={info['paper'].get('extraction_status')}",
+            metrics={"local_file_exists": info["local_file_exists"], "n_evidence": info["n_evidence"], "file_size_bytes": info["local_file_size_bytes"]},
+            **info,
+        ), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.SPEC_NOT_FOUND, str(exc)), as_json=as_json)
+
+
+@paper_app.command("versions")
+def paper_versions_cmd(ctx: typer.Context, paper_id: str = typer.Option(..., "--paper-id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List linked versions (published/working paper/revisions) for a paper."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.registry import PaperRegistry
+
+    try:
+        reg = PaperRegistry(_state(ctx).store())
+        if reg.get_paper(paper_id) is None:
+            raise KeyError(f"unknown paper {paper_id}")
+        vers = reg.list_versions(paper_id)
+        env.emit(env.ok(f"{paper_id}: {len(vers)} version(s)", metrics={"n_versions": len(vers)}, versions=vers), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.SPEC_NOT_FOUND, str(exc)), as_json=as_json)
+
+
+@paper_app.command("status")
+def paper_status_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Paper registry status summary (extraction/replication counts)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.registry import PaperRegistry
+
+    reg = PaperRegistry(_state(ctx).store())
+    summary = reg.status_summary()
+    env.emit(env.ok(
+        f"papers={summary['n_papers']} with_file={summary['n_with_local_file']} extraction={summary['by_extraction_status']} replication={summary['by_replication_status']}",
+        status="ok",
+        metrics={"n_papers": summary["n_papers"], "n_with_local_file": summary["n_with_local_file"]},
+        **summary,
+    ), as_json=as_json)
+
+
+@paper_app.command("extract")
+def paper_extract_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    pages: str | None = typer.Option(None, "--pages", help="Comma-separated page numbers (default all)."),
+    force: bool = typer.Option(False, "--force"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Extract PDF pages/text/sections/tables/equation candidates/references with quality flags."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.reader import PaperReader
+
+    try:
+        reader = PaperReader(_state(ctx).store())
+        page_list = [int(x) for x in pages.split(",") if x.strip()] if pages else None
+        res = reader.extract(paper_id, pages=page_list, force=force)
+        env.emit(env.ok(
+            f"extract {paper_id}: status={res.get('extraction_status')} pages={res.get('page_count')} tables={len(res.get('tables') or [])} eq_candidates={res.get('quality', {}).get('n_equation_candidates')}",
+            status=str(res.get("extraction_status") or "unknown").lower(),
+            metrics={"page_count": res.get("page_count"), "n_tables": len(res.get("tables") or []), "n_equation_candidates": (res.get("quality") or {}).get("n_equation_candidates")},
+            **res,
+        ), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.DATA_UNAVAILABLE, str(exc)), as_json=as_json)
+
+
+@paper_app.command("sections")
+def paper_sections_cmd(ctx: typer.Context, paper_id: str = typer.Option(..., "--paper-id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List detected sections (heuristic, evidence-tracked)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.reader import PaperReader
+
+    try:
+        secs = PaperReader(_state(ctx).store()).sections(paper_id)
+        env.emit(env.ok(f"{paper_id}: {len(secs)} section(s)", metrics={"n_sections": len(secs)}, sections=secs), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.DATA_UNAVAILABLE, str(exc)), as_json=as_json)
+
+
+@paper_app.command("read")
+def paper_read_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    page: int | None = typer.Option(None, "--page"),
+    section: str | None = typer.Option(None, "--section"),
+    max_chars: int = typer.Option(6000, "--max-chars"),
+    offset: int = typer.Option(0, "--offset"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Read paper content by page or section with bounded output (never dump whole paper)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.reader import PaperReader
+
+    try:
+        res = PaperReader(_state(ctx).store()).read(paper_id, page=page, section=section, max_chars=max_chars, offset=offset)
+        env.emit(env.ok(
+            f"read {paper_id} {res['scope']} chars={res['returned_chars']}/{res['n_chars']} truncated={res['truncated']}",
+            metrics={"returned_chars": res["returned_chars"], "n_chars": res["n_chars"], "truncated": res["truncated"]},
+            **res,
+        ), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.DATA_UNAVAILABLE, str(exc)), as_json=as_json)
+
+
+@paper_app.command("tables")
+def paper_tables_cmd(ctx: typer.Context, paper_id: str = typer.Option(..., "--paper-id"), page: int | None = typer.Option(None, "--page"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List extracted tables (with page/table number/source hash)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.reader import PaperReader
+
+    try:
+        tabs = PaperReader(_state(ctx).store()).tables(paper_id, page=page)
+        env.emit(env.ok(f"{paper_id}: {len(tabs)} table(s)", metrics={"n_tables": len(tabs)}, tables=tabs), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.DATA_UNAVAILABLE, str(exc)), as_json=as_json)
+
+
+@paper_app.command("equations")
+def paper_equations_cmd(ctx: typer.Context, paper_id: str = typer.Option(..., "--paper-id"), page: int | None = typer.Option(None, "--page"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List equation localization candidates (heuristic; verify on rendered page)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.reader import PaperReader
+
+    try:
+        res = PaperReader(_state(ctx).store()).equations(paper_id, page=page)
+        env.emit(env.ok(f"{paper_id}: {res['n_candidates']} equation candidate(s) (heuristic)", metrics={"n_candidates": res["n_candidates"]}, **res), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.DATA_UNAVAILABLE, str(exc)), as_json=as_json)
+
+
+@paper_app.command("render")
+def paper_render_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    page: int = typer.Option(..., "--page"),
+    output: Path | None = typer.Option(None, "--output"),
+    scale: float = typer.Option(2.0, "--scale"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Render a page to PNG for visual verification of formulas/tables (agent vision / OCR)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.reader import PaperReader
+
+    try:
+        res = PaperReader(_state(ctx).store()).render_page(paper_id, page, output=output, scale=scale)
+        env.emit(env.ok(f"rendered {paper_id} page {page} -> {res['output']}", artifacts={"image": res["output"]}, **res), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.DATA_UNAVAILABLE, str(exc)), as_json=as_json)
+
+
+@paper_app.command("references")
+def paper_references_cmd(ctx: typer.Context, paper_id: str = typer.Option(..., "--paper-id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List heuristic reference entries extracted from the References section."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.reader import PaperReader
+
+    try:
+        refs = PaperReader(_state(ctx).store()).references(paper_id)
+        env.emit(env.ok(f"{paper_id}: {len(refs)} reference entry candidate(s)", metrics={"n_references": len(refs)}, references=refs), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.DATA_UNAVAILABLE, str(exc)), as_json=as_json)
+
+
+@paper_app.command("evidence")
+def paper_evidence_cmd(
+    ctx: typer.Context,
+    paper_id: str | None = typer.Option(None, "--paper-id"),
+    evidence_type: str | None = typer.Option(None, "--type"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """List paper evidence records (page/equation/table/bbox/source hash)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.registry import PaperRegistry
+
+    reg = PaperRegistry(_state(ctx).store())
+    evs = reg.list_evidence(paper_id, evidence_type=evidence_type)
+    env.emit(env.ok(f"{len(evs)} evidence record(s)", metrics={"n_evidence": len(evs)}, evidence=evs), as_json=as_json)
+
+
+@paper_app.command("add-evidence")
+def paper_add_evidence_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    source_text: str = typer.Option(..., "--source-text", help="Verbatim quote or vision transcription."),
+    page_number: int | None = typer.Option(None, "--page"),
+    section: str | None = typer.Option(None, "--section"),
+    equation_number: str | None = typer.Option(None, "--equation"),
+    table_number: str | None = typer.Option(None, "--table"),
+    evidence_type: str = typer.Option("text", "--type"),
+    extraction_method: str = typer.Option("manual", "--method", help="manual|pdfplumber|pypdf|agent_vision|..."),
+    confidence: str = typer.Option("medium", "--confidence"),
+    verification_status: str = typer.Option("VERIFIED", "--status", help="VERIFIED|UNVERIFIED|CANDIDATE|CONFLICTING"),
+    bbox: str | None = typer.Option(None, "--bbox", help="JSON list [x0,top,x1,bottom]."),
+    document_version: str | None = typer.Option(None, "--document-version"),
+    note: str | None = typer.Option(None, "--note"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Add one evidence record (idempotent by paper/page/quote hash)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.registry import PaperRegistry
+
+    try:
+        reg = PaperRegistry(_state(ctx).store())
+        bbox_val = json.loads(bbox) if bbox else None
+        ev = reg.add_evidence(paper_id, {
+            "source_text": source_text, "page_number": page_number, "section": section,
+            "equation_number": equation_number, "table_number": table_number, "evidence_type": evidence_type,
+            "extraction_method": extraction_method, "confidence": confidence,
+            "verification_status": verification_status, "bbox": bbox_val,
+            "document_version": document_version, "note": note,
+        })
+        env.emit(env.ok(f"evidence {ev['evidence_id']} added for {paper_id} (page {ev.get('page_number')})", evidence=ev), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc)), as_json=as_json)
+
+
+@paper_app.command("evidence-import")
+def paper_evidence_import_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    file: Path = typer.Option(..., "--file", help="JSON file: list of evidence records (or {evidence: [...]})."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Import several evidence records from a JSON file."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.registry import PaperRegistry
+
+    try:
+        reg = PaperRegistry(_state(ctx).store())
+        data = json.loads(file.read_text(encoding="utf-8"))
+        items = data.get("evidence") if isinstance(data, dict) else data
+        if not isinstance(items, list):
+            raise ValueError("evidence file must contain a list or {evidence: [...]}")
+        added = []
+        for it in items:
+            if not isinstance(it, dict):
+                continue
+            rec = dict(it)
+            rec.setdefault("extraction_method", "manual")
+            rec.setdefault("verification_status", "VERIFIED")
+            added.append(reg.add_evidence(paper_id, rec))
+        env.emit(env.ok(f"imported {len(added)} evidence record(s) for {paper_id}", metrics={"n_imported": len(added)}, evidence=added), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.INVALID_SPEC, str(exc)), as_json=as_json)
+
+
+@paper_app.command("analyze")
+def paper_analyze_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    config: Path | None = typer.Option(None, "--config", "-c", help="Paper study config YAML (understanding/formulas/planning)."),
+    validate_on_panel: bool = typer.Option(False, "--validate-on-panel", help="Validate translated formulas on the A-share research panel (slow)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Build 30-field understanding and translate/validate formulas for a paper."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.pipeline import paper_analyze
+    from quantlab.papers.registry import PaperRegistry
+    from quantlab.papers.spec_gen import load_paper_study
+
+    state = _state(ctx)
+    try:
+        store = state.store()
+        cfg = load_paper_study(config) if config else None
+        res = paper_analyze(PaperRegistry(store), paper_id, study_cfg=cfg, store=store, validate_on_panel=validate_on_panel)
+        env.emit(env.ok(f"analyze {paper_id}: actions={res.get('actions')}", status="ok", **res), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc)), as_json=as_json)
+
+
+@paper_app.command("formula")
+def paper_formula_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show translated formula validations for a paper."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.formula_translation import load_formula_validations
+    from quantlab.papers.registry import PaperRegistry
+
+    reg = PaperRegistry(_state(ctx).store())
+    items = load_formula_validations(reg, paper_id)
+    env.emit(env.ok(f"{paper_id}: {len(items)} formula validation(s)", metrics={"n_formulas": len(items)}, formulas=items), as_json=as_json)
+
+
+@paper_app.command("feasibility")
+def paper_feasibility_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    config: Path | None = typer.Option(None, "--config", "-c"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Compute feasibility dimensions and replication classification without writing files."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.formula_translation import load_formula_validations
+    from quantlab.papers.planner import build_feasibility
+    from quantlab.papers.registry import PaperRegistry
+    from quantlab.papers.spec_gen import load_paper_study
+    from quantlab.papers.understanding import load_understanding
+
+    store = _state(ctx).store()
+    try:
+        reg = PaperRegistry(store)
+        paper = reg.get_paper(paper_id)
+        if paper is None:
+            raise KeyError(f"unknown paper {paper_id}")
+        cfg = load_paper_study(config) if config else {}
+        plan = build_feasibility(paper, understanding=load_understanding(reg, paper_id), formula_validations=load_formula_validations(reg, paper_id), planning=cfg.get("planning") or {}, registry=reg)
+        env.emit(env.ok(
+            f"feasibility {paper_id}: {plan['classification']}",
+            status="ok",
+            metrics={"classification": plan["classification"], "is_formal_original_market_replication": plan["is_formal_original_market_replication"]},
+            plan=plan,
+        ), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc)), as_json=as_json)
+
+
+@paper_app.command("plan")
+def paper_plan_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    config: Path | None = typer.Option(None, "--config", "-c"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Write replication_plan.yaml, data_gap_report.json, capability_gap_report.json, methodology_diff.json."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.pipeline import paper_plan
+    from quantlab.papers.registry import PaperRegistry
+    from quantlab.papers.spec_gen import load_paper_study
+
+    store = _state(ctx).store()
+    try:
+        reg = PaperRegistry(store)
+        cfg = load_paper_study(config) if config else None
+        res = paper_plan(reg, paper_id, cfg)
+        env.emit(env.ok(
+            f"plan {paper_id}: {res['classification']}",
+            status="ok",
+            metrics={"classification": res["classification"]},
+            artifacts=res["paths"],
+            plan=res["plan"],
+        ), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc)), as_json=as_json)
+
+
+@paper_app.command("gaps")
+def paper_gaps_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    config: Path | None = typer.Option(None, "--config", "-c"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show data/capability gaps and methodology differences for a paper (computes if no saved plan)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.formula_translation import load_formula_validations
+    from quantlab.papers.planner import build_feasibility, load_plan
+    from quantlab.papers.registry import PaperRegistry
+    from quantlab.papers.spec_gen import load_paper_study
+    from quantlab.papers.understanding import load_understanding
+
+    store = _state(ctx).store()
+    try:
+        reg = PaperRegistry(store)
+        paper = reg.get_paper(paper_id)
+        if paper is None:
+            raise KeyError(f"unknown paper {paper_id}")
+        plan = load_plan(reg, paper_id)
+        if plan is None:
+            cfg = load_paper_study(config) if config else {}
+            plan = build_feasibility(paper, understanding=load_understanding(reg, paper_id), formula_validations=load_formula_validations(reg, paper_id), planning=cfg.get("planning") or {}, registry=reg)
+        env.emit(env.ok(
+            f"gaps {paper_id}: {len(plan.get('data_gaps') or [])} data gap(s), {len(plan.get('capability_gaps') or [])} capability gap(s)",
+            metrics={"n_data_gaps": len(plan.get("data_gaps") or []), "n_capability_gaps": len(plan.get("capability_gaps") or [])},
+            data_gaps=plan.get("data_gaps"), capability_gaps=plan.get("capability_gaps"), methodology_diff=plan.get("methodology_diff"),
+        ), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc)), as_json=as_json)
+
+
+@paper_app.command("validate")
+def paper_validate_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(..., "--config", "-c", help="Paper study config YAML."),
+    data_version: str | None = typer.Option(None, "--data-version"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Validate all four generated Spec V2 variants of a paper study config (no writes)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.spec_gen import generate_specs, load_paper_study
+
+    try:
+        cfg = load_paper_study(config)
+        res = generate_specs(cfg, output_dir="/tmp/__paper_validate__", data_version=data_version, write=False)
+        env.emit(env.ok(f"validated {len(res)} spec variant(s) for {cfg['paper_id']}", metrics={"n_variants": len(res)}, specs=[{"variant": r["variant"], "research_id": r["research_id"], "validation": r["validation"]} for r in res]), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc)), as_json=as_json)
+
+
+@paper_app.command("compile")
+def paper_compile_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(..., "--config", "-c", help="Paper study config YAML."),
+    config_dir: Path | None = typer.Option(None, "--config-dir", help="Output directory for generated Spec V2 YAMLs."),
+    data_version: str | None = typer.Option(None, "--data-version"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate the four Spec V2 YAML configs (original-method, cross-market, tradable, robustness)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.spec_gen import generate_specs, load_paper_study
+
+    try:
+        cfg = load_paper_study(config)
+        out_dir = config_dir or Path("configs/research/phase5") / str(cfg.get("study_slug") or cfg["paper_id"])
+        res = generate_specs(cfg, output_dir=out_dir, data_version=data_version, write=True)
+        env.emit(env.ok(f"compiled {len(res)} spec variant(s) -> {out_dir}", metrics={"n_variants": len(res)}, artifacts={"config_dir": str(out_dir)}, specs=[{"variant": r["variant"], "research_id": r["research_id"], "path": r["path"], "validation": r["validation"]} for r in res]), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc)), as_json=as_json)
+
+
+@paper_app.command("run")
+def paper_run_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(..., "--config", "-c", help="Paper study config YAML."),
+    config_dir: Path | None = typer.Option(None, "--config-dir"),
+    no_engine: bool = typer.Option(False, "--no-engine", help="Generate/register specs and run methodology only (skip Spec V2 engine)."),
+    force: bool = typer.Option(False, "--force"),
+    validate_formulas_on_panel: bool = typer.Option(False, "--validate-formulas-on-panel"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run a paper study generically: analyze -> plan -> compile -> register/run -> methods -> compare -> report -> KB."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.pipeline import paper_run_study
+    from quantlab.papers.spec_gen import load_paper_study
+
+    state = _state(ctx)
+    try:
+        store = state.store()
+        cfg = load_paper_study(config)
+        out_dir = config_dir or Path("configs/research/phase5") / str(cfg.get("study_slug") or cfg["paper_id"])
+        res = paper_run_study(store, config, config_dir=out_dir, run_engine=not no_engine, force=force, validate_formulas_on_panel=validate_formulas_on_panel)
+        env.emit(env.ok(
+            f"paper study {res['paper_id']}: replication_status={res.get('replication_status')}",
+            status="ok" if res.get("replication_status") not in ("FAILED",) else "failed",
+            metrics={"elapsed_seconds_total": res.get("elapsed_seconds_total"), "replication_status": res.get("replication_status")},
+            artifacts={"config_dir": str(out_dir)},
+            **res,
+        ), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.WORKFLOW_FAILED), str(exc)), as_json=as_json)
+
+
+@paper_app.command("compare")
+def paper_compare_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    config: Path | None = typer.Option(None, "--config", "-c"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Compare original paper claims (with evidence) against local QuantLab results."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.compare import build_comparison
+    from quantlab.papers.registry import PaperRegistry
+    from quantlab.papers.spec_gen import load_paper_study
+
+    store = _state(ctx).store()
+    try:
+        reg = PaperRegistry(store)
+        cfg = load_paper_study(config) if config else {}
+        comp = build_comparison(store, reg, paper_id, cfg)
+        out = reg.root / "comparisons" / f"{paper_id}.json"
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(comp, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
+        env.emit(env.ok(
+            f"compare {paper_id}: {len(comp.get('comparisons') or [])} configured comparison(s), {len(comp.get('original_results') or [])} original result(s)",
+            metrics={"n_comparisons": len(comp.get("comparisons") or []), "n_original_results": len(comp.get("original_results") or [])},
+            artifacts={"comparison": str(out)},
+            comparison=comp,
+        ), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc)), as_json=as_json)
+
+
+@paper_app.command("reproduce")
+def paper_reproduce_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    config: Path | None = typer.Option(None, "--config", "-c"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Reproduce paper study artifacts (cache verification + deterministic methodology rerun)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.pipeline import paper_reproduce
+    from quantlab.papers.spec_gen import load_paper_study
+
+    store = _state(ctx).store()
+    try:
+        cfg = load_paper_study(config) if config else {}
+        res = paper_reproduce(store, paper_id, cfg)
+        classes = [v.get("class") for v in (res.get("variants") or {}).values()] + [v.get("class") for v in (res.get("methods") or {}).values()]
+        ok_all = all(c in ("IDENTICAL", "NUMERICALLY_EQUIVALENT") for c in classes) if classes else False
+        env.emit(env.ok(
+            f"reproduce {paper_id}: variants={ {k: v.get('class') for k, v in (res.get('variants') or {}).items()} } methods={ {k: v.get('class') for k, v in (res.get('methods') or {}).items()} }",
+            status="ok" if ok_all else "inconclusive",
+            metrics={"all_identical": ok_all},
+            **res,
+        ), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.WORKFLOW_FAILED), str(exc)), as_json=as_json)
+
+
+@paper_app.command("report")
+def paper_report_cmd(
+    ctx: typer.Context,
+    paper_id: str = typer.Option(..., "--paper-id"),
+    config: Path | None = typer.Option(None, "--config", "-c"),
+    output: Path | None = typer.Option(None, "--output"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate the deterministic offline 27-section HTML/Markdown/JSON paper report."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.registry import PaperRegistry
+    from quantlab.papers.report import write_paper_report
+    from quantlab.papers.spec_gen import load_paper_study
+
+    store = _state(ctx).store()
+    try:
+        reg = PaperRegistry(store)
+        cfg = load_paper_study(config) if config else None
+        res = write_paper_report(store, reg, paper_id, study_cfg=cfg, output_dir=output)
+        env.emit(env.ok(f"report {paper_id}: {res['n_sections']} sections -> {res['output_dir']}", metrics={"n_sections": res["n_sections"]}, artifacts=res["files"], **res), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc)), as_json=as_json)
+
+
+@paper_app.command("dashboard")
+def paper_dashboard_cmd(
+    ctx: typer.Context,
+    config_dir: Path | None = typer.Option(None, "--config-dir", help="Directory of paper study configs for KB enrichment."),
+    output: Path | None = typer.Option(None, "--output"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate the offline Paper Research Dashboard HTML + summary JSON."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.pipeline import paper_dashboard
+
+    store = _state(ctx).store()
+    try:
+        res = paper_dashboard(store, config_dir=config_dir, output_dir=output)
+        env.emit(env.ok(
+            f"dashboard: papers={res['summary']['n_papers']} completed_studies={res['summary']['n_completed_studies']}",
+            metrics={"n_papers": res["summary"]["n_papers"], "n_completed_studies": res["summary"]["n_completed_studies"]},
+            artifacts={"html": res["html"], "json": res["json"]},
+            summary=res["summary"],
+        ), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.WORKFLOW_FAILED, str(exc)), as_json=as_json)
+
+
+@paper_app.command("cross-compare")
+def paper_cross_compare_cmd(
+    ctx: typer.Context,
+    configs: str = typer.Option(..., "--configs", help="Comma-separated paper study config paths."),
+    output: Path | None = typer.Option(None, "--output"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Cross-paper standardized comparison (factor table, return correlations, similarity clusters)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.pipeline import paper_cross_compare
+
+    store = _state(ctx).store()
+    try:
+        paths = _csv_list(configs)
+        res = paper_cross_compare(store, paths, output_dir=output)
+        env.emit(env.ok(
+            f"cross-compare: {len(res['summary']['table']['rows'])} factor row(s)",
+            metrics={"n_rows": len(res["summary"]["table"]["rows"])},
+            artifacts={"summary": res["path"]},
+            **res,
+        ), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.WORKFLOW_FAILED, str(exc)), as_json=as_json)
+
+
+@paper_app.command("method")
+def paper_method_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(..., "--config", "-c", help="Methodology YAML/JSON (generic paper methods config)."),
+    output: Path | None = typer.Option(None, "--output"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run a generic methodology config (overlapping portfolios, sorts, Fama-MacBeth, etc.)."""
+    from quantlab.agent import envelope as env
+    from quantlab.engine.paper_methods import run_methodology
+
+    state = _state(ctx)
+    try:
+        cfg = json.loads(config.read_text(encoding="utf-8")) if config.suffix == ".json" else __import__("yaml").safe_load(config.read_text(encoding="utf-8"))
+        res = run_methodology(state.store(), cfg, output_dir=output)
+        env.emit(env.ok(
+            f"methods: {len(res.get('analyses') or {})} analysis/analyses in {res.get('elapsed_seconds')}s",
+            metrics={"n_analyses": len(res.get("analyses") or {}), "elapsed_seconds": res.get("elapsed_seconds"), "peak_memory_mb": res.get("peak_memory_mb")},
+            methods=res,
+        ), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.WORKFLOW_FAILED, str(exc)), as_json=as_json)
+
+
+# ------------------------------------------------------- knowledge base CLI
+@knowledge_app.command("rebuild")
+def knowledge_rebuild_cmd(
+    ctx: typer.Context,
+    config_dir: Path | None = typer.Option(None, "--config-dir"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Rebuild structured KB entities/relations from registry, plans and paper study configs."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.pipeline import paper_rebuild_knowledge
+
+    try:
+        res = paper_rebuild_knowledge(_state(ctx).store(), config_dir=config_dir)
+        env.emit(env.ok(f"knowledge rebuilt: {res['stats']['n_entities']} entities, {res['stats']['n_relations']} relations", metrics=res["stats"], artifacts={"db": res["db_path"]}), as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.WORKFLOW_FAILED, str(exc)), as_json=as_json)
+
+
+@knowledge_app.command("search")
+def knowledge_search_cmd(ctx: typer.Context, query: str = typer.Option("", "--query", "-q"), entity_type: str | None = typer.Option(None, "--type"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Search KB entities (papers, factors, equations, results, gaps)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.knowledge import KnowledgeBase
+
+    kb = KnowledgeBase(_state(ctx).store())
+    res = kb.search(query, entity_type=entity_type)
+    env.emit(env.ok(f"{len(res)} KB entit(ies) for {query!r}", metrics={"n_results": len(res)}, results=res), as_json=as_json)
+
+
+@knowledge_app.command("show")
+def knowledge_show_cmd(ctx: typer.Context, entity: str = typer.Option(..., "--entity", help="Entity id or name."), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show one KB entity with incoming/outgoing relations and evidence."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.knowledge import KnowledgeBase
+
+    res = KnowledgeBase(_state(ctx).store()).show(entity)
+    if res is None:
+        env.emit(env.fail(env.ErrorCode.SPEC_NOT_FOUND, f"KB entity not found: {entity}"), as_json=as_json)
+        return
+    env.emit(env.ok(f"{res['entity']['entity_type']}: {res['entity']['name']} ({len(res['relations'])} relation(s))", **res), as_json=as_json)
+
+
+@knowledge_app.command("related")
+def knowledge_related_cmd(ctx: typer.Context, entity: str = typer.Option(..., "--entity"), rel: str | None = typer.Option(None, "--rel"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List KB relations for an entity (optional relation filter)."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.knowledge import KnowledgeBase
+
+    res = KnowledgeBase(_state(ctx).store()).related(entity, rel=rel)
+    env.emit(env.ok(f"{len(res)} related relation(s)", metrics={"n_relations": len(res)}, relations=res), as_json=as_json)
+
+
+@knowledge_app.command("factors")
+def knowledge_factors_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """List KB factors and the papers that use them."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.knowledge import KnowledgeBase
+
+    res = KnowledgeBase(_state(ctx).store()).factors()
+    env.emit(env.ok(f"{len(res)} factor(s) in KB", metrics={"n_factors": len(res)}, factors=res), as_json=as_json)
+
+
+@knowledge_app.command("contradictions")
+def knowledge_contradictions_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """List CONTRADICTS/SUPPORTS relations with claim types and evidence."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.knowledge import KnowledgeBase
+
+    res = KnowledgeBase(_state(ctx).store()).contradictions()
+    env.emit(env.ok(f"{len(res)} contradiction/support relation(s)", metrics={"n_relations": len(res)}, relations=res), as_json=as_json)
+
+
+@knowledge_app.command("gaps")
+def knowledge_gaps_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """List research gaps recorded in the KB."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.knowledge import KnowledgeBase
+
+    res = KnowledgeBase(_state(ctx).store()).gaps()
+    env.emit(env.ok(f"{len(res)} research gap(s)", metrics={"n_gaps": len(res)}, gaps=res), as_json=as_json)
+
+
+@knowledge_app.command("stats")
+def knowledge_stats_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """KB entity/relation counts."""
+    from quantlab.agent import envelope as env
+    from quantlab.papers.knowledge import KnowledgeBase
+
+    st = KnowledgeBase(_state(ctx).store()).stats()
+    env.emit(env.ok(f"KB: {st['n_entities']} entities, {st['n_relations']} relations", metrics=st, **st), as_json=as_json)
+
+
 __all__ = ["app"]
 
 

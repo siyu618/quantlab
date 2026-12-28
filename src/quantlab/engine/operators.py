@@ -427,6 +427,75 @@ _op("quality_gate", "validation", "Phase 4 research quality gate (20 checks; FAI
     inputs={"context": "json"}, outputs={"gate": "json"}, params={"checks": "list"}, examples=[], implementation="quantlab.agent.quality_gate:run_quality_gate")
 
 
+# ---------------------------------------------------------------- paper methods (Phase 5)
+_op("monthly_aggregation", "time_series", "Calendar month-end aggregation of daily panel rows (last trading row per month; monthly returns from adjusted close).",
+    inputs={"panel": "panel"}, outputs={"monthly": "matrix"}, params={"start": "date", "end": "date"},
+    examples=[{"month_end": "last trading day"}], implementation="quantlab.engine.paper_methods:month_end_indices")
+_op("month_end_rebalance", "portfolio", "Month-end rebalance schedule (signal at month-end close, next-open execution in tradable engine).",
+    inputs={"panel": "panel"}, outputs={"schedule": "list"}, params={"anchor": "str"}, examples=[{"rebalance": "monthly"}],
+    implementation="quantlab.universe.calendar:TradingCalendar.rebalance_execution_dates")
+_op("momentum_excluding_last_month", "time_series", "Formation-period cumulative return ending before the most recent skip month (e.g. 12-1 momentum).",
+    inputs={"close": "series"}, outputs={"signal": "series"}, params={"formation_months": "int", "skip_months": "int"},
+    examples=[{"expr": "pct_change(lag(close, 21), 231)"}], implementation="quantlab.engine.expressions:pct_change,lag")
+_op("formation_period", "time_series", "Formation window length J (calendar months) for signal construction; distinct from holding period.",
+    inputs={"close": "series"}, outputs={"signal": "series"}, params={"formation_months": "int"}, examples=[{"formation_months": 12}],
+    implementation="quantlab.engine.paper_methods:formation_return_signal")
+_op("holding_period", "portfolio", "Holding window K (months); overlapping portfolios hold K monthly cohorts simultaneously.",
+    inputs={"signal": "series"}, outputs={"returns": "series"}, params={"holding_months": "int"}, examples=[{"holding_months": 6}],
+    implementation="quantlab.engine.paper_methods:overlapping_analysis")
+_op("overlapping_portfolios", "portfolio", "Overlapping formation-month portfolios: a new cohort forms every month and is held K months; monthly strategy return averages active cohorts.",
+    inputs={"signal": "matrix"}, outputs={"long_short": "series"}, params={"holding_months": "int", "n_quantiles": "int"},
+    examples=[{"holding_months": 6, "n_quantiles": 10}], implementation="quantlab.engine.paper_methods:overlapping_analysis")
+_op("non_overlapping_portfolios", "portfolio", "Non-overlapping holding periods (holding_months=1 monthly rebalanced sort or engine rebalance schedules skip months).",
+    inputs={"signal": "matrix"}, outputs={"long_short": "series"}, params={"holding_months": "int"}, examples=[{"holding_months": 1}],
+    implementation="quantlab.engine.paper_methods:univariate_sort")
+_op("quantile_portfolios", "portfolio", "Equal-count quantile portfolios (ascending group 1..G) of a cross-sectional signal.",
+    inputs={"signal": "matrix"}, outputs={"quantiles": "json"}, params={"n_quantiles": "int", "min_names": "int"},
+    examples=[{"n_quantiles": 10}], implementation="quantlab.engine.paper_methods:assign_quantiles")
+_op("cap_weight", "portfolio", "Market-capitalisation weighted portfolio returns (PIT market cap at formation; theoretical/equal-cohort evaluation).",
+    inputs={"signal": "matrix", "market_cap": "matrix"}, outputs={"returns": "series"}, params={"weight": "str"},
+    examples=[{"weight": "cap_weight"}], implementation="quantlab.engine.paper_methods:overlapping_analysis")
+_op("theoretical_long_short", "portfolio", "Theoretical long-short spread (top quantile minus bottom quantile) for evaluation; never labelled tradable in a long-only market.",
+    inputs={"signal": "matrix"}, outputs={"spread": "series"}, params={"direction": "str", "n_quantiles": "int"},
+    examples=[{"direction": "high_long"}], implementation="quantlab.engine.paper_methods:overlapping_analysis")
+_op("long_short_spread", "analytics", "Long-short spread statistics (mean monthly, HAC t, cumulative, sub-period, rolling) for a quantile matrix.",
+    inputs={"signal": "matrix", "returns": "matrix"}, outputs={"spread": "json"}, params={"holding_months": "int"},
+    examples=[{"holding_months": 6}], implementation="quantlab.engine.paper_methods:overlapping_analysis")
+_op("cross_sectional_regression", "analytics", "Monthly cross-sectional OLS (Fama-MacBeth first stage) of next-month returns on exposures with optional industry dummies.",
+    inputs={"returns": "matrix", "exposures": "dict"}, outputs={"betas": "series"}, params={"standardize": "str", "min_names": "int"},
+    examples=[{"standardize": "rank"}], implementation="quantlab.engine.paper_methods:fama_macbeth_monthly")
+_op("fama_macbeth", "analytics", "Fama-MacBeth regressions with time-series mean and Newey-West/HAC t-statistics.",
+    inputs={"returns": "matrix", "exposures": "dict"}, outputs={"summary": "json"}, params={"hac_lag": "int", "industry": "bool"},
+    examples=[{"hac_lag": 4}], implementation="quantlab.engine.paper_methods:fama_macbeth_monthly")
+_op("newey_west_hac", "analytics", "Newey-West/HAC t-statistic for time-series means (also used for overlapping portfolio monthly series).",
+    inputs={"series": "series"}, outputs={"hac_t": "float"}, params={"lag": "int"}, examples=[{"lag": 4}],
+    implementation="quantlab.agent.study_common:hac_t")
+_op("univariate_sort", "analytics", "Univariate quantile sort of next-month returns with monotonicity and HAC t.",
+    inputs={"signal": "matrix", "returns": "matrix"}, outputs={"sort": "json"}, params={"n_quantiles": "int", "direction": "str"},
+    examples=[{"n_quantiles": 10}], implementation="quantlab.engine.paper_methods:univariate_sort")
+_op("bivariate_sort", "analytics", "Bivariate sort: independent (unconditional double sort) or conditional (sort within control groups).",
+    inputs={"signal": "matrix", "control": "matrix", "returns": "matrix"}, outputs={"sort": "json"}, params={"kind": "str", "n_quantiles": "int", "n_control_groups": "int"},
+    examples=[{"kind": "conditional", "n_control_groups": 5}], implementation="quantlab.engine.paper_methods:bivariate_sort")
+_op("independent_sort", "analytics", "Independent bivariate sort: signal and control quantiles assigned separately.",
+    inputs={"signal": "matrix", "control": "matrix"}, outputs={"sort": "json"}, params={"kind": "str"}, examples=[{"kind": "independent"}],
+    implementation="quantlab.engine.paper_methods:bivariate_sort")
+_op("conditional_sort", "analytics", "Conditional bivariate sort: control quantiles first, then signal quantiles within each control group.",
+    inputs={"signal": "matrix", "control": "matrix"}, outputs={"sort": "json"}, params={"kind": "str"}, examples=[{"kind": "conditional"}],
+    implementation="quantlab.engine.paper_methods:bivariate_sort")
+_op("portfolio_return_significance", "analytics", "Portfolio return significance: plain t, Newey-West HAC t, p-value, hit rate, Sharpe, max drawdown.",
+    inputs={"series": "series"}, outputs={"stats": "json"}, params={"hac_lag": "int"}, examples=[{"hac_lag": 4}],
+    implementation="quantlab.engine.paper_methods:_series_stats")
+_op("monotonicity", "analytics", "Monotonicity of quantile portfolios (Spearman/Pearson correlation of group index vs mean return).",
+    inputs={"quantile_means": "dict"}, outputs={"spearman": "float"}, params={}, examples=[{"groups": 10}],
+    implementation="quantlab.engine.paper_methods:_spearman")
+_op("rolling_stability", "analytics", "Rolling-window stability of a monthly return series (window means and HAC t).",
+    inputs={"series": "series"}, outputs={"rolling": "json"}, params={"window_months": "int"}, examples=[{"window_months": 24}],
+    implementation="quantlab.engine.paper_methods:rolling_stability")
+_op("subperiod_analysis", "analytics", "Sub-period split statistics (mean monthly return, HAC t, Sharpe, drawdown per sub-period).",
+    inputs={"series": "series"}, outputs={"subperiods": "list"}, params={"splits": "list"}, examples=[{"splits": ["2016_2019", "2020_2022", "2023_2025"]}],
+    implementation="quantlab.engine.paper_methods:subperiod_analysis")
+
+
 def get_registry() -> OperatorRegistry:
     return REGISTRY
 
