@@ -52,7 +52,7 @@ Every engine model run both **after-cost (1x)** and **tradable gross (cost_multi
 
 ## 3. Decomposition: predictive ability → ranking → target portfolio → theoretical → tradable gross → after-cost
 
-Theoretical frictionless universe EW cumulative +154.64% (ann 15.71%) over the aligned 333 weeks; theoretical top30 cumulative uses each model's top30 signals and execution-aware weekly 5d forward returns (no costs/lots); tradable gross = engine with `cost_multiplier=0` (lots/limits/cash/T+1; no fees/slippage); after-cost = standard 1x.
+Theoretical frictionless cache-fwd-h5 universe EW cumulative **+147.89%** (ann 15.28%) over 332 cutoff-valid label weeks (engine backtests use 333 weeks through 2025-12-31); this is a different convention from the independent weekly open-to-open theoretical_EW benchmark (+127.96%). Theoretical top30 cumulative uses each model's top30 signals and execution-aware weekly 5d forward returns (no costs/lots); tradable gross = engine with `cost_multiplier=0` (lots/limits/cash/T+1; no fees/slippage); after-cost = standard 1x.
 
 | Model | RankIC | Theoretical top30 cum (332 label weeks) | Tradable gross (0x) cum | After-cost (1x) cum | Ranking vs cache-EW gap | Theoretical→tradable gap* | Cost loss (gross−net) | Total loss (theo−net) |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -69,8 +69,8 @@ Theoretical frictionless universe EW cumulative +154.64% (ann 15.71%) over the a
 
 ### Why simple single factor beat ML / multi-factor here (evidence-supported vs unsupported)
 
-**Evidence-supported causes**: portfolio construction/execution-constraint loss; high turnover/cost drag; objective mismatch; factor correlation & selection churn; direction drift & subperiod instability; style exposure differences.
-**Not supported / weak causes**: weak ML rank IC (ML IC comparable/higher); untradable-stock predictive power leakage (IC gap ~0); universe coverage differences (~same).
+**Evidence-supported causes**: theoretical→tradable gap (confounded by holding-window convention + lots/limits/cash); higher ML turnover/cost drag (small share of net gap vs ML); objective mismatch; factor correlation & selected-factor instability; direction drift & subperiod instability; style exposure differences.
+**Not supported / weak causes**: weak ML rank IC (ML IC comparable/higher); untradable-stock predictive-power leakage (IC gap ~0; finite-return names only); universe coverage differences (~same); cost as main driver vs ML.
 1. **Theoretical→tradable gap (evidence-supported but confounded)**: ML scores have good rank IC but cache-fwd-h5 top30 vs engine 0x-gross gaps are C1 +153pp, Ridge +104pp, C5 +85pp, LightGBM +54pp, min_float +214pp, vs low_amount −42pp. The gap includes holding-window/accounting convention differences (cache fwd close t+5 vs engine next-rebalance open) plus lots/limits/cash/suspension; it is not a pure execution-cost estimate. Rank IC over the whole cross-section does not identify Top30 tail behaviour.
 2. **Higher ML turnover/cost drag, but not the main driver vs ML**: C1 70.5×/yr (cost loss 66.0pp, costs 422.5k CNY), C5 74.2× (96.2pp, 558.4k), Ridge 62.0× (77.9pp, 402.1k), LightGBM 62.8× (66.0pp, 386.1k), vs low_amount 19.1× (59.5pp, 260.1k). Cost difference explains only ~3–18% of low_amount's net advantage vs ML (most gross advantage already exists at 0x cost); against style-matched random, low_amount gross 294.6% is lower than style-matched gross 312.7%, so cost is key for that control.
 3. **Objective mismatch (evidence-supported)**: Ridge/LightGBM are trained on 5d excess-return MSE, while the portfolio objective is Top30 equal-weight after costs. Their rank IC (0.050–0.065) is similar/higher than low_amount (0.058), yet Top30 theoretical returns are lower (C1 +203%, C5 +212%, Ridge +202%, LGBM +125% vs low_amount +252%) — ranking quality does not translate to tail/top30 portfolio return.
