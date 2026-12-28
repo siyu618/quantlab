@@ -204,5 +204,5 @@ Consecutive limit-down scenario (model): {"description": "Model scenario: equity
 ## 11. Known limitations / unfinished
 
 - 2016–2025 exploratory only; no pristine holdout; true prospective = 0.
-- 253 delisted float shares are Tencent-estimated (not official); Sina effective-date PIT risk; SH/BJ historical ST unavailable; industry CSRC starts 2019; free float/limit prices/opening auction volume/impact calibration unavailable.
+- 253 delisted float shares are Tencent-estimated (not official); Sina effective-date PIT risk; SH/BJ historical ST unavailable; industry CSRC quarterly snapshots start 2015-01-30 with ~23.7% symbol-days unknown (explicit unknown dummy); free float/limit prices/opening auction volume/impact calibration unavailable.
 - Optimization target-vs-fill deviation and non-convex position count heuristic documented; report is historical research only, not investment advice.
