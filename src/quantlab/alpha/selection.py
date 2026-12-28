@@ -135,6 +135,7 @@ class FactorSelector:
         config: FactorSelectorConfig | None = None,
         *,
         label_cutoff_row: int | None = None,
+        ic_series_precomputed: dict[str, list[tuple[int, float]]] | None = None,
     ) -> FactorSelectorResult:
         cfg = config or FactorSelectorConfig(horizon=dataset.horizon)
         train_idx = np.asarray(train_idx, dtype=np.int64)
@@ -175,9 +176,17 @@ class FactorSelector:
                 if e > 0:
                     daily_cov.append(float((np.isfinite(mat[ii]) & dataset.eligible[ii]).sum() / e))
             daily_cov_arr = np.array(daily_cov) if daily_cov else np.array([0.0])
-            s = ic_series_for_factor(
-                dataset, f, used, min_names=cfg.min_names_per_date
-            )
+            if ic_series_precomputed is not None and f in ic_series_precomputed:
+                used_set = set(int(i) for i in used)
+                s = [
+                    (int(i), float(v))
+                    for i, v in ic_series_precomputed.get(f, [])
+                    if int(i) in used_set and v is not None and math.isfinite(float(v))
+                ]
+            else:
+                s = ic_series_for_factor(
+                    dataset, f, used, min_names=cfg.min_names_per_date
+                )
             ic_series_map[f] = s
             vals = np.array([v for _, v in s], dtype=np.float64)
             if len(vals) >= 2:
@@ -314,7 +323,11 @@ class FactorSelector:
         corr = np.full((len(corr_ok), len(corr_ok)), np.nan)
         corr_obs = np.zeros_like(corr, dtype=np.int64)
         if corr_ok:
-            use_corr_dates = used[-min(len(used), 104):] if len(used) else train_idx[-min(len(train_idx), 52):]
+            use_corr_dates = (
+                used[-min(len(used), int(cfg.corr_max_dates)):]
+                if len(used)
+                else train_idx[-min(len(train_idx), int(cfg.corr_max_dates)):]
+            )
             corr, corr_obs = compute_factor_correlations(
                 dataset, corr_ok, use_corr_dates, min_names=cfg.min_names_per_date
             )
@@ -508,7 +521,11 @@ def _incremental_ic(
     if mat is None or len(indices) == 0:
         return None
     ics = []
-    for i in indices:
+    idx_list = np.asarray(indices, dtype=np.int64)
+    if len(idx_list) > 40:
+        step = max(1, len(idx_list) // 40)
+        idx_list = idx_list[::step]
+    for i in idx_list:
         ii = int(i)
         elig = dataset.eligible[ii] & np.isfinite(mat[ii])
         y = dataset.forward_return[ii]

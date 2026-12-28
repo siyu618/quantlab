@@ -281,6 +281,14 @@ class BatchContext:
             if (need_ref or need_industry)
             else None
         )
+        _delay = int(getattr(config, "float_share_delay_days", 0) or 0)
+        if factor_reference is not None and _delay > 0:
+            from quantlab.factors.share_pit import delay_share_reference
+
+            factor_reference = (
+                delay_share_reference(factor_reference, _delay, self.inputs.all_trade_dates)
+                or factor_reference
+            )
         trading_status = (
             self.trading_status_history()
             if getattr(config, "st_data_source", "legacy") != "legacy"

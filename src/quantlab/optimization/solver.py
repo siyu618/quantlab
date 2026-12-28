@@ -105,7 +105,13 @@ def solve_portfolio(
         return resolve_fallback(optimizer_name, problem, reasons)
 
     n = len(problem.symbols)
-    active, fixed, x_to_w = build_mapper(problem)
+    active, fixed, _mapper = build_mapper(problem)
+
+    def x_to_w(x: np.ndarray) -> np.ndarray:
+        w = fixed.copy()
+        w[active] = x
+        return w
+
     if len(active) == 0:
         # nothing to optimize: return frozen weights
         w = fixed.copy()
@@ -128,8 +134,15 @@ def solve_portfolio(
         order = np.argsort(-alpha_a, kind="mergesort")
         keep = active[order[: c.max_positions]]
         drop = np.setdiff1d(active, keep)
+        fixed = fixed.copy()
         fixed[drop] = 0.0
         active = keep
+
+        def x_to_w(x: np.ndarray) -> np.ndarray:
+            w = fixed.copy()
+            w[active] = x
+            return w
+
         diagnostics = dict(diagnostics or {})
         diagnostics["cardinality_heuristic"] = "preselected top max_positions by alpha"
 

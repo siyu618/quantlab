@@ -504,6 +504,11 @@ def _join_share_reference(frame: pl.DataFrame, reference: dict | None) -> tuple[
         if "is_estimated" in cols
         else pl.lit(False, dtype=pl.Boolean)
     )
+    eff_expr = (
+        pl.col("effective_date").cast(pl.Date)
+        if "effective_date" in cols
+        else pl.lit(None, dtype=pl.Date)
+    )
     sc_df = (
         sc.select(
             pl.col("symbol").cast(pl.String),
@@ -511,13 +516,22 @@ def _join_share_reference(frame: pl.DataFrame, reference: dict | None) -> tuple[
             total_expr.alias("_total_shares_asof"),
             float_expr.alias("_float_shares_cninfo"),
             est_expr.alias("_is_est"),
+            eff_expr.alias("_eff"),
         )
         .drop_nulls(["symbol", "_avail"])
         .filter((pl.col("_total_shares_asof") > 0) | (pl.col("_float_shares_cninfo") > 0))
-        # on duplicate available_date prefer official (is_estimated=False)
-        .sort(["symbol", "_avail", "_is_est"], descending=[False, False, True])
+        # Deterministic tie-break on duplicate available_date: prefer official
+        # (is_estimated=False), then latest effective_date, then larger
+        # total/float shares.  Prevents row-order / multithreading from changing
+        # historical factor values when reference data are truncated.
+        .sort(
+            ["symbol", "_avail", "_is_est", "_eff", "_total_shares_asof", "_float_shares_cninfo"],
+            descending=[False, False, True, True, True, True],
+            nulls_last=False,
+        )
         .unique(subset=["symbol", "_avail"], keep="last")
         .sort(["symbol", "_avail"])
+        .drop("_eff")
     )
     joined = frame.sort(["symbol", "date"]).join_asof(
         sc_df,

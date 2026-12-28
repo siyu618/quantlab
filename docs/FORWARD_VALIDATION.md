@@ -201,3 +201,11 @@ Phase 3.3 audits the Phase 3.2 ledger and adds a Phase 3.3 write-once ledger
   2026-12-23; run `data update`, then `phase33` shadow generation before the
   next open to obtain a record that satisfies `generated_at < execution_time`.
   Until then no out-of-sample confirmation exists.
+
+## Phase 3.5 shadow forward validation (local simulation only)
+
+- Module `src/quantlab/experiments/phase35_shadow.py`; CLI `quantlab shadow init|generate|validate|status|compare|report`; ledger `artifacts/research/phase3_5/shadow/`.
+- Write-once prediction content hash; differing content raises and never overwrites; model/data/code versions, input cutoff, universe snapshot/hash, factor values, weights, bias audit gate and observation-only flags saved per prediction.
+- Candidates (8): low_amount_30, float_cap_30/50 (bias diagnostics observation-only), family_equal_multi_factor_30, ridge_multi_factor_30, risk_constrained_multi_factor_30, cost_optimized_multi_factor_30, random_benchmark_30.
+- True prospective rule: `generated_at < target execution open 09:30 CST (01:30 UTC)` AND all inputs available on/before signal date. As of 2026-12-28, latest warehouse bar is 2026-12-23, target 2026-12-24 open already passed when generation ran -> provenance `backfilled_post_target`, true prospective count **0**, validations pending.
+- Optional launchd/cron templates exist under `configs/shadow/` only; no timer installed; no broker/live trading.

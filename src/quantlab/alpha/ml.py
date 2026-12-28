@@ -92,6 +92,11 @@ class MLAlphaModel(AlphaModel):
         elig = dataset.eligible[date_idx]
         for j, f in enumerate(features):
             mat = dataset.features[f]
+            if f.startswith("mkt_"):
+                # historically known market-state scalar broadcast across the cross-section
+                v = float(mat[date_idx, 0]) if np.isfinite(mat[date_idx, 0]) else 0.0
+                out[:, j] = v
+                continue
             z, ok = cross_sectional_transform(mat[date_idx], elig, method="zscore")
             out[:, j] = np.where(ok, z, 0.0)
         return out

@@ -1,0 +1,211 @@
+# Phase 3.5 — Multi-Factor Alpha Model, Risk Model & Portfolio Optimization
+# Pre-registered research plan (frozen 2026-12-28 before running Phase 3.5
+# experiments).  Base commit af6c9a4 (Phase 3.3 final), data version
+# dv_2718f96460ed, warehouse /Users/zhiyutian/quantlab/data.
+#
+# Research stage: EXPLORATORY.  2016-2025 (including 2023-2025) has been viewed
+# in Phases 2/3/3.1/3.2/3.3 and 2026 bars are loaded; no interval is a pristine
+# holdout.  Acceptance is falsification/explanation, never higher return or
+# Sharpe.  All cells including losses are retained; no parameter tuning on
+# 2016-2025 returns.
+experiment_id: phase3_5_multifactor_risk_optimization
+title: "多因子Alpha模型、风险模型与组合优化 Phase 3.5"
+research_stage: exploratory
+start: "2016-01-01"
+end: "2025-12-31"
+initial_capital: 1000000
+data_version: "dv_2718f96460ed"
+remediation_overlay_id: "rem_phase35_v1"
+remediation_overlay_path: "artifacts/research/phase3_5/remediation/float_shares_remediated.parquet"
+benchmark: "000905"
+markets: [SH, SZ]
+
+# Frozen portfolio-engine base configuration (identical to Phase 3.3 base_config).
+base_config:
+  initial_capital: 1000000
+  min_listing_days: 250
+  top_n: 30
+  rebalance: weekly
+  rebalance_every_n: 5
+  max_weight: 0.10
+  cash_buffer: 0.01
+  commission_rate: 0.0003
+  min_commission: 5
+  stamp_duty_mode: historical
+  transfer_fee_mode: historical
+  slippage_mode: bps
+  slippage_bps: 5
+  lot_size: 100
+  board_lot_rules: true
+  fill_model: open_full
+  max_participation: 0.10
+  limit_price_model: theoretical
+  enforce_limit_status: true
+  exclude_st: true
+  exclude_suspended: true
+  exclude_zero_volume: true
+  universe_mode: research
+  st_covered_exchanges: [SZ]
+  st_data_source: legacy
+  delisted_policy: settle_last_close
+  delisted_haircut: 0.0
+  stale_valuation_days: 0
+  random_seed: 0
+
+# P0 remediation: Tencent volume/turnover implied float shares for 253 SH/SZ
+# symbols delisted on/after 2016-01-01; overlay only, all rows estimated.
+remediation:
+  source: "Tencent stock_zh_a_hist_tx (volume in shares / turnover decimal)"
+  min_turnover: 0.001
+  max_turnover: 1.0
+  estimator: "raw_causal forward-fill, never future backfill"
+  quality_tiers: [official, independently_verified, estimated, unknown, invalid]
+  masking_validation:
+    ground_truth: "warehouse Sina daily outstanding_share (Phase 3.3 independently cross-validated; not official)"
+    lead_days: 1
+    categories: [random, small_cap_shsz, low_turnover, high_turnover, large_cap, share_change, st, min_float_tail_shsz]
+    metrics: [MAPE_median, P90, P95, P99, rank_corr_median, top30_overlap_mean, tail_bottom20_P95/P99, share_change_day_P95]
+
+# Unified bias audit default for all factor/strategy/ML/agent research.
+bias_audit:
+  levels: [PASS, WARNING, FAIL, INCONCLUSIVE]
+  critical_biases: [survivorship, look_ahead, missing_data, universe_construction]
+  barred_from_formal_alpha_on_critical_fail: true
+
+# Factor screening/governance (descriptive full-sample; model selection training-only).
+factor_screening:
+  n_factors_registered: 64
+  note: "registry currently exposes 64 factors; free_float_market_cap data_availability=unavailable"
+  horizons: [1, 5, 10, 20]
+  primary_horizon: 5
+  weekly_signal_dates: true
+  fdr: "Benjamini-Hochberg across all registered factors"
+  selection_config:
+    min_coverage: 0.60
+    min_abs_rank_ic: 0.005
+    min_abs_icir: 0.0
+    min_abs_t: 1.5
+    fdr_alpha: 0.10
+    max_corr: 0.80
+    max_per_family: 1
+    min_obs_dates: 30
+    min_names_per_date: 50
+    dedupe_same_base: true
+    incremental_ic_min: 0.0
+    corr_max_dates: 24
+
+# Walk-forward (unified; reference rolling 3y/6m/6m; supplemental expanding 5y/1y/1y).
+walk_forward:
+  mode: rolling
+  train_years: 3
+  valid_months: 6
+  test_months: 6
+  step_months: 6
+  horizon: 5
+  embargo_days: 5
+  purge: true
+  supplemental: [expanding_5y_1y_1y, purged, nested]
+  min_factors: 3
+  max_factors: 12
+  stitch: "one continuous engine backtest across test windows (no per-window capital reset)"
+
+# Formal experiment matrix.
+experiment_matrix:
+  A_benchmarks:
+    A1: "CSI500 index 000905 (price index, excludes dividends)"
+    A2: "CSI1000 index 000852 (price index, excludes dividends)"
+    A3: "EW universe gross (costs off, lots/limits unchanged)"
+    A4: "EW tradable standard costs"
+    A5: "random_selection top30 seed 0"
+    A6: "matched_random nearest: market_cap, industry, amount_mean_20, volatility_20; target low amount; seed 0; max_distance 0.25"
+  B_single_factor:
+    B1: "min float cap 30 (remediated primary; pre-remediation reference preserved and rejected)"
+    B2: "min total cap 30"
+    B3: "low amount (amount_mean_20 bottom 30)"
+    B4: "low volatility (volatility_20 bottom 30)"
+    B5: "moderate reversal: reversal_20 rank band 11..110, sample 30 random seed 0"
+  C_multi_factor:
+    C1: equal_weight
+    C2: equal_rank
+    C3: family_equal_weight
+    C4: historical_ic_weight
+    C5: historical_icir_weight
+    C6: covariance_adjusted
+    C7: orthogonalized
+  D_ml:
+    D1: linear
+    D2: ridge
+    D3: lasso
+    D4: elastic_net
+    D5: lightgbm_optional
+    label: excess_return_5d_primary
+    inputs: "audited factors + PIT risk style exposures + cap/liquidity/momentum + historically known market state"
+  E_optimization_fixed_alpha:
+    fixed_alpha: "C3_family_equal_weight walk-forward stitched scores"
+    E1: equal_weight_top30
+    E2: alpha_rank_weight_top30
+    E3: inverse_volatility_top30
+    E4: minimum_variance
+    E5: mean_variance
+    E6: risk_parity
+    E7: risk_constrained_alpha
+    E8: transaction_cost_aware
+    constraints:
+      long_only: true
+      max_weight: 0.10
+      cash_reserve: 0.01
+      min_positions: 10
+      max_positions: 50
+      max_portfolio_vol_E7: 0.35
+      risk_aversion: 1.0
+      turnover_aversion_E8: 0.01
+    candidate_pool: "top 50 alpha candidates union previous holdings (PIT); tradeable mask; non-tradeable holdings frozen"
+
+# Robustness/stress (stratified; no test-set cherry-picking).
+robustness:
+  positions: [20, 30, 50, 100, 200, 300]
+  rebalance: [weekly, biweekly, monthly, quarterly]
+  capital_cny_adv10: [100000, 300000, 500000, 1000000, 5000000, 10000000]
+  slippage_bps: [5, 10, 20, 30, 50, 100]
+  participation: [0.005, 0.01, 0.02, 0.05, 0.10]
+  execution_schedule: [delay_1, delay_2]
+  cost_multiplier: [2.0]
+  float_share_delay_days_B1: [1, 5, 20]
+  rank_perturbation_seeds: [0, 1, 2]
+  factor_random_failure_fraction: 0.10
+  universe_missing_fraction: 0.10
+  extreme_windows:
+    - ["2016-01-01", "2016-01-31"]
+    - ["2018-10-01", "2018-10-31"]
+    - ["2020-02-01", "2020-03-31"]
+    - ["2024-01-01", "2024-02-29"]
+    - ["2024-09-01", "2024-10-31"]
+    - ["2025-04-01", "2025-04-30"]
+  forced_no_sell_days: [3, 5, 10]
+  consecutive_limit_down_scenario: "market -10% x3 days, beta-scaled first-order scenario (not engine backtest)"
+
+# Shadow forward validation (local simulation only; write-once).
+shadow:
+  mode: local_simulation_only_no_broker_no_orders
+  candidates:
+    - low_amount_30
+    - float_cap_30
+    - float_cap_50
+    - family_equal_multi_factor_30
+    - ridge_multi_factor_30
+    - risk_constrained_multi_factor_30
+    - cost_optimized_multi_factor_30
+    - random_benchmark_30
+  true_prospective_rule: "generated_at < target execution open 09:30 CST (01:30 UTC) and all inputs available on/before signal_date"
+  write_once: true
+  timers: "templates only under configs/shadow/; never installed"
+
+hypotheses:
+  H1: "Remediating delisted float shares materially changes min-float-cap strategy results (survivorship bias test)."
+  H2: "Tencent turnover-implied float shares preserve rank/Top30 selection for normal stocks within tolerable error."
+  H3: "Unified bias audit detects missing delisted coverage and look-ahead differences."
+  H4: "Most registered factors are weakly predictive or highly correlated; family/cluster governance reduces redundancy."
+  H5: "Rolling-IC/ICIR weights do not robustly beat equal-weight after strict label-delay purge."
+  H6: "ML (Ridge/Lasso/ElasticNet/LightGBM) does not robustly beat simple equal-weight combos."
+  H7: "Risk-constrained / minimum-variance / cost-aware optimization changes risk and net returns relative to EW."
+  H8: "Walk-forward test periods remain exploratory historical simulation; true prospective = 0."

@@ -533,3 +533,10 @@ No warehouse data was modified; Phase 3.3 adds an audit of the existing
   (rate 0); 2016+ delisted float shares missing; free-float shares unavailable;
   Sina unlock events cached for only 171/436 symbols (265 failed), Eastmoney
   limited; new gap recorded for `delisted_float_shares_missing`.
+
+## Phase 3.5 P0 remediation update (2026-12-28)
+
+- The Phase 3.3 P0 delisted float-share gap is partially remediated by a research-only overlay (raw/standardized warehouse files unchanged): **253/253** SH/SZ symbols delisted on/after 2016-01-01 now have causal daily float-share estimates derived from Tencent `stock_zh_a_hist_tx` (`volume / turnover`, turnover filter 0.1%–100%, causal forward-fill; 437,723 rows). All rows are quality tier `estimated` (never official): high confidence 251, medium 1, low 1; `unknown`/`invalid` 0. Overlay path: `artifacts/research/phase3_5/remediation/float_shares_remediated.parquet`; metadata `remediation_metadata.json`.
+- Masking validation on normal stocks (272 symbols, 471,293 observations; 1-day lead): median MAPE 0.17%, P90 1.70%, P95 2.94%, P99 12.06%; cross-sectional rank correlation median 0.9995; Top30 overlap mean 98.7%; bottom-20% float-cap tail P95 2.59% / P99 22.09%; share-change-day P95 error 72%. Error P99 is dominated by share-change effective/announcement timing and turnover rounding.
+- Residual gaps remain: estimates ≠ official announcements; Sina dates are effective dates (PIT lead risk); SH/BJ historical ST unknown; free-float shares unavailable; historical limit pools recent-only; opening-auction volume and delisting announcement dates unavailable; CSRC industry snapshots start 2019; Baidu-implied total shares estimated for some delisted names.
+- Strategy impact (see `docs/SURVIVORSHIP_BIAS_REMEDIATION.md`): min_float_cap cumulative 756.57% → 115.93%; low-amount 318.73% unchanged (already included delisted stocks; delisting settlement P&L −150,321 CNY).

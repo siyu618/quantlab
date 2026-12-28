@@ -2,6 +2,8 @@
 name: quant-factor
 description: Use when listing, computing, exporting, analysing or creating quantlab cross-sectional factors (reversal/momentum/volatility/amount/volume factors), checking for factor look-ahead, or interpreting factor diagnostics (IC, RankIC, quantile spreads).
 ---
+> **Phase 3.5:** for the unified bias audit (`quantlab audit ...`), multi-factor alpha/ML models, lightweight risk model, portfolio optimization, walk-forward, local model registry and shadow forward validation, use the new skills `quant-bias-audit`, `quant-alpha`, `quant-risk`, `quant-portfolio`, `quant-model`, `quant-walkforward`, `quant-shadow` and see `docs/PHASE3_5_*.md`.
+
 
 # quant-factor — build, export and diagnose factors
 

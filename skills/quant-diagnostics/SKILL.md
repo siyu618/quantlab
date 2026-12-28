@@ -2,6 +2,8 @@
 name: quant-diagnostics
 description: Use when diagnosing a single factor's behaviour in detail — extreme rank tails, nonlinearity (U/inverted-U/tail failure), window-definition effects (trading_days vs valid_observations), missing-return/delisting/sample-selection bias, instability across regimes/boards/age/price/liquidity/volatility, turnover/cost decay, or redundancy/correlation — and for interpreting quantlab research artifacts and HTML reports.
 ---
+> **Phase 3.5:** for the unified bias audit (`quantlab audit ...`), multi-factor alpha/ML models, lightweight risk model, portfolio optimization, walk-forward, local model registry and shadow forward validation, use the new skills `quant-bias-audit`, `quant-alpha`, `quant-risk`, `quant-portfolio`, `quant-model`, `quant-walkforward`, `quant-shadow` and see `docs/PHASE3_5_*.md`.
+
 
 # quant-diagnostics — factor diagnosis & artifact interpretation
 

@@ -117,8 +117,13 @@ class TradingCalendar:
                 if months and not months_start and frequency in ("quarterly", "semiannual", "annual", "monthly"):
                     continue
                 if frequency == "monthly":
-                    # all trading days of d's month
-                    month_days = [x for x in cal_all if x.year == d.year and x.month == d.month]
+                    # all trading days of d's month within the requested window
+                    # (clip to start/end so a mid-month start does not schedule
+                    # an execution date before the window)
+                    month_days = [
+                        x for x in cal_all
+                        if x.year == d.year and x.month == d.month and start <= x <= end
+                    ]
                     if month_days:
                         if anchor == "middle":
                             target = min(month_days, key=lambda x: abs(x.day - 15))

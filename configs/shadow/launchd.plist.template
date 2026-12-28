@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- OPTIONAL template only — NOT installed by quantlab. Local simulation only. -->
+<plist version="1.0"><dict>
+  <key>Label</key><string>com.quantlab.shadow</string>
+  <key>ProgramArguments</key><array>
+    <string>/bin/zsh</string><string>-lc</string>
+    <string>cd /path/to/quantlab && uv run quantlab shadow validate && uv run quantlab shadow generate</string>
+  </array>
+  <key>StartCalendarInterval</key><dict><key>Weekday</key><integer>1</integer><key>Hour</key><integer>16</integer><key>Minute</key><integer>30</integer></dict>
+  <key>RunAtLoad</key><false/>
+</dict></plist>

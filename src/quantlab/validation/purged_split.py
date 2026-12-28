@@ -134,7 +134,8 @@ def make_walk_forward_splits(
             continue
         test_start_row, test_end_row = test_rows
         purge_len = int(horizon) if purge else 0
-        cutoff_row = test_start_row - 1 - int(embargo_days) - purge_len
+        # last row whose forward label is realized before the test window - embargo
+        cutoff_row = test_start_row - 1 - int(embargo_days)
         inner: list[dict[str, Any]] = []
         if nested:
             # inner validation folds inside the outer training window (same purge rule)
@@ -147,7 +148,7 @@ def make_walk_forward_splits(
                         {
                             "fold": k,
                             "inner_train_start_row": tr_rows[0],
-                            "inner_train_end_row": i_cut - 1 - purge_len - int(embargo_days),
+                            "inner_train_end_row": i_cut - 1 - int(embargo_days),
                             "inner_valid_start_row": i_cut,
                             "inner_valid_end_row": i_end,
                         }

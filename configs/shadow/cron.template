@@ -1,0 +1,4 @@
+# OPTIONAL template only — NOT installed by quantlab.
+# Example: after market close on each trading day, sync data and generate a
+# write-once shadow prediction for the next trading day. Local simulation only.
+# 30 16 * * 1-5 cd /path/to/quantlab && QUANTLAB_RUN_LIVE=1 uv run quantlab data update && uv run quantlab shadow validate && uv run quantlab shadow generate

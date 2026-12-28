@@ -2,6 +2,8 @@
 name: quant-review
 description: Use when reviewing a quantlab backtest or engine change for look-ahead bias, survivorship bias, data leakage, time alignment, adjustment/dividend double counting, false fills, cash/accounting errors, OOS contamination, metric mistakes or reproducibility problems — or before reporting results.
 ---
+> **Phase 3.5:** for the unified bias audit (`quantlab audit ...`), multi-factor alpha/ML models, lightweight risk model, portfolio optimization, walk-forward, local model registry and shadow forward validation, use the new skills `quant-bias-audit`, `quant-alpha`, `quant-risk`, `quant-portfolio`, `quant-model`, `quant-walkforward`, `quant-shadow` and see `docs/PHASE3_5_*.md`.
+
 
 > **Phase 3.2:** additionally check (see `docs/PHASE3_2_REVIEW.md` for real bugs
 > caught): shared factor/date caches keyed by override-panel content hash and

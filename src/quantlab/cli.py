@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
 import polars as pl
 import typer
 from rich.console import Console
@@ -3963,6 +3964,712 @@ def phase33_report_cmd(
     console.print(f"[bold]Phase 3.3 report[/bold] -> {res['report_path']}")
     console.print(f"  markdown summary: {res['summary_path']}")
 
+
+
+
+# ============================================================ Phase 3.5 CLI
+audit_app = typer.Typer(help="Unified bias audit (universe/factor/strategy/all).", no_args_is_help=True)
+alpha_app = typer.Typer(help="Multi-factor alpha models (list/train/predict/compare).", no_args_is_help=True)
+risk_app = typer.Typer(help="Lightweight risk model (exposure/covariance/attribution/report).", no_args_is_help=True)
+model_app = typer.Typer(help="Local model registry (list/show/compare).", no_args_is_help=True)
+walkforward_app = typer.Typer(help="Walk-forward training/prediction.", no_args_is_help=True)
+phase35_app = typer.Typer(help="Phase 3.5 multi-factor alpha/risk/optimization pipeline (run/status/resume/report).", no_args_is_help=True)
+shadow_app = typer.Typer(help="Shadow forward validation local simulation (init/generate/validate/status/compare/report).", no_args_is_help=True)
+app.add_typer(audit_app, name="audit")
+app.add_typer(alpha_app, name="alpha")
+app.add_typer(risk_app, name="risk")
+app.add_typer(model_app, name="model")
+app.add_typer(walkforward_app, name="walkforward")
+app.add_typer(phase35_app, name="phase35")
+app.add_typer(shadow_app, name="shadow")
+
+
+def _p35_error(prefix: str, exc: Exception) -> None:
+    payload = {"error": f"{type(exc).__name__}: {exc}", "code": "structured_error"}
+    err_console.print(f"[red]{prefix}:[/red] {exc}")
+    _print_json(payload)
+    raise typer.Exit(code=1) from exc
+
+
+@audit_app.command("universe")
+def audit_universe_cmd(
+    ctx: typer.Context,
+    start: str | None = typer.Option(None, "--start"),
+    end: str | None = typer.Option(None, "--end"),
+    no_remediation: bool = typer.Option(False, "--no-remediation"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Audit universe-level biases."""
+    from quantlab.validation.bias_audit import BiasAuditEngine
+
+    try:
+        store = _state(ctx).store()
+        eng = BiasAuditEngine(
+            store,
+            start_date=parse_date(start) if start else None,
+            end_date=parse_date(end) if end else None,
+            use_remediation=not no_remediation,
+        )
+        res = eng.audit_universe()
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("audit universe", exc)
+        return
+    _print_json(res) if as_json else console.print(f"universe audit: {res.get('overall_level')} eligible={res.get('eligible_for_formal_alpha')}")
+
+
+@audit_app.command("factor")
+def audit_factor_cmd(
+    ctx: typer.Context,
+    factor_id: str = typer.Argument(..., help="Registered factor id."),
+    start: str | None = typer.Option(None, "--start"),
+    end: str | None = typer.Option(None, "--end"),
+    no_lookahead: bool = typer.Option(False, "--no-lookahead"),
+    no_remediation: bool = typer.Option(False, "--no-remediation"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run the unified bias audit for one factor."""
+    from quantlab.validation.bias_audit import BiasAuditEngine
+
+    try:
+        store = _state(ctx).store()
+        eng = BiasAuditEngine(
+            store,
+            start_date=parse_date(start) if start else None,
+            end_date=parse_date(end) if end else None,
+            use_remediation=not no_remediation,
+            cache_factors=False,
+        )
+        res = eng.audit_factor(factor_id, run_lookahead=not no_lookahead, cache=False)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("audit factor", exc)
+        return
+    _print_json(res) if as_json else console.print(f"{res.get('factor')}: {res.get('overall_level')} eligible={res.get('eligible_for_formal_alpha')}")
+
+
+@audit_app.command("strategy")
+def audit_strategy_cmd(
+    ctx: typer.Context,
+    strategy: str = typer.Argument(..., help="Strategy name (or single_factor_top with --factor)."),
+    factor: str | None = typer.Option(None, "--factor"),
+    no_remediation: bool = typer.Option(False, "--no-remediation"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run the unified bias audit for a strategy."""
+    from quantlab.validation.bias_audit import BiasAuditEngine
+
+    try:
+        store = _state(ctx).store()
+        eng = BiasAuditEngine(store, use_remediation=not no_remediation, cache_factors=False)
+        res = eng.audit_strategy(strategy, factor=factor)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("audit strategy", exc)
+        return
+    _print_json(res) if as_json else console.print(f"{res.get('strategy')}: {res.get('overall_level')} eligible={res.get('eligible_for_formal_alpha')}")
+
+
+@audit_app.command("all")
+def audit_all_cmd(
+    ctx: typer.Context,
+    no_lookahead: bool = typer.Option(False, "--no-lookahead"),
+    no_remediation: bool = typer.Option(False, "--no-remediation"),
+    output: Path | None = typer.Option(None, "--output"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run universe + all registered factor + strategy bias audits and save JSON."""
+    from quantlab.validation.bias_audit import BiasAuditEngine
+
+    try:
+        state = _state(ctx)
+        store = state.store()
+        eng = BiasAuditEngine(store, use_remediation=not no_remediation, cache_factors=False)
+        out_dir = output or (state.settings.artifacts_dir / "research" / "phase3_5" / "audit")
+        res = eng.audit_all(out_dir=out_dir, run_lookahead=not no_lookahead)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("audit all", exc)
+        return
+    _print_json(res.get("summary")) if as_json else console.print(f"audit all summary: {res.get('summary')}")
+
+
+@alpha_app.command("list")
+def alpha_list_cmd(as_json: bool = typer.Option(False, "--json")) -> None:
+    """List available alpha combiners and ML algorithms."""
+    from quantlab.alpha.combination import COMBINER_REGISTRY
+    from quantlab.alpha.ml import MLAlphaModel
+
+    payload = {
+        "combiners": sorted(COMBINER_REGISTRY),
+        "ml_algorithms": sorted(MLAlphaModel.DEFAULT_PARAMS),
+        "factor_selection": "roll_forward_training_only",
+    }
+    _print_json(payload) if as_json else console.print(json.dumps(payload, ensure_ascii=False))
+
+
+@alpha_app.command("train")
+def alpha_train_cmd(
+    ctx: typer.Context,
+    model: str = typer.Option(..., "--model", help="Combiner name or ML algorithm."),
+    ml: bool = typer.Option(False, "--ml", help="Treat model as ML algorithm."),
+    horizon: int = typer.Option(5, "--horizon"),
+    max_factors: int = typer.Option(12, "--max-factors"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Train one alpha model on cached weekly panel (training-only selection)."""
+    from quantlab.experiments.phase35_alpha_pipeline import (
+        DEFAULT_SELECTION,
+        WF_DIR,
+        build_selection_cache,
+        candidate_factors_from_screening,
+        load_cached_alpha_dataset,
+        make_splits,
+        precompute_weekly_ic,
+    )
+
+    try:
+        dataset = load_cached_alpha_dataset(horizon=horizon, include_risk_features=ml)
+        cands = candidate_factors_from_screening()
+        ic_pre = precompute_weekly_ic(dataset, cands)
+        splits = make_splits(None, mode="rolling", horizon=horizon)
+        # make_splits uses panel.calendar; rebuild calendar from cache dates is not
+        # enough; require a lightweight calendar from warehouse
+        store = _state(ctx).store()
+        cal_frame = store.read_dataset("trade_calendar")
+        calendar = sorted(d for d in cal_frame["trade_date"].to_list() if isinstance(d, dt.date))
+        splits = make_splits(type("P", (), {"calendar": calendar})(), mode="rolling", horizon=horizon)
+        # map cached dataset to a panel-like object with date_row
+        date_row = {d: int(r) for d, r in zip(dataset.dates, dataset.rows, strict=True)}
+        panel_like = type("P", (), {"calendar": calendar, "date_row": lambda self, d: (None if d not in date_row else next(i for i, x in enumerate(dataset.dates) if x == d))})()
+        sel_cache, _ = build_selection_cache(dataset, panel_like, cands, ic_pre, splits=splits, config=DEFAULT_SELECTION, max_factors=max_factors)
+        from quantlab.validation.walk_forward import WalkForwardTrainer
+
+        trainer = WalkForwardTrainer(
+            mode="rolling", horizon=horizon, combiner_name=model,
+            selection_config=DEFAULT_SELECTION, candidate_factors=cands, max_factors=max_factors,
+            ml_algorithm=model if ml else None,
+            ml_extra_features=([f for f in dataset.features if f.startswith(("risk_", "mkt_"))] if ml else None),
+        )
+        wf = trainer.run(dataset, calendar, dt.date(2016, 1, 1), dt.date(2025, 12, 31), precomputed_selection=lambda ds, tr, va, co: sel_cache.get(int(co), next(iter(sel_cache.values()))))
+        out = {"model": model, "windows": len(wf["windows"]), "n_test_dates": len(wf["date_indices"])}
+        if ml:
+            out["ml_available"] = True
+        WF_DIR.mkdir(parents=True, exist_ok=True)
+        (WF_DIR / f"cli_train_{model}.json").write_text(json.dumps(wf["windows"], ensure_ascii=False, default=str, indent=2), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("alpha train", exc)
+        return
+    _print_json(out) if as_json else console.print(f"alpha train {model}: windows={out['windows']} test_dates={out['n_test_dates']}")
+
+
+@alpha_app.command("predict")
+def alpha_predict_cmd(
+    ctx: typer.Context,
+    date: str | None = typer.Option(None, "--date", help="Signal date (default latest warehouse bar)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate shadow candidate alpha predictions for the latest closed legal data."""
+    from quantlab.experiments.phase35_shadow import generate_shadow
+
+    try:
+        store = _state(ctx).store()
+        res = generate_shadow(store, as_of_date=parse_date(date) if date else None)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("alpha predict", exc)
+        return
+    _print_json(res) if as_json else console.print(f"predictions ok={res.get('n_predictions_ok')} class={res.get('provenance_class')}")
+
+
+@alpha_app.command("compare")
+def alpha_compare_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Compare Group C/D alpha model results from artifacts."""
+    rows = []
+    mat = _state(ctx).settings.artifacts_dir / "experiments" / "phase3_5" / "matrix"
+    for grp in ("group_c.json", "group_d.json"):
+        p = mat / grp
+        if p.exists():
+            d = json.loads(p.read_text(encoding="utf-8"))
+            for r in d.get("rows", []):
+                rows.append({"run_id": r.get("run_id"), "metrics": r.get("metrics"), "error": r.get("error")})
+    payload = {"models": rows, "n": len(rows)}
+    _print_json(payload) if as_json else console.print(json.dumps(payload, ensure_ascii=False)[:2000])
+
+
+@risk_app.command("exposure")
+def risk_exposure_cmd(
+    ctx: typer.Context,
+    date: str | None = typer.Option(None, "--date"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show cached PIT risk exposure coverage and latest style means."""
+    from quantlab.experiments.phase35_alpha_pipeline import RISK_CACHE
+
+    try:
+        meta_p = RISK_CACHE / "meta.json"
+        if not meta_p.exists():
+            raise QuantlabError("risk exposure cache missing; run phase35 group E/C/D first")
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        style = np.load(RISK_CACHE / "style.npy") if (RISK_CACHE / "style.npy").exists() else None
+        latest_means = {}
+        if style is not None:
+            d = date or meta["dates"][-1]
+            if d in meta["dates"]:
+                idx = meta["dates"].index(d)
+                for j, sn in enumerate(meta.get("style_names") or []):
+                    arr = style[idx, :, j]
+                    latest_means[sn] = float(np.nanmean(arr))
+        payload = {
+            "n_dates": len(meta.get("dates") or []),
+            "n_symbols": len(meta.get("symbols") or []),
+            "style_names": meta.get("style_names"),
+            "industry_names": meta.get("industry_names"),
+            "missing_rates": meta.get("missing_rates"),
+            "industry_gap": meta.get("meta", {}).get("industry_gap_note"),
+            "latest_style_means": latest_means,
+            "date": date or (meta.get("dates") or [None])[-1],
+        }
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("risk exposure", exc)
+        return
+    _print_json(payload) if as_json else console.print(json.dumps(payload, ensure_ascii=False))
+
+
+@risk_app.command("covariance")
+def risk_covariance_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Fit the latest cached risk model forecast (factor covariance diagnostics)."""
+    from quantlab.experiments.phase35_alpha_pipeline import RISK_CACHE
+
+    try:
+        fh_p = RISK_CACHE / "factor_history.npz"
+        meta_p = RISK_CACHE / "meta.json"
+        if not fh_p.exists() or not meta_p.exists():
+            raise QuantlabError("risk cache missing; run phase35 group E first")
+        import numpy as _np
+
+        fh = _np.load(fh_p, allow_pickle=True)
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        from quantlab.risk.base import RiskModelSpec
+        from quantlab.risk.exposures import ExposurePanel
+        from quantlab.risk.factor_risk import FactorHistory, fit_risk_model_from_history
+
+        dates = [dt.date.fromisoformat(x) for x in meta["dates"]]
+        style = _np.load(RISK_CACHE / "style.npy")
+        industry = _np.load(RISK_CACHE / "industry.npy")
+        ep = ExposurePanel(
+            dates=dates, symbols=list(meta["symbols"]), style_names=tuple(meta["style_names"]),
+            style=style, industry_names=tuple(meta["industry_names"]), industry=industry,
+            missing_rates=meta.get("missing_rates", {}), meta=meta.get("meta", {}),
+        )
+        hist = FactorHistory(
+            dates=[dt.date.fromisoformat(str(x)) for x in fh["dates"].tolist()],
+            factor_names=tuple(str(x) for x in fh["factor_names"].tolist()),
+            factor_returns=fh["factor_returns"].astype(float),
+            residuals=fh["residuals"].astype(_np.float32),
+            row_counts=[int(x) for x in fh["row_counts"].tolist()],
+        )
+        fc = fit_risk_model_from_history(hist, ep, dates[-1], spec=RiskModelSpec(), factor_cov_method="ledoit_wolf")
+        payload = {"date": str(dates[-1]), "n_assets": fc.n_assets, "n_factors": fc.n_factors, "factor_names": list(fc.factor_names), "diagnostics": fc.diagnostics}
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("risk covariance", exc)
+        return
+    _print_json(payload) if as_json else console.print(json.dumps(payload, ensure_ascii=False)[:2000])
+
+
+@risk_app.command("attribution")
+def risk_attribution_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show Phase 3.5 attribution artifact summary."""
+    p = _state(ctx).settings.artifacts_dir / "experiments" / "phase3_5" / "attribution" / "attribution.json"
+    if not p.exists():
+        _p35_error("risk attribution", QuantlabError("attribution artifact missing; run attribution group"))
+        return
+    d = json.loads(p.read_text(encoding="utf-8"))
+    payload = {"models": list((d.get("models") or {}).keys()), "n_models": d.get("n_models")}
+    _print_json(payload) if as_json else console.print(json.dumps(payload, ensure_ascii=False))
+
+
+@risk_app.command("report")
+def risk_report_cmd(
+    ctx: typer.Context,
+    output: Path | None = typer.Option(None, "--output"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Write a lightweight risk-model report JSON from the latest forecast."""
+    from quantlab.experiments.phase35_alpha_pipeline import RISK_CACHE
+
+    try:
+        meta_p = RISK_CACHE / "meta.json"
+        if not meta_p.exists():
+            raise QuantlabError("risk cache missing")
+        meta = json.loads(meta_p.read_text(encoding="utf-8"))
+        out = output or (_state(ctx).settings.artifacts_dir / "research" / "phase3_5" / "risk_report.json")
+        payload = {"schema": "phase3_5_risk_report_v1", "latest_date": (meta.get("dates") or [None])[-1], "n_dates": len(meta.get("dates") or []), "style_names": meta.get("style_names"), "industry_names": meta.get("industry_names"), "missing_rates": meta.get("missing_rates"), "industry_gap": meta.get("meta", {}).get("industry_gap_note")}
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("risk report", exc)
+        return
+    _print_json({"report_path": str(out)}) if as_json else console.print(f"risk report -> {out}")
+
+
+def _load_registry(ctx: typer.Context):
+    from quantlab.models.registry import ModelRegistry
+
+    state = _state(ctx)
+    return ModelRegistry(state.settings.artifacts_dir)
+
+
+@model_app.command("list")
+def model_list_cmd(
+    ctx: typer.Context,
+    status: str | None = typer.Option(None, "--status"),
+    model_type: str | None = typer.Option(None, "--type"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """List registered models."""
+    try:
+        reg = _load_registry(ctx)
+        rows = reg.list_models(status=status, model_type=model_type)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("model list", exc)
+        return
+    payload = {"models": rows, "n": len(rows)}
+    _print_json(payload) if as_json else console.print(f"models: {len(rows)}")
+
+
+@model_app.command("show")
+def model_show_cmd(
+    ctx: typer.Context,
+    model_id: str = typer.Argument(...),
+    version: str | None = typer.Option(None, "--version"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show one model record and reproduction info."""
+    try:
+        reg = _load_registry(ctx)
+        rec = reg.load_record(model_id, version)
+        info = reg.reproduce_info(model_id, version)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("model show", exc)
+        return
+    payload = {"record": rec.to_dict(), "reproduce": info}
+    _print_json(payload) if as_json else console.print(json.dumps(rec.to_dict(), ensure_ascii=False)[:2000])
+
+
+@model_app.command("compare")
+def model_compare_cmd(
+    ctx: typer.Context,
+    refs: str = typer.Argument(..., help="Comma-separated model_id or model_id@version references."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Compare registered models' metrics."""
+    try:
+        reg = _load_registry(ctx)
+        parsed = []
+        for r in refs.split(","):
+            r = r.strip()
+            if not r:
+                continue
+            if "@" in r:
+                mid, ver = r.split("@", 1)
+                parsed.append((mid, ver))
+            else:
+                parsed.append((r, None))
+        payload = reg.compare(parsed)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("model compare", exc)
+        return
+    _print_json(payload) if as_json else console.print(json.dumps(payload, ensure_ascii=False)[:2000])
+
+
+@portfolio_app.command("optimize")
+def portfolio_optimize_cmd(
+    ctx: typer.Context,
+    method: str = typer.Option(..., "--method", help="Optimizer method (equal_weight|alpha_rank_weight|inverse_volatility|minimum_variance|mean_variance|risk_parity|risk_constrained_alpha|transaction_cost_aware)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run (or resume) one Group E optimization method with fixed C3 alpha."""
+    from quantlab.experiments.phase35_common import EXP_DIR
+    from quantlab.experiments.phase35_common import clean as _clean
+    from quantlab.optimization import OPTIMIZER_REGISTRY
+
+    try:
+        if method not in OPTIMIZER_REGISTRY:
+            raise QuantlabError(f"unknown optimizer method {method!r}; available: {sorted(OPTIMIZER_REGISTRY)}")
+        state = _state(ctx)
+        scripts = Path(__file__).resolve().parents[2] / "scripts" / "phase35_run_matrix_e.py"
+        env = dict(os.environ)
+        env["QUANTLAB_DATA_DIR"] = str(state.settings.data_dir)
+        env["QUANTLAB_ARTIFACTS_DIR"] = str(state.settings.artifacts_dir)
+        proc = subprocess.run([sys.executable, str(scripts), "--methods", method], env=env, capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise QuantlabError(proc.stderr[-500:] or proc.stdout[-500:])
+        rec_p = EXP_DIR / "matrix" / "runs" / f"E{ {'equal_weight':'1','alpha_rank_weight':'2','inverse_volatility':'3','minimum_variance':'4','mean_variance':'5','risk_parity':'6','risk_constrained_alpha':'7','transaction_cost_aware':'8'}[method] }_{method}.json"
+        # map to actual E run id
+        mapping = {
+            "equal_weight": "E1_equal_weight", "alpha_rank_weight": "E2_alpha_rank_weight",
+            "inverse_volatility": "E3_inverse_volatility", "minimum_variance": "E4_minimum_variance",
+            "mean_variance": "E5_mean_variance", "risk_parity": "E6_risk_parity",
+            "risk_constrained_alpha": "E7_risk_constrained_alpha",
+            "transaction_cost_aware": "E8_transaction_cost_aware",
+        }
+        rec_p = EXP_DIR / "matrix" / "runs" / f"{mapping[method]}.json"
+        payload = json.loads(rec_p.read_text(encoding="utf-8")) if rec_p.exists() else {"method": method, "note": "run finished"}
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("portfolio optimize", exc)
+        return
+    _print_json(_clean(payload)) if as_json else console.print(f"optimize {method}: {payload.get('metrics')}")
+
+
+@portfolio_app.command("analyze")
+def portfolio_analyze_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Analyze Group E optimization results and constraint diagnostics."""
+    p = _state(ctx).settings.artifacts_dir / "experiments" / "phase3_5" / "matrix" / "group_e.json"
+    if not p.exists():
+        _p35_error("portfolio analyze", QuantlabError("group_e.json missing; run phase35 group E"))
+        return
+    d = json.loads(p.read_text(encoding="utf-8"))
+    rows = [{"run_id": r.get("run_id"), "metrics": r.get("metrics"), "status": (r.get("optimization") or {}).get("status_counts"), "error": r.get("error")} for r in d.get("rows", [])]
+    payload = {"methods": rows, "n": len(rows)}
+    _print_json(payload) if as_json else console.print(json.dumps(payload, ensure_ascii=False)[:2000])
+
+
+@walkforward_app.command("run")
+def walkforward_run_cmd(
+    ctx: typer.Context,
+    model: str = typer.Option("C3_family_equal_weight", "--model"),
+    force: bool = typer.Option(False, "--force"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run one walk-forward model (C1..C7, D1..D5) on cached dataset & backtest."""
+    try:
+        state = _state(ctx)
+        scripts = Path(__file__).resolve().parents[2] / "scripts" / "phase35_run_matrix_cd.py"
+        env = dict(os.environ)
+        env["QUANTLAB_DATA_DIR"] = str(state.settings.data_dir)
+        env["QUANTLAB_ARTIFACTS_DIR"] = str(state.settings.artifacts_dir)
+        args = [sys.executable, str(scripts), "--models", model]
+        if force:
+            args.append("--force")
+        proc = subprocess.run(args, env=env, capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise QuantlabError(proc.stderr[-500:] or proc.stdout[-500:])
+        rec_p = state.settings.artifacts_dir / "experiments" / "phase3_5" / "matrix" / "runs" / f"{model}.json"
+        payload = json.loads(rec_p.read_text(encoding="utf-8")) if rec_p.exists() else {"model": model, "status": "completed"}
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("walkforward run", exc)
+        return
+    _print_json(payload) if as_json else console.print(f"walkforward {model}: {payload.get('metrics')}")
+
+
+@phase35_app.command("run")
+def phase35_run_cmd(
+    ctx: typer.Context,
+    groups: str = typer.Option("revalidation,screening,ab,cd,e,robustness,attribution,shadow,report", "--groups", help="Comma list: revalidation,screening,ab,cd,e,robustness,attribution,shadow,report"),
+    force: bool = typer.Option(False, "--force"),
+    background: bool = typer.Option(False, "--background"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run or resume Phase 3.5 pipeline groups (scripts are resumable via artifacts)."""
+    try:
+        state = _state(ctx)
+        repo = Path(__file__).resolve().parents[2]
+        mapping = {
+            "revalidation": ["scripts/phase35_revalidate.py"],
+            "screening": ["scripts/phase35_run_screening.py"],
+            "ab": ["scripts/phase35_run_matrix_ab.py"],
+            "cd": ["scripts/phase35_run_matrix_cd.py"],
+            "e": ["scripts/phase35_run_matrix_e.py"],
+            "robustness": ["scripts/phase35_run_robustness.py"],
+            "attribution": ["scripts/phase35_run_attribution.py"],
+            "shadow": ["scripts/phase35_shadow_cli.py", "generate"],
+            "report": ["scripts/phase35_generate_report.py"],
+        }
+        selected = [g.strip().lower() for g in groups.split(",") if g.strip()]
+        unknown = [g for g in selected if g not in mapping]
+        if unknown:
+            raise QuantlabError(f"unknown Phase 3.5 group(s): {unknown}")
+        env = dict(os.environ)
+        env["QUANTLAB_DATA_DIR"] = str(state.settings.data_dir)
+        env["QUANTLAB_ARTIFACTS_DIR"] = str(state.settings.artifacts_dir)
+        if background:
+            log_dir = state.settings.artifacts_dir / "jobs"
+            log_dir.mkdir(parents=True, exist_ok=True)
+            log_path = log_dir / "phase35_run.log"
+            cmd = [sys.executable, "-m", "quantlab", "--data-dir", str(state.settings.data_dir), "--artifacts-dir", str(state.settings.artifacts_dir), "phase35", "run", "--groups", groups, *(["--force"] if force else [])]
+            with log_path.open("a", encoding="utf-8") as lf:
+                proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env, start_new_session=True)
+            payload = {"status": "running", "pid": proc.pid, "log_path": str(log_path), "groups": selected}
+            _print_json(payload) if as_json else console.print(f"phase35 run background pid={proc.pid} log={log_path}")
+            return
+        outputs = {}
+        for g in selected:
+            script_args = mapping[g]
+            cmd = [sys.executable, str(repo / script_args[0]), *script_args[1:]]
+            if force and g not in ("shadow", "report"):
+                cmd.append("--force")
+            proc = subprocess.run(cmd, env=env, capture_output=True, text=True)
+            outputs[g] = {"returncode": proc.returncode, "tail": (proc.stdout or proc.stderr)[-800:]}
+            if proc.returncode != 0:
+                raise QuantlabError(f"group {g} failed: {proc.stderr[-500:] or proc.stdout[-500:]}")
+        payload = {"status": "ok", "groups": selected, "outputs": outputs}
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("phase35 run", exc)
+        return
+    _print_json(payload) if as_json else console.print(f"phase35 run done groups={selected}")
+
+
+@phase35_app.command("status")
+def phase35_status_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show Phase 3.5 artifacts status."""
+    try:
+        art = _state(ctx).settings.artifacts_dir
+        exp = art / "experiments" / "phase3_5"
+        res = art / "research" / "phase3_5"
+        payload = {
+            "revalidation": (exp / "revalidation" / "revalidation.json").exists(),
+            "factor_screening": (res / "factor_screening.json").exists(),
+            "group_a": (exp / "matrix" / "group_a.json").exists(),
+            "group_b": (exp / "matrix" / "group_b.json").exists(),
+            "group_c": (exp / "matrix" / "group_c.json").exists(),
+            "group_d": (exp / "matrix" / "group_d.json").exists(),
+            "group_e": (exp / "matrix" / "group_e.json").exists(),
+            "robustness": (exp / "robustness" / "robustness.json").exists(),
+            "attribution": (exp / "attribution" / "attribution.json").exists(),
+            "shadow": (res / "shadow" / "latest_generation.json").exists(),
+            "report": (exp / "report.html").exists() or (exp / "phase3_5" / "report.html").exists(),
+            "remediation_overlay": (res / "remediation" / "float_shares_remediated.parquet").exists(),
+        }
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("phase35 status", exc)
+        return
+    _print_json(payload) if as_json else console.print(json.dumps(payload, ensure_ascii=False, indent=2))
+
+
+@phase35_app.command("resume")
+def phase35_resume_cmd(
+    ctx: typer.Context,
+    groups: str = typer.Option("revalidation,screening,ab,cd,e,robustness,attribution,shadow,report", "--groups"),
+    background: bool = typer.Option(False, "--background"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Resume an interrupted Phase 3.5 pipeline (reuses saved artifacts/checkpoints)."""
+    phase35_run_cmd(ctx, groups=groups, force=False, background=background, as_json=as_json)
+
+
+@phase35_app.command("report")
+def phase35_report_cmd(
+    ctx: typer.Context,
+    output: Path | None = typer.Option(None, "--output"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate the Phase 3.5 Chinese interactive HTML report (30 sections) + Markdown summary."""
+    try:
+        from quantlab.report.phase35_html import generate_phase35_report
+
+        store = _state(ctx).store()
+        res = generate_phase35_report(store, output_path=output)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("phase35 report", exc)
+        return
+    _print_json(res) if as_json else console.print(f"report -> {res.get('report_path')}")
+
+
+@shadow_app.command("init")
+def shadow_init_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Initialize the local shadow ledger directories and manifest."""
+    from quantlab.experiments.phase35_shadow import init_shadow
+
+    try:
+        res = init_shadow(_state(ctx).store())
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("shadow init", exc)
+        return
+    _print_json({"candidates": [c["id"] for c in res["candidates"]], "mode": res["mode"]}) if as_json else console.print("shadow initialized")
+
+
+@shadow_app.command("generate")
+def shadow_generate_cmd(
+    ctx: typer.Context,
+    date: str | None = typer.Option(None, "--date"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate write-once next-day target holdings for the latest closed data."""
+    from quantlab.experiments.phase35_shadow import generate_shadow
+
+    try:
+        res = generate_shadow(_state(ctx).store(), as_of_date=parse_date(date) if date else None)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("shadow generate", exc)
+        return
+    _print_json(res) if as_json else console.print(f"shadow generate ok={res.get('n_predictions_ok')} class={res.get('provenance_class')}")
+
+
+@shadow_app.command("validate")
+def shadow_validate_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Validate saved predictions against subsequently arrived bars."""
+    from quantlab.experiments.phase35_shadow import validate_shadow
+
+    try:
+        res = validate_shadow(_state(ctx).store())
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("shadow validate", exc)
+        return
+    _print_json(res) if as_json else console.print(f"shadow validate: {res.get('n_validated')} validated / {res.get('n_pending')} pending")
+
+
+@shadow_app.command("status")
+def shadow_status_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show shadow ledger status and provenance counts."""
+    from quantlab.experiments.phase35_shadow import shadow_status
+
+    try:
+        res = shadow_status(_state(ctx).store())
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("shadow status", exc)
+        return
+    _print_json(res) if as_json else console.print(f"shadow status: predictions={res.get('n_predictions_total')} true_prospective={res.get('n_true_prospective')}")
+
+
+@shadow_app.command("compare")
+def shadow_compare_cmd(
+    ctx: typer.Context,
+    date: str | None = typer.Option(None, "--date"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Compare latest shadow candidate predictions (overlap/turnover)."""
+    from quantlab.experiments.phase35_shadow import shadow_compare
+
+    try:
+        res = shadow_compare(_state(ctx).store(), signal_date=date)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("shadow compare", exc)
+        return
+    _print_json(res) if as_json else console.print(f"shadow compare signal={res.get('signal_date')} candidates={res.get('n_predictions')}")
+
+
+@shadow_app.command("report")
+def shadow_report_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Write shadow status/compare/validation report."""
+    from quantlab.experiments.phase35_shadow import shadow_report
+
+    try:
+        res = shadow_report(_state(ctx).store())
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("shadow report", exc)
+        return
+    _print_json(res) if as_json else console.print(f"shadow report -> {res.get('report_md')}")
 
 
 __all__ = ["app"]

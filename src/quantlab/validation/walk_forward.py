@@ -138,6 +138,7 @@ class WalkForwardTrainer:
         ml_algorithm: str | None = None,
         ml_label_type: str = "excess_return",
         ml_params: dict[str, Any] | None = None,
+        ml_extra_features: list[str] | None = None,
         selector: FactorSelector | None = None,
         candidate_factors: list[str] | None = None,
         min_factors: int = 3,
@@ -157,6 +158,7 @@ class WalkForwardTrainer:
         self.ml_algorithm = ml_algorithm
         self.ml_label_type = ml_label_type
         self.ml_params = dict(ml_params or {})
+        self.ml_extra_features = list(ml_extra_features or [])
         self.selector = selector or FactorSelector()
         self.candidate_factors = list(candidate_factors or [])
         self.min_factors = int(min_factors)
@@ -234,9 +236,12 @@ class WalkForwardTrainer:
             selected = selected[: self.max_factors]
             directions = {f: int(sel_res.directions.get(f, 1)) for f in selected}
             if self.ml_algorithm is not None:
+                ml_features = list(selected) + [
+                    f for f in self.ml_extra_features if f in dataset.features and f not in selected
+                ]
                 model = MLAlphaModel(
                     self.ml_algorithm,
-                    feature_names=selected,
+                    feature_names=ml_features,
                     label_type=self.ml_label_type,
                     params=self.ml_params,
                 )
@@ -245,21 +250,21 @@ class WalkForwardTrainer:
                     train_idx,
                     label_cutoff_row=cutoff,
                     validation_idx=valid_idx if len(valid_idx) else None,
-                    feature_names=selected,
+                    feature_names=ml_features,
                 )
                 scores = model.predict(dataset, test_idx)
                 params = {
                     "algorithm": self.ml_algorithm,
                     "label_type": self.ml_label_type,
                     "params": model.params,
-                    "feature_names": selected,
+                    "feature_names": ml_features,
                     "train_rows": model.n_train_rows_,
                     "model_hash": model.model_hash_,
                 }
                 importances = dict(
                     sorted(model.importances_.items(), key=lambda kv: -abs(kv[1]))[:30]
                 )
-                weights = {f: 1.0 for f in selected}  # ML model weights not linear
+                weights = {f: 1.0 for f in ml_features}  # ML model weights not linear
                 note = "ML model feature importance (absolute coefficient or LightGBM split importance; permutation importance on validation for linear models)"
             else:
                 cls = COMBINER_REGISTRY[self.combiner_name]

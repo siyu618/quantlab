@@ -2,6 +2,8 @@
 name: quant-research
 description: Use when the user asks to research a factor hypothesis, compare factors, evaluate a factor library, investigate why a factor's IC and portfolio returns disagree, or check whether a similar experiment was already run in quantlab — the unified Phase 3 factor research entry point (planning, deterministic execution, validation, interpretation, research memory).
 ---
+> **Phase 3.5:** for the unified bias audit (`quantlab audit ...`), multi-factor alpha/ML models, lightweight risk model, portfolio optimization, walk-forward, local model registry and shadow forward validation, use the new skills `quant-bias-audit`, `quant-alpha`, `quant-risk`, `quant-portfolio`, `quant-model`, `quant-walkforward`, `quant-shadow` and see `docs/PHASE3_5_*.md`.
+
 
 > **Phase 3.2:** for the low-liquidity & micro-cap factorial study (PIT share
 > capital/market cap/ST/industry data, double sorts, PIT neutralisation &

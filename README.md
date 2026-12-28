@@ -630,3 +630,26 @@ historical limit prices and calibrated impact remain unavailable; cost/capacity
 results are model-conditional; no true prospective predictions exist yet
 (warehouse latest bar 2026-12-23; generation 2026-12-26 is after the 2026-12-24
 target open). Not investment advice.
+
+## Phase 3.5 (multi-factor alpha, risk model & optimization) quick reference
+
+* Docs: `docs/PHASE3_5_DESIGN.md`, `docs/PHASE3_5_PROGRESS.md`, `docs/PHASE3_5_RESULTS.md`,
+  `docs/PHASE3_5_REVIEW.md`, `docs/SURVIVORSHIP_BIAS_REMEDIATION.md`, `docs/BIAS_AUDIT_ENGINE.md`,
+  `docs/ALPHA_MODEL.md`, `docs/MULTIFACTOR_RESEARCH.md`, `docs/MACHINE_LEARNING_ALPHA.md`,
+  `docs/RISK_MODEL.md`, `docs/PORTFOLIO_OPTIMIZATION.md`, `docs/WALK_FORWARD.md`,
+  `docs/MODEL_REGISTRY.md`, `docs/RETURN_ATTRIBUTION.md`.
+* Code: `src/quantlab/data/remediation.py`, `validation/{bias_audit,purged_split,walk_forward}.py`,
+  `alpha/*`, `risk/*`, `optimization/*`, `models/registry.py`, `experiments/phase35_{screening,alpha_pipeline,shadow,common}.py`,
+  `report/phase35_html.py`, `scripts/phase35_*.py`.
+* P0 remediation: Tencent turnover-implied float shares for 253/253 delisted SH/SZ symbols in
+  `artifacts/research/phase3_5/remediation/float_shares_remediated.parquet` (all `estimated`, never official; overlay only).
+  Min-float-cap strategy 756.57% -> 115.93% after remediation;
+  low-amount strategy unchanged 318.73%.
+* Commands: `uv run quantlab audit universe|factor <id>|strategy <name>|all [--json]`;
+  `alpha list|train|predict|compare`; `risk exposure|covariance|attribution|report`;
+  `portfolio optimize --method <m>|analyze`; `walkforward run --model <m>`;
+  `model list|show|compare`; `shadow init|generate|validate|status|compare|report`;
+  `phase35 run|status|resume|report [--json]`.
+* Skills: `quant-bias-audit`, `quant-alpha`, `quant-risk`, `quant-portfolio`, `quant-model`,
+  `quant-walkforward`, `quant-shadow` (plus updated existing skills).
+* All 2016–2025 results are exploratory; true prospective shadow count = 0; model registry never auto-promotes.

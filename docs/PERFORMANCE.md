@@ -236,3 +236,11 @@ Memory/disk: research panel loads ~8–10 GB peak when two panels coexist
 exp11 peak ~5–6 GB; independent script ~2–3 GB. exp12 outputs: 1,900 rows in
 JSONL/parquet + NAV arrays (~0.3 MB each) — compact; full artifacts only for
 key runs (exp0, exp13, residual overrides). No raw market data is committed.
+
+## Phase 3.5 performance / caching notes (2026-12-28)
+
+- Weekly factor matrices cached as float32 `.npy` per factor under `artifacts/research/phase3_5/factor_cache/` (64 factors, 511 weekly signal dates × 5,565 symbols); weekly IC recomputation cached (`weekly_ic_h5.json`).
+- Risk exposures/industry arrays cached under `artifacts/research/phase3_5/risk_cache/` (weekly dates, 10 styles + PIT CSRC sectors), factor return history cached (`factor_history.npz`), market-state features cached (`mkt_state.npz`).
+- Engine runs reuse `BatchContext` shared prepared bars/factor caches; Walk-Forward factor selection computed once per window and reused across models; Group E target weight panels checkpointed per method (`matrix/targets_e/*.parquet`).
+- Observed elapsed times recorded in JSON artifacts: cd_runtime.json={'elapsed_seconds': 294.48, 'groups': ['C', 'D']}, e_runtime.json={'elapsed_seconds': 36.39}, robustness_elapsed=52.04s, screening_elapsed=836.75s.
+- Report generation from artifacts is deterministic and byte-identical; full factor dense recomputation is the dominant cost in screening/audit.

@@ -279,19 +279,33 @@ def estimate_factor_return_history(
     )
 
 
-def fit_risk_model(
-    panel: Any,
+def fit_risk_model_from_history(
+    hist: FactorHistory,
     exposures: ExposurePanel,
     as_of_date: dt.date,
     *,
     spec: RiskModelSpec | None = None,
     factor_cov_method: str | None = None,
 ) -> RiskForecast:
-    """Fit the lightweight risk model as of close ``as_of_date`` (PIT)."""
+    """Fit the risk model at ``as_of_date`` from a precomputed factor history.
+
+    Uses only history dates <= as_of_date (PIT) and recomputes the trailing
+    factor covariance and specific variance windows cheaply.
+    """
     spec = spec or RiskModelSpec()
     if not exposures.has_date(as_of_date):
         raise RiskModelError(f"as_of_date {as_of_date} missing from exposure grid")
-    hist = estimate_factor_return_history(panel, exposures, end_date=as_of_date)
+    # select history rows strictly <= as_of_date
+    keep = np.array([d <= as_of_date for d in hist.dates], dtype=bool)
+    if keep.sum() < 2:
+        raise RiskModelError(f"insufficient factor history on/before {as_of_date}")
+    hist = FactorHistory(
+        dates=[d for d, kp in zip(hist.dates, keep, strict=True) if kp],
+        factor_names=hist.factor_names,
+        factor_returns=hist.factor_returns[keep],
+        residuals=hist.residuals[keep],
+        row_counts=[c for c, kp in zip(hist.row_counts, keep, strict=True) if kp],
+    )
     k = len(hist.factor_names)
     n = exposures.n_syms
     method = factor_cov_method or spec.shrinkage
@@ -350,6 +364,27 @@ def fit_risk_model(
             "n_factors": k,
             "formula": "Sigma = X F X^T + D; low-rank operations only",
         },
+    )
+
+
+def fit_risk_model(
+    panel: Any,
+    exposures: ExposurePanel,
+    as_of_date: dt.date,
+    *,
+    spec: RiskModelSpec | None = None,
+    factor_cov_method: str | None = None,
+    history: FactorHistory | None = None,
+) -> RiskForecast:
+    """Fit the lightweight risk model as of close ``as_of_date`` (PIT)."""
+    spec = spec or RiskModelSpec()
+    if not exposures.has_date(as_of_date):
+        raise RiskModelError(f"as_of_date {as_of_date} missing from exposure grid")
+    hist = history if history is not None else estimate_factor_return_history(
+        panel, exposures, end_date=as_of_date
+    )
+    return fit_risk_model_from_history(
+        hist, exposures, as_of_date, spec=spec, factor_cov_method=factor_cov_method
     )
 
 

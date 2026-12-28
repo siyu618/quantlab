@@ -115,6 +115,7 @@ class FactorSelectorConfig:
     min_names_per_date: int = 50
     dedupe_same_base: bool = True
     incremental_ic_min: float = 0.0
+    corr_max_dates: int = 24
     horizon: int = 5
 
     def to_dict(self) -> dict[str, Any]:
