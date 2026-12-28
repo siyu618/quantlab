@@ -9,9 +9,8 @@ Conclusion / Limitation).
 
 from __future__ import annotations
 
-import datetime as dt
+import contextlib
 import json
-import math
 from pathlib import Path
 from typing import Any
 
@@ -82,10 +81,8 @@ def _index_fts(conn: Any, memory_id: int, title: str, item: dict[str, Any]) -> N
     conn.execute("DELETE FROM memory_fts WHERE memory_id=?", (memory_id,))
     conn.execute("DELETE FROM memory_fts5 WHERE memory_id=?", (memory_id,))
     conn.execute("INSERT INTO memory_fts (memory_id, title, body) VALUES (?,?,?)", (memory_id, title, body))
-    try:
+    with contextlib.suppress(Exception):
         conn.execute("INSERT INTO memory_fts5 (memory_id, title, body) VALUES (?,?,?)", (memory_id, title, body))
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def add_memory_item(store: Any, item: dict[str, Any], *, overwrite: bool = False) -> dict[str, Any]:
@@ -445,7 +442,7 @@ def import_historical_memory(store: Any, *, artifacts_dir: Path | str | None = N
     b1_pre = (reval.get("strategies") or {}).get("min_float_cap") or {}
     b3 = load_run("B3_low_amount")
     a5 = load_run("A5_random_selection")
-    a6 = load_run("A6_style_matched_random")
+    load_run("A6_style_matched_random")
     c3 = load_run("C3_family_equal_weight")
     c5 = load_run("C5_historical_icir_weight")
     d2 = load_run("D2_ridge")
@@ -458,7 +455,7 @@ def import_historical_memory(store: Any, *, artifacts_dir: Path | str | None = N
     rev_metrics = _read_json(art / "backtests" / "p3_rev20_baseline" / "metrics.json") or {}
     p2_rev = _read_json(art / "backtests" / "pf_rev20_10y" / "metrics.json") or {}
     shadow_pre = _read_json(art / "research" / "phase3_5" / "shadow" / "validation_summary.json") or {}
-    model_reg = _read_json(art / "experiments" / "phase3_5" / "model_registry_overview.json") or {}
+    _read_json(art / "experiments" / "phase3_5" / "model_registry_overview.json") or {}
 
     items: list[dict[str, Any]] = []
 

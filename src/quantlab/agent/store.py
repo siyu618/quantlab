@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-import datetime as dt
+import contextlib
 import json
 import sqlite3
 from pathlib import Path
@@ -170,19 +170,17 @@ def connect(store: Any) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path))
     conn.row_factory = sqlite3.Row
     conn.executescript(SCHEMA)
-    try:
+    with contextlib.suppress(sqlite3.OperationalError):
         conn.execute(
             "CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts5 USING fts5(memory_id UNINDEXED, title, body)"
         )
-    except sqlite3.OperationalError:
-        pass
     return conn
 
 
 def _row_dict(row: sqlite3.Row | None) -> dict[str, Any] | None:
     if row is None:
         return None
-    return {k: row[k] for k in row.keys()}
+    return dict(row)
 
 
 def _json_or_none(text: str | None) -> Any:

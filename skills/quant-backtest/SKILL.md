@@ -181,3 +181,13 @@ capital, etc.).
   determinism (see `tests/unit/test_portfolio_engine.py`).
 - Report changes must read only saved artifacts and stay deterministic.
 - New metrics: documented formula + hand-computed unit test.
+
+---
+
+## Phase 4 additions (registered research workflow, benchmark audit, decomposition)
+
+Read `skills/_shared/research-agent-core.md` and `docs/BENCHMARK_AUDIT.md`, `docs/PHASE35_CORRECTIONS.md`.
+- Legacy A3/A4 `equal_weight_all` @1M CNY + 100-share lots is a cash proxy (~98% cash, audit FAIL), NEVER an EW market benchmark. Theoretical gross EW +55.85% (independent +56.93%, corr 0.999996). Benchmark classes: theoretical EW (fractional gross), tradable EW (lots/costs), CSI price indices (excl. dividends), random Top30, style-matched random, cash.
+- Study backtests run through `uv run quantlab research run --study-id study_001_low_amount|study_002_single_vs_multifactor --background --json`; artifacts in `artifacts/research/phase4/<study>/` (`backtest.json`, `attribution.json` decomposition theoretical→tradable gross 0x→after-cost, `robustness.json` capital/cost/liquidity sweeps).
+- `uv run quantlab benchmark audit --scope phase35 --json` or `--run-id <id> --json`; check cash ratio, low volatility, target-vs-actual weight gap, capital utilization, date alignment, return convention, definition consistency; `formal_alpha_allowed` requires overall PASS + prospective validation.
+- Research 001: A +318.73% full / +235.03% aligned; E cap+industry +99.36% / +97.60%; F/F2 negative; residual RankIC significant (HAC t −8.67/−5.94) but not robust tradable long-only Alpha. Research 002: aligned low_amount +235.03% vs C1 −15.71%/C5 +30.49%/Ridge +20.32%/LightGBM +5.03%; style-matched random +156.32% insignificant (p 0.309); cost explains only ~3–18% of net gap vs ML; theoretical→tradable gap confounded by holding-window convention + frictions.

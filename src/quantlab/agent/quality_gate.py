@@ -254,12 +254,13 @@ def run_quality_gate(store: Any, spec: dict[str, Any], context: dict[str, Any] |
     # 19 data_version_consistency
     dv_info = get("data_version_consistency") or {}
     dv_run = dv_info.get("run_data_version") if isinstance(dv_info, dict) else None
-    dv_values = [x for x in (dv_spec, dv_run, dv_store) if x]
-    consistent = len(set(dv_values)) <= 1
     if not dv_store or not dv_spec:
         status = "INCONCLUSIVE"
         reason = "data version missing in spec or store"
-    elif consistent:
+    elif not dv_run:
+        status = "INCONCLUSIVE"
+        reason = f"run data_version missing (spec={dv_spec} store={dv_store}); cannot verify consistency"
+    elif len({dv_spec, dv_run, dv_store}) == 1:
         status = "PASS"
         reason = "spec, run and warehouse data versions consistent"
     else:
@@ -305,13 +306,18 @@ def run_quality_gate(store: Any, spec: dict[str, Any], context: dict[str, Any] |
         overall = "INCONCLUSIVE" if any(r["critical"] for r in inconclusive) else "WARNING"
     else:
         overall = "PASS"
-    formal_alpha_allowed = not critical_fail and not any(
-        r["critical"] and r["status"] in ("FAIL", "INCONCLUSIVE") for r in results
+    # Formal Alpha conclusion requires an overall PASS (all critical checks PASS) AND
+    # prospective validation (tracked outside this gate); any WARNING/INCONCLUSIVE/FAIL
+    # keeps formal_alpha_allowed false while exploratory disclosure may still proceed.
+    formal_alpha_allowed = overall == "PASS" and not any(
+        r["critical"] and r["status"] != "PASS" for r in results
     )
+    exploratory_allowed = not critical_fail
     return {
         "schema": "phase4_quality_gate_v1",
         "overall_status": overall,
         "formal_alpha_allowed": formal_alpha_allowed,
+        "exploratory_allowed": exploratory_allowed,
         "critical_failures": [r["check_id"] for r in critical_fail],
         "failed_checks": [r["check_id"] for r in failed],
         "warning_checks": [r["check_id"] for r in warnings],
@@ -321,6 +327,7 @@ def run_quality_gate(store: Any, spec: dict[str, Any], context: dict[str, Any] |
         "checks": results,
         "rule": (
             "Critical FAIL prohibits formal Alpha conclusions; WARNING allows exploratory reporting with disclosure; "
+            "formal_alpha_allowed requires overall PASS (all critical checks PASS) plus prospective validation; "
             "unavailable evidence = INCONCLUSIVE, never PASS."
         ),
     }

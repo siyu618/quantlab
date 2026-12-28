@@ -2772,17 +2772,74 @@ app.add_typer(research_app, name="research")
 @research_app.command("run")
 def research_run_cmd(
     ctx: typer.Context,
-    config: Path = typer.Option(..., "--config", "-c", help="Research YAML config path."),
+    config: Path | None = typer.Option(None, "--config", "-c", help="Factor research YAML config path (legacy) or study config."),
+    study_id: str | None = typer.Option(None, "--study-id", help="Phase 4 registered study id (runs the DAG workflow)."),
     research_id: str | None = typer.Option(None, "--research-id", help="Explicit research id."),
     background: bool = typer.Option(False, "--background", help="Run detached and return immediately."),
     force: bool = typer.Option(False, "--force", help="Rerun even if a completed run exists."),
+    resume: bool = typer.Option(True, "--resume/--no-resume", help="Reuse valid step checkpoints."),
+    dry_run: bool = typer.Option(False, "--dry-run", help="Plan only (study mode)."),
+    max_workers: int = typer.Option(1, "--max-workers", help="Parallel independent steps (study mode)."),
     as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
 ) -> None:
-    """Run (or resume) a factor research experiment from YAML config."""
-    from quantlab.research.engine import default_research_id, load_research_config, run_research
-
+    """Run (or resume) a factor research experiment (legacy --config) or a Phase 4 study (--study-id)."""
     state = _state(ctx)
     store = state.store()
+    if study_id is not None:
+        from quantlab.agent import envelope as env
+        from quantlab.agent import runner as study_runner
+
+        if background:
+            job_dir = state.settings.artifacts_dir / "research" / "phase4" / study_id / "jobs"
+            job_dir.mkdir(parents=True, exist_ok=True)
+            log_path = job_dir / "run.log"
+            cmd = [
+                sys.executable, "-m", "quantlab",
+                "--data-dir", str(state.settings.data_dir),
+                "--artifacts-dir", str(state.settings.artifacts_dir),
+                "research", "run", "--study-id", study_id,
+            ]
+            if force:
+                cmd.append("--force")
+            if dry_run:
+                cmd.append("--dry-run")
+            env_vars = dict(os.environ)
+            env_vars["QUANTLAB_DATA_DIR"] = str(state.settings.data_dir)
+            env_vars["QUANTLAB_ARTIFACTS_DIR"] = str(state.settings.artifacts_dir)
+            with log_path.open("a", encoding="utf-8") as lf:
+                proc = subprocess.Popen(cmd, stdout=lf, stderr=subprocess.STDOUT, env=env_vars, start_new_session=True)
+            payload = env.ok(
+                f"study {study_id} started in background pid={proc.pid}",
+                status="running",
+                metrics={"pid": proc.pid, "study_id": study_id},
+                artifacts={"log": str(log_path)},
+                next_actions=[f"uv run quantlab research status --id {study_id} --json"],
+            )
+            env.emit(payload, as_json=as_json)
+            return
+        try:
+            res = study_runner.run_study(store, study_id, dry_run=dry_run, resume=resume, force=force, max_workers=max_workers)
+            payload = env.ok(
+                f"study {study_id} run {res.get('status')}",
+                status=str(res.get("status", "ok")),
+                metrics={"elapsed_seconds": res.get("elapsed_seconds"), "peak_memory_mb": res.get("peak_memory_mb"), "n_experiments": res.get("n_experiments"), "n_steps": len(res.get("steps") or {})},
+                artifacts={"run_dir": res.get("run_dir"), "report_html": str(state.settings.artifacts_dir / "research" / "phase4" / study_id / "report" / "report.html")},
+                next_actions=[f"uv run quantlab research status --id {study_id} --json", f"uv run quantlab research report --study-id {study_id} --json"],
+                run=res,
+            )
+            if res.get("status") not in ("COMPLETED", "DRY_RUN"):
+                payload["success"] = False
+                payload["errors"] = [{"code": env.ErrorCode.WORKFLOW_FAILED, "message": str(res.get("error") or res.get("status")), "detail": None}]
+            env.emit(payload, as_json=as_json)
+            return
+        except Exception as exc:  # noqa: BLE001
+            code = getattr(exc, "code", env.ErrorCode.WORKFLOW_FAILED)
+            env.emit(env.fail(code, str(exc)), as_json=as_json)
+            return
+    if config is None:
+        err_console.print("[red]research run error:[/red] pass --config (factor research) or --study-id (Phase 4 study)")
+        raise typer.Exit(code=1)
+    from quantlab.research.engine import default_research_id, load_research_config, run_research
     try:
         cfg = load_research_config(config)
     except (QuantlabError, ValueError) as exc:
@@ -2856,12 +2913,25 @@ def research_list_cmd(
     factor: str | None = typer.Option(None, "--factor"),
     research_type: str | None = typer.Option(None, "--type"),
     search: str | None = typer.Option(None, "--search"),
+    scope: str = typer.Option("factor", "--scope", help="factor (legacy) | study (Phase 4)."),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """List research experiments under artifacts/research."""
+    """List research experiments (legacy factor scope) or Phase 4 studies (--scope study)."""
     from quantlab.research.manager import list_research
 
     state = _state(ctx)
+    if scope == "study":
+        from quantlab.agent import envelope as env
+        from quantlab.agent import spec as spec_mod
+
+        store = state.store()
+        studies = spec_mod.list_studies(store, status=status)
+        if search:
+            q = search.lower()
+            studies = [x for x in studies if q in json.dumps(x, ensure_ascii=False, default=str).lower()]
+        payload = env.ok(f"{len(studies)} study(ies)", metrics={"count": len(studies)}, studies=studies)
+        env.emit(payload, as_json=as_json)
+        return
     rows = list_research(state.settings.artifacts_dir, status=status, factor=factor, research_type=research_type, search=search)
     if as_json:
         _print_json({"research": rows, "count": len(rows)})
@@ -2884,13 +2954,24 @@ def research_list_cmd(
 @research_app.command("show")
 def research_show_cmd(
     ctx: typer.Context,
-    research_id: str = typer.Option(..., "--id", help="Research id."),
+    research_id: str = typer.Option(..., "--id", help="Research id (factor research or Phase 4 study)."),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Show one research experiment (metadata, config, library summary, artifacts)."""
+    """Show one research experiment (factor research legacy) or Phase 4 study (auto-detected)."""
     from quantlab.research.manager import show_research
 
     state = _state(ctx)
+    if research_id.startswith("study_"):
+        from quantlab.agent import envelope as env
+        from quantlab.agent import runner as study_runner
+
+        try:
+            data = study_runner.study_show(state.store(), research_id)
+            payload = env.ok(f"study {research_id} status={data.get('status')}", status=str(data.get("status")), metrics={"version": data.get("version"), "latest_run_status": (data.get("latest_run") or {}).get("status")}, artifacts={"artifacts_dir": data.get("artifacts_dir")}, study=data)
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.SPEC_NOT_FOUND), str(exc)), as_json=as_json)
+        return
     try:
         payload = show_research(state.settings.artifacts_dir, research_id)
     except QuantlabError as exc:
@@ -2933,6 +3014,17 @@ def research_compare_cmd(
     from quantlab.research.manager import compare_research
 
     state = _state(ctx)
+    if id_a.startswith("study_") or id_b.startswith("study_"):
+        from quantlab.agent import envelope as env
+        from quantlab.agent import runner as study_runner
+
+        try:
+            data = study_runner.study_compare(state.store(), id_a, id_b)
+            payload = env.ok(f"compared {id_a} vs {id_b}: {len(data.get('different_fields') or [])} differing plan fields", metrics={"different_fields": len(data.get("different_fields") or [])}, comparison=data)
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.SPEC_NOT_FOUND), str(exc)), as_json=as_json)
+        return
     try:
         payload = compare_research(state.settings.artifacts_dir, id_a, id_b)
     except QuantlabError as exc:
@@ -2984,18 +3076,34 @@ def research_replay_cmd(
 @research_app.command("report")
 def research_report_cmd(
     ctx: typer.Context,
-    research_id: str = typer.Option(..., "--id", help="Research id."),
+    research_id: str | None = typer.Option(None, "--id", help="Factor research id."),
+    study_id: str | None = typer.Option(None, "--study-id", help="Phase 4 study id."),
     output: Path | None = typer.Option(None, "--output", "-o", help="Output HTML path (default: artifacts/research/<id>/report.html)."),
     overview: bool = typer.Option(False, "--overview", help="Generate the factor library overview instead."),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Regenerate the HTML research report from saved artifacts."""
+    """Regenerate the HTML research report from saved artifacts (factor research or Phase 4 study)."""
     from quantlab.research.report_html import (
         generate_factor_library_overview,
         generate_factor_report,
     )
 
     state = _state(ctx)
+    if study_id is not None or (research_id is not None and research_id.startswith("study_")):
+        from quantlab.agent import envelope as env
+        from quantlab.agent import runner as study_runner
+
+        sid = study_id or research_id
+        try:
+            res = study_runner.regenerate_report(state.store(), str(sid), output=output)
+            payload = env.ok(f"study report regenerated for {sid} ({res.get('n_sections')} sections)", metrics={"n_sections": res.get("n_sections")}, artifacts=res.get("artifacts") or {})
+            env.emit(payload, as_json=as_json)
+        except Exception as exc:  # noqa: BLE001
+            env.emit(env.fail(getattr(exc, "code", env.ErrorCode.SPEC_NOT_FOUND), str(exc)), as_json=as_json)
+        return
+    if research_id is None:
+        err_console.print("[red]research report error:[/red] pass --id or --study-id")
+        raise typer.Exit(code=1)
     rd = state.settings.artifacts_dir / "research" / research_id
     if not (rd / "factor_summary.json").exists():
         err_console.print(f"[red]research report error:[/red] research {research_id!r} artifacts not found in {rd}")
@@ -3974,7 +4082,10 @@ risk_app = typer.Typer(help="Lightweight risk model (exposure/covariance/attribu
 model_app = typer.Typer(help="Local model registry (list/show/compare).", no_args_is_help=True)
 walkforward_app = typer.Typer(help="Walk-forward training/prediction.", no_args_is_help=True)
 phase35_app = typer.Typer(help="Phase 3.5 multi-factor alpha/risk/optimization pipeline (run/status/resume/report).", no_args_is_help=True)
-shadow_app = typer.Typer(help="Shadow forward validation local simulation (init/generate/validate/status/compare/report).", no_args_is_help=True)
+shadow_app = typer.Typer(help="Shadow forward validation local simulation (init/generate/validate/evaluate/status/compare/report).", no_args_is_help=True)
+benchmark_app = typer.Typer(help="Benchmark system & audit (Phase 4 P0 correction).", no_args_is_help=True)
+memory_app = typer.Typer(help="Research memory (FTS5 + Chinese substring search, relations, import).", no_args_is_help=True)
+tools_app = typer.Typer(help="Agent tool discovery (list/describe) without reading source.", no_args_is_help=True)
 app.add_typer(audit_app, name="audit")
 app.add_typer(alpha_app, name="alpha")
 app.add_typer(risk_app, name="risk")
@@ -3982,6 +4093,9 @@ app.add_typer(model_app, name="model")
 app.add_typer(walkforward_app, name="walkforward")
 app.add_typer(phase35_app, name="phase35")
 app.add_typer(shadow_app, name="shadow")
+app.add_typer(benchmark_app, name="benchmark")
+app.add_typer(memory_app, name="memory")
+app.add_typer(tools_app, name="tools")
 
 
 def _p35_error(prefix: str, exc: Exception) -> None:
@@ -4602,40 +4716,67 @@ def shadow_generate_cmd(
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Generate write-once next-day target holdings for the latest closed data."""
+    from quantlab.agent import envelope as env
     from quantlab.experiments.phase35_shadow import generate_shadow
 
     try:
         res = generate_shadow(_state(ctx).store(), as_of_date=parse_date(date) if date else None)
     except Exception as exc:  # noqa: BLE001
-        _p35_error("shadow generate", exc)
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INTERNAL), str(exc)), as_json=as_json)
         return
-    _print_json(res) if as_json else console.print(f"shadow generate ok={res.get('n_predictions_ok')} class={res.get('provenance_class')}")
+    payload = env.ok(
+        f"shadow generate: signal={res.get('signal_date')} target={res.get('target_date')} class={res.get('provenance_class')} n_ok={res.get('n_predictions_ok')}",
+        status=str(res.get("provenance_class") or "ok"),
+        metrics={"signal_date": res.get("signal_date"), "target_date": res.get("target_date"), "latest_warehouse_bar": res.get("latest_warehouse_bar"), "provenance_class": res.get("provenance_class"), "n_predictions_ok": res.get("n_predictions_ok"), "true_prospective": res.get("true_prospective")},
+        artifacts={"latest_generation": str(_state(ctx).settings.artifacts_dir / "research" / "phase3_5" / "shadow" / "latest_generation.json")},
+        warnings=[res.get("note")] if res.get("provenance_class") != "true_prospective" else [],
+        result=res,
+    )
+    for k in ("schema", "signal_date", "target_date", "latest_warehouse_bar", "provenance_class", "n_predictions_ok", "true_prospective", "data_version"):
+        if k in res:
+            payload.setdefault(k, res[k])
+    env.emit(payload, as_json=as_json)
 
 
 @shadow_app.command("validate")
 def shadow_validate_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
     """Validate saved predictions against subsequently arrived bars."""
+    from quantlab.agent import envelope as env
     from quantlab.experiments.phase35_shadow import validate_shadow
 
     try:
         res = validate_shadow(_state(ctx).store())
     except Exception as exc:  # noqa: BLE001
-        _p35_error("shadow validate", exc)
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INTERNAL), str(exc)), as_json=as_json)
         return
-    _print_json(res) if as_json else console.print(f"shadow validate: {res.get('n_validated')} validated / {res.get('n_pending')} pending")
+    payload = env.ok(
+        f"shadow validate: {res.get('n_validated')} validated / {res.get('n_pending')} pending (true_prospective={res.get('n_true_prospective')})",
+        metrics={k: res.get(k) for k in ("n_predictions", "n_validated", "n_pending", "n_true_prospective", "latest_warehouse_bar")},
+        result=res,
+    )
+    env.emit(payload, as_json=as_json)
 
 
 @shadow_app.command("status")
 def shadow_status_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
     """Show shadow ledger status and provenance counts."""
+    from quantlab.agent import envelope as env
     from quantlab.experiments.phase35_shadow import shadow_status
 
     try:
         res = shadow_status(_state(ctx).store())
     except Exception as exc:  # noqa: BLE001
-        _p35_error("shadow status", exc)
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INTERNAL), str(exc)), as_json=as_json)
         return
-    _print_json(res) if as_json else console.print(f"shadow status: predictions={res.get('n_predictions_total')} true_prospective={res.get('n_true_prospective')}")
+    payload = env.ok(
+        f"shadow status: predictions={res.get('n_predictions_total')} true_prospective={res.get('n_true_prospective')}",
+        metrics={k: res.get(k) for k in ("n_predictions_total", "n_true_prospective", "latest_warehouse_bar")},
+        result=res,
+    )
+    for k in ("schema", "shadow_dir", "initialized", "latest_warehouse_bar", "n_predictions_total", "n_candidates_with_predictions", "n_true_prospective", "candidates"):
+        if k in res:
+            payload.setdefault(k, res[k])
+    env.emit(payload, as_json=as_json)
 
 
 @shadow_app.command("compare")
@@ -4658,14 +4799,716 @@ def shadow_compare_cmd(
 @shadow_app.command("report")
 def shadow_report_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
     """Write shadow status/compare/validation report."""
+    from quantlab.agent import envelope as env
     from quantlab.experiments.phase35_shadow import shadow_report
 
     try:
         res = shadow_report(_state(ctx).store())
     except Exception as exc:  # noqa: BLE001
-        _p35_error("shadow report", exc)
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INTERNAL), str(exc)), as_json=as_json)
         return
-    _print_json(res) if as_json else console.print(f"shadow report -> {res.get('report_md')}")
+    payload = env.ok(
+        f"shadow report -> {res.get('report_md')}",
+        artifacts={k: v for k, v in res.items() if isinstance(v, str) and ("report" in k or "json" in k)},
+        result=res,
+    )
+    env.emit(payload, as_json=as_json)
+
+
+
+# ------------------------------------------------------- Phase 4 research (agent) commands
+_P4_TEMPLATE = """research_id: {rid}
+title: "TODO: study title"
+research_question: "TODO: falsifiable research question"
+hypothesis: "TODO: testable hypothesis"
+null_hypothesis: "TODO: null hypothesis"
+economic_rationale: "TODO: economic rationale"
+universe:
+  definition: "SH+SZ research universe (stock_list + delistings), min_listing_days=250, exclude known ST, exclude suspended/zero volume, delist last close"
+  markets: [SH, SZ]
+data_version: "{dv}"
+data_cutoff: "{cutoff}"
+required_datasets: [stock_bars, adj_factors, stock_dividends, stock_list, delistings, trade_calendar, st_status, limit_status]
+factor_definitions: []
+feature_transformations: []
+neutralization: []
+selection_rules: {{}}
+portfolio_construction: {{}}
+rebalance_frequency: weekly
+execution_model: "next-open execution, board lots, T+1, long-only, no leverage"
+transaction_costs: "commission min 5 CNY, historical stamp duty/transfer fee, 5bp slippage"
+benchmark: "theoretical EW gross + CSI500 price index + tradable EW audited"
+risk_constraints: "max_weight 10%, cash_buffer 1%"
+train_period: "none"
+validation_period: "none"
+test_period: "exploratory historical window"
+walk_forward: false
+robustness_tests: []
+statistical_tests: []
+acceptance_criteria: []
+rejection_criteria: []
+compute_budget: "single workstation"
+max_experiments: 20
+random_seed: 0
+research_stage: EXPLORATORY
+known_limitations: ["TODO: limitations"]
+"""
+
+
+@research_app.command("init")
+def research_init_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(..., "--config", "-c", help="Study spec YAML/JSON path (created as a draft template if missing)."),
+    research_id: str | None = typer.Option(None, "--research-id", help="Study id (default: file stem)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Create a draft research spec template if missing and validate/register it as DRAFT."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import spec as spec_mod
+
+    state = _state(ctx)
+    store = state.store()
+    rid = research_id or config.stem
+    if not config.exists():
+        config.parent.mkdir(parents=True, exist_ok=True)
+        dv = spec_mod.current_data_version(store) or ""
+        config.write_text(_P4_TEMPLATE.format(rid=rid, dv=dv, cutoff=dt.date.today().isoformat()), encoding="utf-8")
+    try:
+        spec = spec_mod.load_spec(config)
+        if research_id:
+            spec["research_id"] = research_id
+        norm = spec_mod.validate_spec(spec)
+        res = spec_mod.register_spec(store, {**norm, "_config_path": str(config)}, status="DRAFT")
+        payload = env.ok(
+            f"study draft {res['research_id']} v{res['version']} ready; edit the YAML then run research register",
+            status="DRAFT",
+            metrics={"version": res["version"], "plan_hash": res["plan_hash"]},
+            artifacts={"config": str(config)},
+            next_actions=[f"uv run quantlab research validate --config {config} --json", f"uv run quantlab research register --config {config} --json"],
+            registration=res,
+        )
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc), detail=getattr(exc, "errors", None)), as_json=as_json)
+
+
+@research_app.command("validate")
+def research_validate_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(..., "--config", "-c", help="Research spec YAML/JSON path."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Strictly validate a Phase 4 research specification."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import spec as spec_mod
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        raw = spec_mod.load_spec(config)
+        missing = [f for f in spec_mod.REQUIRED_FIELDS if f not in raw or raw.get(f) is None or (isinstance(raw.get(f), str) and not raw[f].strip())]
+        spec = spec_mod.validate_spec(raw)
+        warnings = spec_mod.validate_against_store(spec, store)
+        # add captured spec back to store for consistency? validation does not write warehouse
+        payload = env.ok(
+            f"spec valid: {spec['research_id']} plan_hash={spec_mod.plan_hash(spec)}",
+            status="valid",
+            metrics={"plan_hash": spec_mod.plan_hash(spec), "n_required_fields": len(spec_mod.REQUIRED_FIELDS)},
+            warnings=warnings,
+            artifacts={"config": str(config)},
+            valid=True,
+            research_id=spec["research_id"],
+            missing_fields=missing,
+        )
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc), detail=getattr(exc, "errors", None), valid=False), as_json=as_json)
+
+
+@research_app.command("register")
+def research_register_cmd(
+    ctx: typer.Context,
+    config: Path = typer.Option(..., "--config", "-c", help="Research spec YAML/JSON path."),
+    status: str = typer.Option("REGISTERED", "--status", help="DRAFT | REGISTERED."),
+    parent_version: int | None = typer.Option(None, "--parent-version", help="Required for a new version of an existing study."),
+    reason: str | None = typer.Option(None, "--reason", help="Change reason for new version."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Register an immutable research plan version."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import spec as spec_mod
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        spec = spec_mod.load_spec(config)
+        res = spec_mod.register_spec(store, spec, status=status, parent_version=parent_version, change_reason=reason)
+        payload = env.ok(
+            f"study {res['research_id']} v{res['version']} {res['status']} plan_hash={res['plan_hash']}",
+            status=res["status"],
+            metrics={"version": res["version"], "plan_hash": res["plan_hash"], "created": res.get("created")},
+            artifacts={"config": str(config)},
+            next_actions=[f"uv run quantlab research plan --id {res['research_id']} --json", f"uv run quantlab research run --study-id {res['research_id']} --json"],
+            registration=res,
+        )
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc), detail=getattr(exc, "errors", None)), as_json=as_json)
+
+
+@research_app.command("plan")
+def research_plan_cmd(
+    ctx: typer.Context,
+    research_id: str = typer.Option(..., "--id", help="Registered study id."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show the standard workflow DAG plan (steps/deps/cache keys) for a study (dry-run)."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import runner as study_runner
+
+    state = _state(ctx)
+    try:
+        plan = study_runner.plan_study(state.store(), research_id)
+        payload = env.ok(
+            f"plan for {research_id}: {len(plan['steps'])} steps",
+            status="planned",
+            metrics={"n_steps": len(plan["steps"]), "plan_hash": plan["plan_hash"]},
+            artifacts={"plan": plan},
+            order=plan["order"],
+            steps=plan["steps"],
+        )
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.SPEC_NOT_FOUND), str(exc)), as_json=as_json)
+
+
+@research_app.command("status")
+def research_status_cmd(
+    ctx: typer.Context,
+    research_id: str = typer.Option(..., "--id", help="Study id."),
+    run_id: str | None = typer.Option(None, "--run-id", help="Specific run id."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show study run/step status, quality gate, review and report paths."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import runner as study_runner
+
+    state = _state(ctx)
+    try:
+        st = study_runner.study_status(state.store(), research_id, run_id=run_id)
+        lr = st.get("latest_run") or {}
+        payload = env.ok(
+            f"study {research_id} status={st.get('status')} run={lr.get('run_id')} run_status={lr.get('status')}",
+            status=str(st.get("status")),
+            metrics={"elapsed_seconds": lr.get("elapsed_seconds"), "peak_memory_mb": lr.get("peak_memory_mb"), "n_experiments": lr.get("n_experiments"), "steps": len(lr.get("steps") or [])},
+            artifacts=st.get("report") or {},
+            study=st,
+        )
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.SPEC_NOT_FOUND), str(exc)), as_json=as_json)
+
+
+@research_app.command("resume")
+def research_resume_cmd(
+    ctx: typer.Context,
+    research_id: str = typer.Option(..., "--id", help="Study id to resume."),
+    background: bool = typer.Option(False, "--background"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Resume a study workflow reusing valid step checkpoints."""
+    from quantlab.agent import runner as study_runner
+
+    ctx_obj = ctx
+    # delegate to run command logic by calling directly
+    state = _state(ctx_obj)
+    store = state.store()
+    if background:
+        research_run_cmd(ctx, config=None, study_id=research_id, background=True, force=False, resume=True, dry_run=False, max_workers=1, as_json=as_json)
+        return
+    from quantlab.agent import envelope as env
+
+    try:
+        res = study_runner.run_study(store, research_id, resume=True, force=False)
+        payload = env.ok(
+            f"study {research_id} resumed: status={res.get('status')}",
+            status=str(res.get("status", "ok")),
+            metrics={"elapsed_seconds": res.get("elapsed_seconds"), "peak_memory_mb": res.get("peak_memory_mb")},
+            artifacts={"run_dir": res.get("run_dir")},
+            next_actions=[f"uv run quantlab research status --id {research_id} --json"],
+            run=res,
+        )
+        if res.get("status") != "COMPLETED":
+            payload["success"] = False
+            payload["errors"] = [{"code": env.ErrorCode.WORKFLOW_FAILED, "message": str(res.get("error") or res.get("status")), "detail": None}]
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.WORKFLOW_FAILED), str(exc)), as_json=as_json)
+
+
+@research_app.command("review")
+def research_review_cmd(
+    ctx: typer.Context,
+    research_id: str = typer.Option(..., "--id", help="Study id."),
+    verdict: str | None = typer.Option(None, "--verdict", help="SUPPORTED | REJECTED | INCONCLUSIVE (omit to show current review state)."),
+    reviewer: str | None = typer.Option(None, "--reviewer", help="Reviewer identity/agent/context."),
+    role: str = typer.Option("Independent Reviewer", "--role", help="Reviewer role."),
+    independent_context: bool = typer.Option(False, "--independent-context", help="Reviewer ran in an independent context."),
+    checklist_file: Path | None = typer.Option(None, "--checklist-file", help="JSON checklist/evidence file."),
+    conclusion: str | None = typer.Option(None, "--conclusion", help="Reviewer conclusion text."),
+    findings_file: Path | None = typer.Option(None, "--findings-file", help="JSON list of findings."),
+    evidence_file: Path | None = typer.Option(None, "--evidence-file", help="JSON with disconfirming_evidence/anomalies_reviewed/artifact_refs."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Inspect or record an independent research review (never fabricated)."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import review as review_mod
+    from quantlab.agent import spec as spec_mod
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        study = spec_mod.load_study(store, research_id)
+        if verdict is None and reviewer is None:
+            st = review_mod.review_state(store, research_id, int(study["version"]))
+            payload = env.ok(f"review status for {research_id}: {st.get('status')} verdict={st.get('verdict')}", status=str(st.get("status")), metrics={"verdict": st.get("verdict")}, review=st)
+            env.emit(payload, as_json=as_json)
+            return
+        if verdict is None:
+            env.emit(env.fail(env.ErrorCode.INVALID_SPEC, "verdict is required to record a review"), as_json=as_json)
+            return
+        checklist = None
+        findings = None
+        if checklist_file is not None and Path(checklist_file).exists():
+            checklist = json.loads(Path(checklist_file).read_text(encoding="utf-8"))
+        if findings_file is not None and Path(findings_file).exists():
+            findings = json.loads(Path(findings_file).read_text(encoding="utf-8"))
+        evidence = {}
+        if evidence_file is not None and Path(evidence_file).exists():
+            evidence = json.loads(Path(evidence_file).read_text(encoding="utf-8"))
+        rec = review_mod.record_review(
+            store, research_id=research_id, version=int(study["version"]),
+            reviewer=reviewer or "unknown", reviewer_role=role,
+            independent_context=independent_context, verdict=verdict,
+            checklist=checklist, findings=findings,
+            disconfirming_evidence=evidence.get("disconfirming_evidence"),
+            anomalies_reviewed=evidence.get("anomalies_reviewed"),
+            artifact_refs=evidence.get("artifact_refs"),
+            conclusion=conclusion,
+        )
+        spec_mod.set_study_status(store, research_id, "REVIEWED", int(study["version"]))
+        payload = env.ok(
+            f"review recorded for {research_id}: {verdict} (independent_context={independent_context})",
+            status="reviewed",
+            metrics={"verdict": verdict, "independent_context": independent_context},
+            review=rec,
+            next_actions=[f"uv run quantlab research report --study-id {research_id} --json"],
+        )
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc)), as_json=as_json)
+
+
+@research_app.command("reproduce")
+def research_reproduce_cmd(
+    ctx: typer.Context,
+    research_id: str = typer.Option(..., "--id", help="Study id to reproduce."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Reproduce a study workflow from recorded plan/data version and compare outputs."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import runner as study_runner
+
+    state = _state(ctx)
+    try:
+        res = study_runner.reproduce_study(state.store(), research_id)
+        payload = env.ok(
+            f"reproduce {research_id}: identical={res.get('identical')}",
+            status="reproduced" if res.get("identical") else "diff",
+            metrics={"identical": res.get("identical"), "n_cached_steps": len(res.get("steps_cached") or []), "elapsed_seconds": res.get("elapsed_seconds")},
+            reproduce=res,
+        )
+        if not res.get("identical"):
+            payload["success"] = False
+            payload["errors"] = [{"code": env.ErrorCode.WORKFLOW_FAILED, "message": "; ".join(res.get("diffs") or []), "detail": None}]
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.WORKFLOW_FAILED), str(exc)), as_json=as_json)
+
+
+# ------------------------------------------------------------- data inspect
+@data_app.command("inspect")
+def data_inspect_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Summarize warehouse datasets/coverage/version (no raw OHLCV dump)."""
+    from quantlab.agent import envelope as env
+    from quantlab.schemas import SPECS
+
+    state = _state(ctx)
+    store = state.store()
+    dv = store.compute_data_version(record=False)
+    datasets = {}
+    for name in sorted(SPECS):
+        try:
+            files = store.dataset_files(name)
+        except Exception:  # noqa: BLE001
+            files = []
+        datasets[name] = {"present": bool(files), "n_files": len(files)}
+    bars_summary = {}
+    try:
+        files = store.dataset_files("stock_bars")
+        if files:
+            lf = pl.scan_parquet([str(f) for f in files])
+            bars_summary = {
+                "rows": int(lf.select(pl.len()).collect().item()),
+                "symbols": int(lf.select(pl.col("symbol").n_unique()).collect().item()),
+                "start_date": str(lf.select(pl.col("date").min()).collect().item()),
+                "end_date": str(lf.select(pl.col("date").max()).collect().item()),
+            }
+    except Exception as exc:  # noqa: BLE001
+        bars_summary = {"error": f"{type(exc).__name__}: {exc}"}
+    gaps = []
+    try:
+        gaps = [g for g in store.db.list_gaps()]
+    except Exception:  # noqa: BLE001
+        gaps = []
+    payload = env.ok(
+        f"data version {dv}; stock_bars {bars_summary.get('rows')} rows / {bars_summary.get('symbols')} symbols",
+        status="ok",
+        metrics={"data_version": dv, "stock_bars_rows": bars_summary.get("rows"), "stock_bars_symbols": bars_summary.get("symbols"), "n_gaps": len(gaps)},
+        warnings=[f"{len(gaps)} recorded data gaps; see docs/DATA_COVERAGE.md and docs/BENCHMARK_AUDIT.md"],
+        artifacts={"data_dir": str(state.settings.data_dir)},
+        data_version=dv,
+        datasets=datasets,
+        stock_bars=bars_summary,
+        n_gaps=len(gaps),
+        known_gaps=[
+            "free-float shares missing/estimated for 2016+ delisted names",
+            "historical limit prices / opening-auction volume / delisting announcement dates / calibrated impact",
+            "ST legacy covers SZSE only",
+        ],
+    )
+    env.emit(payload, as_json=as_json)
+
+
+# ---------------------------------------------------------- factor describe
+@factor_app.command("describe")
+def factor_describe_cmd(
+    ctx: typer.Context,
+    factor: str = typer.Option(..., "--factor", help="Factor name / alias."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Describe one factor: formula, window, implementation, coverage and limitations."""
+    from quantlab.agent import envelope as env
+
+    state = _state(ctx)
+    registry = get_default_registry()
+    try:
+        key = registry.resolve_id(factor)
+        defn = registry.get(key, allow_disabled=True)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.SPEC_NOT_FOUND, str(exc)), as_json=as_json)
+        return
+    payload_def = defn.to_dict()
+    coverage = None
+    try:
+        cache = Path(state.settings.artifacts_dir) / "research" / "phase3_5" / "factor_cache"
+        p = cache / f"{key}.npy"
+        if p.exists():
+            import numpy as _np
+
+            arr = _np.load(p)
+            elig_p = Path(state.settings.artifacts_dir) / "research" / "phase3_5" / "risk_cache" / "dataset_eligible.npy"
+            elig = _np.load(elig_p).astype(bool) if elig_p.exists() else _np.isfinite(arr)
+            coverage = {"cached_shape": list(arr.shape), "finite_rows": int(_np.isfinite(arr).any(axis=1).sum()), "finite_share": float(_np.isfinite(arr).sum() / max(arr.size, 1)), "mean_finite_eligible_names": float(_np.mean((_np.isfinite(arr) & elig).sum(axis=1))), "cache": str(p)}
+    except Exception:  # noqa: BLE001
+        coverage = None
+    limitations = []
+    if key in ("float_market_cap", "log_float_market_cap", "float_ratio"):
+        limitations.append("free-float shares for 2016+ delisted SH/SZ are estimated overlay (rem_phase35_v1), never official; historical limit/auction data unavailable")
+    if key == "free_float_market_cap":
+        limitations.append("factor data_availability=unavailable (no historical free-float shares source)")
+    if key in ("amount_mean_5", "amount_mean_10", "amount_mean_20", "amount_mean_60"):
+        limitations.append("low-amount factor correlated with size/liquidity; capacity constrained for large capital (see research 001)")
+    if "momentum" in key or "reversal" in key:
+        limitations.append("short-horizon momentum/reversal has extreme-tail failure risk; see docs/REVERSAL_20_RESEARCH.md")
+    payload = env.ok(
+        f"factor {key}: direction={payload_def.get('direction')} window={payload_def.get('parameters')}",
+        status="ok",
+        metrics={"coverage": coverage},
+        warnings=limitations,
+        factor_id=key,
+        description=payload_def.get("description"),
+        formula=payload_def.get("formula"),
+        direction=payload_def.get("direction"),
+        category=payload_def.get("category"),
+        window=(payload_def.get("parameters") or {}).get("window", payload_def.get("lookback")),
+        implementation={"kind": payload_def.get("implementation_kind"), "hash": payload_def.get("implementation_hash"), "version": payload_def.get("version")},
+        required_fields=payload_def.get("required_fields"),
+        metadata=payload_def,
+        coverage=coverage,
+        limitations=limitations,
+    )
+    env.emit(payload, as_json=as_json)
+
+
+# ----------------------------------------------------------- benchmark audit
+@benchmark_app.command("audit")
+def benchmark_audit_cmd(
+    ctx: typer.Context,
+    run_id: str | None = typer.Option(None, "--run-id", help="Audit one backtest artifact (or compact phase3.5 nav)."),
+    scope: str = typer.Option("phase35", "--scope", help="phase35 correction or benchmarks."),
+    role: str = typer.Option("strategy", "--role", help="Role label for single-run audit."),
+    expected_fully_invested: bool = typer.Option(True, "--expected-fully-invested/--not-fully-invested"),
+    force: bool = typer.Option(False, "--force", help="Recompute correction artifacts even if present."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run benchmark system/audit (theoretical EW independent cross-validation, audit checks)."""
+    from quantlab.agent import benchmark as bm
+    from quantlab.agent import envelope as env
+    from quantlab.agent import phase35_corrections as corr
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        if run_id:
+            res = bm.audit_backtest_artifact(store, run_id, role=role, expected_fully_invested=expected_fully_invested)
+            payload = env.ok(
+                f"benchmark audit {run_id}: {res.get('overall_status')}",
+                status=str(res.get("overall_status")),
+                metrics={"failed_checks": res.get("failed_checks"), "warning_checks": res.get("warning_checks")},
+                warnings=[f"failed checks: {res.get('failed_checks')}"] if res.get("failed_checks") else [],
+                audit=res,
+            )
+            if res.get("overall_status") == "FAIL":
+                payload["success"] = False
+                payload["errors"] = [{"code": env.ErrorCode.BENCHMARK_INVALID, "message": f"benchmark audit failed: {res.get('failed_checks')}", "detail": res.get("failed_checks")}]
+            env.emit(payload, as_json=as_json)
+            return
+        out = Path(state.settings.artifacts_dir) / "experiments" / "phase3_5_benchmark_v2"
+        summary_path = out / "benchmark_correction_v2.json"
+        if summary_path.exists() and not force:
+            res = json.loads(summary_path.read_text(encoding="utf-8"))
+            status_note = "loaded_existing_correction_artifacts"
+        else:
+            res = corr.run_correction(store, force=force)
+            status_note = "computed"
+        bs = res.get("benchmark_system") or {}
+        payload = env.ok(
+            f"benchmark system ready ({status_note}); {len(bs)} benchmarks; theoretical EW cross-validation={((res.get('theoretical_ew_cross_validation') or {}).get('status'))}",
+            status="ok" if (res.get("theoretical_ew_cross_validation") or {}).get("status") != "FAIL" else "warning",
+            metrics={
+                "n_benchmarks": len(bs),
+                "theoretical_ew_cumulative": ((bs.get("1_theoretical_equal_weight") or {}).get("metrics") or {}).get("cumulative_return"),
+                "cross_validation_status": (res.get("theoretical_ew_cross_validation") or {}).get("status"),
+                "legacy_A3_audit": (res.get("legacy_A3_definition_audit") or {}).get("audit", {}).get("overall_status"),
+                "legacy_A4_audit": (res.get("legacy_A4_definition_audit") or {}).get("audit", {}).get("overall_status"),
+            },
+            warnings=[
+                "Legacy A3/A4 equal_weight_all at 1M CNY are cash-constrained (audit FAIL); use theoretical EW for market benchmark."
+            ] if (res.get("legacy_A3_definition_audit") or {}).get("audit", {}).get("overall_status") == "FAIL" else [],
+            artifacts={"correction_json": str(summary_path), "out_dir": str(out)},
+            correction=res,
+        )
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.BENCHMARK_INVALID), str(exc)), as_json=as_json)
+
+
+# -------------------------------------------------------------- memory tools
+@memory_app.command("search")
+def memory_search_cmd(
+    ctx: typer.Context,
+    query: str = typer.Option(..., "--query", "-q"),
+    kind: str | None = typer.Option(None, "--kind"),
+    limit: int = typer.Option(10, "--limit"),
+    include_relations: bool = typer.Option(False, "--relations"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Search research memory (FTS5 + Chinese substring); duplicate risk surfaced."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import memory as mem
+
+    state = _state(ctx)
+    res = mem.search_memory(state.store(), query, limit=limit, kind=kind, include_relations=include_relations)
+    dup = mem.detect_duplicates(state.store(), question=query) if query else {"duplicate_risk": "unknown", "matches": []}
+    payload = env.ok(
+        f"{res['n_results']} memory result(s) for {query!r}; duplicate_risk={dup.get('duplicate_risk')}",
+        status="ok",
+        metrics={"n_results": res["n_results"], "duplicate_risk": dup.get("duplicate_risk")},
+        warnings=[f"prior failure/bias context: {dup['matches'][0]['title']}"] if dup.get("matches") and dup["matches"][0].get("prior_failure_or_bias") else [],
+        results=res["results"],
+        duplicate_check=dup,
+    )
+    env.emit(payload, as_json=as_json)
+
+
+@memory_app.command("show")
+def memory_show_cmd(
+    ctx: typer.Context,
+    item_id: int = typer.Option(..., "--id", help="Memory item id."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    from quantlab.agent import envelope as env
+    from quantlab.agent import memory as mem
+
+    state = _state(ctx)
+    try:
+        item = mem.get_memory_item(state.store(), item_id)
+        payload = env.ok(f"memory item {item_id}: {item.get('title')}", metrics={"id": item_id}, item=item)
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.MEMORY_NOT_FOUND), str(exc)), as_json=as_json)
+
+
+@memory_app.command("list")
+def memory_list_cmd(
+    ctx: typer.Context,
+    kind: str | None = typer.Option(None, "--kind"),
+    limit: int = typer.Option(200, "--limit"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    from quantlab.agent import envelope as env
+    from quantlab.agent import memory as mem
+
+    state = _state(ctx)
+    items = mem.list_memory(state.store(), kind=kind, limit=limit)
+    payload = env.ok(f"{len(items)} memory item(s)", metrics={"count": len(items)}, items=items)
+    env.emit(payload, as_json=as_json)
+
+
+@memory_app.command("import")
+def memory_import_cmd(
+    ctx: typer.Context,
+    overwrite: bool = typer.Option(False, "--overwrite"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Idempotently import key Phase 2–3.5 experiments into research memory."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import memory as mem
+
+    state = _state(ctx)
+    store = state.store()
+    try:
+        res = mem.import_historical_memory(store, overwrite=overwrite)
+        payload = env.ok(
+            f"memory import: imported={res['imported']} already_present={res['already_present']} total={res['total_memory_items']}",
+            metrics={"imported": res["imported"], "already_present": res["already_present"], "relations_added": res["relations_added"], "total_memory_items": res["total_memory_items"]},
+            import_result=res,
+        )
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INTERNAL), str(exc)), as_json=as_json)
+
+
+@memory_app.command("duplicates")
+def memory_duplicates_cmd(
+    ctx: typer.Context,
+    question: str | None = typer.Option(None, "--question", "-q"),
+    factors: str = typer.Option("", "--factors", help="Comma-separated factors."),
+    keywords: str = typer.Option("", "--keywords"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Detect duplicate/related research and surface prior failures/biases."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import memory as mem
+
+    state = _state(ctx)
+    res = mem.detect_duplicates(
+        state.store(), question=question,
+        factors=[x.strip() for x in factors.split(",") if x.strip()],
+        keywords=[x.strip() for x in keywords.split(",") if x.strip()],
+    )
+    payload = env.ok(
+        f"duplicate risk={res.get('duplicate_risk')}; {len(res.get('matches') or [])} match(es)",
+        status="ok",
+        metrics={"duplicate_risk": res.get("duplicate_risk"), "n_matches": len(res.get("matches") or [])},
+        warnings=[res.get("advice")] if res.get("duplicate_risk") == "high" else [],
+        duplicate_check=res,
+    )
+    env.emit(payload, as_json=as_json)
+
+
+@memory_app.command("relate")
+def memory_relate_cmd(
+    ctx: typer.Context,
+    src: int = typer.Option(..., "--src", help="Source memory id."),
+    dst: int = typer.Option(..., "--dst", help="Target memory id."),
+    relation: str = typer.Option(..., "--relation", help="SUPPORTS|CONTRADICTS|EXTENDS|DUPLICATES|SUPERSEDES|DEPENDS_ON"),
+    note: str | None = typer.Option(None, "--note"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    from quantlab.agent import envelope as env
+    from quantlab.agent import memory as mem
+
+    state = _state(ctx)
+    try:
+        rel = mem.add_relation(state.store(), src, dst, relation, note)
+        payload = env.ok(f"relation added {src} -{relation}-> {dst}", relation=rel)
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INVALID_SPEC), str(exc)), as_json=as_json)
+
+
+# --------------------------------------------------------------- tools list
+@tools_app.command("list")
+def tools_list_cmd(
+    ctx: typer.Context,
+    category: str | None = typer.Option(None, "--category"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """List agent-callable tools and CLI contracts."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import tools as tools_mod
+
+    items = tools_mod.list_tools(category)
+    payload = env.ok(f"{len(items)} tool(s) available", metrics={"count": len(items)}, tools=items)
+    env.emit(payload, as_json=as_json)
+
+
+@tools_app.command("describe")
+def tools_describe_cmd(
+    ctx: typer.Context,
+    name: str = typer.Argument(..., help="Tool name (e.g. quantlab.research_run)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Describe one agent tool (args, returns, error codes, examples)."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import tools as tools_mod
+
+    try:
+        tool = tools_mod.describe_tool(name)
+        payload = env.ok(f"tool {tool['name']}: {tool['description']}", tool=tool)
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(env.ErrorCode.SPEC_NOT_FOUND, str(exc)), as_json=as_json)
+
+
+# ----------------------------------------------------------- shadow evaluate
+@shadow_app.command("evaluate")
+def shadow_evaluate_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Evaluate shadow predictions with TRUE_PROSPECTIVE/BACKFILLED/MISSED/INVALID classes."""
+    from quantlab.agent import envelope as env
+    from quantlab.agent import shadow_eval
+
+    state = _state(ctx)
+    try:
+        res = shadow_eval.evaluate_shadow(state.store())
+        payload = env.ok(
+            f"shadow evaluate: true_prospective={res.get('true_prospective_count')} counts={res.get('counts')}",
+            status="ok",
+            metrics={"true_prospective_count": res.get("true_prospective_count"), "counts": res.get("counts"), "n_predictions": res.get("n_predictions")},
+            artifacts={"evaluations_dir": res.get("evaluations_dir")},
+            evaluation=res,
+        )
+        env.emit(payload, as_json=as_json)
+    except Exception as exc:  # noqa: BLE001
+        env.emit(env.fail(getattr(exc, "code", env.ErrorCode.INTERNAL), str(exc)), as_json=as_json)
 
 
 __all__ = ["app"]

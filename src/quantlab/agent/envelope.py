@@ -137,4 +137,4 @@ def emit(payload: dict[str, Any], *, as_json: bool, json_path: str | Path | None
         for a in payload.get("next_actions") or []:
             typer.echo(f"next: {a}")
     if not payload.get("success"):
-        raise typer.Exit(code=1)
+        raise SystemExit(1)

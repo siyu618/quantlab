@@ -114,10 +114,7 @@ def load_spec(path: Path | str) -> dict[str, Any]:
         raise ResearchSpecError(f"spec file not found: {p}", code=ErrorCode.SPEC_NOT_FOUND)
     text = p.read_text(encoding="utf-8")
     try:
-        if p.suffix.lower() == ".json":
-            data = json.loads(text)
-        else:
-            data = yaml.safe_load(text)
+        data = json.loads(text) if p.suffix.lower() == ".json" else yaml.safe_load(text)
     except Exception as exc:  # noqa: BLE001
         raise ResearchSpecError(f"cannot parse spec {p}: {exc}") from exc
     if not isinstance(data, dict):
@@ -162,10 +159,9 @@ def validate_spec(spec: dict[str, Any]) -> dict[str, Any]:
     rs = spec.get("random_seed")
     if isinstance(rs, int) and rs < 0:
         errors.append("random_seed must be >= 0")
-    if spec.get("research_stage") == "PROSPECTIVE":
+    if spec.get("research_stage") == "PROSPECTIVE" and not spec.get("prospective_protocol"):
         # PROSPECTIVE requires a documented true prospective setup; historical data alone cannot claim it.
-        if not spec.get("prospective_protocol"):
-            errors.append("PROSPECTIVE stage requires prospective_protocol describing generated_at/target_execution_date rules")
+        errors.append("PROSPECTIVE stage requires prospective_protocol describing generated_at/target_execution_date rules")
     if errors:
         raise ResearchSpecError("; ".join(errors), errors=errors)
     out = dict(spec)
@@ -373,6 +369,17 @@ def load_study(store: Any, research_id: str, version: int | None = None) -> dict
         assert d is not None
         d["plan"] = d.pop("plan_json")
         d["runtime_env"] = d.pop("runtime_env_json")
+        plan = d.get("plan") or {}
+        d.setdefault("title", plan.get("title"))
+        d.setdefault("research_stage", plan.get("research_stage"))
+        study_row = conn.execute(
+            "SELECT title, research_stage, status AS study_status, updated_at FROM studies WHERE research_id=?",
+            (research_id,),
+        ).fetchone()
+        if study_row is not None:
+            d["title"] = study_row["title"] or d.get("title")
+            d["research_stage"] = study_row["research_stage"] or d.get("research_stage")
+            d["study_status"] = study_row["study_status"]
         return d
     finally:
         conn.close()

@@ -1,0 +1,18 @@
+# Example scheduling configuration for shadow forward predictions.
+# NOT installed automatically. The owner must explicitly authorize and install
+# any system timer (launchd/cron); no broker/live orders are ever placed.
+schedule:
+  name: quantlab-shadow-daily
+  description: "Generate next-trading-day shadow predictions after latest closed legal warehouse data; evaluate matured records"
+  timezone: "Asia/Shanghai"
+  # Run after data sync completes and before next trading day 09:30 CST.
+  suggested_time_cron: "0 8 * * 1-5"
+  commands:
+    - "uv run quantlab shadow generate --json"
+    - "uv run quantlab shadow evaluate --json"
+    - "uv run quantlab shadow report --json"
+  guardrails:
+    - "never overwrite existing prediction records (write-once by content hash)"
+    - "true_prospective requires generated_at < target 09:30 CST and inputs <= signal date"
+    - "if latest bar is stale or target open already passed -> classify BACKFILLED/MISSED, never TRUE_PROSPECTIVE"
+    - "no broker, no live orders, no simulated timestamps"

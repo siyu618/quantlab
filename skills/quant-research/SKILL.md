@@ -1,7 +1,70 @@
 ---
 name: quant-research
-description: Use when the user asks to research a factor hypothesis, compare factors, evaluate a factor library, investigate why a factor's IC and portfolio returns disagree, or check whether a similar experiment was already run in quantlab — the unified Phase 3 factor research entry point (planning, deterministic execution, validation, interpretation, research memory).
+description: Unified Phase 4 research entry point (and legacy Phase 3 factor research). Use when the user asks in natural language to research an A-share factor/strategy, compare studies, reproduce a prior study, check prior memory/duplicate research, or run the registered workflow with quality gate and reports.
 ---
+> Phase 4 shared core: read `skills/_shared/research-agent-core.md` first (runtime adapter: Claude Code / Codex / Orca).
+> Detailed docs: `docs/RESEARCH_AGENT.md`, `RESEARCH_SPEC.md`, `RESEARCH_WORKFLOW.md`, `RESEARCH_MEMORY.md`, `RESEARCH_QUALITY_GATE.md`, `AGENT_TOOLS.md`, `BENCHMARK_AUDIT.md`, `PHASE35_CORRECTIONS.md`, `docs/research/001_low_amount.md`, `002_single_vs_multifactor.md`.
+> Legacy Phase 3 factor research commands (`research run --config`, `factor ...`) remain supported below.
+
+# quant-research — unified Phase 4 research entry
+
+## When to use
+- "研究 A 股低成交额策略是否具有独立 Alpha" → `study_001_low_amount`.
+- "为什么简单单因子可能跑赢 ML 多因子" → `study_002_single_vs_multifactor`.
+- "之前研究过哪些反转因子 / 反转为什么亏 98%" → `quantlab memory search --query "反转" --json`.
+- "对比低成交额 vs 小市值 / 比较两个研究" → `quantlab research compare <id_a> <id_b> --json`.
+- "这个策略有幸存者偏差吗 / 数据问题影响可信度 / 有多少真实前瞻记录" → memory + benchmark audit + bias audit + `shadow evaluate`.
+- "复现上一个研究" → `quantlab research reproduce --id <study_id> --json`.
+
+## Inputs
+Natural-language question, hypotheses; registered YAML spec (`configs/research/*.yaml`), data version, existing memory.
+
+## Steps
+1. `uv run quantlab memory search --query "<...>" --json` / `memory duplicates` — recall prior failures, biases, conditions, incremental value.
+2. `uv run quantlab tools list --json`; `uv run quantlab data inspect --json`; `benchmark audit --scope phase35 --json` when benchmarks matter.
+3. Write spec → `research validate --config ... --json` → `research register --config ... --json` (immutable; changes require `--parent-version N --reason "..."`).
+4. `research plan --id ... --json` → `research run --study-id ... --background --json` → poll `research status --id ... --json` (DAG data_audit→universe→factor_analysis→bias_audit→portfolio_construction→backtest→risk_analysis→attribution→robustness→statistical_validation→quality_gate→independent_review→report→memory).
+5. Read artifacts/report; independent context runs `quant-research-review` and records via `research review ... --independent-context --json`; regenerate `research report --study-id ... --json`.
+6. Verify memory updated (`memory search`); use `research reproduce --id ...`.
+
+## CLI examples
+```bash
+export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+uv run quantlab research validate --config configs/research/001_low_amount.yaml --json
+uv run quantlab research register --config configs/research/001_low_amount.yaml --json
+uv run quantlab research run --study-id study_001_low_amount --background --json
+uv run quantlab research status --id study_001_low_amount --json
+uv run quantlab research show --id study_001_low_amount --json
+uv run quantlab research compare study_001_low_amount study_002_single_vs_multifactor --json
+uv run quantlab research list --scope study --json
+uv run quantlab research resume --id study_001_low_amount --json
+uv run quantlab research reproduce --id study_001_low_amount --json
+uv run quantlab research report --study-id study_001_low_amount --json
+uv run quantlab benchmark audit --scope phase35 --json
+uv run quantlab shadow evaluate --json
+```
+
+## Constraints
+- All 2016–2025 and 2019-07..2025-12 history already viewed → EXPLORATORY; never relabel as holdout/OOS.
+- No look-ahead; next-open execution; delisted included/settled; raw prices for execution, adjusted signals; costs/lots/T+1; no leverage; cash≥0.
+- Benchmark audit before any comparison; theoretical EW vs tradable EW 1M cash proxy vs CSI price indices separated; legacy A3/A4 never market benchmark.
+- Quality gate critical FAIL blocks formal Alpha; unavailable evidence = INCONCLUSIVE never PASS; `formal_alpha_allowed` only overall PASS + prospective; WARNING allows exploratory with disclosure.
+- All attempts/negative cells retained; no parameter tuning on returns; independent review real (pending-review if unavailable); true prospective count=0 as of 2026-12-28; no broker/live orders/timers without owner approval.
+
+## Common errors / failure handling
+- `E_INVALID_SPEC` → fix required 33 fields/types/stage protocol. `E_SPEC_IMMUTABLE` → new version with `--parent-version` + `--reason`. `E_SPEC_NOT_FOUND` → register first / check list.
+- Workflow step failure → inspect `research status --json` error; fix; `research resume --id ...` reuses valid checkpoints; code/config/data-version change invalidates cache.
+- Budget exceeded (`max_experiments`) → blocking FAIL; review budget, never delete attempts.
+- Background log: `artifacts/research/phase4/<study_id>/jobs/run.log`.
+
+## Output format
+JSON envelope (`success,status,summary,warnings,errors,metrics,artifacts,next_actions`) + concise report: research_id/version/plan_hash, data_version, period, headline metrics, quality gate, review verdict/status, artifact paths, limitations, next actions.
+
+---
+
+## Legacy Phase 3 factor research guidance
+
 > **Phase 3.5:** for the unified bias audit (`quantlab audit ...`), multi-factor alpha/ML models, lightweight risk model, portfolio optimization, walk-forward, local model registry and shadow forward validation, use the new skills `quant-bias-audit`, `quant-alpha`, `quant-risk`, `quant-portfolio`, `quant-model`, `quant-walkforward`, `quant-shadow` and see `docs/PHASE3_5_*.md`.
 
 

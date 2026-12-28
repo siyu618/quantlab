@@ -27,7 +27,6 @@ import bisect
 import datetime as dt
 import json
 import math
-from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -119,10 +118,10 @@ def series_metrics(
     d = [x for x, k in zip(dates, ok, strict=True) if k]
     v = nav[ok]
     r = np.diff(v) / v[:-1]
-    years = max((d[-1] - d[0]).days / 365.25, 1e-9)
     base = float(initial_nav) if initial_nav is not None else float(v[0])
     cum = float(v[-1] / base - 1.0)
-    ann = float((v[-1] / base) ** (1.0 / years) - 1.0) if years > 0 else None
+    # Trading-day annualization 252/N (consistent with the portfolio engine).
+    ann = float((v[-1] / base) ** (252.0 / max(len(r), 1)) - 1.0) if v[-1] / base > 0 else -1.0
     vol = float(np.std(r, ddof=1) * math.sqrt(252.0)) if len(r) > 1 else 0.0
     mean_excess = float(np.mean(r) * 252.0 - risk_free_rate)
     sharpe = mean_excess / vol if vol > 0 else None
@@ -147,7 +146,6 @@ def series_metrics(
 def _weekly_execution_dates(calendar: list[dt.date], start: dt.date, end: dt.date) -> list[tuple[dt.date, dt.date | None]]:
     window = [d for d in calendar if start <= d <= end]
     out: list[tuple[dt.date, dt.date | None]] = []
-    prev_all: dt.date | None = None
     for i, d in enumerate(window):
         prev = window[i - 1] if i > 0 else (calendar[bisect.bisect_left(calendar, d) - 1] if bisect.bisect_left(calendar, d) > 0 else None)
         if i == 0 or (prev is not None and d.isocalendar()[:2] != prev.isocalendar()[:2]):
@@ -162,6 +160,7 @@ def independent_theoretical_ew(
     *,
     markets: tuple[str, ...] = ("SH", "SZ"),
     rebalance: str = "weekly",
+    min_listing_days: int = 250,
 ) -> dict[str, Any]:
     """Fractional-share gross EW benchmark implemented independently from raw Parquet.
 
@@ -249,7 +248,7 @@ def independent_theoretical_ew(
         sig_ord = calendar[row].toordinal()
         sig_pos = bisect.bisect_right(all_calendar, calendar[row])
         listed = (list_ord <= sig_ord) & (list_ord < 10**9)
-        age_ok = (sig_pos - list_pos) >= 250
+        age_ok = (sig_pos - list_pos) >= int(min_listing_days)
         sig_age_ok[row] = listed & age_ok
     valid_bar = np.isfinite(open_m) & np.isfinite(close_m) & (vol_m > 0)
     # dividend events per row -> list of (col, cash_ps, share_mult)
@@ -275,7 +274,7 @@ def independent_theoretical_ew(
     exec_rows = {dmap[d] for d, _ in exec_pairs}
     # previous calendar row index for each execution row (signal date)
     sig_row_for_exec = {}
-    for d, prev in exec_pairs:
+    for d, _prev in exec_pairs:
         r = dmap[d]
         sig_row_for_exec[r] = r - 1 if r > 0 else r
     first_row = dmap[window[0]]
@@ -310,14 +309,14 @@ def independent_theoretical_ew(
             srow = sig_row_for_exec.get(row, row - 1 if row > 0 else row)
             # signal-day eligibility + execution-day tradability/open
             sig_tradable = valid_bar[srow] if srow >= 0 else valid_bar[row]
-            st_eff = st_true[srow] | st_true[row] if srow >= 0 else st_true[row]
+            st_true[srow] | st_true[row] if srow >= 0 else st_true[row]
             elig = sig_age_ok[srow] & sig_tradable & (~st_true[srow]) & (~st_true[row]) & (delist_ord > d_ord)
             tgt = np.flatnonzero(valid & elig)
             if len(tgt):
                 val_p = np.where(np.isfinite(op), op, last_close)
                 val_p = np.nan_to_num(val_p, nan=0.0)
                 equity = cash + float(np.dot(shares, val_p))
-                prev_value = float(np.dot(shares, val_p))
+                float(np.dot(shares, val_p))
                 new_shares = np.zeros(n_syms, dtype=np.float64)
                 new_shares[tgt] = equity * (1.0 / len(tgt)) / op[tgt]
                 turnover = float(np.sum(np.abs(new_shares - shares) * val_p) / (2.0 * equity)) if equity > 0 else 0.0
@@ -717,6 +716,39 @@ def audit_backtest_artifact(
             cfg = json.loads(cfg_path.read_text(encoding="utf-8"))
         except Exception:  # noqa: BLE001
             cfg = {}
+    # compact Phase 3.5 matrix nav: enrich with run JSON metrics for audit evidence
+    evidence_source = "daily.parquet"
+    if "cash_weight" not in daily.columns:
+        run_json = None
+        for cand in (
+            Path(store.settings.artifacts_dir) / "experiments" / "phase3_5" / "matrix" / "runs" / f"{run_id}.json",
+            Path(store.settings.artifacts_dir) / "experiments" / "phase3_5" / "matrix" / "nav" / f"{run_id}.parquet",
+        ):
+            if cand.suffix == ".json" and cand.exists():
+                try:
+                    run_json = json.loads(cand.read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001
+                    run_json = None
+                break
+        if run_json:
+            m = run_json.get("metrics") or {}
+            cw = m.get("avg_cash_weight")
+            ap = m.get("avg_position_count")
+            daily = daily.with_columns(
+                pl.lit(float(cw) if cw is not None else 1.0).alias("cash_weight"),
+                pl.lit(float(ap) if ap is not None else 0.0).alias("n_positions"),
+            )
+            evidence_source = f"compact nav + run JSON metrics {run_json.get('run_id')}"
+            if not cfg:
+                cfg = run_json.get("config") or {"strategy": "equal_weight_all" if run_id.startswith("A3") or run_id.startswith("A4") else run_id}
+            if expected_fully_invested and ("A3" in run_id or "A4" in run_id or "equal_weight" in str(cfg.get("strategy") or "")):
+                role = role if role != "strategy" else "equal_weight_universe_benchmark"
+    if market_vol is None and "benchmark_ew_nav" in daily.columns:
+        vals = daily["benchmark_ew_nav"].to_numpy().astype(np.float64)
+        ok = np.isfinite(vals) & (vals > 0)
+        if ok.sum() > 5:
+            r = np.diff(vals[ok]) / vals[ok][:-1]
+            market_vol = float(np.std(r, ddof=1) * math.sqrt(252.0))
     result = audit_benchmark_series(
         name=run_id,
         daily=daily,
@@ -727,6 +759,7 @@ def audit_backtest_artifact(
         benchmark_end=benchmark_end or (daily["date"].max() if daily.height else None),
         benchmark_label=str(cfg.get("strategy") or run_id),
     )
+    result["evidence_source"] = evidence_source
     result["config"] = cfg
     result["daily_path"] = str(daily_path)
     return _clean(result)

@@ -19,7 +19,6 @@ This module writes the new experiment version to
 from __future__ import annotations
 
 import datetime as dt
-import hashlib
 import json
 import math
 import time
@@ -389,7 +388,7 @@ def run_correction(store: DataStore, *, force: bool = False, run_capitals: bool 
     payload = _clean({
         "schema": CORRECTION_SCHEMA,
         "research_stage": "exploratory_historical_correction",
-        "created_at": dt.datetime.now(dt.timezone.utc).isoformat(),
+        "created_at": dt.datetime.now(dt.UTC).isoformat(),
         "data_version": dv,
         "old_artifacts_preserved": True,
         "benchmark_system": {

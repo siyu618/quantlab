@@ -494,6 +494,23 @@ def generate_shadow(
             "weights": weights,
             "scores": scores,
             "factor_values": factor_vals,
+            "data_cutoff": str(bars_latest),
+            "target_execution_date": str(target_date),
+            "prediction": {
+                "candidate_id": cid,
+                "strategy": spec["kind"],
+                "symbols": symbols_sel,
+                "scores": scores,
+            },
+            "target_weights": weights,
+            "expected_cost": {
+                "value": None,
+                "method": "not_estimable_without_prior_holdings",
+                "note": "no prior holdings/turnover in single-signal write-once ledger; not fabricated",
+            },
+            "realized_execution": None,
+            "realized_return": None,
+            "classification": "TRUE_PROSPECTIVE" if provenance == "true_prospective" else "BACKFILLED",
             "mode": "local_simulation_only_no_broker_no_orders",
             "notes": [
                 "Write-once prediction; content identical re-generation is idempotent, differing content is rejected.",

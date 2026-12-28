@@ -11,14 +11,17 @@ and step inputs, so a code/config/data-version change invalidates checkpoints.
 from __future__ import annotations
 
 import concurrent.futures as cf
+import contextlib
 import datetime as dt
 import hashlib
 import json
+import resource
+import sys
 import time
-import tracemalloc
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from quantlab.agent.envelope import ErrorCode
 from quantlab.agent.spec import current_data_version, git_commit, plan_hash
@@ -49,7 +52,7 @@ class StepResult:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any]) -> "StepResult":
+    def from_dict(cls, d: dict[str, Any]) -> StepResult:
         return cls(
             status=str(d.get("status", "completed")),
             summary=str(d.get("summary", "")),
@@ -80,6 +83,16 @@ class WorkflowError(Exception):
         super().__init__(message)
         self.code = code
         self.payload = payload
+
+
+def _peak_memory_mb() -> float:
+    try:
+        rss = float(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss)
+        if sys.platform == "darwin":
+            return round(rss / (1024.0 * 1024.0), 2)
+        return round(rss / 1024.0, 2)
+    except Exception:  # noqa: BLE001
+        return 0.0
 
 
 def _clean(obj: Any) -> Any:
@@ -200,21 +213,24 @@ def run_workflow(
         raise WorkflowError("workflow dependency cycle detected")
 
     root = phase4_root(store)
-    run_id = run_id or f"run_{research_id}_v{version}_{dt.datetime.now(dt.timezone.utc).strftime('%Y%m%dT%H%M%SZ')}"
+    if run_id is None:
+        import uuid
+
+        run_id = f"run_{research_id}_v{version}_{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%SZ')}_{uuid.uuid4().hex[:6]}"
     run_dir = root / "runs" / run_id
     steps_dir = run_dir / "steps"
     steps_dir.mkdir(parents=True, exist_ok=True)
+    ckpt_dir = root / "checkpoints" / research_id / f"v{version}"
+    ckpt_dir.mkdir(parents=True, exist_ok=True)
     cancel_flag = run_dir / "CANCEL"
     dv = current_data_version(store)
     code_fp = implementation_fingerprint()
     git_sha = git_commit()
     t_start = time.time()
-    tracemalloc.start()
     ctx = dict(context or {})
     ctx.update({"store": store, "research_id": research_id, "version": version, "plan": plan, "run_id": run_id, "run_dir": str(run_dir)})
 
     conn = connect(store)
-    prev_conn_cleanup = None
     try:
         now = now_utc()
         conn.execute(
@@ -264,10 +280,7 @@ def run_workflow(
             stopped = True
             stop_reason = "dependency_blocked"
             break
-        if max_workers > 1:
-            batch = runnable[: max(1, max_workers)]
-        else:
-            batch = runnable[:1]
+        batch = runnable[:max(1, max_workers)] if max_workers > 1 else runnable[:1]
         for n in batch:
             pending.remove(n)
             s = by_name[n]
@@ -279,7 +292,7 @@ def run_workflow(
                     stop_reason = f"step {n} blocked"
                 continue
             ck = step_cache_key(step_name=n, plan=plan, data_version=dv, inputs=ctx.get("step_inputs", {}).get(n) if isinstance(ctx.get("step_inputs"), dict) else None, code_fingerprint=code_fp)
-            ckpt = steps_dir / f"{n}.json"
+            ckpt = ckpt_dir / f"{n}.json"
             # resume / cache hit
             if resume and not force and s.cacheable and ckpt.exists():
                 try:
@@ -312,7 +325,9 @@ def run_workflow(
                     res = StepResult(status="cancelled", summary=f"cancelled before {n}", error="cancelled")
                     break
                 try:
-                    raw = _run_with_timeout(lambda: s.fn(step_ctx), timeout)
+                    _fn_run = s.fn
+                    _ctx_run = step_ctx
+                    raw = _run_with_timeout(lambda _f=_fn_run, _c=_ctx_run: _f(_c), timeout)
                     if isinstance(raw, StepResult):
                         res = raw
                     elif isinstance(raw, dict):
@@ -359,11 +374,10 @@ def run_workflow(
                 encoding="utf-8",
             )
             _record_step(store, run_id, n, res, dur, dv, ck, str(ckpt), inputs=None, status=res.status, attempts=attempts)
-            if res.status != "completed":
-                if not s.recoverable or res.blocking:
-                    stopped = True
-                    stop_reason = f"step {n} {res.status}"
-                    break
+            if res.status != "completed" and (not s.recoverable or res.blocking):
+                stopped = True
+                stop_reason = f"step {n} {res.status}"
+                break
             if res.blocking and res.gate == "FAIL":
                 stopped = True
                 stop_reason = f"gate FAIL at {n}"
@@ -374,15 +388,13 @@ def run_workflow(
         if n not in statuses:
             statuses[n] = "blocked" if stopped else "pending"
             results[n] = StepResult(status=statuses[n], summary=f"not executed ({stop_reason or 'stopped'})", error=stop_reason)
-    _, peak = tracemalloc.get_traced_memory()
-    tracemalloc.stop()
-    peak_mb = round(peak / (1024 * 1024), 2)
+    peak_mb = _peak_memory_mb()
     elapsed = round(time.time() - t_start, 3)
     failed = [n for n in order if statuses.get(n) in ("failed", "timeout", "blocked", "cancelled")]
     if stop_reason == "cancelled":
         final_status = "CANCELLED"
     elif failed:
-        final_status = "FAILED" if any(statuses.get(n) == "failed" for n in order) else "BLOCKED"
+        final_status = "FAILED" if any(statuses.get(n) in ("failed", "timeout") for n in order) else "BLOCKED"
     else:
         final_status = "COMPLETED"
     n_exp = 0
@@ -484,10 +496,8 @@ def load_run(store: Any, run_id: str | None = None, research_id: str | None = No
             sd = dict(s)
             for k in ("inputs_json", "outputs_json", "artifacts_json"):
                 if sd.get(k):
-                    try:
+                    with contextlib.suppress(Exception):
                         sd[k.replace("_json", "")] = json.loads(sd[k])
-                    except Exception:  # noqa: BLE001
-                        pass
             d["steps"].append(sd)
         return d
     finally:

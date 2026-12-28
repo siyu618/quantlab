@@ -7,6 +7,7 @@ no review record is fabricated.
 
 from __future__ import annotations
 
+import contextlib
 from typing import Any
 
 from quantlab.agent.envelope import ErrorCode
@@ -136,10 +137,8 @@ def list_reviews(store: Any, research_id: str | None = None, version: int | None
         for r in rows:
             d = dict(r)
             if d.get("payload_json"):
-                try:
+                with contextlib.suppress(Exception):
                     d["payload"] = json.loads(d.pop("payload_json"))
-                except Exception:  # noqa: BLE001
-                    pass
             out.append(d)
         return out
     finally:
