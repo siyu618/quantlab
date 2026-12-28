@@ -3,8 +3,8 @@
 - **Research ID**: `research_005_amihud` (Research Spec V2, generic engine; no dedicated Python module)
 - **Spec**: `configs/research/v2/005_amihud.yaml`
 - **Stage**: EXPLORATORY (2016–2025 and 2019-07..2025-12 history already viewed; not true OOS)
-- **Data version**: `dv_2718f96460ed` · **Spec hash**: `f1e7c942871b6896` · **Plan hash**: `44701983d3b63c6a`
-- **Run**: status `COMPLETED`, elapsed 243.695s, peak RSS 9471.78 MB, 32 experiments; cache reuse nodes_cached=206, nodes_computed=86
+- **Data version**: `dv_2718f96460ed` · **Spec hash**: `f1e7c942871b6896` · **Plan hash**: `32ba11f63aefa5db`
+- **Run**: status `COMPLETED`, elapsed 258.001s, peak RSS 10709.23 MB, 32 experiments; cache reuse nodes_cached=204, nodes_computed=88
 - **Report**: `artifacts/research/phase4_1/research_005_amihud/report/report.html`
 
 ## Question / hypothesis (pre-registered in spec before run)
@@ -97,6 +97,7 @@ Rejection criteria evaluation: analytics.amihud_20_joint.ic.rank_ic.hac_t > -2.0
 | amihud_60_joint | aligned | -0.0319 | -0.448 | -8.09 | 0.0000 | 0.325 | 332 |
 | amihud_60_joint | full | -0.0303 | -0.423 | -9.34 | 0.0000 | 0.341 | 510 |
 | low_amount | aligned | -0.0577 | -0.365 | -5.90 | 0.0000 | 0.346 | 332 |
+| low_amount | full | -0.0588 | -0.405 | -7.90 | 0.0000 | 0.316 | 510 |
 
 ## Primary feature quantile analysis (theoretical frictionless equal-weight groups; ascending feature group 1 = lowest)
 
@@ -117,7 +118,7 @@ Rejection criteria evaluation: analytics.amihud_20_joint.ic.rank_ic.hac_t > -2.0
 Matched random modes are distinct: `deterministic_nearest_match` is deterministic (seed recorded only); `randomized_matched_sampling` draws from the eligible matched pool (same seed reproducible, different seed valid variation). Match error / candidate counts / effective independent draws are recorded in the diagnostics artifact.
 
 ## Quality gate & acceptance
-- Quality gate: **WARNING**, failed=[], warnings=['selection', 'data_snooping', 'overfitting', 'pit_availability', 'benchmark_validity', 'capacity', 'missing_data']; formal_alpha_allowed=False, exploratory_allowed=True
+- Quality gate: **WARNING**, failed=[], warnings=['selection', 'data_snooping', 'overfitting', 'train_test_leakage', 'pit_availability', 'benchmark_validity', 'capacity', 'missing_data']; formal_alpha_allowed=False, exploratory_allowed=True
 - Metric acceptance status: **ACCEPTED**
 - All experiments/attempts retained; no post-hoc deletion of losing cells; no parameter tuning on viewed history.
 

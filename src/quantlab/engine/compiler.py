@@ -203,6 +203,8 @@ def validate_semantics(spec: dict[str, Any], *, store: Any = None, allow_data_mi
             s, e = v.get("start"), v.get("end")
             if s and e and s >= e:
                 errors.append(f"validation.{key} start must be < end")
+    if sp["validation"].get("walk_forward", {}).get("enabled") and sp["experiments"].get("type") != "walk_forward":
+        errors.append("validation.walk_forward.enabled=true requires experiments.type=walk_forward (splits are only materialized by walk_forward experiments)")
     # expression functions availability
     referenced_operators: list[str] = []
     for fname, meta in sp["features"].items():
@@ -306,6 +308,8 @@ def compile_spec_v2(
     component_fp = {c: component_code_fingerprint(c) for c in ("expression", "engine", "analytics", "report", "validation")}
     expansion = plan_experiments(spec, cached_experiment_ids=None)
     schedule_signature = _schedule_signature(sp, expansion)
+    period_signature = [{"name": p["name"], "start": p["start"], "end": p["end"]} for p in expansion.get("periods", [])]
+    universe_signature = sp["universe"]
     _check_unused_references(spec, expansion)
 
     nodes: dict[str, dict[str, Any]] = {}
@@ -409,7 +413,7 @@ def compile_spec_v2(
         tparams = {k: v for k, v in t.items() if k not in ("input", "output", "description")}
         tkey = cache_key(
             node_type="transform", operator_id=t["op"], operator_version="1",
-            effective_params={"params": tparams, "input": input_name, "schedule_signature": schedule_signature},
+            effective_params={"params": tparams, "input": input_name, "schedule_signature": schedule_signature, "universe": universe_signature, "periods": period_signature},
             input_artifact_ids=[in_key, data_key], data_version=data_version,
             code_fingerprint=component_code_fingerprint("transform"), adjustment_version=adjustment_version,
         )
@@ -568,8 +572,8 @@ def compile_spec_v2(
             fn = fnode_by_name[f]
             ikey = cache_key(
                 node_type="analytics_ic", operator_id="rank_ic", operator_version="1",
-                effective_params={"feature": f, "horizon": data["label_horizon"], "hac_lag": 4, "sample": "weekly"},
-                input_artifact_ids=[nodes[fn]["cache_key"], data_key], data_version=data_version,
+                effective_params={"feature": f, "horizon": data["label_horizon"], "hac_lag": 4, "sample": "weekly", "universe": universe_signature, "periods": period_signature},
+                input_artifact_ids=[nodes[fn]["cache_key"], data_key, nodes[universe_node_id]["cache_key"]], data_version=data_version,
                 code_fingerprint=component_fp["analytics"],
             )
             nid = f"analytics.ic.{f}"
@@ -580,8 +584,8 @@ def compile_spec_v2(
             fn = fnode_by_name[f]
             qkey = cache_key(
                 node_type="analytics_quantile", operator_id="quantile_analysis", operator_version="1",
-                effective_params={"feature": f, "horizon": data["label_horizon"], "n_groups": 10},
-                input_artifact_ids=[nodes[fn]["cache_key"], data_key], data_version=data_version,
+                effective_params={"feature": f, "horizon": data["label_horizon"], "n_groups": 10, "universe": universe_signature, "periods": period_signature},
+                input_artifact_ids=[nodes[fn]["cache_key"], data_key, nodes[universe_node_id]["cache_key"]], data_version=data_version,
                 code_fingerprint=component_fp["analytics"],
             )
             nid = f"analytics.quantile.{f}"
@@ -590,7 +594,7 @@ def compile_spec_v2(
     if sp["attribution"].get("enabled"):
         akey = cache_key(
             node_type="analytics_attribution", operator_id="attribution", operator_version="1",
-            effective_params=sp["attribution"], input_artifact_ids=[nodes[n]["cache_key"] for n in exp_nodes][:1] + [primary_node_key, data_key],
+            effective_params={"attribution": sp["attribution"], "universe": universe_signature, "periods": period_signature}, input_artifact_ids=[nodes[n]["cache_key"] for n in exp_nodes][:1] + [primary_node_key, data_key, nodes[universe_node_id]["cache_key"]],
             data_version=data_version, code_fingerprint=component_fp["analytics"],
         )
         nid = "analytics.attribution"
@@ -615,7 +619,7 @@ def compile_spec_v2(
         if bname in ("deterministic_nearest_match", "randomized_matched_sampling"):
             bkey = cache_key(
                 node_type="benchmark_matched_random", operator_id="matched_random", operator_version="1",
-                effective_params={"name": bname, **bparams, "periods": sp["experiments"].get("periods", []), "target_feature": bparams.get("target_feature") or primary_feature},
+                effective_params={"name": bname, **bparams, "periods": period_signature, "target_feature": bparams.get("target_feature") or primary_feature, "universe": universe_signature, "portfolio": sp["portfolio"]},
                 input_artifact_ids=[primary_node_key, data_key], data_version=data_version,
                 code_fingerprint=component_fp["analytics"], seed=int(bparams.get("seed", 0)),
                 adjustment_version=adjustment_version,
@@ -626,7 +630,7 @@ def compile_spec_v2(
         else:
             bkey = cache_key(
                 node_type="benchmark", operator_id="load_benchmark", operator_version="1",
-                effective_params={"name": bname, **bparams, "periods": sp["experiments"].get("periods", [])},
+                effective_params={"name": bname, **bparams, "periods": period_signature, "universe": universe_signature, **({"execution": sp["execution"], "costs": sp["costs"], "portfolio": sp["portfolio"]} if bname in ("random_top_n", "tradable_equal_weight") else {})},
                 input_artifact_ids=[data_key], data_version=data_version,
                 code_fingerprint=component_fp["engine"], seed=int(bparams.get("seed", 0)) if "seed" in bparams else None,
             )

@@ -763,6 +763,66 @@ def test_anti_lookahead_truncation_validation_and_determinism(synth_env):
     payload = json.loads(before)
     write_v2_report(payload, env["tmp"] / "regen_report", formats=["html", "markdown", "json"])
     assert (env["tmp"] / "regen_report" / "report.json").read_bytes() == before
+    # report payload wiring: benchmarks non-null, no false failed/MISSING entries
+    assert payload["headline_metrics"]["theoretical_ew_cumulative_return"] is not None
+    assert payload["benchmark_validity"]["theoretical_equal_weight"]["full"] is not None
+    assert payload["failed_experiments"] == []
+    rows = payload["nav_series"]["table"]["rows"]
+    assert len(rows) == 1 and all("MISSING" not in r for r in rows)
+    assert payload["nav_series"]["table"]["rows"][0][0] == "baseline"
+
+
+def test_multiperiod_report_and_universe_period_cache_invalidation(synth_env):
+    env = synth_env
+    spec = copy.deepcopy(env["spec"])
+    dates = env["provider"].dates
+    # add transformation + two periods
+    spec = apply_overrides(spec, {
+        "transformations": [{"op": "neutralize", "input": "vol_20", "controls": ["industry"], "include_industry": True, "output": "vol_20_ind"}],
+        "signals": {"primary": {"feature": "vol_20_ind", "direction": "ascending"}},
+    })
+    base_spec = copy.deepcopy(spec)
+    base_spec["spec"]["experiments"]["periods"] = [
+        {"name": "full", "start": dates[300].isoformat(), "end": dates[-1].isoformat()},
+        {"name": "aligned", "start": dates[400].isoformat(), "end": dates[-1].isoformat()},
+    ]
+    base_norm = validate_spec_v2(base_spec)
+    plan, res = _run(env, base_norm)
+    rep = env["lineage"].get_content(res["artifact_ids"]["report"])
+    assert rep["failed_experiments"] == []
+    rows = rep["nav_series"]["table"]["rows"]
+    assert len(rows) == 2 and all("MISSING" not in r for r in rows)
+    assert {r[1] for r in rows} == {"full", "aligned"}
+    assert rep["headline_metrics"]["theoretical_ew_cumulative_return"] is not None
+    transform_node = next(n for n in plan["nodes"] if n["node_id"] == "transform.vol_20_ind")
+    ic_node = next(n for n in plan["nodes"] if n["node_id"] == "analytics.ic.vol_20_ind")
+    # universe change must invalidate transform and analytics cache keys
+    mut_univ = apply_overrides(base_norm, {"universe": {"min_price": 5.0}})
+    plan_u = compile_spec_v2(mut_univ, store=env["store"], lineage=env["lineage"])
+    tun_u = next(n for n in plan_u["nodes"] if n["node_id"] == "transform.vol_20_ind")
+    ic_u = next(n for n in plan_u["nodes"] if n["node_id"] == "analytics.ic.vol_20_ind")
+    assert tun_u["cache_key"] != transform_node["cache_key"]
+    assert ic_u["cache_key"] != ic_node["cache_key"]
+    # period list change must invalidate analytics cache key (and transform key)
+    mut_periods = copy.deepcopy(base_norm)
+    mut_periods["spec"]["experiments"]["periods"] = [base_norm["spec"]["experiments"]["periods"][0]]
+    plan_p = compile_spec_v2(mut_periods, store=env["store"], lineage=env["lineage"])
+    ic_p = next(n for n in plan_p["nodes"] if n["node_id"] == "analytics.ic.vol_20_ind")
+    assert ic_p["cache_key"] != ic_node["cache_key"]
+    # compare-records classification helper: exact/numeric/different
+    from quantlab.engine.registry import _compare_records
+
+    a = {"e": {"status": "ok", "metrics": {"x": 1.0}, "nav_values": [1.0, 1.1], "config_hash": "c", "yearly_returns": {}}}
+    b = copy.deepcopy(a)
+    assert _compare_records(a, b)["exact"] is True
+    c = copy.deepcopy(a)
+    c["e"]["metrics"]["x"] = 1.0 + 1e-10
+    cmp = _compare_records(a, c)
+    assert cmp["exact"] is False and cmp["within"] is True
+    d = copy.deepcopy(a)
+    d["e"]["metrics"]["x"] = 2.0
+    cmp2 = _compare_records(a, d)
+    assert cmp2["within"] is False and cmp2["diffs"]
 
 
 def test_concurrent_independent_runs_and_cache_keys(tmp_path: Path):

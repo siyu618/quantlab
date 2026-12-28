@@ -376,7 +376,7 @@ def plan_experiments(
             validation_months=int(wf.get("validation_months", 6)),
             test_months=int(wf.get("test_months", 6)),
             step_months=int(wf.get("step_months", 6)),
-            embargo_days=int(wf.get("embargo_days", 5)),
+            embargo_days=int(max(wf.get("embargo_days", 5), sp["validation"].get("embargo_days", 0))),
             purge=bool(sp["validation"].get("purge", True)),
             horizon_days=int(sp["data"]["label_horizon"]),
         )

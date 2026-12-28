@@ -3,8 +3,8 @@
 - **Research ID**: `research_006_reversal_momentum` (Research Spec V2, generic engine; no dedicated Python module)
 - **Spec**: `configs/research/v2/006_reversal_momentum.yaml`
 - **Stage**: EXPLORATORY (2016–2025 and 2019-07..2025-12 history already viewed; not true OOS)
-- **Data version**: `dv_2718f96460ed` · **Spec hash**: `f35f38c9d0cb5162` · **Plan hash**: `4b09b3232a1f30ed`
-- **Run**: status `COMPLETED`, elapsed 195.183s, peak RSS 11540.08 MB, 18 experiments; cache reuse nodes_cached=170, nodes_computed=61
+- **Data version**: `dv_2718f96460ed` · **Spec hash**: `f35f38c9d0cb5162` · **Plan hash**: `3ff79a38f7dced18`
+- **Run**: status `COMPLETED`, elapsed 216.603s, peak RSS 9963.28 MB, 18 experiments; cache reuse nodes_cached=170, nodes_computed=61
 - **Report**: `artifacts/research/phase4_1/research_006_reversal_momentum/report/report.html`
 
 ## Question / hypothesis (pre-registered in spec before run)
@@ -91,7 +91,7 @@ Rejection criteria evaluation: analytics.comb_rank_style_neutral.ic.rank_ic.hac_
 Matched random modes are distinct: `deterministic_nearest_match` is deterministic (seed recorded only); `randomized_matched_sampling` draws from the eligible matched pool (same seed reproducible, different seed valid variation). Match error / candidate counts / effective independent draws are recorded in the diagnostics artifact.
 
 ## Quality gate & acceptance
-- Quality gate: **WARNING**, failed=[], warnings=['selection', 'data_snooping', 'overfitting', 'pit_availability', 'benchmark_validity', 'capacity', 'missing_data']; formal_alpha_allowed=False, exploratory_allowed=True
+- Quality gate: **WARNING**, failed=[], warnings=['selection', 'data_snooping', 'overfitting', 'train_test_leakage', 'pit_availability', 'benchmark_validity', 'capacity', 'missing_data']; formal_alpha_allowed=False, exploratory_allowed=True
 - Metric acceptance status: **NOT_MET**
 - All experiments/attempts retained; no post-hoc deletion of losing cells; no parameter tuning on viewed history.
 

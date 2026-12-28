@@ -1,0 +1,316 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: blind_test_vol_asymmetry
+  name: "Blind Test — Upside/Downside Volatility Asymmetry (lottery-like volatility premium)"
+  version: 1
+  description: >-
+    Independent-context blind acceptance study under Research Spec V2. New question
+    (not 001-006): cross-sectional predictive power of sign-trimmed upside vs downside
+    volatility asymmetry among liquid mid/large-cap SH/SZ stocks, with PIT
+    size/liquidity/industry neutralisation, new universe filters, parameter sensitivity,
+    matched-random benchmarks and a symmetric low-volatility control. 2016-2025 exploratory.
+  tags:
+    - phase4_1
+    - generic_engine
+    - blind_test
+    - exploratory
+    - volatility_asymmetry
+  parent_research: null
+  created_at: "2026-12-28"
+spec:
+  question: >-
+    Among liquid SH/SZ stocks above a price and market-cap floor, does a positive
+    asymmetry between upside and downside return volatility predict lower subsequent
+    cross-sectional returns, and does any negative relation survive PIT market-cap,
+    liquidity and CSRC industry neutralisation as well as window and portfolio
+    parameter sensitivity?
+  hypothesis: >-
+    H1: high upside-vs-downside volatility asymmetry (upside semideviation minus
+    downside semideviation normalised by their sum) predicts lower subsequent 5-day
+    returns (negative Rank IC), consistent with a lottery-preference / overpricing
+    channel; H2: the relation survives PIT log_market_cap, amount_mean_20 and CSRC
+    industry neutralisation (independent component, not just size/liquidity/industry);
+    H3: a low-asymmetry long-only equal-weight top30 weekly portfolio is robust across
+    20/60/120-day windows and top_n 15/30, and differs from a symmetric low-volatility
+    control and matched-random controls after costs.
+  null_hypothesis: >-
+    Upside-downside volatility asymmetry has zero cross-sectional Rank IC after
+    size/liquidity/industry controls, and a low-asymmetry long-only portfolio earns
+    no significant net excess return after costs relative to benchmarks/controls.
+  economic_rationale: >-
+    Retail lottery preference and attention can overprice stocks whose volatility is
+    concentrated on the upside (lottery-like payoff profile), predicting lower
+    subsequent returns; downside volatility may instead embed a risk premium.
+    Sign-trimmed semivariances separate upside and downside volatility while holding
+    total volatility roughly constant, providing a different construct from total
+    low volatility (study 003), price-volume correlation (004), Amihud illiquidity
+    (005) and reversal/momentum combinations (006). Liquidity and size floors reduce
+    microstructure/shell noise; PIT size/liquidity/industry controls test whether any
+    residual asymmetry relation is independent of known style exposures.
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_2718f96460ed
+    start: "2016-01-01"
+    end: "2025-12-31"
+    warmup_days: 400
+    markets: [SH, SZ]
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets: [SH, SZ]
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+    min_price: 5.0
+    min_avg_amount_20: 10000000.0
+    min_market_cap: 3000000000.0
+  features:
+    asym_20:
+      expr: >-
+        divide(subtract(rolling_std(multiply(conditional(daily_return, daily_return, 0), abs(sign(daily_return))), 20), rolling_std(multiply(conditional(negate(daily_return), negate(daily_return), 0), abs(sign(daily_return))), 20)), add(rolling_std(multiply(conditional(daily_return, daily_return, 0), abs(sign(daily_return))), 20), rolling_std(multiply(conditional(negate(daily_return), negate(daily_return), 0), abs(sign(daily_return))), 20)))
+      description: >-
+        20-day upside-minus-downside volatility asymmetry: rolling_std of positive
+        daily returns minus rolling_std of negative-return magnitudes, divided by
+        their sum (NaN-preserving masking).
+    asym_60:
+      expr: >-
+        divide(subtract(rolling_std(multiply(conditional(daily_return, daily_return, 0), abs(sign(daily_return))), 60), rolling_std(multiply(conditional(negate(daily_return), negate(daily_return), 0), abs(sign(daily_return))), 60)), add(rolling_std(multiply(conditional(daily_return, daily_return, 0), abs(sign(daily_return))), 60), rolling_std(multiply(conditional(negate(daily_return), negate(daily_return), 0), abs(sign(daily_return))), 60)))
+      description: >-
+        60-day upside-minus-downside volatility asymmetry (primary feature).
+    asym_120:
+      expr: >-
+        divide(subtract(rolling_std(multiply(conditional(daily_return, daily_return, 0), abs(sign(daily_return))), 120), rolling_std(multiply(conditional(negate(daily_return), negate(daily_return), 0), abs(sign(daily_return))), 120)), add(rolling_std(multiply(conditional(daily_return, daily_return, 0), abs(sign(daily_return))), 120), rolling_std(multiply(conditional(negate(daily_return), negate(daily_return), 0), abs(sign(daily_return))), 120)))
+      description: >-
+        120-day upside-minus-downside volatility asymmetry.
+    vol_60:
+      expr: "rolling_std(daily_return, 60)"
+      description: "60-day total realized volatility (symmetric control)."
+  transformations:
+    - op: neutralize
+      input: asym_60
+      controls: [log_market_cap, amount_mean_20, industry]
+      include_industry: true
+      output: asym_60_style_neutral
+      rank: true
+      min_names: 50
+      description: "PIT rank-OLS residual of asym_60 on log_market_cap, amount_mean_20 and CSRC industry dummies"
+    - op: neutralize
+      input: asym_20
+      controls: [log_market_cap, amount_mean_20, industry]
+      include_industry: true
+      output: asym_20_style_neutral
+      rank: true
+      min_names: 50
+    - op: neutralize
+      input: asym_120
+      controls: [log_market_cap, amount_mean_20, industry]
+      include_industry: true
+      output: asym_120_style_neutral
+      rank: true
+      min_names: 50
+    - op: market_cap_neutralize
+      input: asym_60
+      output: asym_60_cap_neutral
+      rank: true
+      min_names: 50
+    - op: industry_neutralize
+      input: asym_60
+      output: asym_60_industry_neutral
+      rank: true
+      min_names: 50
+    - op: neutralize
+      input: vol_60
+      controls: [log_market_cap, amount_mean_20, industry]
+      include_industry: true
+      output: vol_60_style_neutral
+      rank: true
+      min_names: 50
+      description: "Symmetric total-volatility control with same PIT neutralisation"
+  signals:
+    primary:
+      feature: asym_60_style_neutral
+      direction: ascending
+  portfolio:
+    method: top_n
+    top_n: 30
+    weighting: equal_weight
+    rebalance: weekly
+    max_weight: 0.10
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    max_participation: 0.1
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+    - theoretical_equal_weight
+    - csi500
+    - name: random_top_n
+      top_n: 30
+      seed: 0
+    - name: deterministic_nearest_match
+      match_variables: [market_cap, industry, amount_mean_20]
+      target_feature: asym_60
+      max_distance: 0.25
+      top_n: 30
+      seed: 0
+    - name: randomized_matched_sampling
+      match_variables: [market_cap, industry, amount_mean_20]
+      target_feature: asym_60
+      max_distance: 0.25
+      top_n: 30
+      seed: 0
+      sampling: random_eligible
+    - name: randomized_matched_sampling
+      match_variables: [market_cap, industry, amount_mean_20]
+      target_feature: asym_60
+      max_distance: 0.25
+      top_n: 30
+      seed: 1
+      sampling: random_eligible
+  experiments:
+    type: parameter_sensitivity
+    baseline: {}
+    variations:
+      - name: asym_20_style_neutral
+        overrides:
+          signals:
+            primary:
+              feature: asym_20_style_neutral
+              direction: ascending
+      - name: asym_120_style_neutral
+        overrides:
+          signals:
+            primary:
+              feature: asym_120_style_neutral
+              direction: ascending
+      - name: asym_60_raw
+        overrides:
+          signals:
+            primary:
+              feature: asym_60
+              direction: ascending
+      - name: asym_60_cap_neutral
+        overrides:
+          signals:
+            primary:
+              feature: asym_60_cap_neutral
+              direction: ascending
+      - name: asym_60_industry_neutral
+        overrides:
+          signals:
+            primary:
+              feature: asym_60_industry_neutral
+              direction: ascending
+      - name: low_vol_60_style_neutral_control
+        overrides:
+          signals:
+            primary:
+              feature: vol_60_style_neutral
+              direction: ascending
+      - name: asym_60_top15
+        overrides:
+          portfolio:
+            top_n: 15
+      - name: asym_60_liquid30m
+        overrides:
+          universe:
+            min_avg_amount_20: 30000000.0
+    periods:
+      - name: full
+        start: "2016-01-01"
+        end: "2025-12-31"
+      - name: aligned
+        start: "2019-07-08"
+        end: "2025-12-31"
+  validation:
+    walk_forward:
+      enabled: false
+      train_years: 3
+      validation_months: 6
+      test_months: 6
+      step_months: 6
+      embargo_days: 5
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics:
+    - rank_ic
+    - ic
+    - icir
+    - hac_t
+    - quantile_analysis
+    - multiple_testing
+    - bootstrap
+    - permutation_test
+  attribution:
+    enabled: true
+    style_controls:
+      - log_market_cap
+      - log_float_market_cap
+      - amount_mean_20
+      - volatility_20
+      - momentum_20
+      - reversal_20
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates:
+    - all
+  acceptance_criteria:
+    - metric: analytics.asym_60_style_neutral.ic.rank_ic.hac_t
+      op: "<="
+      value: -2.0
+      period: full
+      description: "Pre-registered primary: style-neutral 60d upside-downside volatility asymmetry RankIC HAC t <= -2 (full 2016-2025)"
+    - metric: analytics.asym_60_style_neutral.ic.rank_ic.hac_t
+      op: "<="
+      value: -2.0
+      period: aligned
+      description: "Pre-registered primary: style-neutral 60d asymmetry RankIC HAC t <= -2 (aligned 2019-07..2025-12)"
+    - "Secondary: compare 20/60/120d windows, raw/cap/industry/style neutralisation, top_n 15/30, liquidity floor 10m/30m, symmetric low-volatility control, matched-random controls and quantile group monotonicity"
+  rejection_criteria:
+    - metric: analytics.asym_60_style_neutral.ic.rank_ic.hac_t
+      op: ">"
+      value: -2.0
+      period: aligned
+      description: "Reject the lottery/overpricing asymmetry claim if aligned style-neutral RankIC HAC t is not <= -2"
+    - "Reject causal claim if the sign is unstable across 20/60/120d windows or neutralisation levels, if quantile groups are non-monotone, or if the long-only low-asymmetry portfolio fails to beat theoretical EW and matched-random controls after costs"
+  resources:
+    max_experiments: 40
+    max_total_backtests: 80
+    threads: 1
+    memory_budget_mb: 0
+    timeout_seconds: 0
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats: [html, markdown, json]
+    title: "Blind Test — Upside/Downside Volatility Asymmetry"
+    note: >-
+      2016-2025 and 2019-07..2025-12 history was already viewed in earlier phases ->
+      EXPLORATORY only; no true OOS or prospective claim (prospective shadow records = 0).
+      Question, hypotheses, acceptance/rejection criteria and parameter ranges were
+      pre-registered in this spec before running; all variants and failures are retained.
+      Data version dv_2718f96460ed. Known data gaps: ST history SZ-only (SH/BJ unknown
+      kept in research mode), PIT industry CSRC coverage limited early, float shares
+      for delisted SH/SZ are estimated overlay, historical limit prices/opening-auction
+      volume/calibrated impact unavailable. Not investment advice.

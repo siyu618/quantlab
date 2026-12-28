@@ -24,10 +24,10 @@
 |---|---:|---:|---:|---:|---:|---:|---|---|
 | Theoretical EW (independent) | +56.93% | +4.78% | 24.64% | 24.47% | 0.314 | -48.35% | total return portfolio | benchmark_theoretical_ew.parquet:theoretical_ew_nav |
 | Engine gross EW `benchmark_ew_nav` | +55.85% | +4.71% | 24.64% | 24.47% | 0.311 | -48.34% | total return portfolio | benchmark_theoretical_ew.parquet:engine_benchmark_ew_nav |
-| CSI300 (000300) | -100.00% | -75.59% | 37.32% | 18.86% | -0.150 | -45.60% | price index (excl. dividends) | csi300 parquet |
-| CSI500 (000905) | -100.00% | -76.18% | 39.20% | 22.35% | -0.183 | -43.13% | price index (excl. dividends) | csi500 parquet |
-| CSI1000 (000852) | -100.00% | -76.94% | 40.63% | 24.78% | -0.241 | -57.26% | price index (excl. dividends) | csi1000 parquet |
-| CSI2000 (932000) | -100.00% | -76.14% | 41.45% | 26.10% | -0.147 | -56.49% | price index (excl. dividends) | csi2000 parquet |
+| CSI300 (000300) | +24.27% | +2.28% | 18.99% | 18.86% | 0.214 | -45.60% | price index (excl. dividends) | csi300 parquet |
+| CSI500 (000905) | -1.97% | -0.21% | 22.51% | 22.35% | 0.104 | -43.13% | price index (excl. dividends) | csi500 parquet |
+| CSI1000 (000852) | -28.33% | -3.40% | 24.93% | 24.78% | -0.013 | -57.26% | price index (excl. dividends) | csi1000 parquet |
+| CSI2000 (932000) | -0.24% | -0.02% | 26.22% | 26.10% | 0.131 | -56.49% | price index (excl. dividends) | csi2000 parquet |
 | Tradable Equal Weight (1M CNY, lots/costs) | -0.75% | -0.08% | 0.57% | n/a | -0.135 | -2.21% | tradable portfolio | benchmark_correction_v2.json:2_tradable_equal_weight |
 | Random Top30 (seed 0) | -68.16% | -11.19% | 23.13% | n/a | -0.396 | -79.40% | tradable portfolio | benchmark_correction_v2.json:6_random_top_n |
 | Style-matched random (legacy nearest) | +109.21% | +7.96% | 24.83% | n/a | 0.434 | -52.01% | tradable portfolio | benchmark_correction_v2.json:7_style_matched_random |

@@ -2,21 +2,23 @@
 
 Single unified registry in `src/quantlab/engine/operators.py` (backed by the expression function registry in `src/quantlab/engine/expressions.py`, existing factor library, portfolio engine, benchmark, bias-audit, quality-gate and Phase 4 infrastructure). No duplicate registry.
 
-- **Total operators**: 109 (96 available, 13 unavailable)
-- **Available by category**: `{'data': 7, 'universe': 7, 'time_series': 15, 'cross_section': 11, 'arithmetic': 13, 'alpha': 3, 'portfolio': 6, 'execution': 7, 'analytics': 17, 'validation': 10}`
+- **Total operators**: 109 (94 available, 15 unavailable)
+- **Available by category**: `{'data': 7, 'universe': 7, 'time_series': 15, 'cross_section': 11, 'arithmetic': 13, 'alpha': 1, 'portfolio': 6, 'execution': 7, 'analytics': 17, 'validation': 10}`
 - Every entry carries: name, category, version, description, inputs/outputs schema, param schema, data deps, time deps, cache policy, resource estimate, reproducibility requirement, examples, `available` flag and reason when unavailable.
-- Unimplemented capabilities are registered `available=false` with a reason; referencing one in a Spec fails compilation with `UNSUPPORTED_CAPABILITY` (never a fake/empty implementation).
+- Unimplemented or non-reachable capabilities are registered `available=false` with a reason; referencing one in a Spec fails compilation with `UNSUPPORTED_CAPABILITY` (never a fake/empty implementation).
 
 ## Unavailable operators (honest capability gaps)
 
 | Operator | Category | Reason |
 |---|---|---|
 | elasticnet | alpha | no generic rolling elastic-net training pipeline implemented |
+| equal_weight_factor | alpha | no dedicated Spec V2 alpha-combiner keyword; equivalent result is expressible in feature expressions via add(rank(f1), rank(f2)) (documented expression operators) |
 | ic_weight | alpha | IC dynamic weighting requires per-window training pipeline; not wired as a generic operator (Phase 3.5 alpha pipeline has study-specific implementation) |
 | icir_weight | alpha | ICIR dynamic weighting requires per-window training pipeline; not wired as a generic operator |
 | lasso | alpha | no generic rolling lasso training pipeline implemented |
 | lightgbm | alpha | implementation exists in quantlab.alpha.ml (Phase 3.5 pipeline); not yet adapted to the generic operator interface |
 | linear_regression | alpha | generic rolling regression training pipeline not wired (Phase 3.5 ML pipeline is study-specific) |
+| rank_weight | alpha | rank weighting is available as the composable expression operator rank(x); no separate signal-combiner keyword is wired |
 | ridge | alpha | implementation exists in quantlab.alpha.ml for Phase 3.5 walk-forward pipeline; not yet adapted to the generic operator interface |
 | cost_aware_optimization | portfolio | no integrated per-rebalance cost-aware optimizer; quantlab.optimization.turnover/cost_model are standalone helpers |
 | industry_constraint | portfolio | portfolio engine has no industry-constrained weight optimizer; not implemented |
@@ -30,14 +32,14 @@ Single unified registry in `src/quantlab/engine/operators.py` (backed by the exp
 | Operator | Category | Ver | Available | Description | Data deps | Cache policy |
 |---|---|---|---|---|---|---|
 | elasticnet | alpha | 1 | NO | Elastic net regression predictor. | — | content_addressed |
-| equal_weight_factor | alpha | 1 | yes | Equal-weight combination of cross-sectional ranked features (signal combiner). | — | content_addressed |
+| equal_weight_factor | alpha | 1 | NO | Equal-weight combination of cross-sectional ranked features via composable expressions. | — | content_addressed |
 | existing_factor | alpha | 1 | yes | Registered factor library factor (39+ built-in factors with metadata + implementation hash) evaluated on the PIT panel. | stock_bars, adj_factors, stock_dividends, share_capital, float_shares_daily, industry_csrc | content_addressed |
 | ic_weight | alpha | 1 | NO | IC-weighted factor combination (requires walk-forward training-window IC weights). | — | content_addressed |
 | icir_weight | alpha | 1 | NO | ICIR-weighted factor combination (walk-forward training-window ICIR weights). | — | content_addressed |
 | lasso | alpha | 1 | NO | Lasso regression predictor. | — | content_addressed |
 | lightgbm | alpha | 1 | NO | LightGBM predictor (Phase 3.5 alpha.ml has a study-specific implementation). | — | content_addressed |
 | linear_regression | alpha | 1 | NO | Cross-sectional / time-series linear regression predictor. | — | content_addressed |
-| rank_weight | alpha | 1 | yes | Weights proportional to cross-sectional rank of each component signal. | — | content_addressed |
+| rank_weight | alpha | 1 | NO | Weights proportional to cross-sectional rank of each component signal. | — | content_addressed |
 | ridge | alpha | 1 | NO | Ridge regression predictor (Phase 3.5 alpha.ml has a walk-forward implementation). | — | content_addressed |
 | annual_return | analytics | 1 | yes | Annualized return from NAV (252 trading days/year). | — | content_addressed |
 | attribution | analytics | 1 | yes | Style/industry/specific return attribution (ridge cross-sectional regression, approximate). | — | content_addressed |
@@ -148,3 +150,8 @@ uv run quantlab operator search <query> --json
 uv run quantlab operator examples [name] --json
 uv run quantlab capabilities --json
 ```
+
+## Notes on reachability & metadata
+- `existing_factor` is reachable through feature expressions (`existing_factor(factor="amount_mean_20")`); `equal_weight_factor` / `rank_weight` are reported unavailable as dedicated operators because equivalent combinations are expressible through composable feature expressions `add(rank(f1), rank(f2))` / `rank(x)`.
+- Time-series/cross-section/arithmetic operators are implemented by `quantlab.engine.expressions.Evaluator`; transformations by `ResearchExecutor._apply_transform`; execution field mapping by `build_portfolio_config`; analytics/validation by `engine/analytics.py`, `engine/executor.py`, `agent/benchmark.py`, `validation/bias_audit.py`, `agent/quality_gate.py`.
+- `walk_forward`/`purge`/`embargo` split generation lives in `quantlab.engine.expander:walk_forward_splits`; `spec.validation.walk_forward.enabled=true` requires `experiments.type: walk_forward`.

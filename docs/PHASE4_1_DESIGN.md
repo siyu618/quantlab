@@ -124,7 +124,7 @@ report node. Corrupted/missing artifacts are detected by hash/schema verificatio
 - Implemented package `src/quantlab/engine/`: `spec_v2.py`, `expressions.py`, `operators.py`,
   `expander.py`, `lineage.py`, `compiler.py`, `executor.py`, `analytics.py`, `matched_random.py`,
   `report.py`, `registry.py`.
-- Operator registry: 109 operators, 96 available, 13 unavailable with explicit reasons
+- Operator registry: 109 operators, 94 available, 15 unavailable with explicit reasons
   (`ic_weight`, `icir_weight`, `linear_regression`, `ridge`, `lasso`, `elasticnet`, `lightgbm`,
   `inverse_volatility`, `minimum_variance`, `risk_parity`, `mean_variance`,
   `cost_aware_optimization`, `industry_constraint`).

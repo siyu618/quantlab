@@ -523,20 +523,6 @@ def _compare_records(base: dict[str, Any], repro: dict[str, Any], *, abs_tol: fl
     return {"exact": exact, "within": within, "diffs": diffs, "numeric_diffs": numeric}
 
 
-def _classify(base: dict[str, Any], repro: dict[str, Any], *, report_base: bytes | None = None, report_repro: bytes | None = None, run_status: str = "COMPLETED") -> str:
-    if run_status != "COMPLETED":
-        return "FAILED"
-    cmp = _compare_records(base, repro)
-    report_exact = True
-    if report_base is not None and report_repro is not None and report_base != report_repro:
-        report_exact = False
-    if cmp["within"] and report_exact:
-        return "IDENTICAL" if cmp["exact"] else "NUMERICALLY_EQUIVALENT"
-    if cmp["within"] and report_base is None:
-        return "IDENTICAL" if cmp["exact"] else "NUMERICALLY_EQUIVALENT"
-    return "DIFFERENT"
-
-
 def reproduce_research(store: Any, research_id: str, version: int | None = None, *, mode: str = "cache_verification") -> dict[str, Any]:
     if mode not in ("cache_verification", "report", "full"):
         raise RegistryError(f"unknown reproduce mode {mode!r}; allowed cache_verification|report|full")

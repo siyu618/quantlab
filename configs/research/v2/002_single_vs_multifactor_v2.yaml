@@ -73,6 +73,7 @@ spec:
     - {name: random_top_n, top_n: 30, seed: 0}
     - {name: random_top_n, top_n: 30, seed: 1}
     - {name: random_top_n, top_n: 30, seed: 2}
+    - {name: random_top_n, top_n: 30, seed: 3}
     - {name: deterministic_nearest_match, match_variables: [market_cap, industry, amount_mean_20, volatility_20], target_feature: low_amount, max_distance: 0.25, top_n: 30, seed: 0}
     - {name: randomized_matched_sampling, match_variables: [market_cap, industry, amount_mean_20, volatility_20], target_feature: low_amount, max_distance: 0.25, top_n: 30, seed: 0, sampling: random_eligible}
     - {name: randomized_matched_sampling, match_variables: [market_cap, industry, amount_mean_20, volatility_20], target_feature: low_amount, max_distance: 0.25, top_n: 30, seed: 1, sampling: random_eligible}

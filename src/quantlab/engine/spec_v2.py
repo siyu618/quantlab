@@ -798,7 +798,7 @@ def _norm_periods(raw: Any, data: dict[str, Any], errors: list[str], path: str) 
 
 def _norm_experiments(raw: Any, features: dict[str, Any], portfolio: dict[str, Any], data: dict[str, Any], resources: dict[str, Any], errors: list[str]) -> dict[str, Any]:
     path = "spec.experiments"
-    allowed = ("type", "baseline", "variations", "periods", "max_experiments", "expand", "description")
+    allowed = ("type", "baseline", "variations", "periods", "max_experiments", "description")
     if not _check_keys(raw, allowed, errors, path):
         return {}
     etype = _get_str(raw, "type", "baseline", errors, f"{path}.type")
@@ -871,7 +871,6 @@ def _norm_experiments(raw: Any, features: dict[str, Any], portfolio: dict[str, A
         "variations": norm_vars,
         "periods": periods,
         "max_experiments": max_exp,
-        "expand": raw.get("expand"),
         "description": raw.get("description"),
     }
 
@@ -882,7 +881,7 @@ def _slug_from_path(p: str) -> str:
 
 def _norm_validation(raw: Any, errors: list[str]) -> dict[str, Any]:
     path = "spec.validation"
-    allowed = ("walk_forward", "purge", "embargo_days", "truncation_test", "train_period", "test_period")
+    allowed = ("walk_forward", "purge", "embargo_days", "truncation_test")
     if not _check_keys(raw, allowed, errors, path):
         return {}
     wf = raw.get("walk_forward") or {}
@@ -903,8 +902,6 @@ def _norm_validation(raw: Any, errors: list[str]) -> dict[str, Any]:
         "purge": _get_bool(raw, "purge", True, errors, f"{path}.purge"),
         "embargo_days": _get_num(raw, "embargo_days", 5, 0, 250, errors, f"{path}.embargo_days", integer=True),
         "truncation_test": _get_bool(raw, "truncation_test", True, errors, f"{path}.truncation_test"),
-        "train_period": raw.get("train_period"),
-        "test_period": raw.get("test_period"),
     }
 
 
@@ -920,7 +917,7 @@ def _norm_statistics(raw: Any, errors: list[str]) -> list[str]:
             _err(errors, f"{path}[{i}]", "must be a string or mapping with 'name'")
             continue
         if isinstance(item, dict):
-            _check_keys(item, ("name", "params"), errors, f"{path}[{i}]")
+            _check_keys(item, ("name",), errors, f"{path}[{i}]")
         if name not in STATISTICS_OPS:
             raise ResearchSpecV2Error(f"{path}[{i}]: unsupported statistics operator {name!r}", code=UNSUPPORTED_CAPABILITY, errors=[f"{path}[{i}]: unsupported statistics operator {name!r}"])
         if name not in out:

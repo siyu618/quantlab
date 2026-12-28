@@ -192,7 +192,7 @@ _op("data_coverage", "data", "Warehouse dataset coverage/version summary without
     examples=[{"cli": "quantlab data coverage --report"}], implementation="quantlab.data.audit")
 _op("data_audit", "data", "Warehouse data audit (row counts, symbols, date range, gaps, data version).",
     outputs={"audit": "json"}, params={}, data_deps=("stock_bars", "trade_calendar", "stock_list"),
-    examples=[{"cli": "quantlab data audit"}], implementation="quantlab.engine.executor:data_audit")
+    examples=[{"cli": "quantlab data audit"}], implementation="quantlab.engine.executor:ResearchExecutor.ensure_data_node")
 
 # ---------------------------------------------------------------- universe
 _op("filter_market", "universe", "Filter universe by exchange market (SH/SZ) and optional board subset.",
@@ -213,7 +213,7 @@ _op("filter_liquidity", "universe", "Minimum price and 20-day average traded amo
     data_deps=("stock_bars",), examples=[{"min_avg_amount_20": 20000000}], implementation="PortfolioConfig.min_price/min_avg_amount_20")
 _op("filter_market_cap", "universe", "Selection-layer market cap bounds applied to signal panel (PIT market cap; NaN outside bounds).",
     inputs={"universe": "mask", "signal": "series"}, outputs={"signal": "series"}, params={"min_market_cap": "float", "max_market_cap": "float"},
-    data_deps=("stock_bars", "share_capital"), examples=[{"min_market_cap": 5e9}], implementation="quantlab.engine.executor:apply_market_cap_filter")
+    data_deps=("stock_bars", "share_capital"), examples=[{"min_market_cap": 5e9}], implementation="quantlab.engine.executor:ResearchExecutor._override_panel")
 _op("intersection", "universe", "Intersection of universe masks / eligible sets in order.",
     inputs={"masks": "list[mask]"}, outputs={"mask": "mask"}, params={}, examples=[{"masks": ["market", "st", "age"]}],
     implementation="quantlab.portfolio.engine:_eligible_mask")
@@ -258,12 +258,14 @@ _op("existing_factor", "alpha", "Registered factor library factor (39+ built-in 
     data_deps=("stock_bars", "adj_factors", "stock_dividends", "share_capital", "float_shares_daily", "industry_csrc"),
     examples=[{"op": "existing_factor", "factor": "volatility_20"}, {"op": "existing_factor", "factor": "amihud_20"}],
     implementation="quantlab.factors.compute_engine:compute_factor_panel_ex")
-_op("equal_weight_factor", "alpha", "Equal-weight combination of cross-sectional ranked features (signal combiner).",
+_op("equal_weight_factor", "alpha", "Equal-weight combination of cross-sectional ranked features via composable expressions.",
     inputs={"features": "list[series]"}, outputs={"signal": "series"}, params={"direction": "list"}, cache_policy="content_addressed",
-    examples=[{"expression": "add(rank(vol_20), rank(reversal_20))"}], available=True,
-    implementation="quantlab.engine.expressions:add/rank")
+    examples=[{"expression": "add(rank(vol_20), rank(reversal_20))"}], available=False,
+    unavailable_reason="no dedicated Spec V2 alpha-combiner keyword; equivalent result is expressible in feature expressions via add(rank(f1), rank(f2)) (documented expression operators)",
+    implementation="quantlab.engine.expressions:add,rank")
 _op("rank_weight", "alpha", "Weights proportional to cross-sectional rank of each component signal.",
     inputs={"features": "series"}, outputs={"weights": "series"}, params={}, examples=[{"expression": "rank(x)"}],
+    available=False, unavailable_reason="rank weighting is available as the composable expression operator rank(x); no separate signal-combiner keyword is wired",
     implementation="quantlab.engine.expressions:rank")
 _op("ic_weight", "alpha", "IC-weighted factor combination (requires walk-forward training-window IC weights).",
     inputs={"features": "list[series]"}, outputs={"signal": "series"}, params={"train_window": "int"}, examples=[],
@@ -351,17 +353,17 @@ _op("delisting_settlement", "execution", "Delisted holdings settled at last clos
 # ---------------------------------------------------------------- analytics
 _op("ic", "analytics", "Weekly cross-sectional Pearson IC (factor vs execution-aware forward returns; label-valid dates only).",
     inputs={"signal": "series", "forward_returns": "series"}, outputs={"ic": "json"}, params={"horizon": "int", "min_names": "int"},
-    data_deps=("stock_bars", "adj_factors", "trade_calendar"), examples=[{"horizon": 5}], implementation="quantlab.agent.study_common:rank_ic_series / research.ic")
+    data_deps=("stock_bars", "adj_factors", "trade_calendar"), examples=[{"horizon": 5}], implementation="quantlab.engine.analytics:rank_ic_analysis")
 _op("rank_ic", "analytics", "Weekly cross-sectional Spearman Rank IC with ICIR and Newey-West HAC t (lag 4).",
     inputs={"signal": "series", "forward_returns": "series"}, outputs={"rank_ic": "json"}, params={"horizon": "int", "min_names": "int", "hac_lag": "int"},
-    examples=[{"horizon": 5, "hac_lag": 4}], implementation="quantlab.agent.study_common:rank_ic_series")
+    examples=[{"horizon": 5, "hac_lag": 4}], implementation="quantlab.engine.analytics:rank_ic_analysis")
 _op("icir", "analytics", "ICIR = mean(IC)/std(IC) with t-stat and positive rate.",
-    inputs={"ic_series": "series"}, outputs={"icir": "float"}, params={}, examples=[{"statistics": ["icir"]}], implementation="quantlab.agent.study_common:rank_ic_series")
+    inputs={"ic_series": "series"}, outputs={"icir": "float"}, params={}, examples=[{"statistics": ["icir"]}], implementation="quantlab.engine.analytics:rank_ic_analysis")
 _op("hac_t", "analytics", "Newey-West HAC t-statistic for a time series (default lag 4).",
     inputs={"series": "series"}, outputs={"hac_t": "float", "p": "float"}, params={"lag": "int"}, examples=[{"lag": 4}],
-    implementation="quantlab.agent.study_common:hac_t")
+    implementation="quantlab.agent.study_common:hac_t (reused by engine.analytics)")
 _op("annual_return", "analytics", "Annualized return from NAV (252 trading days/year).",
-    inputs={"nav": "series"}, outputs={"annual_return": "float"}, params={}, examples=[{"statistics": ["annual_return"]}], implementation="quantlab.portfolio.metrics / agent.benchmark.series_metrics")
+    inputs={"nav": "series"}, outputs={"annual_return": "float"}, params={}, examples=[{"statistics": ["annual_return"]}], implementation="quantlab.agent.benchmark:series_metrics")
 _op("sharpe", "analytics", "Annualized Sharpe ratio (daily excess mean/std * sqrt(252)).",
     inputs={"nav": "series"}, outputs={"sharpe": "float"}, params={"risk_free_rate": "float"}, examples=[], implementation="engine metrics")
 _op("sortino", "analytics", "Annualized Sortino ratio (downside deviation).",
@@ -369,19 +371,19 @@ _op("sortino", "analytics", "Annualized Sortino ratio (downside deviation).",
 _op("max_drawdown", "analytics", "Maximum peak-to-trough drawdown of NAV.",
     inputs={"nav": "series"}, outputs={"max_drawdown": "float"}, params={}, examples=[], implementation="engine metrics")
 _op("information_ratio", "analytics", "Active return / tracking error vs benchmark (daily, annualized).",
-    inputs={"nav": "series", "benchmark_nav": "series"}, outputs={"information_ratio": "float"}, params={}, examples=[], implementation="quantlab.agent.study_common:summarize_result/active")
+    inputs={"nav": "series", "benchmark_nav": "series"}, outputs={"information_ratio": "float"}, params={}, examples=[], implementation="quantlab.engine.analytics:daily_summary + agent.study_common.summarize_result")
 _op("turnover", "analytics", "Annualized one-way turnover and trade counts from engine daily output.",
     inputs={"daily": "frame"}, outputs={"turnover": "json"}, params={}, examples=[], implementation="engine metrics")
 _op("exposure", "analytics", "Selection/holding style and industry exposure diagnostics (market cap percentile, industry weights).",
-    inputs={"holdings": "frame"}, outputs={"exposure": "json"}, params={}, examples=[], implementation="quantlab.agent.study_common:selection_exposures")
+    inputs={"holdings": "frame"}, outputs={"exposure": "json"}, params={}, examples=[], implementation="quantlab.engine.analytics:exposure_analysis")
 _op("attribution", "analytics", "Style/industry/specific return attribution (ridge cross-sectional regression, approximate).",
     inputs={"holdings": "frame", "returns": "series"}, outputs={"attribution": "json"}, params={"style_controls": "list", "industry": "bool"},
-    examples=[{"attribution": {"style_controls": ["log_market_cap", "volatility_20"]}}], implementation="quantlab.agent.study_common:style_attribution")
+    examples=[{"attribution": {"style_controls": ["log_market_cap", "volatility_20"]}}], implementation="quantlab.engine.analytics:style_attribution")
 _op("capacity", "analytics", "Model-conditional capacity diagnostic (traded notional vs ADV / participation; NOT real capacity).",
-    inputs={"daily": "frame"}, outputs={"capacity": "json"}, params={}, examples=[], implementation="quantlab.engine.executor:capacity_diagnostic")
+    inputs={"daily": "frame"}, outputs={"capacity": "json"}, params={}, examples=[], implementation="quantlab.engine.analytics:capacity_diagnostic")
 _op("rolling_metrics", "analytics", "Rolling 12m/36m return/Sharpe/MDD summaries.",
     inputs={"nav": "series"}, outputs={"rolling": "json"}, params={"windows_months": "list[int]"}, examples=[{"windows_months": [12, 36]}],
-    implementation="quantlab.agent.study_common:rolling_metrics")
+    implementation="quantlab.engine.analytics:daily_summary")
 _op("quantile_analysis", "analytics", "Cross-sectional quantile group forward returns, monotonicity and group1-minus-last HAC t.",
     inputs={"signal": "series", "forward_returns": "series"}, outputs={"quantiles": "json"}, params={"n_groups": "int", "min_names": "int"},
     examples=[{"n_groups": 10}], implementation="quantlab.agent.study_common:quantile_analysis")
@@ -398,22 +400,22 @@ _op("multiple_testing", "analytics", "Benjamini-Hochberg FDR across the experime
 _op("walk_forward", "validation", "Purged/embargoed rolling walk-forward split schedule (train/validation/test) with split metadata.",
     inputs={"dates": "list[date]"}, outputs={"splits": "list"}, params={"train_years": "int", "validation_months": "int", "test_months": "int", "step_months": "int", "embargo_days": "int"},
     examples=[{"validation": {"walk_forward": {"train_years": 3, "validation_months": 6, "test_months": 6, "embargo_days": 5}}}],
-    implementation="quantlab.engine.executor:walk_forward_splits")
+    implementation="quantlab.engine.expander:walk_forward_splits")
 _op("purge", "validation", "Purge labels overlapping the test boundary from the training window.",
     inputs={"dates": "list[date]"}, outputs={"splits": "list"}, params={"horizon_days": "int"}, examples=[{"purge": True}],
-    implementation="quantlab.engine.executor:walk_forward_splits")
+    implementation="quantlab.engine.expander:walk_forward_splits")
 _op("embargo", "validation", "Embargo trading days after each split boundary to prevent leakage.",
     inputs={"dates": "list[date]"}, outputs={"splits": "list"}, params={"embargo_days": "int"}, examples=[{"embargo_days": 5}],
-    implementation="quantlab.engine.executor:walk_forward_splits")
+    implementation="quantlab.engine.expander:walk_forward_splits")
 _op("sensitivity_analysis", "validation", "Parameter sensitivity experiments from spec.robustness / experiments.variations.",
     inputs={"spec": "spec"}, outputs={"experiments": "list"}, params={"variations": "list"}, examples=[{"robustness": [{"parameter": "portfolio.top_n", "values": [30, 50]}]}],
     implementation="quantlab.engine.expander:expand_experiments")
 _op("bootstrap", "validation", "Block bootstrap confidence interval / p-value for mean return or IC series.",
     inputs={"series": "series"}, outputs={"bootstrap": "json"}, params={"block": "int", "n_boot": "int", "seed": "int"},
-    examples=[{"block": 20, "n_boot": 500, "seed": 0}], implementation="quantlab.experiments.low_liquidity_research:_block_bootstrap_t")
+    examples=[{"block": 20, "n_boot": 500, "seed": 0}], implementation="quantlab.engine.analytics:block_bootstrap")
 _op("permutation_test", "validation", "Permutation test of paired return/IC difference (sign/label permutation with fixed seed).",
     inputs={"series": "series"}, outputs={"p_value": "float"}, params={"n_perm": "int", "seed": "int"}, examples=[{"n_perm": 1000, "seed": 0}],
-    implementation="quantlab.engine.executor:permutation_test")
+    implementation="quantlab.engine.analytics:permutation_test")
 _op("truncation_test", "validation", "Anti-lookahead truncation test: recompute features on truncated panel and verify past signal values are unchanged.",
     inputs={"features": "spec"}, outputs={"passed": "bool"}, params={"cutoff": "date"}, examples=[{"truncation_test": True}],
     implementation="quantlab.engine.executor:truncation_test")

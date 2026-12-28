@@ -168,6 +168,14 @@ def independent_theoretical_ew(
     markets: tuple[str, ...] = ("SH", "SZ"),
     rebalance: str = "weekly",
     min_listing_days: int = 250,
+    max_listing_days: int = 0,
+    min_price: float = 0.0,
+    min_avg_amount_20: float = 0.0,
+    boards: tuple[str, ...] = (),
+    exclude_suspended: bool = True,
+    exclude_zero_volume: bool = True,
+    exclude_st: bool = True,
+    st_mode: str = "research",
 ) -> dict[str, Any]:
     """Fractional-share gross EW benchmark implemented independently from raw Parquet.
 
@@ -187,6 +195,8 @@ def independent_theoretical_ew(
         universe = universe.filter(
             pl.col("exchange").cast(pl.String).str.to_uppercase().is_in([m.upper() for m in markets])
         )
+    if boards and "board" in universe.columns:
+        universe = universe.filter(pl.col("board").cast(pl.String).str.to_lowercase().is_in([str(b).lower() for b in boards]))
     universe = universe.sort("symbol")
     symbols = universe["symbol"].to_list()
     n_syms = len(symbols)
@@ -228,8 +238,9 @@ def independent_theoretical_ew(
     open_m = np.full((n_days, n_syms), np.nan, dtype=np.float64)
     close_m = np.full((n_days, n_syms), np.nan, dtype=np.float64)
     vol_m = np.zeros((n_days, n_syms), dtype=np.float64)
+    amount_m = np.zeros((n_days, n_syms), dtype=np.float64)
     if bars.height:
-        b = bars.select("symbol", "date", "open", "high", "low", "close", "volume").filter(
+        b = bars.select("symbol", "date", "open", "high", "low", "close", "volume", "amount").filter(
             pl.col("symbol").is_in(symbols)
         )
         b = b.with_columns(
@@ -245,10 +256,12 @@ def independent_theoretical_ew(
         op_arr = b["open"].to_numpy().astype(np.float64)
         cl_arr = b["close"].to_numpy().astype(np.float64)
         vol_arr = b["volume"].to_numpy().astype(np.float64)
+        amt_arr = np.nan_to_num(b["amount"].to_numpy().astype(np.float64), nan=0.0)
         rowwise_ok = np.array([calendar[r].toordinal() >= list_ord[c] for r, c in zip(ri, ci, strict=True)], dtype=bool)
         open_m[ri[rowwise_ok], ci[rowwise_ok]] = op_arr[rowwise_ok]
         close_m[ri[rowwise_ok], ci[rowwise_ok]] = cl_arr[rowwise_ok]
         vol_m[ri[rowwise_ok], ci[rowwise_ok]] = vol_arr[rowwise_ok]
+        amount_m[ri[rowwise_ok], ci[rowwise_ok]] = amt_arr[rowwise_ok]
     # signal-date eligibility (matches documented bench universe rules independently)
     sig_age_ok = np.zeros((n_days, n_syms), dtype=bool)
     for row in range(n_days):
@@ -257,7 +270,25 @@ def independent_theoretical_ew(
         listed = (list_ord <= sig_ord) & (list_ord < 10**9)
         age_ok = (sig_pos - list_pos) >= int(min_listing_days)
         sig_age_ok[row] = listed & age_ok
-    valid_bar = np.isfinite(open_m) & np.isfinite(close_m) & (vol_m > 0)
+    if min_avg_amount_20 > 0:
+        # dense trailing 20-row mean amount including the signal row (matches engine prepared-grid rolling mean)
+        cs = np.vstack([np.zeros((1, n_syms)), np.cumsum(amount_m, axis=0)])
+        rows_idx = np.arange(n_days)
+        lo = np.maximum(rows_idx - 19, 0)
+        avg20 = (cs[rows_idx + 1] - cs[lo]) / 20.0
+        avg20[rows_idx < 19] = np.nan
+    else:
+        avg20 = None
+    sig_univ_ok = np.ones((n_days, n_syms), dtype=bool)
+    if max_listing_days > 0:
+        for row in range(n_days):
+            sig_pos = bisect.bisect_right(all_calendar, calendar[row])
+            sig_univ_ok[row] &= (sig_pos - list_pos) <= int(max_listing_days)
+    if min_price > 0:
+        sig_univ_ok &= np.isfinite(close_m) & (close_m >= float(min_price))
+    if avg20 is not None:
+        sig_univ_ok &= np.isfinite(avg20) & (avg20 >= float(min_avg_amount_20))
+    valid_bar = np.isfinite(open_m) & np.isfinite(close_m) & ((vol_m > 0) if (exclude_suspended or exclude_zero_volume) else True)
     # dividend events per row -> list of (col, cash_ps, share_mult)
     events_by_row: dict[int, list[tuple[int, float, float]]] = {}
     if divs is not None and divs.height:
@@ -316,8 +347,8 @@ def independent_theoretical_ew(
             srow = sig_row_for_exec.get(row, row - 1 if row > 0 else row)
             # signal-day eligibility + execution-day tradability/open
             sig_tradable = valid_bar[srow] if srow >= 0 else valid_bar[row]
-            st_true[srow] | st_true[row] if srow >= 0 else st_true[row]
-            elig = sig_age_ok[srow] & sig_tradable & (~st_true[srow]) & (~st_true[row]) & (delist_ord > d_ord)
+            st_mask = (st_true[srow] | st_true[row]) if (exclude_st and srow >= 0) else (st_true[srow] if exclude_st and srow >= 0 else st_true[row] if exclude_st else np.zeros(n_syms, dtype=bool))
+            elig = sig_age_ok[srow] & sig_tradable & (~st_mask) & (delist_ord > d_ord) & sig_univ_ok[srow if srow >= 0 else row]
             tgt = np.flatnonzero(valid & elig)
             if len(tgt):
                 val_p = np.where(np.isfinite(op), op, last_close)

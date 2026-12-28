@@ -29,6 +29,7 @@ import hashlib
 import json
 import math
 import re
+import warnings
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -1041,7 +1042,7 @@ def neutralize_arrays(
             # gets all-zero industry columns (not a baseline category), matching
             # the Phase 3.5 risk-cache industry exposure encoding.
             for code in np.unique(codes):
-                if int(code) <= 0:
+                if int(code) < 0 or not np.isfinite(code):
                     continue
                 cols.append((codes == code).astype(np.float64))
         for c in control_dense:
@@ -1082,7 +1083,9 @@ class Evaluator:
         self.industry: np.ndarray | None = None
 
     def eval(self, ast: dict[str, Any]) -> np.ndarray | float:
-        return self._eval(_validate_ast(ast))
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            return self._eval(_validate_ast(ast))
 
     def _eval(self, node: dict[str, Any]) -> np.ndarray | float:
         key = canonical_expression(node)
@@ -1274,8 +1277,10 @@ class Evaluator:
 
 def evaluate_dense(ast: dict[str, Any], panel: Any) -> np.ndarray:
     """Evaluate AST on the full daily panel; returns float64 [n_days, n_syms]."""
-    ev = Evaluator(EvalContext(panel))
-    out = ev.eval(ast)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", RuntimeWarning)
+        ev = Evaluator(EvalContext(panel))
+        out = ev.eval(ast)
     return _as_array(out, panel.n_days, panel.n_syms)
 
 

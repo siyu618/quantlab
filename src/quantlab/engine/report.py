@@ -27,6 +27,14 @@ def _pct(x: Any) -> str:
     return "—" if v is None else f"{v * 100:.2f}%"
 
 
+def _bench_period(entry: Any, pname: str) -> Any:
+    if not isinstance(entry, dict):
+        return None
+    if isinstance(entry.get("periods"), dict):
+        return entry["periods"].get(pname)
+    return entry.get(pname)
+
+
 def build_payload(
     spec: dict[str, Any],
     plan: dict[str, Any],
@@ -48,30 +56,35 @@ def build_payload(
     period_names = [p["name"] for p in exp_plan.get("periods", [])] or ["full"]
     primary_period = "full" if "full" in period_names else period_names[0]
 
-    # name -> experiment record for primary period (and all periods table)
+    # experiments: experiment_plan entries are already variant x period (unique experiment_id)
+    entries = list(exp_plan.get("experiments", []))
     by_id = exps.get("by_id", {})
-    exp_meta = {e["experiment_id"]: e for e in exp_plan.get("experiments", [])}
-    labels: dict[str, str] = {}
-    records: dict[str, dict[str, Any]] = {}
-    for eid, meta in exp_meta.items():
-        recs = by_id.get(eid, {})
-        for pname, rec in recs.items():
-            label = meta["name"] if len(period_names) == 1 else f"{meta['name']} [{pname}]"
-            records[label] = rec
-            labels[eid] = meta["name"]
-            break
-    # all period records for tables
+    rec_map: dict[tuple[str, str], dict[str, Any]] = {}
+    entry_map: dict[tuple[str, str], dict[str, Any]] = {}
+    variant_order: list[str] = []
+    for e in entries:
+        pname = (e.get("period") or {}).get("name", primary_period)
+        key = (e["name"], pname)
+        entry_map[key] = e
+        rec = by_id.get(e["experiment_id"], {}).get(pname)
+        if rec is not None:
+            rec_map[key] = rec
+        if e["name"] not in variant_order:
+            variant_order.append(e["name"])
+
     table_headers = ["Experiment", "Period", "Status", "Cumulative", "Annualized", "Sharpe", "MaxDD", "Vol", "Costs", "Turnover", "Avg cash", "Trades"]
     table_rows = []
-    for e in exp_plan.get("experiments", []):
+    for vname in variant_order:
         for pname in period_names:
-            rec = by_id.get(e["experiment_id"], {}).get(pname)
+            if (vname, pname) not in entry_map:
+                continue
+            rec = rec_map.get((vname, pname))
             if rec is None:
-                table_rows.append([e["name"], pname, "MISSING", "—", "—", "—", "—", "—", "—", "—", "—", "—"])
+                table_rows.append([vname, pname, "MISSING", "—", "—", "—", "—", "—", "—", "—", "—", "—"])
                 continue
             m = rec.get("metrics") or {}
             table_rows.append([
-                e["name"], pname, rec.get("status", "?"),
+                vname, pname, rec.get("status", "?"),
                 _pct(m.get("cumulative_return")), _pct(m.get("annualized_return")),
                 f"{_f(m.get('sharpe')):.3f}" if _f(m.get("sharpe")) is not None else "—",
                 _pct(m.get("max_drawdown")), _pct(m.get("annualized_volatility")),
@@ -81,95 +94,70 @@ def build_payload(
                 str(m.get("trade_count") if m.get("trade_count") is not None else m.get("n_trades") or "—"),
             ])
 
-    # NAV series for primary period
     nav_dates: list[str] = []
     nav_series: dict[str, list[float]] = {}
     yearly: dict[str, dict[str, float]] = {}
     mdd: dict[str, Any] = {}
     rolling: dict[str, Any] = {}
-    for e in exp_plan.get("experiments", []):
-        rec = by_id.get(e["experiment_id"], {}).get(primary_period)
+    excess_series: dict[str, list[float]] = {}
+    excess_rows: list[list[Any]] = []
+    trading_cost: dict[str, Any] = {}
+    capacity: dict[str, Any] = {}
+    style_exposure_by_exp: dict[str, Any] = {}
+    for vname in variant_order:
+        rec = rec_map.get((vname, primary_period))
         if rec is None or rec.get("status") != "ok":
             continue
-        label = e["name"]
         dates = rec.get("nav_dates") or []
         nav = rec.get("nav_values") or []
         if dates and nav:
             if not nav_dates:
                 nav_dates = dates
             base = float(nav[0]) if nav[0] else 1.0
-            nav_series[label] = [float(v) / base for v in nav]
-            mdd[label] = (rec.get("metrics") or {}).get("max_drawdown")
-            yearly[label] = rec.get("yearly_returns") or {}
-            rolling[label] = (rec.get("daily_summary") or {}).get("rolling_metrics") or {}
-    excess_series: dict[str, list[float]] = {}
-    excess_rows: list[list[Any]] = []
-    for e in exp_plan.get("experiments", []):
-        rec = by_id.get(e["experiment_id"], {}).get(primary_period)
-        if rec is None or rec.get("status") != "ok":
-            continue
+            nav_series[vname] = [float(v) / base for v in nav]
+            mdd[vname] = (rec.get("metrics") or {}).get("max_drawdown")
+            yearly[vname] = rec.get("yearly_returns") or {}
+            rolling[vname] = (rec.get("daily_summary") or {}).get("rolling_metrics") or {}
         active = (rec.get("daily_summary") or {}).get("active_vs_ew") or rec.get("active_plus") or {}
         if active:
             excess_rows.append([
-                e["name"], _pct(active.get("excess_annualized_vs_ew")),
+                vname, _pct(active.get("excess_annualized_vs_ew")),
                 _pct(active.get("tracking_error_vs_ew")),
                 f"{_f(active.get('information_ratio_vs_ew')):.3f}" if _f(active.get("information_ratio_vs_ew")) is not None else "—",
                 f"{_f(active.get('hit_rate_vs_ew')):.3f}" if _f(active.get("hit_rate_vs_ew")) is not None else "—",
             ])
-        nav = rec.get("nav_values") or []
-        dates = rec.get("nav_dates") or []
-        # prefer engine benchmark_ew_nav if recorded
         ew = rec.get("ew_nav_values") or []
         if nav and ew and len(nav) == len(ew):
-            from itertools import accumulate  # noqa: F401
-
             base_n = float(nav[0])
             base_e = float(ew[0])
-            excess_series[e["name"]] = [float(a) / base_n - float(b) / base_e for a, b in zip(nav, ew, strict=False)]
+            excess_series[vname] = [float(a) / base_n - float(b) / base_e for a, b in zip(nav, ew, strict=False)]
+        m = rec.get("metrics") or {}
+        trading_cost[vname] = {k: m.get(k) for k in ("total_costs", "commission", "stamp_duty", "transfer_fee", "slippage_cost", "turnover_annualized", "trade_count", "n_trades")}
+        capacity[vname] = rec.get("capacity") or {}
+        style_exposure_by_exp[vname] = rec.get("exposures") or {}
 
-    # factor analysis
     rank_ic_table: dict[str, Any] = {}
     quantile_table: dict[str, Any] = {}
-    ic_by_feature = analytics.get("ic", {})
-    for feat, per_period in ic_by_feature.items():
+    for feat, per_period in analytics.get("ic", {}).items():
         ent = per_period.get(primary_period)
         if ent:
             rank_ic_table[feat] = ent.get("rank_ic") or {}
-    q_by_feature = analytics.get("quantiles", {})
-    for feat, per_period in q_by_feature.items():
+    for feat, per_period in analytics.get("quantiles", {}).items():
         ent = per_period.get(primary_period)
         if ent:
             quantile_table[feat] = ent
-
-    # exposures / attribution
     style_exp: dict[str, Any] = {}
     ind_exp: dict[str, Any] = {}
-    attr: dict[str, Any] = {}
-    exposure = analytics.get("exposure", {})
-    for feat, per_period in exposure.items():
+    for feat, per_period in analytics.get("exposure", {}).items():
         ent = per_period.get(primary_period)
         if ent:
             style_exp[feat] = ent.get("exposure_percentile_vs_universe") or {}
             ind_exp[feat] = ent.get("top_industries") or []
-    attribution = analytics.get("attribution", {})
-    for feat, per_period in attribution.items():
+    attr: dict[str, Any] = {}
+    for feat, per_period in analytics.get("attribution", {}).items():
         ent = per_period.get(primary_period)
         if ent:
             attr[feat] = ent
-
-    trading_cost: dict[str, Any] = {}
-    capacity: dict[str, Any] = {}
-    style_exposure_by_exp: dict[str, Any] = {}
-    for e in exp_plan.get("experiments", []):
-        rec = by_id.get(e["experiment_id"], {}).get(primary_period)
-        if rec is None or rec.get("status") != "ok":
-            continue
-        m = rec.get("metrics") or {}
-        trading_cost[e["name"]] = {
-            k: m.get(k) for k in ("total_costs", "commission", "stamp_duty", "transfer_fee", "slippage_cost", "turnover_annualized", "trade_count", "n_trades")
-        }
-        capacity[e["name"]] = rec.get("capacity") or {}
-        style_exposure_by_exp[e["name"]] = rec.get("exposures") or {}
 
     stat_sig = {
         "rank_ic": rank_ic_table,
@@ -180,29 +168,31 @@ def build_payload(
         "acceptance_criteria": acceptance,
     }
 
-    # failed experiments: errors or negative outcomes flagged by acceptance/rejection
     failed: list[dict[str, Any]] = []
-    for e in exp_plan.get("experiments", []):
-        for pname in period_names:
-            rec = by_id.get(e["experiment_id"], {}).get(pname)
-            if rec is None:
-                failed.append({"experiment": e["name"], "period": pname, "reason": "not produced"})
-            elif rec.get("status") != "ok":
-                failed.append({"experiment": e["name"], "period": pname, "reason": str(rec.get("error") or rec.get("status"))})
-    criteria_evals = (acceptance or {}).get("evaluations") or []
-    for ev in criteria_evals:
+    for e in entries:
+        pname = (e.get("period") or {}).get("name", primary_period)
+        rec = by_id.get(e["experiment_id"], {}).get(pname)
+        if rec is None:
+            failed.append({"experiment": e["name"], "period": pname, "reason": "not produced"})
+        elif rec.get("status") != "ok":
+            failed.append({"experiment": e["name"], "period": pname, "reason": str(rec.get("error") or rec.get("status"))})
+    for ev in (acceptance or {}).get("evaluations") or []:
         if ev.get("kind") == "metric" and ev.get("passed") is False:
             failed.append({"experiment": "acceptance/rejection criterion", "period": primary_period, "reason": f"{ev.get('metric')} {ev.get('op')} {ev.get('value')} (observed {ev.get('observed')})"})
 
-    # headline metrics: primary baseline experiment on primary period
     headline: dict[str, Any] = {}
-    for e in exp_plan.get("experiments", []):
+    for e in entries:
+        pname = (e.get("period") or {}).get("name", primary_period)
+        if pname != primary_period and len([x for x in entries if x["name"] == e["name"]]) > 1:
+            continue
         if e["source"] == "baseline" or not headline:
-            rec = by_id.get(e["experiment_id"], {}).get(primary_period)
+            rec = by_id.get(e["experiment_id"], {}).get(pname)
             if rec and rec.get("status") == "ok":
                 m = rec.get("metrics") or {}
                 headline = {
-                    "experiment": e["name"],
+                    "experiment": e["name"]
+                    if len(period_names) == 1 else f"{e['name']} [{pname}]",
+                    "period": pname,
                     "cumulative_return": m.get("cumulative_return"),
                     "annualized_return": m.get("annualized_return"),
                     "sharpe": m.get("sharpe"),
@@ -211,22 +201,46 @@ def build_payload(
                     "total_costs": m.get("total_costs"),
                 }
                 break
-    ew_bench = (benchmarks.get("theoretical_equal_weight") or {}).get(primary_period)
-    headline["theoretical_ew_cumulative_return"] = ((ew_bench or {}).get("metrics") or {}).get("cumulative_return")
+    ew_period = _bench_period(benchmarks.get("theoretical_equal_weight"), primary_period)
+    headline["theoretical_ew_cumulative_return"] = ((ew_period or {}).get("metrics") or {}).get("cumulative_return")
     headline["plan_hash"] = plan.get("plan_hash")
 
-    # conclusion (dynamic from observed numbers only)
     conclusion = _conclusion_text(spec, headline, acceptance, rank_ic_table, qg, validation)
-
     baseline_name = headline.get("experiment", "baseline")
     data_quality = results.get("data_audit") or {}
     universe_info = results.get("universe") or {}
+    matched_summary: dict[str, Any] = {}
+    for node_id, content in (results.get("matched_random") or {}).items():
+        if not isinstance(content, dict):
+            continue
+        matched_summary[content.get("name", node_id)] = {
+            pname: {
+                "metrics": pr.get("metrics"),
+                "diagnostics": (pr.get("diagnostics") or {}).get("aggregate"),
+                "overlap_vs_deterministic_nearest": pr.get("overlap_vs_deterministic_nearest"),
+            }
+            for pname, pr in (content.get("periods") or {}).items()
+        }
+    if not matched_summary:
+        matched_summary = results.get("matched_random_summary") or {}
+    index_validity: dict[str, Any] = {}
+    for k, content in (benchmarks.get("indices") or {}).items():
+        index_validity[k] = {p: _bench_period(content, p) for p in period_names}
+    random_validity = {p: _bench_period(benchmarks.get("random_top_n"), p) for p in period_names}
     bench_validity = {
-        "theoretical_equal_weight": {p: (benchmarks.get("theoretical_equal_weight") or {}).get(p) for p in period_names},
-        "indices": {k: {p: v.get(p) for p in period_names} for k, v in (benchmarks.get("indices") or {}).items()},
-        "random_top_n": {p: (benchmarks.get("random_top_n") or {}).get(p) for p in period_names},
-        "matched_random": results.get("matched_random_summary") or {},
+        "theoretical_equal_weight": {p: _bench_period(benchmarks.get("theoretical_equal_weight"), p) for p in period_names},
+        "indices": index_validity,
+        "random_top_n": random_validity,
+        "matched_random": matched_summary,
         "benchmark_audits": validation.get("benchmark_audit") or {},
+        "all_benchmark_metrics": {
+            pname: {
+                k: ((_bench_period(v, pname) or {}).get("metrics"))
+                for k, v in benchmarks.items()
+                if k != "indices" and _bench_period(v, pname) is not None
+            }
+            for pname in period_names
+        },
     }
 
     hypotheses = {

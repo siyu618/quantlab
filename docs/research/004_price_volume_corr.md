@@ -3,8 +3,8 @@
 - **Research ID**: `research_004_price_volume_corr` (Research Spec V2, generic engine; no dedicated Python module)
 - **Spec**: `configs/research/v2/004_price_volume_corr.yaml`
 - **Stage**: EXPLORATORY (2016–2025 and 2019-07..2025-12 history already viewed; not true OOS)
-- **Data version**: `dv_2718f96460ed` · **Spec hash**: `d7404e25306e8008` · **Plan hash**: `4e16cb76f70aed06`
-- **Run**: status `COMPLETED`, elapsed 157.135s, peak RSS 10636.22 MB, 18 experiments; cache reuse nodes_cached=54, nodes_computed=40
+- **Data version**: `dv_2718f96460ed` · **Spec hash**: `d7404e25306e8008` · **Plan hash**: `187ce6f8fb653d73`
+- **Run**: status `COMPLETED`, elapsed 175.124s, peak RSS 10162.92 MB, 18 experiments; cache reuse nodes_cached=54, nodes_computed=40
 - **Report**: `artifacts/research/phase4_1/research_004_price_volume_corr/report/report.html`
 
 ## Question / hypothesis (pre-registered in spec before run)
@@ -80,7 +80,7 @@ Rejection criteria evaluation: analytics.corr_20.ic.rank_ic.hac_t < 2.0 -> trigg
 Matched random modes are distinct: `deterministic_nearest_match` is deterministic (seed recorded only); `randomized_matched_sampling` draws from the eligible matched pool (same seed reproducible, different seed valid variation). Match error / candidate counts / effective independent draws are recorded in the diagnostics artifact.
 
 ## Quality gate & acceptance
-- Quality gate: **WARNING**, failed=[], warnings=['selection', 'data_snooping', 'overfitting', 'pit_availability', 'benchmark_validity', 'capacity', 'missing_data']; formal_alpha_allowed=False, exploratory_allowed=True
+- Quality gate: **WARNING**, failed=[], warnings=['selection', 'data_snooping', 'overfitting', 'train_test_leakage', 'pit_availability', 'benchmark_validity', 'capacity', 'missing_data']; formal_alpha_allowed=False, exploratory_allowed=True
 - Metric acceptance status: **REJECTED**
 - All experiments/attempts retained; no post-hoc deletion of losing cells; no parameter tuning on viewed history.
 

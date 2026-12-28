@@ -62,7 +62,7 @@ def _series_metrics(nav: np.ndarray, initial: float = 1_000_000.0) -> dict[str, 
     }
 
 
-def _from_parquet(name: str, col: str = "nav") -> dict[str, Any] | None:
+def _from_parquet(name: str, col: str = "nav", initial: float = 1_000_000.0) -> dict[str, Any] | None:
     p = ART / name
     if not p.exists():
         return None
@@ -72,16 +72,16 @@ def _from_parquet(name: str, col: str = "nav") -> dict[str, Any] | None:
         if not candidates:
             return None
         col = candidates[0]
-    return _series_metrics(df[col].to_numpy().astype(np.float64))
+    return _series_metrics(df[col].to_numpy().astype(np.float64), initial=initial)
 
 
 def main() -> int:
     corr = json.loads((ART / "benchmark_correction_v2.json").read_text(encoding="utf-8"))
-    theo_ind = _from_parquet("benchmark_theoretical_ew.parquet", "theoretical_ew_nav") or {}
-    theo_eng = _from_parquet("benchmark_theoretical_ew.parquet", "engine_benchmark_ew_nav") or {}
+    theo_ind = _from_parquet("benchmark_theoretical_ew.parquet", "theoretical_ew_nav", initial=1_000_000.0) or {}
+    theo_eng = _from_parquet("benchmark_theoretical_ew.parquet", "engine_benchmark_ew_nav", initial=1_000_000.0) or {}
     csi = {}
     for name, fn in (("csi300", "benchmark_csi300.parquet"), ("csi500", "benchmark_csi500.parquet"), ("csi1000", "benchmark_csi1000.parquet"), ("csi2000", "benchmark_csi2000.parquet")):
-        m = _from_parquet(fn)
+        m = _from_parquet(fn, initial=1.0)
         if m:
             csi[name] = m
     cross = corr.get("theoretical_ew_cross_validation", {})

@@ -292,7 +292,7 @@ class ResearchExecutor:
         except Exception:  # noqa: BLE001
             return None
 
-    def _store_node_json(self, node_id: str, content: Any, *, key: str | None = None, kind: str | None = None, metadata: dict[str, Any] | None = None, extra_inputs: list[str] | None = None) -> str:
+    def _store_node_json(self, node_id: str, content: Any, *, key: str | None = None, kind: str | None = None, metadata: dict[str, Any] | None = None, extra_inputs: list[str] | None = None, cache: bool = True) -> str:
         node = self._node(node_id)
         inputs = []
         for d in node["deps"]:
@@ -316,7 +316,8 @@ class ResearchExecutor:
             code_fingerprint=component_code_fingerprint("analytics"),
             metadata={"node_id": node_id, "plan_cache_key": node["cache_key"], "runtime_cache_key": key or node["cache_key"], **(metadata or {})},
         )
-        self.lineage.store_node(cache_key_value=key or node["cache_key"], artifact_id=rec["artifact_id"], node_type=node["category"], key_payload=node["effective_params"])
+        if cache:
+            self.lineage.store_node(cache_key_value=key or node["cache_key"], artifact_id=rec["artifact_id"], node_type=node["category"], key_payload=node["effective_params"])
         self._artifacts_by_node[node_id] = rec["artifact_id"]
         return rec["artifact_id"]
 
@@ -863,7 +864,7 @@ class ResearchExecutor:
                     "error": f"{type(exc).__name__}: {exc}", "metrics": {}, "plan_cache_key": node["cache_key"],
                 }
             extra_inputs = list((rec.get("artifact_refs_lineage") or {}).values())
-            aid = self._store_node_json(node["node_id"], rec, metadata={"experiment_id": eid, "period": period["name"]}, extra_inputs=extra_inputs)
+            aid = self._store_node_json(node["node_id"], rec, metadata={"experiment_id": eid, "period": period["name"]}, extra_inputs=extra_inputs, cache=(rec.get("status") == "ok"))
             rec["artifact_id"] = aid
             self.results["experiments"]["by_id"].setdefault(eid, {})[period["name"]] = rec
             self._computed_nodes += 1
@@ -920,6 +921,14 @@ class ResearchExecutor:
                     theo = independent_theoretical_ew(
                         self.store, parse_date(per["start"]), parse_date(per["end"]),
                         markets=tuple(un["markets"]), min_listing_days=int(un["min_listing_days"]),
+                        max_listing_days=int(un.get("max_listing_days", 0)),
+                        min_price=float(un.get("min_price", 0.0)),
+                        min_avg_amount_20=float(un.get("min_avg_amount_20", 0.0)),
+                        boards=tuple(un.get("boards") or ()),
+                        exclude_suspended=bool(un.get("exclude_suspended", True)),
+                        exclude_zero_volume=bool(un.get("exclude_zero_volume", True)),
+                        exclude_st=bool(un.get("exclude_st", True)),
+                        st_mode=str(un.get("st_mode", "research")),
                     )
                     result["periods"][per["name"]] = {
                         "return_type": "total_return_portfolio", "method": theo.get("method"),
@@ -949,6 +958,8 @@ class ResearchExecutor:
                     cfg = self._engine_config_for_benchmark(self.plan["spec"], per, strategy="random_selection", top_n=top_n, seed=seed)
                     rec = self._run_single_backtest(cfg, override_panel=None, run_id=f"benchmark_random_top_n_{seed}_{per['name']}", extra={"benchmark": bname, "period": per})
                     result["periods"][per["name"]] = {"return_type": "tradable_portfolio", "metrics": rec.get("metrics"), "active_plus": rec.get("active_plus"), "dates": rec.get("nav_dates"), "nav": rec.get("nav_values"), "avg_cash_weight": rec.get("avg_cash_weight"), "config_hash": rec.get("config_hash")}
+                result["seed"] = seed
+                result["top_n"] = top_n
             elif bname == "tradable_equal_weight":
                 for per in periods:
                     cfg = self._engine_config_for_benchmark(self.plan["spec"], per, strategy="equal_weight", top_n=0, seed=0)
@@ -989,7 +1000,10 @@ class ResearchExecutor:
         elif bname in sv2.BENCHMARK_INDEX_SYMBOLS:
             self.results["benchmarks"]["indices"][bname] = content
         else:
-            self.results["benchmarks"][bname] = content
+            if bname not in self.results["benchmarks"]:
+                self.results["benchmarks"][bname] = content
+            else:
+                self.results["benchmarks"][f"{bname}__{len([k for k in self.results['benchmarks'] if str(k).startswith(bname)])}"] = content
 
     def _attach_matched_result(self, node_id: str, content: Any) -> None:
         self.results.setdefault("matched_random", {})[node_id] = content
@@ -1497,7 +1511,11 @@ class ResearchExecutor:
             "survivorship": {"status": _map_bias_level(surv_raw), "evidence": checks_bias.get("survivorship"), "reason": "PIT universe includes delisted names (stock_list + delistings); delisted holdings settled under configured policy"},
             "selection": {"status": "WARNING", "evidence": {"bias_audit": checks_bias.get("selection"), "universe": self.sp["universe"], "st_note": "ST legacy SZ only; SH/BJ unknown kept in research mode"}, "reason": "PIT universe definition documented; ST history incomplete for SH/BJ (known limitation)"},
             "overfitting": {"status": "WARNING", "reason": "no model training on this spec; exploratory parameter variants kept; walk_forward=" + str(bool(self.sp["validation"]["walk_forward"].get("enabled"))), "evidence": {"validation": self.sp["validation"]}},
-            "train_test_leakage": {"status": "PASS" if self.sp["validation"].get("purge") is not None else "INCONCLUSIVE", "evidence": self.sp["validation"]},
+            "train_test_leakage": {
+                "status": "PASS" if (self.sp["validation"].get("walk_forward", {}).get("enabled") and self.sp["validation"].get("purge")) else "WARNING",
+                "evidence": {"walk_forward": self.sp["validation"].get("walk_forward"), "purge": self.sp["validation"].get("purge"), "embargo_days": self.sp["validation"].get("embargo_days")},
+                "reason": "purged/embargoed walk-forward splits configured" if self.sp["validation"].get("walk_forward", {}).get("enabled") else "no model training / train-test split in this factor/portfolio study (viewed history -> exploratory)",
+            },
             "label_leakage": {"status": "PASS", "evidence": {"label": "execution-aware forward returns evaluation-only", "label_valid_excludes_period_end": True}},
             "pit_availability": {"status": "WARNING" if (self.sp["universe"]["st_mode"] == "research" and self.sp["universe"]["exclude_st"]) else "PASS", "evidence": {"st": "legacy SZ only; SH/BJ unknown kept", "float_shares": "remediated overlay estimated for delisted", "industry": "PIT CSRC snapshots"}},
             "corporate_actions": {"status": _map_bias_level(lvl("corporate_action")), "evidence": checks_bias.get("corporate_action"), "reason": "raw prices + cash dividends on ex-date + bonus shares; accounting identity tested"},
@@ -1677,10 +1695,14 @@ class ResearchExecutor:
                 "attempted_parameter_ranges": self._attempted_ranges(),
             }
             res = memory_mod.add_memory_item(self.store, item, overwrite=True)
-            prior = memory_mod.find_item_by_source_key(self.store, "phase3_5:low_amount_performance")
-            if prior and res.get("memory_id"):
-                with contextlib.suppress(Exception):
-                    memory_mod.add_relation(self.store, int(res["memory_id"]), int(prior["id"]), "EXTENDS", f"Phase 4.1 generic-engine study {self.research_id}")
+            # Generic factor-based relation only (never unconditional / research-id based):
+            # link to the historical low-amount memory only when this study explicitly uses the
+            # amount_mean_20 factor family.
+            if "amount_mean_20" in item.get("factors", []):
+                prior = memory_mod.find_item_by_source_key(self.store, "phase3_5:low_amount_performance")
+                if prior and res.get("memory_id"):
+                    with contextlib.suppress(Exception):
+                        memory_mod.add_relation(self.store, int(res["memory_id"]), int(prior["id"]), "EXTENDS", f"Phase 4.1 generic-engine study uses amount_mean_20 ({self.research_id})")
             aid = self._store_node_json(node["node_id"], {"memory_id": res.get("memory_id"), "source_key": item["source_key"]})
             self._artifacts_by_node[node["node_id"]] = aid
             self._computed_nodes += 1
@@ -1729,7 +1751,18 @@ class ResearchExecutor:
             self.ensure_acceptance()
             self.ensure_report()
             self.ensure_memory()
-            run_summary["status"] = "COMPLETED"
+            failed_exps = [
+                f"{eid}:{pname}"
+                for eid, pm in self.results["experiments"]["by_id"].items()
+                for pname, rec in pm.items()
+                if rec.get("status") != "ok"
+            ]
+            if failed_exps:
+                run_summary["status"] = "FAILED"
+                run_summary["error"] = f"{len(failed_exps)} experiment(s) failed: {failed_exps[:5]}"
+                run_summary["error_code"] = "E_EXPERIMENT_FAILED"
+            else:
+                run_summary["status"] = "COMPLETED"
         except Exception as exc:  # noqa: BLE001
             run_summary["status"] = "FAILED"
             run_summary["error"] = f"{type(exc).__name__}: {exc}"

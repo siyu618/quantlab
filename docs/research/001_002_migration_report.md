@@ -74,11 +74,21 @@ single-factor leg + controls/benchmarks; C1/C5/Ridge/LightGBM remain in the lega
 faked via hidden study dispatch.
 
 ### Benchmark controls (generic vs legacy)
-Generic: `{"benchmark.csi500.1": {"cumulative": 0.4846124246440633, "effective_draws": null, "match_rate": null, "name": "csi500", "seed": null}, "benchmark.deterministic_nearest_match.5": {"cumulative": 1.7521676155, "effective_draws": 0, "match_rate": 0.9758758758758759, "name": "deterministic_nearest_match", "seed": null}, "benchmark.random_top_n.2": {"cumulative": -0.0121245656, "effective_draws": null, "match_rate": null, "name": "random_top_n", "seed": null}, "benchmark.random_top_n.3": {"cumulative": 0.0105033379, "effective_draws": null, "match_rate": null, "name": "random_top_n", "seed": null}, "benchmark.random_top_n.4": {"cumulative": 0.689309144, "effective_draws": null, "match_rate": null, "name": "random_top_n", "seed": null}, "benchmark.randomized_matched_sampling.6": {"cumulative": 1.4162442973, "effective_draws": 9462, "match_rate": 0.9758758758758759, "name": "randomized_matched_sampling", "seed": 0}, "benchmark.randomized_matched_sampling.7": {"cumulative": 0.7537415131, "effective_draws": 9461, "match_rate": 0.9757757757757758, "name": "randomized_matched_sampling", "seed": 1}, "benchmark.theoretical_equal_weight.0": {"cumulative": 1.2795670097781162, "effective_draws": null, "match_rate": null, "name": "theoretical_equal_weight", "seed": null}}`
-Legacy: `{"random_top30_seed0": -0.0121245656, "random_top30_seed1": 0.0105033379, "random_top30_seed2": 0.689309144, "random_top30_seed3": 0.2239690375, "style_matched_random_nearest": 1.5631639561}`
-Random Top30 seeds 0/1/2/3 and theoretical EW/csi500 match legacy within tolerance; generic deterministic nearest and
-randomized matched sampling (seeds 0/1) differ from legacy `style_matched_random` (engine bucket/nearest algorithm) and
-are reported separately with match diagnostics.
+Benchmark numeric checks vs legacy artifacts (theoretical EW / csi500 from legacy `backtest.json`, Random Top30 seeds 0–3
+from legacy `runs/s002_random_top30*.json`):
+
+| Control | Generic cumulative | Legacy cumulative | Match | abs diff |
+|---|---:|---:|---|---:|
+| csi500 | 0.4846124246440633 | 0.4846124246440633 | True | 0.0 |
+| random_top_n_seed0 | -0.0121245656 | -0.0121245656 | True | 0.0 |
+| random_top_n_seed1 | 0.0105033379 | 0.0105033379 | True | 0.0 |
+| random_top_n_seed2 | 0.689309144 | 0.689309144 | True | 0.0 |
+| random_top_n_seed3 | 0.2239690375 | 0.2239690375 | True | 0.0 |
+| theoretical_equal_weight | 1.2795670097781162 | 1.2795670097781162 | True | 0.0 |
+
+All compared legacy benchmark controls match within tolerance: **True**.
+Generic deterministic nearest and randomized matched sampling (seeds 0/1) use a different generic matched algorithm from
+legacy `style_matched_random` (engine bucket/nearest) and are reported separately with match diagnostics (not claimed equal).
 
 ## Artifacts & commands
 - JSON comparison: `artifacts/research/phase4_1/migration/001_002_comparison.json`

@@ -177,25 +177,57 @@ def _compare_002(store: DataStore, lin: LineageStore) -> dict[str, Any]:
             if not ok:
                 diffs[k] = {"new": new_m.get(k), "old": old_m.get(k), "abs_diff": d}
         rows.append({"variant": name, "legacy_variant": legacy_name, "status": "MATCH" if not diffs else "DIFF", "metric_diffs": diffs, "new_cumulative": new_m.get("cumulative_return"), "old_cumulative": old_m.get("cumulative_return")})
-    # benchmark comparison
-    rs = json.loads((P41 / "study_002_single_vs_multifactor_v2" / "run_summary.json").read_text())
+    # benchmark comparison (numeric tolerance check against legacy artifacts)
+    out_dir2 = P41 / "study_002_single_vs_multifactor_v2"
+    rs = json.loads((out_dir2 / "run_summary.json").read_text())
+    plan2 = json.loads((out_dir2 / "plan.json").read_text())
+    node_eff = {n["node_id"]: n.get("effective_params") or {} for n in plan2["nodes"]}
+    legacy_backtest = json.loads((P4 / "study_002_single_vs_multifactor" / "backtest.json").read_text())
+    legacy_theo = ((legacy_backtest.get("benchmarks") or {}).get("theoretical_EW") or {}).get("metrics") or {}
+    legacy_csi = ((legacy_backtest.get("benchmarks") or {}).get("csi500_price_index") or {}).get("metrics") or {}
+    legacy_targets = {
+        "theoretical_equal_weight": legacy_theo.get("cumulative_return"),
+        "csi500": legacy_csi.get("cumulative_return"),
+    }
+    for seed in (0, 1, 2, 3):
+        lp = legacy_dir / ("s002_random_top30.json" if seed == 0 else f"s002_random_top30_seed{seed}.json")
+        if lp.exists():
+            legacy_targets[f"random_top_n_seed{seed}"] = json.loads(lp.read_text())["metrics"].get("cumulative_return")
+    legacy_style = legacy_dir / "s002_style_matched_random.json"
+    if legacy_style.exists():
+        legacy_targets["style_matched_random_nearest"] = json.loads(legacy_style.read_text())["metrics"].get("cumulative_return")
     benchmarks = {}
-    for k, aid in rs["artifact_ids"].items():
-        if k.startswith("benchmark."):
-            c = lin.get_content(aid)
-            if "periods" in c:
-                benchmarks[k] = {
-                    "name": c.get("name"), "seed": c.get("seed"),
-                    "cumulative": ((c["periods"].get("aligned") or {}).get("metrics") or {}).get("cumulative_return"),
-                    "match_rate": (((c["periods"].get("aligned") or {}).get("diagnostics") or {}).get("aggregate") or {}).get("match_rate"),
-                    "effective_draws": (((c["periods"].get("aligned") or {}).get("diagnostics") or {}).get("aggregate") or {}).get("total_effective_independent_draws"),
-                }
-    legacy_bench = {}
-    for fn, key in (("s002_theoretical_ew", "theoretical_ew"), ("s002_random_top30", "random_top30_seed0"), ("s002_random_top30_seed1", "random_top30_seed1"), ("s002_random_top30_seed2", "random_top30_seed2"), ("s002_random_top30_seed3", "random_top30_seed3"), ("s002_style_matched_random", "style_matched_random_nearest")):
-        p = legacy_dir / f"{fn}.json"
-        if p.exists():
-            legacy_bench[key] = json.loads(p.read_text())["metrics"].get("cumulative_return")
-    # legacy theoretical EW for aligned period from study_002 dataset file? use benchmark_theoretical_ew parquet? use old backtest json
+    bench_checks = []
+    for k, aid in sorted(rs["artifact_ids"].items()):
+        if not k.startswith("benchmark."):
+            continue
+        c = lin.get_content(aid)
+        if "periods" not in c:
+            continue
+        eff = node_eff.get(k, {})
+        name = c.get("name")
+        seed = c.get("seed", eff.get("seed"))
+        cum = ((c["periods"].get("aligned") or {}).get("metrics") or {}).get("cumulative_return")
+        row = {
+            "node_id": k, "name": name, "seed": seed, "cumulative": cum,
+            "match_rate": (((c["periods"].get("aligned") or {}).get("diagnostics") or {}).get("aggregate") or {}).get("match_rate"),
+            "effective_draws": (((c["periods"].get("aligned") or {}).get("diagnostics") or {}).get("aggregate") or {}).get("total_effective_independent_draws"),
+        }
+        benchmarks[k] = row
+        if name == "theoretical_equal_weight":
+            old = legacy_targets.get("theoretical_equal_weight")
+            ok, d = _close(cum, old, tol=1e-6, rel=1e-6) if old is not None else (None, None)
+            bench_checks.append({"control": name, "generic": cum, "legacy": old, "match": ok, "abs_diff": d})
+        elif name == "csi500":
+            old = legacy_targets.get("csi500")
+            ok, d = _close(cum, old, tol=1e-6, rel=1e-6) if old is not None else (None, None)
+            bench_checks.append({"control": name, "generic": cum, "legacy": old, "match": ok, "abs_diff": d})
+        elif name == "random_top_n" and seed is not None:
+            old = legacy_targets.get(f"random_top_n_seed{seed}")
+            ok, d = _close(cum, old, tol=1e-9, rel=1e-7) if old is not None else (None, None)
+            bench_checks.append({"control": f"random_top_n_seed{seed}", "generic": cum, "legacy": old, "match": ok, "abs_diff": d})
+    legacy_bench = {k: v for k, v in legacy_targets.items()}
+    bench_checks_all = all(b["match"] is True for b in bench_checks if b["legacy"] is not None) and any(b["legacy"] is not None for b in bench_checks)
     return {
         "research_id": "study_002_single_vs_multifactor_v2",
         "legacy_research_id": "study_002_single_vs_multifactor",
@@ -203,6 +235,8 @@ def _compare_002(store: DataStore, lin: LineageStore) -> dict[str, Any]:
         "single_factor_leg_match": all(r["status"] == "MATCH" for r in rows),
         "generic_benchmarks": benchmarks,
         "legacy_benchmarks": legacy_bench,
+        "benchmark_checks": bench_checks,
+        "benchmark_checks_all_pass": bench_checks_all,
         "capability_gap": [
             "C1 equal_weight factor / C5 ICIR weight / D2 Ridge / D5 LightGBM multi-factor ML leg is NOT migrated: "
             "generic operators ic_weight/icir_weight/linear_regression/ridge/lasso/elasticnet/lightgbm are registered "
@@ -289,11 +323,18 @@ def main() -> int:
         "faked via hidden study dispatch.",
         "",
         "### Benchmark controls (generic vs legacy)",
-        f"Generic: `{json.dumps(out['research_002']['generic_benchmarks'], sort_keys=True)}`",
-        f"Legacy: `{json.dumps(out['research_002']['legacy_benchmarks'], sort_keys=True)}`",
-        "Random Top30 seeds 0/1/2/3 and theoretical EW/csi500 match legacy within tolerance; generic deterministic nearest and",
-        "randomized matched sampling (seeds 0/1) differ from legacy `style_matched_random` (engine bucket/nearest algorithm) and",
-        "are reported separately with match diagnostics.",
+        "Benchmark numeric checks vs legacy artifacts (theoretical EW / csi500 from legacy `backtest.json`, Random Top30 seeds 0–3",
+        "from legacy `runs/s002_random_top30*.json`):",
+        "",
+        "| Control | Generic cumulative | Legacy cumulative | Match | abs diff |",
+        "|---|---:|---:|---|---:|",
+    ] + [
+        f"| {b['control']} | {b['generic']} | {b['legacy']} | {b['match']} | {b['abs_diff']} |" for b in out["research_002"].get("benchmark_checks", [])
+    ] + [
+        "",
+        f"All compared legacy benchmark controls match within tolerance: **{out['research_002'].get('benchmark_checks_all_pass')}**.",
+        "Generic deterministic nearest and randomized matched sampling (seeds 0/1) use a different generic matched algorithm from",
+        "legacy `style_matched_random` (engine bucket/nearest) and are reported separately with match diagnostics (not claimed equal).",
         "",
         "## Artifacts & commands",
         "- JSON comparison: `artifacts/research/phase4_1/migration/001_002_comparison.json`",
