@@ -257,3 +257,30 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
 * Skills: `quant-bias-audit`, `quant-alpha`, `quant-risk`, `quant-portfolio`, `quant-model`,
   `quant-walkforward`, `quant-shadow` (plus updated existing skills).
 * All 2016–2025 results are exploratory; true prospective shadow count = 0; model registry never auto-promotes.
+
+## Phase 4 (AI quant research agent) quick reference
+
+* Docs: `docs/PHASE4_DESIGN.md`, `PHASE4_PROGRESS.md`, `PHASE4_RESULTS.md`,
+  `PHASE4_REVIEW.md`, `RESEARCH_AGENT.md`, `RESEARCH_SPEC.md`, `RESEARCH_WORKFLOW.md`,
+  `RESEARCH_MEMORY.md`, `RESEARCH_QUALITY_GATE.md`, `AGENT_TOOLS.md`,
+  `BENCHMARK_AUDIT.md`, `PHASE35_CORRECTIONS.md`, `docs/research/001_low_amount.md`,
+  `docs/research/002_single_vs_multifactor.md`; skills `quant-research` (unified),
+  `quant-data-audit`, `quant-factor-analysis`, `quant-backtest`, `quant-risk-analysis`,
+  `quant-research-review`, `quant-research-memory`, `quant-research-report`,
+  `skills/_shared/research-agent-core.md`.
+* Code: `src/quantlab/agent/` (`envelope`, `tools`, `spec`, `store`, `workflow`,
+  `memory`, `benchmark`, `phase35_corrections`, `quality_gate`, `review`, `report`,
+  `shadow_eval`, `study_common`, `study_001`, `study_002`, `runner`).
+* Commands: `uv run quantlab research init|validate|register|plan|run --study-id|status|
+  resume|review|reproduce|report [--json]`; `benchmark audit [--run-id]`;
+  `memory search|show|list|import|duplicates|relate`; `tools list|describe`;
+  `data inspect`; `factor describe`; `shadow evaluate`. Legacy commands unchanged.
+* P0 benchmark fix: legacy A3/A4 equal_weight_all@1M (lots) ~98% cash is NOT market EW;
+  theoretical gross EW +55.85% (independent +56.93%); new version
+  `artifacts/experiments/phase3_5_benchmark_v2/`; old artifacts preserved.
+* Real studies (EXPLORATORY): 001 low-amount (62 experiments; +318.73% full → E cap+industry
+  +99.36%, aligned +97.60% < EW +127.96%; residual IC strong but not tradable independent
+  Alpha); 002 single vs multi-factor aligned (24 experiments; low_amount +235.03% vs C1
+  −15.71%/C5 +30.49%/Ridge +20.32%/LightGBM +5.03%; execution/cost/turnover losses).
+* True prospective shadow records = 0 (stale: latest bar 2026-12-23, target passed);
+  no broker/live orders; no timers installed without owner approval.

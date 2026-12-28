@@ -1,0 +1,123 @@
+research_id: study_001_low_amount
+title: "研究 001 — A股低成交额策略是否具有独立 Alpha？"
+research_question: "A股低成交额（amount_mean_20 最低 Top30）策略 2016-2025 历史累计 318.73% 是否具有独立 Alpha，还是主要来自小市值/行业/流动性风险溢价、少数 regime 与成本/容量约束下的脆弱收益？"
+hypothesis: "H1: 低成交额因子在控制总市值/流通市值/行业/波动率/动量/反转后仍具有独立预测力；H2: 收益主要来自小市值暴露；H3: 流动性风险溢价；H4: 收益集中于少数年份/regime；H5: 在现实成本/流动性/容量约束下显著衰减。"
+null_hypothesis: "控制规模、行业与风格暴露后，低成交额因子残差 RankIC 为零且相对匹配随机基准无增量收益。"
+economic_rationale: "低流动性资产可能要求流动性风险溢价；也可能只是小市值/微盘风格的代理变量，或受成本、容量与制度约束支配。"
+universe:
+  definition: "SH+SZ research universe (stock_list + delistings), min_listing_days=250, exclude known ST (legacy SZ), exclude suspended/zero volume, delisted settle last close; ST unknown kept in research mode"
+  markets: [SH, SZ]
+  benchmark_index: "000905"
+data_version: dv_2718f96460ed
+data_cutoff: "2025-12-31"
+required_datasets:
+  - stock_bars
+  - adj_factors
+  - stock_dividends
+  - stock_list
+  - delistings
+  - trade_calendar
+  - st_status
+  - limit_status
+  - share_capital
+  - float_shares_daily
+  - industry_csrc
+  - index_bars
+  - Phase 3.5 weekly factor cache (511 dates x 5565 symbols, derived from the above) and remediation overlay rem_phase35_v1 for float shares (estimated)
+factor_definitions:
+  primary: amount_mean_20 (trailing 20-day average traded amount, ascending = low liquidity)
+  windows: [amount_mean_5, amount_mean_10, amount_mean_20, amount_mean_60]
+  controls: [log_market_cap, log_float_market_cap, volatility_20, momentum_20, reversal_20, industry_csrc]
+  source: "src/quantlab/factors registry + Phase 3.5 weekly factor cache; trailing windows only; adjusted closes for signals; raw prices for execution"
+feature_transformations:
+  - cross-sectional percentile rank per weekly signal date
+  - per-date cross-sectional rank-OLS residualisation (no full-sample fit)
+neutralization:
+  - "B: amount_mean_20 residual on log_market_cap"
+  - "C: amount_mean_20 residual on log_float_market_cap (overlay rem_phase35_v1 for delisted)"
+  - "D: amount_mean_20 residual on PIT industry dummies (CSRC snapshots; unknown category included)"
+  - "E: amount_mean_20 residual on log_market_cap + industry dummies"
+  - "F: amount_mean_20 residual on volatility_20 + momentum_20 + reversal_20"
+  - "F2: amount_mean_20 residual on log_market_cap + industry + volatility_20 + momentum_20 + reversal_20"
+  - "common-universe comparison: A_common_universe = raw amount masked to E coverage"
+selection_rules:
+  strategy: low_liquidity
+  factor: amount_mean_20
+  direction: ascending
+  top_n: 30
+  variants_top_n: [30, 50, 100, 200]
+  matched_random: "G: match_variables market_cap + industry, target amount_mean_20, nearest, max_distance 0.25, seed 0"
+portfolio_construction:
+  weighting: equal
+  max_weight: 0.10
+  cash_buffer: 0.01
+  initial_capital: 1000000
+  max_positions: 30
+rebalance_frequency: weekly
+execution_model:
+  signal: close of signal day (previous trading day)
+  execution: next trading day open
+  fill_model: open_full (plus ADV20 amount cap sensitivity)
+  board_lots: main/ChiNext 100, STAR 200+1, BSE 100+1
+  constraints: T+1, long-only, no leverage, cash >= 0, suspension/limit checks (theoretical limit model)
+transaction_costs:
+  commission_rate: 0.0003
+  min_commission: 5.0
+  stamp_duty: historical sell-side
+  transfer_fee: historical
+  slippage_bps: 5.0
+  cost_multiplier_sensitivity: [0.0, 0.5, 1.0, 2.0, 3.0]
+benchmark:
+  - "theoretical equal weight (fractional shares, zero costs/lots, independent cross-validated total return)"
+  - "tradable equal weight (1M CNY, integer lots, standard costs)"
+  - "CSI300 / CSI500 / CSI1000 / CSI2000 price indices (exclude dividends)"
+  - "random Top30 seed 0"
+  - "cap+industry matched random (nearest, seed 0)"
+  - "cash 0%"
+risk_constraints:
+  long_only: true
+  max_weight: 0.10
+  cash_buffer: 0.01
+  max_turnover_per_rebalance: 0.0
+  filter_exclude_st_unknown: false
+train_period: "none (factor study; adaptive parameters none; rolling windows 2016-2025 used for analysis only)"
+validation_period: "2016-2025 full-history exploratory AND 2019-07..2025-12 same-period comparison (both already viewed)"
+test_period: "no pristine holdout: 2016-2025 already viewed in Phases 2-3.5"
+walk_forward: false
+robustness_tests:
+  - "amount windows 5/10/20/60"
+  - "TopN 30/50/100/200"
+  - "rebalance weekly/biweekly/monthly"
+  - "low-amount x small-cap double sort 10x10 cell(1,1) + theoretical 5x5/10x10"
+  - "liquidity constraints: min_avg_amount_20 [5e6, 2e7, 5e7]; ADV20 participation caps [0.02, 0.05, 0.10]"
+  - "capital 10万/30万/100万/500万/1000万/5000万/1亿"
+  - "cost multiplier 0x/0.5x/1x/2x/3x"
+  - "rolling 12m/36m and yearly regimes"
+statistical_tests:
+  - "Rank IC/RankIC weekly with Newey-West HAC t (lag 4)"
+  - "ICIR = mean/std weekly RankIC"
+  - "paired weekly return differences vs A/EW with HAC t"
+  - "Benjamini-Hochberg FDR across primary full-period family"
+  - "block/rolling regime concentration diagnostics"
+acceptance_criteria:
+  - "H1 supported only if residual RankIC keeps sign with |HAC t| >= 2 and E beats EW and matched random on identical common universe in BOTH full and aligned periods"
+  - "H2 supported if cap exposure percentile is low (<25%) and matched random G performance close to A"
+  - "H4 supported if positive years <= 5/10 or rolling 12m/36m positive share low or returns concentrated"
+  - "H5 supported if cost/capacity/liquidity sweeps materially reduce net return"
+  - "Formal Alpha requires quality gate pass + true prospective validation (not expected here)"
+rejection_criteria:
+  - "Reject independent Alpha claim if residual IC |HAC t| < 2 or E fails to beat EW/matched random consistently"
+  - "Reject any conclusion relying on A3/A4 legacy mislabelled benchmark rows"
+  - "Reject treating 318.73% as proof of independent Alpha without neutralisation/cost/capacity controls"
+compute_budget: "single Apple Silicon Mac 36GB; ~60-80 deterministic engine runs; target < 30 minutes"
+max_experiments: 120
+random_seed: 0
+research_stage: EXPLORATORY
+known_limitations:
+  - "2016-2025 and 2019-07..2025-12 were already viewed in Phases 2-3.5; no pristine holdout"
+  - "ST history legacy covers SZSE only; SH/BJ ST unknown kept in research mode"
+  - "industry_csrc PIT snapshots exist from 2015-01-30 (49 quarterly snapshots); known coverage among eligible ~99% (unknown ~0.1%); category codes change PIT"
+  - "float shares for 2016+ delisted SH/SZ are Tencent turnover-implied estimates (overlay rem_phase35_v1, never official)"
+  - "historical limit prices, opening-auction volume, delisting announcement dates, calibrated market impact unavailable"
+  - "capacity numbers are model-conditional stress tests, not real capacity"
+  - "true prospective shadow record count = 0 as of 2026-12-28"

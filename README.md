@@ -653,3 +653,41 @@ target open). Not investment advice.
 * Skills: `quant-bias-audit`, `quant-alpha`, `quant-risk`, `quant-portfolio`, `quant-model`,
   `quant-walkforward`, `quant-shadow` (plus updated existing skills).
 * All 2016–2025 results are exploratory; true prospective shadow count = 0; model registry never auto-promotes.
+
+## Phase 4 (AI Quant Research Agent) quick reference
+
+* Docs: `docs/PHASE4_DESIGN.md`, `PHASE4_PROGRESS.md`, `PHASE4_RESULTS.md`,
+  `PHASE4_REVIEW.md`, `RESEARCH_AGENT.md`, `RESEARCH_SPEC.md`, `RESEARCH_WORKFLOW.md`,
+  `RESEARCH_MEMORY.md`, `RESEARCH_QUALITY_GATE.md`, `AGENT_TOOLS.md`,
+  `BENCHMARK_AUDIT.md`, `PHASE35_CORRECTIONS.md`, `docs/research/001_low_amount.md`,
+  `docs/research/002_single_vs_multifactor.md`.
+* Code: `src/quantlab/agent/` (`spec`, `store`, `workflow`, `memory`, `benchmark`,
+  `phase35_corrections`, `quality_gate`, `review`, `report`, `shadow_eval`, `tools`,
+  `envelope`, `study_common`, `study_001`, `study_002`, `runner`).
+* P0 benchmark fix: Phase 3.5 A3/A4 (+4.00% / −0.75%, vol 0.63%/0.57%) were
+  `equal_weight_all` @1M CNY with 100-share lots → ~98% cash; preserved old artifacts,
+  new version under `artifacts/experiments/phase3_5_benchmark_v2/`; theoretical gross EW
+  +55.85% (independent cross-validation +56.93%, daily corr 0.999996); benchmark audit
+  FAILs cash-constrained EW. Capital sweep 10万–10亿 done.
+* Research specs/plans: strict 33-field YAML/JSON, immutable versioned registration,
+  statuses DRAFT→REGISTERED→RUNNING→COMPLETED/REVIEWED (independent) and stage
+  EXPLORATORY (2016–2025 already viewed). Workflow DAG with checkpoints/resume/retry/
+  timeout/cancel/parallel/cache invalidation; SQLite research memory (FTS5 + Chinese
+  substring, 14 imported Phase 2–3.5 records, 9 relations); 20-check quality gate;
+  independent review records; 26-section offline HTML/MD/JSON reports.
+* Commands: `uv run quantlab research init|validate|register|plan|run --study-id|status|
+  resume|review|reproduce|report [--json]`; `benchmark audit [--run-id]`;
+  `memory search|show|list|import|duplicates|relate`; `tools list|describe`;
+  `data inspect`; `factor describe`; `shadow status|generate|validate|evaluate|report`.
+* Real studies (exploratory): `study_001_low_amount` (62 experiments, 217s) — A +318.73%
+  full / +235.03% aligned vs EW +56.93% / +127.96%; cap+industry neutral E +99.36% /
+  +97.60% (aligned below EW), F controls negative; residual RankIC strong statistically
+  but not tradable independent Alpha; `study_002_single_vs_multifactor` (24 experiments,
+  107s) — aligned 2019-07..2025-12 low_amount +235.03% vs C1 −15.71%, C5 +30.49%,
+  Ridge +20.32%, LightGBM +5.03%; decomposition shows execution/cost/turnover losses.
+* True prospective shadow records = 0 (latest bar 2026-12-23, target 2026-12-24 passed;
+  evaluate marks 8 BACKFILLED + 8 MISSED). No broker/live orders; timer examples only.
+* Skills: `quant-research` (unified), `quant-data-audit`, `quant-factor-analysis`,
+  `quant-backtest`, `quant-risk-analysis`, `quant-research-review`,
+  `quant-research-memory`, `quant-research-report`; shared core
+  `skills/_shared/research-agent-core.md`.

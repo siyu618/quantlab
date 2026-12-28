@@ -576,3 +576,48 @@ Phase 3.3 rules:
 * Skills: `quant-bias-audit`, `quant-alpha`, `quant-risk`, `quant-portfolio`, `quant-model`,
   `quant-walkforward`, `quant-shadow` (plus updated existing skills).
 * All 2016–2025 results are exploratory; true prospective shadow count = 0; model registry never auto-promotes.
+
+## Phase 4 additions — AI Quant Research Agent
+
+Read [docs/RESEARCH_AGENT.md](docs/RESEARCH_AGENT.md), [docs/RESEARCH_SPEC.md](docs/RESEARCH_SPEC.md),
+[docs/RESEARCH_WORKFLOW.md](docs/RESEARCH_WORKFLOW.md), [docs/RESEARCH_MEMORY.md](docs/RESEARCH_MEMORY.md),
+[docs/RESEARCH_QUALITY_GATE.md](docs/RESEARCH_QUALITY_GATE.md), [docs/AGENT_TOOLS.md](docs/AGENT_TOOLS.md),
+[docs/BENCHMARK_AUDIT.md](docs/BENCHMARK_AUDIT.md), [docs/PHASE35_CORRECTIONS.md](docs/PHASE35_CORRECTIONS.md).
+
+* `src/quantlab/agent/` is the deterministic research layer: `envelope.py` (JSON envelope +
+  stable error codes), `tools.py` (tool discovery), `spec.py` + `store.py` (33-field strict
+  spec, immutable versioned plans, SQLite state), `workflow.py` (lightweight DAG with
+  checkpoints/resume/retry/timeout/cancel/parallel/cache invalidation), `memory.py`
+  (SQLite FTS5 + Chinese substring search, relations, duplicate detection, idempotent
+  Phase 2–3.5 import), `benchmark.py` + `phase35_corrections.py` (benchmark system,
+  independent theoretical EW cross-validation, benchmark audit, capital sweep),
+  `quality_gate.py` (20 checks), `review.py` (independent review records; pending-review
+  if unavailable), `report.py` (26-section offline HTML/MD/JSON), `shadow_eval.py`
+  (TRUE_PROSPECTIVE/BACKFILLED/MISSED/INVALID evaluation), `study_common.py`,
+  `study_001.py`, `study_002.py`, `runner.py`.
+* Agent-callable CLI (all support `--json` envelope `{success,status,summary,warnings,
+  errors,metrics,artifacts,next_actions}`): `research init|validate|register|plan|run
+  --study-id|status|resume|review|reproduce|report|list --scope study|show|compare`;
+  `benchmark audit`; `memory search|show|list|import|duplicates|relate`; `tools list|describe`;
+  `data inspect`; `factor describe`; `shadow evaluate`. Legacy factor research commands and
+  all Phase 1–3.5 commands/data structures remain backward compatible.
+* P0 benchmark correction: legacy A3/A4 were `equal_weight_all` @1M CNY + 100-share lots
+  (~98% cash; +4.00%/−0.75%, vol 0.63%/0.57%); old artifacts preserved, corrected system
+  in `artifacts/experiments/phase3_5_benchmark_v2/`; theoretical gross EW +55.85%
+  (independent +56.93%, corr 0.999996); legacy A3/A4 audit FAIL label/definition. Never
+  cite A3/A4 as an EW market benchmark.
+* Real studies (both EXPLORATORY): `study_001_low_amount` (results in
+  `docs/research/001_low_amount.md`), `study_002_single_vs_multifactor`
+  (`docs/research/002_single_vs_multifactor.md`); results summary in `docs/PHASE4_RESULTS.md`,
+  review fixes in `docs/PHASE4_REVIEW.md`.
+* Hard rules unchanged: 2016–2025 already viewed → exploratory only; no look-ahead;
+  delisted included/settled; raw execution prices/adjusted signals; costs/lots/T+1;
+  benchmark audit before comparisons; quality gate critical FAIL blocks formal Alpha;
+  independent review must be real (pending-review otherwise); true prospective shadow
+  count = 0 as of 2026-12-28; no broker/live orders; no timers installed without owner
+  approval (`configs/shadow/schedule.example.yaml` is example only).
+* Skills: `quant-research` (unified entry), `quant-data-audit`, `quant-factor-analysis`,
+  `quant-backtest`, `quant-risk-analysis`, `quant-research-review`,
+  `quant-research-memory`, `quant-research-report`, shared core
+  `skills/_shared/research-agent-core.md`; runtime adapters: Claude Code / Codex / Orca
+  use the same CLI/JSON contract.
