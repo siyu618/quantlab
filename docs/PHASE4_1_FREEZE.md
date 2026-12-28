@@ -32,3 +32,18 @@
    brand-new blind question.
 4. Coordinator verifies hash after completion and records results in
    `docs/research/blind_test_report.md` / `docs/PHASE4_1_RESULTS.md`.
+
+## Freeze #2 (after independent review fixes)
+
+- **Commit**: `4b29528` (Phase 4.1 review fixes: report benchmark wiring & multi-period tables,
+  universe/period cache keys, universe-filtered theoretical EW, benchmark generator/index fix,
+  strict spec fields, memory relations, warnings/honesty fixes, tests)
+- **Frozen source hash**: `18bc9e775373ca135e4b8b35a85ecddb8b53e988c207a63484b411ac0beaac60`
+  (241 files; same scope `src/quantlab/**`, `scripts/**`, `skills/**`).
+- Freeze #1 (`747c5e4` / `a8b085c4...`) passed the round-1 blind test with source hash unchanged,
+  but independent review found P1/P2 defects; fixes were applied and the round-1 blind question is
+  archived (`configs/research/v2_archive/blind_test_vol_asymmetry_round1.yaml`,
+  `docs/research/blind_test_report_round1_superseded.md`). Per protocol a **brand-new blind question**
+  is run against this freeze #2, with source hash verified before/after.
+- Round-2 blind report target: `docs/research/blind_test_report.md`; new spec under
+  `configs/research/v2/blind_test_*.yaml` (must be a new question, not 001–006 or round-1).
