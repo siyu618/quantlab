@@ -1,0 +1,195 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: paper_004_jg1990_robustness
+  name: 004 Jegadeesh 1990 robustness grid (5/21/63-day reversal, S12 momentum)
+  version: 1
+  description: Phase 5 paper study 004; scanned published article (agent vision transcription
+    evidence); EXPLORATORY cross-market A-share study
+  tags:
+  - paper:jegadeesh_1990
+  - paper_study
+  - phase5
+  - variant:robustness
+  parent_research: null
+  created_at: '2026-12-28'
+spec:
+  question: Paper research replication / cross-market study (see paper config).
+  hypothesis: See paper study config / understanding; pre-registered direction.
+  null_hypothesis: No cross-sectional predictive power / no long-short spread after
+    controls.
+  economic_rationale: See paper study config.
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_2718f96460ed
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    markets:
+    - SH
+    - SZ
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  features:
+    ret_5:
+      expr: pct_change(close, 5)
+    ret_21:
+      expr: pct_change(close, 21)
+    ret_63:
+      expr: pct_change(close, 63)
+    ret_252:
+      expr: pct_change(close, 252)
+    reversal_5:
+      expr: negate(ret_5)
+    reversal_21:
+      expr: negate(ret_21)
+    reversal_63:
+      expr: negate(ret_63)
+    size_log:
+      expr: log(market_cap)
+    amt20:
+      expr: rolling_mean(amount, 20)
+  transformations:
+  - op: neutralize
+    input: reversal_21
+    controls:
+    - size_log
+    - amt20
+    - industry
+    include_industry: true
+    output: reversal_21_style
+    min_names: 50
+  signals:
+    primary:
+      feature: reversal_21
+      direction: descending
+  portfolio:
+    method: top_n
+    top_n: 30
+    quantile: 0.1
+    weighting: equal_weight
+    rebalance: monthly
+    max_weight: 0.1
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000.0
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    max_participation: 0.1
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+  - theoretical_equal_weight
+  - csi500
+  experiments:
+    type: paired_comparison
+    baseline: {}
+    variations:
+    - name: reversal_5
+      overrides:
+        signals:
+          primary:
+            feature: reversal_5
+            direction: descending
+    - name: reversal_63
+      overrides:
+        signals:
+          primary:
+            feature: reversal_63
+            direction: descending
+    - name: momentum_12_s12
+      overrides:
+        signals:
+          primary:
+            feature: ret_252
+            direction: descending
+    - name: reversal_21_style
+      overrides:
+        signals:
+          primary:
+            feature: reversal_21_style
+            direction: descending
+    periods:
+    - name: full
+      start: '2016-01-01'
+      end: '2025-12-31'
+    - name: aligned
+      start: '2019-07-08'
+      end: '2025-12-31'
+  validation:
+    walk_forward:
+      enabled: false
+      train_years: 3
+      validation_months: 6
+      test_months: 6
+      step_months: 6
+      embargo_days: 5
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics:
+  - rank_ic
+  - ic
+  - icir
+  - hac_t
+  - quantile_analysis
+  - annual_return
+  - sharpe
+  - max_drawdown
+  - turnover
+  - multiple_testing
+  attribution:
+    enabled: true
+    style_controls:
+    - log_market_cap
+    - amount_mean_20
+    - volatility_20
+    - momentum_20
+    - reversal_20
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates:
+  - all
+  acceptance_criteria: []
+  rejection_criteria: []
+  resources:
+    max_experiments: 60
+    max_total_backtests: 200
+    threads: 1
+    memory_budget_mb: 0
+    timeout_seconds: 0
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats:
+    - html
+    - markdown
+    - json
+    title: 004 Jegadeesh 1990 robustness grid (5/21/63-day reversal, S12 momentum)
+    note: 'Robustness: reversal windows 5/21/63 days, 12-month momentum S12 leg, style-neutral
+      reversal; top30 monthly. | Phase 5 paper study jegadeesh_1990 variant=robustness;
+      evidence equations=[''jg1990_two_lag_cross_sectional'', ''jg1990_s1_reversal'',
+      ''jg1990_s12_momentum_lag'']; see docs/papers/.'

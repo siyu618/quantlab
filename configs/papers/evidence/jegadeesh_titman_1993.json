@@ -1,0 +1,149 @@
+[
+  {
+    "page_number": 5,
+    "source_text": "In addition, we examine a second set of 16 strategies that skip a week between the portfolio formation period and the holding period.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "I. Trading Strategies",
+    "evidence_type": "definition",
+    "extraction_method": "pdfplumber",
+    "note": "Skip-one-week design (Panel B of Table I); PDF page 5 = Journal p.68",
+    "document_version": "published"
+  },
+  {
+    "page_number": 5,
+    "source_text": "To increase the power of our tests, the strategies we examine include portfolios with overlapping holding periods. Therefore, in any given month t, the strategies hold a series of portfolios that are selected in the current month as well as in the previous K - 1 months, where K is the holding period.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "I. Trading Strategies",
+    "evidence_type": "definition",
+    "extraction_method": "pdfplumber",
+    "document_version": "published",
+    "note": null
+  },
+  {
+    "page_number": 5,
+    "source_text": "Based on these rankings, ten decile portfolios are formed that equally weight the stocks contained in the top decile, the second decile, and so on.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "I. Trading Strategies",
+    "evidence_type": "methodology",
+    "extraction_method": "pdfplumber",
+    "document_version": "published",
+    "note": null
+  },
+  {
+    "page_number": 5,
+    "source_text": "ranked in ascending order on the basis of\nreturns in the past J months. Based on these rankings, ten decile\nportfolios are formed that equally weight",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "I. Trading Strategies",
+    "evidence_type": "portfolio_construction",
+    "extraction_method": "pdfplumber",
+    "note": "decile ranking / equal weighting; exact line split from page 5",
+    "document_version": "published"
+  },
+  {
+    "page_number": 4,
+    "source_text": "of NYSE and AMEX stocks documents significant profits in the 1965 to 1989 sample period for each of the relative strength strategies examined.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Introduction",
+    "evidence_type": "sample",
+    "extraction_method": "pdfplumber",
+    "document_version": "published",
+    "note": null
+  },
+  {
+    "page_number": 5,
+    "source_text": "over the 1965 to 1989 period using data from the CRSP daily",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "II. Returns of Relative Strength Portfolios",
+    "evidence_type": "sample",
+    "extraction_method": "pdfplumber",
+    "note": "continued on PDF p.6: 'returns file'",
+    "document_version": "published"
+  },
+  {
+    "page_number": 6,
+    "source_text": "All stocks with available returns data in the J months preced-\ning the portfolio formation date are included in the sample from which the buy and sell portfolios are constructed.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "II. Returns of Relative Strength Portfolios",
+    "evidence_type": "universe",
+    "extraction_method": "pdfplumber",
+    "document_version": "published",
+    "note": null
+  },
+  {
+    "page_number": 6,
+    "source_text": "The most successful zero-cost strategy selects stocks based on their returns over the previous 12 months and then holds the portfolio for 3 months. This strategy yields 1.31% per month (shown in Panel A) when there is no time lag between the portfolio formation period and the holding period and it yields 1.49% per month (shown in Panel B) when there is a 1-week lag between the formation period and the holding period.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "II. Returns of Relative Strength Portfolios",
+    "evidence_type": "result",
+    "extraction_method": "pdfplumber",
+    "document_version": "published",
+    "note": null
+  },
+  {
+    "page_number": 6,
+    "source_text": "The 6-month formation period produces returns of about 1% per month regardless of the holding period.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "II. Returns of Relative Strength Portfolios",
+    "evidence_type": "result",
+    "extraction_method": "pdfplumber",
+    "document_version": "published",
+    "note": null
+  },
+  {
+    "page_number": 7,
+    "source_text": "70 The Journal of Finance\nTable I\nReturns of Relative Strength Portfolios\nThe relative strength portfolios are formed based on J-month lagged returns and held for K\nmonths. The values of J and K for the different strategies are indicated in the first column and\nrow, respectively. The stocks are ranked in ascending order on the basis of J-month lagged\nreturns and an equally weighted portfolio of stocks in the lowest past return decile is the sell\nportfolio and an equally weighted portfolio of the stocks in the highest return decile is the buy\nportfolio. The average monthly returns of these portfolios are presented in this table. The\nrelative strength portfolios in Panel A are formed immediately after the lagged returns are\nmeasured for the purpose of portfolio formation. The relative strength portfolios in Panel B are\nformed 1 week after the lagged returns used for forming these portfolios are measured. The\nt-statistics are reported in parentheses. The sample period is January 1965 to December 1989.\nPanel A Panel B\nJ K= 3 6 9 12 K= 3 6 9 12\n3 Sell 0.0108 0.0091 0.0092 0.0087 0.0083 0.0079 0.0084 0.0083\n(2.16) (1.87) (1.92) (1.87) (1.67) (1.64) (1.77) (1.79)\n3 Buy 0.0140 0.0149 0.015",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Table I",
+    "table_number": "1",
+    "evidence_type": "table",
+    "extraction_method": "pdfplumber",
+    "note": "Table I caption and Panel A/B header excerpt (PDF p.7 = Journal p.70)",
+    "document_version": "published"
+  },
+  {
+    "page_number": 7,
+    "source_text": "12 Buy-sell 0.0131 0.0114 0.0093 0.0068 0.0149 0.0121 0.0096 0.0069\n(3.74) (3.40) (2.95) (2.25) (4.28) (3.65) (3.09) (2.31)",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Table I",
+    "table_number": "1",
+    "evidence_type": "result",
+    "extraction_method": "pdfplumber",
+    "note": "Table I Panel A+B row for J=12 Buy-sell; columns K=3,6,9,12 in Panel A then Panel B",
+    "document_version": "published"
+  },
+  {
+    "page_number": 7,
+    "source_text": "6 Buy-sell 0.0084 0.0095 0.0102 0.0086 0.0114 0.0110 0.0108 0.0090\n(2.44) (3.07) (3.76) (3.36) (3.37) (3.61) (4.01) (3.54)",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Table I",
+    "table_number": "1",
+    "evidence_type": "result",
+    "extraction_method": "pdfplumber",
+    "note": "Table I Panel A+B row for J=6 Buy-sell",
+    "document_version": "published"
+  },
+  {
+    "page_number": 7,
+    "source_text": "The sample period is January 1965 to December 1989.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Table I",
+    "table_number": "1",
+    "evidence_type": "sample",
+    "extraction_method": "pdfplumber",
+    "document_version": "published",
+    "note": null
+  }
+]

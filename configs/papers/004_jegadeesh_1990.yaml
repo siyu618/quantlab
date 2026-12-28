@@ -1,0 +1,1905 @@
+paper_id: jegadeesh_1990
+study_slug: 004_jegadeesh_1990
+title: Jegadeesh (1990) — Evidence of Predictable Behavior of Security Returns
+base_spec:
+  apiVersion: quantlab/v2
+  kind: Research
+  metadata:
+    id: placeholder
+    name: 004 Jegadeesh (1990) reversal/predictability paper study
+    version: 1
+    description: Phase 5 paper study 004; scanned published article (agent vision transcription evidence); EXPLORATORY cross-market A-share study
+    tags:
+    - phase5
+    - paper_study
+    parent_research: null
+    created_at: '2026-12-28'
+  spec:
+    question: Paper research replication / cross-market study (see paper config).
+    hypothesis: See paper study config / understanding; pre-registered direction.
+    null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+    economic_rationale: See paper study config.
+    research_stage: EXPLORATORY
+    data:
+      dataset: stock_bars
+      version: dv_2718f96460ed
+      start: '2016-01-01'
+      end: '2025-12-31'
+      warmup_days: 500
+      markets:
+      - SH
+      - SZ
+      label_horizon: 5
+      adjustment: total_return
+      float_shares_overlay: true
+    universe:
+      markets:
+      - SH
+      - SZ
+      exclude_st: true
+      st_mode: research
+      exclude_suspended: true
+      exclude_zero_volume: true
+      min_listing_days: 250
+    features: {}
+    transformations: []
+    signals: {}
+    portfolio:
+      method: top_n
+      top_n: 30
+      quantile: 0.1
+      weighting: equal_weight
+      rebalance: monthly
+      max_weight: 0.1
+      cash_buffer: 0.01
+    execution:
+      initial_capital: 1000000.0
+      price: next_open
+      lot_size: 100
+      board_lot_rules: true
+      fill_model: open_full
+      max_participation: 0.1
+      lag_days: 1
+      limit_price_model: theoretical
+      delisted_policy: settle_last_close
+      delisted_haircut: 0.0
+    costs:
+      commission_rate: 0.0003
+      min_commission: 5.0
+      stamp_duty: historical
+      transfer_fee: historical
+      slippage_bps: 5.0
+      cost_multiplier: 1.0
+    benchmarks:
+    - theoretical_equal_weight
+    - csi500
+    experiments:
+      type: baseline
+      baseline: {}
+      variations: []
+      periods:
+      - name: full
+        start: '2016-01-01'
+        end: '2025-12-31'
+      - name: aligned
+        start: '2019-07-08'
+        end: '2025-12-31'
+    validation:
+      walk_forward:
+        enabled: false
+        train_years: 3
+        validation_months: 6
+        test_months: 6
+        step_months: 6
+        embargo_days: 5
+      purge: true
+      embargo_days: 5
+      truncation_test: true
+    statistics:
+    - rank_ic
+    - ic
+    - icir
+    - hac_t
+    - quantile_analysis
+    - annual_return
+    - sharpe
+    - max_drawdown
+    - turnover
+    - multiple_testing
+    attribution:
+      enabled: true
+      style_controls:
+      - log_market_cap
+      - amount_mean_20
+      - volatility_20
+      - momentum_20
+      - reversal_20
+      industry: true
+      rolling_months: 12
+    robustness: []
+    quality_gates:
+    - all
+    acceptance_criteria: []
+    rejection_criteria: []
+    resources:
+      max_experiments: 60
+      max_total_backtests: 200
+      threads: 1
+      memory_budget_mb: 0
+      timeout_seconds: 0
+      random_seed: 0
+      budget_policy: error
+    reporting:
+      formats:
+      - html
+      - markdown
+      - json
+      title: 004 Jegadeesh (1990) reversal/predictability paper study
+      note: Phase 5 paper study 004; scanned published article (agent vision transcription evidence); EXPLORATORY cross-market A-share study
+specs:
+  original_method:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_004_jg1990_original
+      name: 004 Jegadeesh 1990 original-method rules (A-share, 1-month lag decile)
+      version: 1
+      description: Phase 5 paper study 004; scanned published article (agent vision transcription evidence); EXPLORATORY cross-market A-share study
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        reversal_21:
+          expr: negate(ret_21)
+        ret_21: &id001
+          expr: pct_change(close, 21)
+      transformations: []
+      signals:
+        primary:
+          feature: reversal_21
+          direction: descending
+      portfolio:
+        method: quantile_select
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: baseline
+        baseline: {}
+        variations: []
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 004 Jegadeesh 1990 original-method rules (A-share, 1-month lag decile)
+        note: Original S1 rule (rank ascending on one-month lagged return, 10 equal-weight deciles, monthly revision) applied long-only to A-share top decile (past
+          losers) via reversal_21; original S0 multi-lag forecast regression is not expressible as a single expression -> capability gap; S1/S12 only.
+  cross_market:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_004_jg1990_cross_market
+      name: 004 Jegadeesh 1990 A-share cross-market reversal (top50 monthly)
+      version: 1
+      description: Phase 5 paper study 004; scanned published article (agent vision transcription evidence); EXPLORATORY cross-market A-share study
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        reversal_21:
+          expr: negate(ret_21)
+        ret_21: *id001
+      transformations: []
+      signals:
+        primary:
+          feature: reversal_21
+          direction: descending
+      portfolio:
+        method: top_n
+        top_n: 50
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.05
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: baseline
+        baseline: {}
+        variations: []
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 004 Jegadeesh 1990 A-share cross-market reversal (top50 monthly)
+        note: 'Cross-market A-share adaptation: 21-day reversal (past loser) top50 equal-weight monthly long-only; original US results not replicated (CROSS_MARKET_REPLICATION).'
+  tradable:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_004_jg1990_tradable
+      name: 004 Jegadeesh 1990 tradable-constraint reversal (top30 weekly vs monthly)
+      version: 1
+      description: Phase 5 paper study 004; scanned published article (agent vision transcription evidence); EXPLORATORY cross-market A-share study
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        ret_21:
+          expr: pct_change(close, 21)
+        reversal_21:
+          expr: negate(ret_21)
+        size_log:
+          expr: log(market_cap)
+        amt20:
+          expr: rolling_mean(amount, 20)
+      transformations:
+      - op: neutralize
+        input: reversal_21
+        controls:
+        - size_log
+        - amt20
+        - industry
+        include_industry: true
+        output: reversal_21_style
+        min_names: 50
+      - op: neutralize
+        input: reversal_21
+        controls:
+        - amt20
+        output: reversal_21_liquidity_neutral
+        min_names: 50
+      signals:
+        primary:
+          feature: reversal_21
+          direction: descending
+      portfolio:
+        method: top_n
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: weekly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      - random_top_n
+      experiments:
+        type: paired_comparison
+        baseline: {}
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+        variations:
+        - name: reversal_21_monthly
+          overrides:
+            portfolio:
+              rebalance: monthly
+        - name: reversal_21_style_monthly
+          overrides:
+            portfolio:
+              rebalance: monthly
+            signals:
+              primary:
+                feature: reversal_21_style
+                direction: descending
+        - name: reversal_21_liquidity_neutral_weekly
+          overrides:
+            signals:
+              primary:
+                feature: reversal_21_liquidity_neutral
+                direction: descending
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 004 Jegadeesh 1990 tradable-constraint reversal (top30 weekly vs monthly)
+        note: 'Tradable-constraint config: top30 equal-weight weekly (prior QuantLab extreme top30 analog) vs monthly, reversal_21 vs style-neutral reversal, to explain
+          RankIC vs extreme portfolio divergence.'
+  robustness:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_004_jg1990_robustness
+      name: 004 Jegadeesh 1990 robustness grid (5/21/63-day reversal, S12 momentum)
+      version: 1
+      description: Phase 5 paper study 004; scanned published article (agent vision transcription evidence); EXPLORATORY cross-market A-share study
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        ret_5:
+          expr: pct_change(close, 5)
+        ret_21: *id001
+        ret_63:
+          expr: pct_change(close, 63)
+        ret_252:
+          expr: pct_change(close, 252)
+        reversal_5:
+          expr: negate(ret_5)
+        reversal_21:
+          expr: negate(ret_21)
+        reversal_63:
+          expr: negate(ret_63)
+        size_log:
+          expr: log(market_cap)
+        amt20:
+          expr: rolling_mean(amount, 20)
+      transformations:
+      - op: neutralize
+        input: reversal_21
+        controls:
+        - size_log
+        - amt20
+        - industry
+        include_industry: true
+        output: reversal_21_style
+        min_names: 50
+      signals:
+        primary:
+          feature: reversal_21
+          direction: descending
+      portfolio:
+        method: top_n
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: paired_comparison
+        baseline: {}
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+        variations:
+        - name: reversal_5
+          overrides:
+            signals:
+              primary:
+                feature: reversal_5
+                direction: descending
+        - name: reversal_63
+          overrides:
+            signals:
+              primary:
+                feature: reversal_63
+                direction: descending
+        - name: momentum_12_s12
+          overrides:
+            signals:
+              primary:
+                feature: ret_252
+                direction: descending
+        - name: reversal_21_style
+          overrides:
+            signals:
+              primary:
+                feature: reversal_21_style
+                direction: descending
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 004 Jegadeesh 1990 robustness grid (5/21/63-day reversal, S12 momentum)
+        note: 'Robustness: reversal windows 5/21/63 days, 12-month momentum S12 leg, style-neutral reversal; top30 monthly.'
+primary_variant: cross_market
+formulas:
+- formula_id: jg1990_two_lag_cross_sectional
+  equation_number: '2'
+  page_number: 3
+  evidence_ids:
+  - e2511fe5b3a4849d
+  - c868d9d1e829fcd4
+  math: R_it - Rbar_i = a_0t + sum_{j=1}^{12} a_jt R_{i,t-j} + a_13t R_{i,t-24} + a_14t R_{i,t-36} + u_it ; fitted monthly by cross-sectional OLS; time-series means
+    of coefficients (Fama-MacBeth 1973).
+  quantlab_expression: null
+  capability_gap_reason: rolling 14-lag cross-sectional forecast regression with out-of-sample coefficient updating (S0 strategy) requires a fitted rolling cross-sectional
+    forecast operator; local engine has static-parameter expression ASTs and generic monthly Fama-MacBeth analytics in paper_methods, not a rolling forecast expression
+  variables:
+  - paper_symbol: R_it
+    quantlab_field: monthly total return
+    units: fraction
+    available_at: month end
+  - paper_symbol: Rbar_i
+    quantlab_field: sample-period mean return excluding months t-J..t (expanding/future window in original; local Fama-MacBeth uses raw returns without demeaning)
+    units: fraction
+  timing_notes: original Rbar_i uses future sample period t+1..t+60 (footnote 3 in paper uses ex-post returns) — local implementation must NEVER use future data;
+    local Fama-MacBeth uses raw monthly returns (footnote 14) with no look-ahead
+  capability_gaps:
+  - missing: rolling out-of-sample multi-lag forecast regression S0 (expressed as gap; monthly Fama-MacBeth coefficient tests run generically via paper_methods)
+  hand_example:
+    inputs: {}
+    expected: []
+    note: not applicable (capability gap); S1/S12 expressions have hand examples
+- formula_id: jg1990_s1_reversal
+  equation_number: text (Section II.A S1)
+  page_number: 8
+  evidence_ids:
+  - 671716bb516ae66f
+  math: 'S1: rank securities in ascending order on one-month lagged return; P1 = lowest past return (past losers), P10 = highest (winners); ten equal-weight portfolios
+    revised monthly. Local long-only analog reversal_21 = -pct_change(close,21).'
+  quantlab_expression: negate(pct_change(close, n=21))
+  variables:
+  - paper_symbol: R_{i,t-1}
+    quantlab_field: ret_21
+    definition: one-month lagged return
+    units: fraction
+    available_at: close of month end t
+    mapping_note: 21 trading days approximates 1 month; reversal is negative of past return
+  units_notes: decimal fraction returns
+  timing_notes: signal at month-end t uses only data through t; next-open execution
+  assumptions:
+  - 21 trading days ≈ 1 month in expression config; methodology uses exact calendar month ends
+  hand_example:
+    inputs:
+      close:
+      - 1.0
+      - 2.0
+      - 3.0
+      - 4.0
+      - 5.0
+      - 6.0
+      - 7.0
+      - 8.0
+      - 9.0
+      - 10.0
+      - 11.0
+      - 12.0
+      - 13.0
+      - 14.0
+      - 15.0
+      - 16.0
+      - 17.0
+      - 18.0
+      - 19.0
+      - 20.0
+      - 21.0
+      - 22.0
+      - 23.0
+    expected:
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - -21.0
+    - -10.5
+    note: 'close=1..23; at t=21: -(22/1-1)=-21; at t=22: -(23/2-1)=-10.5'
+- formula_id: jg1990_s12_momentum_lag
+  equation_number: text (Section II.A S12)
+  page_number: 8
+  evidence_ids:
+  - 671716bb516ae66f
+  math: 'S12: rank securities in descending order on twelve-month lagged return; P1 = highest past return; ten equal-weight portfolios.'
+  quantlab_expression: pct_change(close, n=252)
+  variables:
+  - paper_symbol: twelve-month lagged return
+    quantlab_field: ret_252
+    units: fraction
+    available_at: close of month end t
+  units_notes: decimal fraction
+  timing_notes: trailing 252 trading days
+  capability_gaps:
+  - missing: 12-month lag via 252 trading days approximates calendar 12 months
+  hand_example:
+    inputs:
+      close:
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.2
+    expected:
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - 0.2
+    note: constant 1 for 252 days then 1.2 -> pct_change(252)=0.2
+understanding:
+  fields:
+    basic_info:
+      value: Narasimhan Jegadeesh (1990), 'Evidence of Predictable Behavior of Security Returns', Journal of Finance 45(3):881-898, DOI 10.1111/j.1540-6261.1990.tb05110.x.
+        Local copy is a 19-page scanned JSTOR PDF (no text layer); key pages transcribed with agent vision (PDF p.1 JSTOR cover; article p.881 = PDF p.2).
+      status: VERIFIED
+      evidence_ids:
+      - 7db0a7ba86b010e6
+      notes: all page numbers are PDF pages; article pages = PDF page + 879
+    research_question:
+      value: Are individual stock monthly returns predictable from past returns (serial correlation), and is the predictability economically significant?
+      status: VERIFIED
+      evidence_ids:
+      - 7db0a7ba86b010e6
+      notes: null
+    economic_rationale:
+      value: 'Documents departures from random walk in individual stock returns: negative first-order serial correlation and positive longer-lag correlation (notably
+        12 months), leading to predictable portfolio returns'
+      status: VERIFIED
+      evidence_ids:
+      - 7db0a7ba86b010e6
+      notes: null
+    hypotheses:
+      value: Monthly individual stock returns exhibit negative first-order serial correlation and positive 12-month serial correlation; one-step-ahead forecasts form
+        profitable decile portfolios
+      status: VERIFIED
+      evidence_ids:
+      - 7db0a7ba86b010e6
+      - c868d9d1e829fcd4
+      notes: null
+    null_hypothesis:
+      value: Individual stock returns follow a random walk (no serial correlation / no predictable abnormal portfolio returns)
+      status: INFERRED
+      evidence_ids:
+      - 7db0a7ba86b010e6
+      notes: null
+    market:
+      value: 'United States: CRSP monthly returns file, NYSE/AMEX stocks (market model uses CRSP equal-weighted index as proxy)'
+      status: VERIFIED
+      evidence_ids:
+      - 858aed9887c70905
+      - b1dab5e9f031de8e
+      notes: null
+    universe:
+      value: CRSP monthly return securities with sufficient lagged returns and ex post data; exact screening filters not fully extracted from scanned pages
+      status: AMBIGUOUS
+      evidence_ids:
+      - 858aed9887c70905
+      notes: null
+    sample_period:
+      value: Serial-correlation tests January 1929-December 1982 (using CRSP Jan 1926-Dec 1987 and 36-month lags + 60-month mean); predictive portfolios 1934-1987
+        (January 1934 start; abstract reports 1934-1987 2.49%/month)
+      status: VERIFIED
+      evidence_ids:
+      - 858aed9887c70905
+      - 7db0a7ba86b010e6
+      - 470e4e23b91ded2d
+      notes: null
+    data_sources:
+      value: CRSP monthly returns file; CRSP one-month T-bill risk-free rate; CRSP equal-weighted index market proxy
+      status: VERIFIED
+      evidence_ids:
+      - 858aed9887c70905
+      - b1dab5e9f031de8e
+      notes: null
+    filters:
+      value: Requires lagged returns up to 36 months and five years of ex post data for mean estimation in regression tests; exact additional filters not extracted
+      status: EXTRACTED
+      evidence_ids:
+      - 858aed9887c70905
+      notes: null
+    factor_definitions:
+      value: Serial correlation coefficients a_j on lagged monthly returns (lags 1..12,24,36); trading strategies S0 (multi-lag forecast), S1 (one-month lag), S12
+        (twelve-month lag)
+      status: VERIFIED
+      evidence_ids:
+      - e2511fe5b3a4849d
+      - 671716bb516ae66f
+      - 470e4e23b91ded2d
+      notes: null
+    original_formulas:
+      value: Equation (2) multi-lag cross-sectional regression; equation (3) market-model abnormal return regression R_pt - R_ft = alpha_p + beta_p(R_mt - R_ft) +
+        u_pt
+      status: VERIFIED
+      evidence_ids:
+      - e2511fe5b3a4849d
+      - b1dab5e9f031de8e
+      notes: null
+    variable_explanations:
+      value: R_it stock return; Rbar_i mean return; a_jt slope coefficients; P1..P10 predictive deciles; alpha_p market-model abnormal return
+      status: VERIFIED
+      evidence_ids:
+      - e2511fe5b3a4849d
+      - b1dab5e9f031de8e
+      - 470e4e23b91ded2d
+      notes: null
+    units:
+      value: Percent per month for portfolio abnormal returns; decimal coefficients for serial correlation (a1=-0.092)
+      status: VERIFIED
+      evidence_ids:
+      - 7db0a7ba86b010e6
+      - c868d9d1e829fcd4
+      notes: null
+    windows:
+      value: Lags 1-12, 24, 36 months; portfolios formed monthly using lagged 1-month, 12-month, or multi-lag forecasts; holding 1 month
+      status: VERIFIED
+      evidence_ids:
+      - e2511fe5b3a4849d
+      - 671716bb516ae66f
+      notes: null
+    information_availability:
+      value: Forecasts use lagged returns up to month t-1 or t-12; S0 coefficients estimated over t-60 to t-1 updated monthly; no future returns in forecast
+      status: VERIFIED
+      evidence_ids:
+      - 470e4e23b91ded2d
+      notes: null
+    sorting:
+      value: Securities ranked on predicted returns (S0, descending), one-month lagged returns (S1, ascending), or twelve-month lagged returns (S12, descending)
+      status: VERIFIED
+      evidence_ids:
+      - 470e4e23b91ded2d
+      - 671716bb516ae66f
+      notes: null
+    grouping:
+      value: Ten predictive decile portfolios P1..P10 with equal weight within each portfolio
+      status: VERIFIED
+      evidence_ids:
+      - 470e4e23b91ded2d
+      notes: null
+    portfolio_construction:
+      value: Equal-weight decile portfolios, revised monthly; zero-investment P1-P10 spread analyzed with market-model abnormal returns
+      status: VERIFIED
+      evidence_ids:
+      - 470e4e23b91ded2d
+      - b1dab5e9f031de8e
+      - 940f538ccbe7a2eb
+      notes: null
+    holding_period:
+      value: One month (portfolios revised each month)
+      status: VERIFIED
+      evidence_ids:
+      - 470e4e23b91ded2d
+      notes: null
+    rebalance_frequency:
+      value: Monthly
+      status: VERIFIED
+      evidence_ids:
+      - 470e4e23b91ded2d
+      notes: null
+    long_short_definition:
+      value: P1 minus P10 abnormal return difference (zero net investment portfolio); extreme decile spread 2.49% per month under S0
+      status: VERIFIED
+      evidence_ids:
+      - 940f538ccbe7a2eb
+      - 7db0a7ba86b010e6
+      notes: null
+    costs:
+      value: Assumes two-way transaction cost 0.5%; about 91% of securities revised each month; after costs S0/S1 abnormal returns 20.8%/13.9% per year; S12 profits
+        swamped by costs
+      status: VERIFIED
+      evidence_ids:
+      - 8126cb5d45658a02
+      - c15ed0228228d00e
+      notes: null
+    risk_adjustment:
+      value: Market model regression with CRSP equal-weighted market proxy and one-month T-bill risk-free rate; abnormal return = intercept alpha_p
+      status: VERIFIED
+      evidence_ids:
+      - b1dab5e9f031de8e
+      - 940f538ccbe7a2eb
+      notes: null
+    regression:
+      value: Equation (2) monthly cross-sectional OLS (Fama-MacBeth 1973 time series of monthly estimates); equation (3) time-series market model for portfolio abnormal
+        returns; heteroskedasticity-consistent standard errors (White 1980) in footnote
+      status: VERIFIED
+      evidence_ids:
+      - e2511fe5b3a4849d
+      - b1dab5e9f031de8e
+      - 940f538ccbe7a2eb
+      notes: null
+    statistical_tests:
+      value: t-statistics for serial correlation coefficients (a1=-18.58, a12=9.09); F-test joint significance 48.97; portfolio abnormal returns and F-tests; January
+        vs non-January subsamples; size quintile subsamples
+      status: VERIFIED
+      evidence_ids:
+      - c868d9d1e829fcd4
+      - 940f538ccbe7a2eb
+      notes: null
+    original_main_results:
+      value: a1=-0.092 (t=-18.58), a12=0.034 (t=9.09); S0 extreme decile abnormal return 2.49%/month (P1 1.11% t=12.25, P10 -1.38% t=-16.90); outside January 2.20%
+        (t=15.63), January 4.37% (t=5.42); S1 1.99%/month, S12 0.93%/month
+      status: VERIFIED
+      evidence_ids:
+      - c868d9d1e829fcd4
+      - 940f538ccbe7a2eb
+      - b39c47bca2878f00
+      - 832a6a3486562aaa
+      notes: null
+    robustness:
+      value: Tests exclude January (a1=-0.80 t=-17.2; a12=0.030 t=7.96); January separately; five size quintiles; four subperiods (results not separately reported);
+        transaction cost and turnover analysis
+      status: EXTRACTED
+      evidence_ids:
+      - b39c47bca2878f00
+      - 8126cb5d45658a02
+      - c15ed0228228d00e
+      notes: null
+    paper_limitations:
+      value: Uses CRSP equal-weighted index market proxy; footnote notes Rbar_i uses ex post future returns t+1..t+60 in regression (2) — look-ahead concern acknowledged
+        and avoided in forecasting model; high monthly turnover (91%) and costs erode S12
+      status: EXTRACTED
+      evidence_ids:
+      - 858aed9887c70905
+      - 8126cb5d45658a02
+      - c15ed0228228d00e
+      notes: null
+    local_replication_prerequisites:
+      value: A-share monthly returns 2016-2025; S0 multi-lag rolling forecast regression not implemented as expression (capability gap; local Fama-MacBeth tests lag
+        coefficients without rolling forecast); S1/S12 testable; market model requires risk-free + market proxy (local equal-weight market_return proxy, no risk-free
+        rate)
+      status: INFERRED
+      evidence_ids:
+      - e2511fe5b3a4849d
+      - b1dab5e9f031de8e
+      notes: agent prerequisite assessment
+  replication_assumptions:
+  - Scanned PDF read via rendered page images (agent vision); quotes are transcriptions with page numbers, not a text layer; confidence high for checked pages, not
+    machine-OCR verified across all 19 pages
+  - 21 trading days ≈ 1 month in Spec V2 expressions; methodology analyses use exact calendar month-end closes
+  - S0 multi-lag forecast regression is a documented capability gap; local tests use S1/S12 and monthly Fama-MacBeth serial-correlation coefficient pattern (raw returns,
+    no ex post mean)
+planning:
+  long_short: true
+  data_version: dv_2718f96460ed
+  dimensions:
+    paper_market:
+      status: APPROXIMATE
+      detail: US CRSP NYSE/AMEX vs local A-share SH/SZ (cross-market)
+    formula_support:
+      status: PROXY
+      detail: S1/S12 translatable with trading-day approximation; S0 multi-lag rolling forecast regression is a capability gap (generic Fama-MacBeth coefficient tests
+        available, not rolling forecast)
+    frequency:
+      status: APPROXIMATE
+      detail: monthly paper; local monthly engine + monthly paper_methods; 21-day approximation in expression configs
+    short_capability:
+      status: PROXY
+      detail: paper zero-investment P1-P10; local long-only engine -> theoretical long-short separated
+  notes: CROSS_MARKET_REPLICATION; scanned full text with agent-vision evidence; S0 gap declared.
+comparison:
+  original_results:
+  - id: jg_a1
+    label: Serial correlation slope coefficient at lag 1 (a1)
+    value: -0.092
+    unit: coefficient
+    period: 1929-1982
+    page_number: 4
+    evidence_ids:
+    - c868d9d1e829fcd4
+  - id: jg_a12
+    label: Serial correlation slope coefficient at lag 12 (a12)
+    value: 0.034
+    unit: coefficient
+    period: 1929-1982
+    page_number: 4
+    evidence_ids:
+    - c868d9d1e829fcd4
+  - id: jg_s1_spread
+    label: S1 one-month lag extreme decile abnormal return spread
+    value: 1.99
+    unit: percent/month
+    period: 1934-1987
+    table_number: II/III
+    page_number: 9
+    evidence_ids:
+    - 832a6a3486562aaa
+  - id: jg_s0_spread
+    label: S0 forecast extreme decile abnormal return spread
+    value: 2.49
+    unit: percent/month
+    period: 1934-1987
+    table_number: II/III
+    page_number: 8
+    evidence_ids:
+    - 940f538ccbe7a2eb
+    - 7db0a7ba86b010e6
+  - id: jg_s12_spread
+    label: S12 twelve-month lag extreme decile abnormal return spread
+    value: 0.93
+    unit: percent/month
+    period: 1934-1987
+    table_number: II/III
+    page_number: 9
+    evidence_ids:
+    - 832a6a3486562aaa
+  comparisons:
+  - id: jg_cmp_lag1_sign
+    paper_claim_id: jg_a1
+    local_source: methods:cross_market:analyses.fama_macbeth_lags.result.variables.lag_1.mean_beta
+    rule:
+      kind: sign
+    note: Sign of local A-share monthly Fama-MacBeth coefficient on 1-month lagged return vs paper negative a1; local raw returns without ex-post mean (different
+      from eq. 2 dependent variable)
+  - id: jg_cmp_lag12_sign
+    paper_claim_id: jg_a12
+    local_source: methods:cross_market:analyses.fama_macbeth_lags.result.variables.lag_12.mean_beta
+    rule:
+      kind: sign
+    note: Sign of local 12-month lagged return coefficient vs paper positive a12
+  - id: jg_cmp_s1_sign
+    paper_claim_id: jg_s1_spread
+    local_source: methods:cross_market:analyses.s1_reversal_21_sort.result.long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Sign of local A-share past-loser minus past-winner decile spread vs paper positive S1 abnormal spread; local is raw return spread (no market model) decimal/month
+factors:
+- name: short_reversal_21
+  datasets:
+  - close
+  - adj_factors
+  - stock_dividends
+  evidence_ids:
+  - 671716bb516ae66f
+- name: momentum_12m_lag
+  datasets:
+  - close
+  evidence_ids:
+  - 671716bb516ae66f
+relations:
+- src: jegadeesh_1993
+  src_type: Paper
+  rel: RELATED_TO
+  dst: jegadeesh_titman_1993
+  dst_type: Paper
+  claim_type: original_paper
+  note: JT 1993 cites Jegadeesh (1990) short-term reversal evidence
+contradictions: []
+methodology:
+  data:
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  expressions:
+    reversal_21: negate(pct_change(close, 21))
+    momentum_12: pct_change(close, 252)
+    size_log: log(market_cap)
+    amt20: rolling_mean(amount, 20)
+  analyses:
+  - id: s1_reversal_21_sort
+    type: univariate_sort
+    signal: reversal_21
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: s12_momentum_12_sort
+    type: univariate_sort
+    signal: momentum_12
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: fama_macbeth_lags
+    type: fama_macbeth
+    variables:
+    - name: lag_1
+      kind: monthly_lag
+      lag: 1
+    - name: lag_2
+      kind: monthly_lag
+      lag: 2
+    - name: lag_3
+      kind: monthly_lag
+      lag: 3
+    - name: lag_4
+      kind: monthly_lag
+      lag: 4
+    - name: lag_5
+      kind: monthly_lag
+      lag: 5
+    - name: lag_6
+      kind: monthly_lag
+      lag: 6
+    - name: lag_7
+      kind: monthly_lag
+      lag: 7
+    - name: lag_8
+      kind: monthly_lag
+      lag: 8
+    - name: lag_9
+      kind: monthly_lag
+      lag: 9
+    - name: lag_10
+      kind: monthly_lag
+      lag: 10
+    - name: lag_11
+      kind: monthly_lag
+      lag: 11
+    - name: lag_12
+      kind: monthly_lag
+      lag: 12
+    - name: lag_24
+      kind: monthly_lag
+      lag: 24
+    - name: lag_36
+      kind: monthly_lag
+      lag: 36
+    controls: []
+    industry: false
+    hac_lag: 6
+    standardize: raw
+    min_names: 50
+  - id: bivariate_reversal_size
+    type: bivariate_sort
+    signal: reversal_21
+    control: size_log
+    kind: conditional
+    n_quantiles: 5
+    n_control_groups: 5
+    direction: high_long
+    min_names: 50
+    hac_lag: 4
+standardized_methodology:
+  data:
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  expressions:
+    reversal_21: negate(pct_change(close, 21))
+  analyses:
+  - id: std_short_reversal
+    type: univariate_sort
+    signal: reversal_21
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+standardized_factors:
+- factor: short_reversal_21
+  analysis_id: std_short_reversal
+  engine_variant: cross_market
+  engine_feature: reversal_21
+standardized_methodology_aligned:
+  analyses:
+  - direction: high_long
+    hac_lag: 1
+    id: std_short_reversal
+    min_names: 50
+    n_quantiles: 10
+    signal: reversal_21
+    type: univariate_sort
+  data:
+    end: '2025-12-31'
+    float_shares_overlay: true
+    start: '2019-07-08'
+    warmup_days: 500
+  expressions:
+    reversal_21: negate(pct_change(close, 21))
+  universe:
+    exclude_st: true
+    exclude_suspended: true
+    exclude_zero_volume: true
+    markets:
+    - SH
+    - SZ
+    min_listing_days: 250
+    st_mode: research

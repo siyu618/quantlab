@@ -306,3 +306,28 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
 * Docs: `docs/PHASE4_1_*.md`, `RESEARCH_SPEC_V2.md`, `RESEARCH_COMPILER.md`, `OPERATOR_REGISTRY.md`,
   `FACTOR_EXPRESSION.md`, `ARTIFACT_LINEAGE.md`, `REPRODUCIBILITY.md`, `GENERIC_ENGINE_ACCEPTANCE.md`,
   `BENCHMARK_TABLES_GENERATED.md`, `docs/research/{001_002_migration_report,003..006,blind_test_report}.md`.
+
+## Phase 5 (paper research & replication) quick reference
+
+* Docs: `docs/PHASE5_DESIGN.md`, `PHASE5_PROGRESS.md`, `PHASE5_RESULTS.md`, `PHASE5_REVIEW.md`,
+  `PHASE4_1_CORRECTIONS.md`, `PAPER_REGISTRY.md`, `PAPER_READER.md`, `PAPER_UNDERSTANDING.md`,
+  `FORMULA_TRANSLATION.md`, `REPLICATION_PROTOCOL.md`, `PAPER_KNOWLEDGE_BASE.md`, `PAPER_AGENT.md`,
+  `docs/papers/{001_momentum,002_amihud,003_volatility,004_reversal}.md`,
+  `CROSS_PAPER_ANALYSIS.md`, `BLIND_REPLICATION.md`.
+* Code: `src/quantlab/papers/` (`registry`, `reader`, `understanding`, `formula_translation`,
+  `planner`, `spec_gen`, `compare`, `knowledge`, `report`, `pipeline`);
+  `src/quantlab/engine/paper_methods.py`; new expression ops `rolling_beta`,
+  `rolling_residual_std`, field `market_return` (equal-weight local market proxy).
+* Phase 5.0 fixes: QG delisting/tradability/reproducibility derived from evidence (+fault-injection
+  tests), effective-universe cross-section transforms (`reference_universe` effective/base/fixed),
+  composed feature references (cycle/undefined/provenance/reuse/truncation), multi-period benchmark
+  cross-validation, matched-random seed report keys, no empty-slice warnings.
+* Commands: `uv run quantlab paper import|list|show|search|inspect|versions|status|extract|sections|
+  read|tables|equations|references|render|evidence|add-evidence|evidence-import|analyze|formula|
+  feasibility|plan|gaps|validate|compile|run|compare|reproduce|report|dashboard|cross-compare|method --json`;
+  `uv run quantlab knowledge rebuild|search|show|related|factors|contradictions|gaps|stats --json`.
+* Paper study configs: `configs/papers/*.yaml`; evidence batches `configs/papers/evidence/*.json`;
+  generated Spec V2 under `configs/research/phase5/<slug>/`; local PDFs/DBs/artifacts under
+  `artifacts/papers/` (never committed). All studies EXPLORATORY; cross-market ≠ original replication.
+* Skills: `quant-paper-research`, `quant-paper-reader`, `quant-paper-extraction`,
+  `quant-formula-translation`, `quant-paper-replication`, `quant-paper-review`, `quant-literature-review`.

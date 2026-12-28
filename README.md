@@ -722,3 +722,28 @@ artifacts under `artifacts/research/phase4/` are preserved; V1 commands remain b
 compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEARCH_COMPILER.md`,
 `docs/OPERATOR_REGISTRY.md`, `docs/FACTOR_EXPRESSION.md`, `docs/ARTIFACT_LINEAGE.md`,
 `docs/REPRODUCIBILITY.md`, `docs/GENERIC_ENGINE_ACCEPTANCE.md`, `docs/research/003..006*.md`.
+
+## Phase 5 — AI Paper Research & Replication
+
+* Docs: `docs/PHASE5_DESIGN.md`, `PHASE5_PROGRESS.md`, `PHASE5_RESULTS.md`, `PHASE5_REVIEW.md`,
+  `PHASE4_1_CORRECTIONS.md`, `PAPER_REGISTRY.md`, `PAPER_READER.md`, `PAPER_UNDERSTANDING.md`,
+  `FORMULA_TRANSLATION.md`, `REPLICATION_PROTOCOL.md`, `PAPER_KNOWLEDGE_BASE.md`, `PAPER_AGENT.md`,
+  `docs/papers/001_momentum.md`, `002_amihud.md`, `003_volatility.md`, `004_reversal.md`,
+  `CROSS_PAPER_ANALYSIS.md`, `BLIND_REPLICATION.md`.
+* Code: `src/quantlab/papers/` (`registry`, `reader`, `understanding`, `formula_translation`,
+  `planner`, `spec_gen`, `compare`, `knowledge`, `report`, `pipeline`);
+  `src/quantlab/engine/paper_methods.py` (overlapping portfolios, quantile sorts, bivariate sorts,
+  Fama-MacBeth/HAC, monotonicity, rolling/sub-period, cap/equal weight, formation/holding).
+* Phase 5.0 fixes: evidence-derived quality gate (delisting/tradability/reproducibility, fault
+  injection), effective-universe cross-section transforms (`reference_universe: effective|base|fixed`),
+  composed feature expressions (feature refs, cycles/undefined/provenance/reuse/truncation),
+  `rolling_beta` / `rolling_residual_std`, `market_return` local market proxy field.
+* Commands: `uv run quantlab paper import|list|show|search|inspect|versions|status|extract|sections|read|tables|equations|references|render|evidence|add-evidence|evidence-import|analyze|formula|feasibility|plan|gaps|validate|compile|run|compare|reproduce|report|dashboard|cross-compare|method --json`;
+  `uv run quantlab knowledge rebuild|search|show|related|factors|contradictions|gaps|stats --json`.
+* Paper study configs: `configs/papers/*.yaml` (paper metadata/evidence/understanding/formulas/planning/
+  four Spec V2 variants/methodology/standardized comparisons); generated Spec V2 YAMLs under
+  `configs/research/phase5/<slug>/`. Local PDFs/DBs/artifacts stay under `artifacts/papers/` (git-ignored).
+* Skills: `quant-paper-research` (unified), `quant-paper-reader`, `quant-paper-extraction`,
+  `quant-formula-translation`, `quant-paper-replication`, `quant-paper-review`, `quant-literature-review`.
+* All historical 2016–2025 / aligned studies are EXPLORATORY; true prospective records = 0.
+  Cross-market A-share studies of US papers are `CROSS_MARKET_REPLICATION` and never claim original-market replication.

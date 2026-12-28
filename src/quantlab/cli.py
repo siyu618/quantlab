@@ -6796,7 +6796,7 @@ def paper_dashboard_cmd(
             f"dashboard: papers={res['summary']['n_papers']} completed_studies={res['summary']['n_completed_studies']}",
             metrics={"n_papers": res["summary"]["n_papers"], "n_completed_studies": res["summary"]["n_completed_studies"]},
             artifacts={"html": res["html"], "json": res["json"]},
-            summary=res["summary"],
+            dashboard=res["summary"],
         ), as_json=as_json)
     except Exception as exc:  # noqa: BLE001
         env.emit(env.fail(env.ErrorCode.WORKFLOW_FAILED, str(exc)), as_json=as_json)

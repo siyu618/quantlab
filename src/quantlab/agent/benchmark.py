@@ -167,6 +167,7 @@ def independent_theoretical_ew(
     *,
     markets: tuple[str, ...] = ("SH", "SZ"),
     rebalance: str = "weekly",
+    rebalance_every_n: int = 5,
     min_listing_days: int = 250,
     max_listing_days: int = 0,
     min_price: float = 0.0,
@@ -308,7 +309,15 @@ def independent_theoretical_ew(
     window = [d for d in calendar if start_date <= d <= end_date]
     if not window:
         raise QuantlabError("no trading days in requested benchmark window")
-    exec_pairs = _weekly_execution_dates(calendar, start_date, end_date) if rebalance == "weekly" else [(d, None) for d in window]
+    if rebalance == "weekly":
+        exec_pairs = _weekly_execution_dates(calendar, start_date, end_date)
+    else:
+        from quantlab.universe.calendar import TradingCalendar
+
+        _cal = TradingCalendar(tuple(calendar))
+        exec_pairs = _cal.rebalance_execution_dates(
+            start=start_date, end=end_date, frequency=rebalance, every_n=int(rebalance_every_n)
+        )
     exec_rows = {dmap[d] for d, _ in exec_pairs}
     # previous calendar row index for each execution row (signal date)
     sig_row_for_exec = {}
@@ -379,7 +388,7 @@ def independent_theoretical_ew(
         "return_type": "total_return_portfolio",
         "frequency": rebalance,
         "method": (
-            "independent raw-Parquet fractional-share EW: weekly open rebalance, "
+            f"independent raw-Parquet fractional-share EW: {rebalance} open rebalance, "
             "cash dividends on ex-date, bonus shares, delist settle at last close, zero costs/lots"
         ),
         "dates": dates,

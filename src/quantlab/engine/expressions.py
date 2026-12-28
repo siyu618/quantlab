@@ -143,6 +143,11 @@ FIELDS: dict[str, FieldSpec] = {
         "turnover_rate_pct", "Daily turnover rate from source bars", "stock_time", "percent", "n/a",
         "close of day t", "NaN when no valid bar", "stock_bars", ("stock_bars",),
     ),
+    "market_return": FieldSpec(
+        "market_return", "Equal-weight cross-sectional mean daily total return across stocks with valid bars (local A-share market proxy for factor-model approximations; not an official index/factor)", "stock_time", "fraction",
+        "adjusted (equal-weight aggregate of daily_return)", "close of day t", "NaN on days with no valid stock returns",
+        "stock_bars + adj_factors + stock_dividends", ("stock_bars", "adj_factors", "stock_dividends"),
+    ),
 }
 
 FIELD_ALIASES = {"adjusted_close": "close"}
@@ -726,6 +731,12 @@ class EvalContext:
                 arr = np.where((prev > 0) & np.isfinite(c), c / prev - 1.0, np.nan)
         elif name in ("market_cap", "log_market_cap", "float_market_cap", "log_float_market_cap"):
             arr = _factor_dense(p, name)
+        elif name == "market_return":
+            dr = np.asarray(self.field("daily_return"), dtype=np.float64)
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                m = np.nanmean(dr, axis=1) if dr.size else np.full(dr.shape[0], np.nan)
+            arr = np.repeat(m[:, None], dr.shape[1], axis=1) if dr.ndim == 2 else m
         elif name == "listing_age":
             arr = _factor_dense(p, "listing_age")
         elif name == "industry":
@@ -1198,12 +1209,50 @@ def _rolling_regression(
 
     Valid rows require y and all controls finite; rows are time-aligned within
     the trailing window only (no future data). Returns NaN where the window has
-    fewer than ``min_obs`` valid rows or degenerate design.
+    fewer than ``min_obs`` valid rows or degenerate design. Single-control
+    regressions use a vectorised closed-form solution over symbols per day;
+    multiple controls fall back to per-symbol lstsq.
     """
     n_days, n_syms = y.shape
     out = np.full((n_days, n_syms), np.nan, dtype=np.float64)
     k = len(controls)
     need = max(int(min_obs), k + (2 if add_constant else 1) if not beta_only else 3)
+    if k == 1:
+        x = controls[0]
+        for t in range(w - 1, n_days):
+            yw = y[t - w + 1: t + 1]
+            xw = x[t - w + 1: t + 1]
+            ok = np.isfinite(yw) & np.isfinite(xw)
+            cnt = ok.sum(axis=0)
+            if not np.any(cnt >= need):
+                continue
+            n = np.maximum(cnt, 1)
+            yz = np.where(ok, yw, 0.0)
+            xz = np.where(ok, xw, 0.0)
+            my = yz.sum(axis=0) / n
+            mx = xz.sum(axis=0) / n
+            dy = np.where(ok, yw - my[None, :], 0.0)
+            dx = np.where(ok, xw - mx[None, :], 0.0)
+            sxy = (dx * dy).sum(axis=0)
+            sxx = (dx * dx).sum(axis=0)
+            if beta_only:
+                v = np.where(sxx > 1e-18, sxy / np.where(sxx > 1e-18, sxx, 1.0), np.nan)
+                out[t] = np.where((cnt >= need) & (sxx > 1e-18), v, np.nan)
+            else:
+                slope = np.where(sxx > 1e-18, sxy / np.where(sxx > 1e-18, sxx, 1.0), 0.0)
+                intercept = my - slope * mx
+                resid = np.where(ok, yw - (intercept[None, :] + slope[None, :] * xw), 0.0)
+                sse = (resid ** 2).sum(axis=0)
+                denom = cnt - (2 if add_constant else 1) - ddof
+                with np.errstate(divide="ignore", invalid="ignore"):
+                    val = np.where((cnt >= need) & (denom > 0), np.sqrt(np.maximum(sse / np.maximum(denom, 1), 0.0)), np.nan)
+                if not add_constant:
+                    # without intercept: centred residuals are wrong formula; fall back below for rare case
+                    val = np.full(n_syms, np.nan)
+                out[t] = val
+        if add_constant or beta_only:
+            return out
+        out = np.full((n_days, n_syms), np.nan, dtype=np.float64)
     for t in range(w - 1, n_days):
         yw = y[t - w + 1 : t + 1]
         cw = [c[t - w + 1 : t + 1] for c in controls]

@@ -1,0 +1,145 @@
+[
+  {
+    "page_number": 2,
+    "source_text": "We find that stocks with high idiosyncratic volatility earn abysmally low returns. The quintile portfolio with the highest idiosyncratic volatility does not even earn an averagepositive total return,andthedifference in Fama-French(1993)alpha’sbetween quintile portfolios with the lowest and highest idiosyncratic risk is -1.31% per month.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Abstract",
+    "evidence_type": "result",
+    "extraction_method": "pdfplumber",
+    "note": "Abstract in 13 Aug 2003 working paper version",
+    "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 1,
+    "source_text": "The Cross-Section of V olatility and Expected Returns∗ Andrew Ang † Columbia University and NBER Robert J. Hodrick‡ Columbia University and NBER Yuhang Xing§ Rice University Xiaoyan Zhang¶ Cornell University First Version: 20 July, 2003 This Version: 13 August, 2003",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Title page",
+    "evidence_type": "version",
+    "extraction_method": "pdfplumber",
+    "note": "Confirms this local full text is the 13 August 2003 working paper version, not the published 2006 Journal of Finance version",
+    "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 20,
+    "source_text": "To measure idiosyncratic volatility for an individual stock, we run either a CAPM or Fama-",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "3.1 Estimating Idiosyncratic Volatility",
+    "evidence_type": "formula",
+    "extraction_method": "pdfplumber",
+    "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 20,
+    "source_text": "ri = αi +βi MKT +εi\nt MKT t t\nri = αi +βi MKT +βi SMB +βi HML +εi. (12)\nt MKT t SMB t HML t t\n(cid:112)\nHence, we measure idiosyncratic volatility ( var(εi)) relative to the CAPM or FF-3. Given\nt\nthefailureoftheCAPMtoexplaincross-sectionalreturnsandtheubiquity",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "3.1 Estimating Idiosyncratic Volatility",
+    "equation_number": "12",
+    "evidence_type": "equation",
+    "extraction_method": "pdfplumber",
+    "note": "OCR line splits of equation (12): r_i = alpha + beta_MKT MKT + beta_SMB SMB + beta_HML HML + eps",
+    "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 20,
+    "source_text": "For the 1/0/1 strategy, we simply sort stocks into quintile portfolios based on their level of idiosyncraticvolatilitycomputedusingdailyreturnsoverthepastmonth,andholdthesevalue-",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "3.1 Estimating Idiosyncratic Volatility",
+    "evidence_type": "methodology",
+    "extraction_method": "pdfplumber",
+    "note": "1/0/1 strategy: quintiles on daily IVOL over past month; value-weighted; hold 1 month; rebalance monthly (continued p.21 'weighted portfolios for 1 month...rebalanced each month')",
+    "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 21,
+    "source_text": "The difference in raw average returns between quintile 1 and 5 is a",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "3.2 Patterns in Average Returns for Volatility Risk",
+    "table_number": "8",
+    "evidence_type": "result",
+    "extraction_method": "pdfplumber",
+    "note": "continued on same page: 'very large-1.06% per month. Controlling for the CAPM (FF-3) model increases the difference in magnitude to -1.38% (-1.31%) per month.'",
+    "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 21,
+    "source_text": "very large-1.06% per month. Controlling for the CAPM (FF-3) model increases the difference",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "3.2 Patterns in Average Returns for Volatility Risk",
+    "table_number": "8",
+    "evidence_type": "result",
+    "extraction_method": "pdfplumber",
+    "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 21,
+    "source_text": "In particular, the average returns of quintile 5 are -1 basis point (-2 basis points) for idiosyncratic volatility relative to the CAPM (FF-3). Stocks with high idiosyncratic risk have abysmally low average returns.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "3.2 Patterns in Average Returns for Volatility Risk",
+    "table_number": "8",
+    "evidence_type": "result",
+    "extraction_method": "pdfplumber",
+    "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 21,
+    "source_text": "Table 8 reports average returns of total and idiosyncratic volatility sorted portfolios, using a 1/0/1 strategy.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "3.2 Patterns in Average Returns for Volatility Risk",
+    "table_number": "8",
+    "evidence_type": "table",
+    "extraction_method": "pdfplumber",
+    "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 22,
+    "source_text": "Second, illiquidity distortions among small stocks are pervasive, so we should control for liquidity.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "3.2 Patterns in Average Returns for Volatility Risk",
+    "evidence_type": "limitation",
+    "extraction_method": "pdfplumber",
+    "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 24,
+    "source_text": "ControllingforreturnsoverthepastmonthdoesnotremovetheverylowFF-3alphaofquintile 5 (-0.59% per month), and the 5-1 difference in alpha’s is still -0.66% per month, which is statistically significant at the 1% level.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "3.3 Robustness",
+    "evidence_type": "robustness",
+    "extraction_method": "pdfplumber",
+    "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 38,
+    "source_text": "ThesampleperiodisJuly1963toDecember 2000.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Table 9 notes",
+    "table_number": "9",
+    "evidence_type": "sample",
+    "extraction_method": "pdfplumber",
+    "note": "OCR spacing normalized; original PDF p.38 footnote to Table 9",
+    "document_version": "working_paper_preprint"
+  },
+  {
+    "page_number": 20,
+    "source_text": "Atmontht,wecomputeidiosyncratic volatilities from the regression (12) on daily data over an L month period from month t − L − M to month t − M.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "3.1 Estimating Idiosyncratic Volatility",
+    "evidence_type": "methodology",
+    "extraction_method": "pdfplumber",
+    "note": "L/M/N formation/wait/holding timing",
+    "document_version": "working_paper_preprint"
+  }
+]

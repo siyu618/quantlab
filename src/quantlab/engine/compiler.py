@@ -640,7 +640,11 @@ def compile_spec_v2(
         else:
             bkey = cache_key(
                 node_type="benchmark", operator_id="load_benchmark", operator_version="1",
-                effective_params={"name": bname, **bparams, "periods": period_signature, "universe": universe_signature, **({"execution": sp["execution"], "costs": sp["costs"], "portfolio": sp["portfolio"]} if bname in ("random_top_n", "tradable_equal_weight") else {})},
+                effective_params={
+                    "name": bname, **bparams, "periods": period_signature, "universe": universe_signature,
+                    **({"rebalance": str(sp["portfolio"]["rebalance"]), "rebalance_every_n": int(sp["portfolio"].get("rebalance_every_n", 5))} if bname == "theoretical_equal_weight" else {}),
+                    **({"execution": sp["execution"], "costs": sp["costs"], "portfolio": sp["portfolio"]} if bname in ("random_top_n", "tradable_equal_weight") else {}),
+                },
                 input_artifact_ids=[data_key], data_version=data_version,
                 code_fingerprint=component_fp["engine"], seed=int(bparams.get("seed", 0)) if "seed" in bparams else None,
             )

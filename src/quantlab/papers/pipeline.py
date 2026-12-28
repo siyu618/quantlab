@@ -168,7 +168,8 @@ def ensure_registered(store: Any, raw_spec: dict[str, Any], *, spec_path: str | 
     existing = ereg.get_spec_record(store, rid)
     if existing is None:
         return ereg.register_spec(store, norm, spec_path=spec_path)
-    if existing["spec_hash"] == ereg.sv2.spec_hash(norm):
+    stored_hash = existing.get("spec_hash") or existing.get("spec_hash_stored")
+    if stored_hash == ereg.sv2.spec_hash(norm):
         return ereg.register_spec(store, norm, spec_path=spec_path)
     # content changed: create an immutable next version explicitly
     raw2 = json.loads(json.dumps(raw_spec))

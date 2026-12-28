@@ -1143,7 +1143,10 @@ class ResearchExecutor:
                 for per in periods:
                     theo = independent_theoretical_ew(
                         self.store, parse_date(per["start"]), parse_date(per["end"]),
-                        markets=tuple(un["markets"]), min_listing_days=int(un["min_listing_days"]),
+                        markets=tuple(un["markets"]),
+                        rebalance=str(self.sp["portfolio"]["rebalance"]),
+                        rebalance_every_n=int(self.sp["portfolio"].get("rebalance_every_n", 5)),
+                        min_listing_days=int(un["min_listing_days"]),
                         max_listing_days=int(un.get("max_listing_days", 0)),
                         min_price=float(un.get("min_price", 0.0)),
                         min_avg_amount_20=float(un.get("min_avg_amount_20", 0.0)),

@@ -1,0 +1,1890 @@
+paper_id: jegadeesh_titman_1993
+study_slug: 001_jegadeesh_titman_1993
+title: Jegadeesh & Titman (1993) — Returns to Buying Winners and Selling Losers
+base_spec:
+  apiVersion: quantlab/v2
+  kind: Research
+  metadata:
+    id: placeholder
+    name: 001 Jegadeesh & Titman (1993) momentum — paper study
+    version: 1
+    description: Phase 5 paper study 001; EXPLORATORY cross-market A-share study; not original US market replication
+    tags:
+    - phase5
+    - paper_study
+    parent_research: null
+    created_at: '2026-12-28'
+  spec:
+    question: Paper research replication / cross-market study (see paper config).
+    hypothesis: See paper study config / understanding; pre-registered direction.
+    null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+    economic_rationale: See paper study config.
+    research_stage: EXPLORATORY
+    data:
+      dataset: stock_bars
+      version: dv_2718f96460ed
+      start: '2016-01-01'
+      end: '2025-12-31'
+      warmup_days: 500
+      markets:
+      - SH
+      - SZ
+      label_horizon: 5
+      adjustment: total_return
+      float_shares_overlay: true
+    universe:
+      markets:
+      - SH
+      - SZ
+      exclude_st: true
+      st_mode: research
+      exclude_suspended: true
+      exclude_zero_volume: true
+      min_listing_days: 250
+    features: {}
+    transformations: []
+    signals: {}
+    portfolio:
+      method: top_n
+      top_n: 30
+      quantile: 0.1
+      weighting: equal_weight
+      rebalance: monthly
+      max_weight: 0.1
+      cash_buffer: 0.01
+    execution:
+      initial_capital: 1000000.0
+      price: next_open
+      lot_size: 100
+      board_lot_rules: true
+      fill_model: open_full
+      max_participation: 0.1
+      lag_days: 1
+      limit_price_model: theoretical
+      delisted_policy: settle_last_close
+      delisted_haircut: 0.0
+    costs:
+      commission_rate: 0.0003
+      min_commission: 5.0
+      stamp_duty: historical
+      transfer_fee: historical
+      slippage_bps: 5.0
+      cost_multiplier: 1.0
+    benchmarks:
+    - theoretical_equal_weight
+    - csi500
+    experiments:
+      type: baseline
+      baseline: {}
+      variations: []
+      periods:
+      - name: full
+        start: '2016-01-01'
+        end: '2025-12-31'
+      - name: aligned
+        start: '2019-07-08'
+        end: '2025-12-31'
+    validation:
+      walk_forward:
+        enabled: false
+        train_years: 3
+        validation_months: 6
+        test_months: 6
+        step_months: 6
+        embargo_days: 5
+      purge: true
+      embargo_days: 5
+      truncation_test: true
+    statistics:
+    - rank_ic
+    - ic
+    - icir
+    - hac_t
+    - quantile_analysis
+    - annual_return
+    - sharpe
+    - max_drawdown
+    - turnover
+    - multiple_testing
+    attribution:
+      enabled: true
+      style_controls:
+      - log_market_cap
+      - amount_mean_20
+      - volatility_20
+      - momentum_20
+      - reversal_20
+      industry: true
+      rolling_months: 12
+    robustness: []
+    quality_gates:
+    - all
+    acceptance_criteria: []
+    rejection_criteria: []
+    resources:
+      max_experiments: 60
+      max_total_backtests: 200
+      threads: 1
+      memory_budget_mb: 0
+      timeout_seconds: 0
+      random_seed: 0
+      budget_policy: error
+    reporting:
+      formats:
+      - html
+      - markdown
+      - json
+      title: 001 Jegadeesh & Titman (1993) momentum — paper study
+      note: Phase 5 paper study 001; EXPLORATORY cross-market A-share study; not original US market replication
+specs:
+  original_method:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_001_jt1993_original
+      name: 001 JT1993 original-method rules (A-share, long-only decile)
+      version: 1
+      description: Phase 5 paper study 001; EXPLORATORY cross-market A-share study; not original US market replication
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        mom_12_1:
+          expr: pct_change(lag(close, 21), 252)
+          description: 12-month return skipping most recent month
+      transformations: []
+      signals:
+        primary:
+          feature: mom_12_1
+          direction: descending
+      portfolio:
+        method: quantile_select
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: baseline
+        baseline: {}
+        variations: []
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 001 JT1993 original-method rules (A-share, long-only decile)
+        note: 'Original JT 1993 rules (J=12-month formation, skip recent month, K=3-month holding, decile equal-weight) applied to A-share data; original US long-short
+          is NOT tradable locally: theoretical long-short is reported in methodology analyses; this engine run is long-only top decile (quantile_select 0.1) monthly.'
+  cross_market:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_001_jt1993_cross_market
+      name: 001 JT1993 A-share cross-market momentum (top50 monthly)
+      version: 1
+      description: Phase 5 paper study 001; EXPLORATORY cross-market A-share study; not original US market replication
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        mom_12_1:
+          expr: pct_change(lag(close, 21), 252)
+          description: 12-month return skipping most recent month
+      transformations: []
+      signals:
+        primary:
+          feature: mom_12_1
+          direction: descending
+      portfolio:
+        method: top_n
+        top_n: 50
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.05
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: baseline
+        baseline: {}
+        variations: []
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 001 JT1993 A-share cross-market momentum (top50 monthly)
+        note: 'Cross-market A-share adaptation: 12-1 momentum top50 equal-weight monthly long-only; original US results cannot be replicated (CROSS_MARKET_REPLICATION).'
+  tradable:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_001_jt1993_tradable
+      name: 001 JT1993 tradable-constraint momentum (top30 monthly)
+      version: 1
+      description: Phase 5 paper study 001; EXPLORATORY cross-market A-share study; not original US market replication
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        mom_12_1:
+          expr: pct_change(lag(close, 21), 252)
+          description: 12-month return skipping most recent month
+        ret_12:
+          expr: pct_change(close, 252)
+          description: 12-month formation return (252 trading days, no skip)
+        mom_6_1:
+          expr: pct_change(lag(close, 21), 126)
+          description: 6-month return skipping most recent month
+        ret_6:
+          expr: pct_change(close, 126)
+          description: 6-month formation return (126 trading days)
+      transformations: []
+      signals:
+        primary:
+          feature: mom_12_1
+          direction: descending
+      portfolio:
+        method: top_n
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      - random_top_n
+      experiments:
+        type: paired_comparison
+        baseline: {}
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+        variations:
+        - name: mom_12_0_noskip
+          overrides:
+            signals:
+              primary:
+                feature: ret_12
+                direction: descending
+        - name: mom_6_1
+          overrides:
+            signals:
+              primary:
+                feature: mom_6_1
+                direction: descending
+        - name: mom_6_0_noskip
+          overrides:
+            signals:
+              primary:
+                feature: ret_6
+                direction: descending
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 001 JT1993 tradable-constraint momentum (top30 monthly)
+        note: 'Tradable-constraint config: top30 equal-weight monthly, board lots/T+1/next-open/costs; paired comparison of skip-month vs no-skip and 6 vs 12 month
+          formation.'
+  robustness:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_001_jt1993_robustness
+      name: 001 JT1993 robustness grid (formation/neutralization)
+      version: 1
+      description: Phase 5 paper study 001; EXPLORATORY cross-market A-share study; not original US market replication
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        mom_3_1:
+          expr: pct_change(lag(close, 21), 63)
+          description: 3-month return skipping most recent month (JT skip-one-month analog)
+        mom_6_1:
+          expr: pct_change(lag(close, 21), 126)
+          description: 6-month return skipping most recent month
+        mom_9_1:
+          expr: pct_change(lag(close, 21), 189)
+          description: 9-month return skipping most recent month
+        mom_12_1:
+          expr: pct_change(lag(close, 21), 252)
+          description: 12-month return skipping most recent month
+        size_log:
+          expr: log(market_cap)
+        amt20:
+          expr: rolling_mean(amount, 20)
+      transformations:
+      - op: neutralize
+        input: mom_6_1
+        controls:
+        - size_log
+        - amt20
+        - industry
+        include_industry: true
+        output: mom_6_1_style
+        min_names: 50
+      - op: industry_neutralize
+        input: mom_6_1
+        output: mom_6_1_ind
+        min_names: 50
+      signals:
+        primary:
+          feature: mom_6_1
+          direction: descending
+      portfolio:
+        method: top_n
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: paired_comparison
+        baseline: {}
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+        variations:
+        - name: mom_3_1
+          overrides:
+            signals:
+              primary:
+                feature: mom_3_1
+                direction: descending
+        - name: mom_9_1
+          overrides:
+            signals:
+              primary:
+                feature: mom_9_1
+                direction: descending
+        - name: mom_12_1
+          overrides:
+            signals:
+              primary:
+                feature: mom_12_1
+                direction: descending
+        - name: mom_6_1_style
+          overrides:
+            signals:
+              primary:
+                feature: mom_6_1_style
+                direction: descending
+        - name: mom_6_1_ind
+          overrides:
+            signals:
+              primary:
+                feature: mom_6_1_ind
+                direction: descending
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 001 JT1993 robustness grid (formation/neutralization)
+        note: 'Robustness: formation periods 3/6/9/12, skip vs no-skip, size+amount+industry neutralized momentum; top30 monthly.'
+primary_variant: cross_market
+formulas:
+- formula_id: jt_momentum_formation
+  equation_number: text (Section I)
+  page_number: 5
+  evidence_ids:
+  - b6026b4dc055bc78
+  - ffa3e0c8832aef9e
+  math: 'Formation return R_i(t-J,t) = P_i,t / P_i,t-J - 1; signal at month t for skip s uses R_i(t-J-s, t-s); local daily analog: pct_change(lag(close, 21), n=252)
+    for J=12 months, s=1 month (21 trading days ≈ 1 month).'
+  quantlab_expression: pct_change(lag(close, 21), n=252)
+  variables:
+  - paper_symbol: R_i(t-J,t)
+    quantlab_field: close
+    definition: total-return adjusted close used for price relatives
+    units: CNY adjusted
+    adjustment: total_return
+    available_at: close of formation day t
+    mapping_note: month approximated by 21 trading days; 252-day formation
+  - paper_symbol: J (months)
+    quantlab_field: n (trading days)
+    definition: formation window in trading days
+    units: trading days
+    available_at: close t
+    mapping_note: J months -> 21*J days; skip 1 month -> lag 21
+  units_notes: returns are decimal fractions; rolling windows are trading-day based (calendar-month exact formation handled in generic paper methods using month-end
+    closes)
+  timing_notes: signal uses closes up to t; execution next open by engine
+  assumptions:
+  - 21 trading days ≈ 1 month for the expression-based engine config; methodology analyses use exact calendar month-end closes
+  hand_example:
+    inputs:
+      close:
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.5
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+      - 1.0
+    expected:
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.0
+    - 0.5
+    note: 'Hand-checkable: close=1 everywhere except day 273=1.5; 12-1 dollar return = close[t-21]/close[t-273]-1 (0 until t=293, 0.5 at t=294)'
+- formula_id: jt_overlapping_portfolio_return
+  equation_number: text (Section I/II)
+  page_number: 5
+  evidence_ids:
+  - d20c91a1cad5ee67
+  - b6026b4dc055bc78
+  math: Each month t rank stocks on past J-month return into 10 equal-weight deciles; strategy holds K overlapping monthly cohorts (formed in months t-K+1..t); return
+    = average cohort return; winner-minus-loser = top decile minus bottom decile.
+  quantlab_expression: null
+  capability_gap_reason: overlapping multi-cohort decile long-short is not a single factor expression; implemented generically in engine.paper_methods.overlapping_analysis
+    (monthly cohorts, theoretical long-short) rather than as Spec V2 expression
+  variables:
+  - paper_symbol: winner/loser decile
+    quantlab_field: quantile_group 1..10
+    definition: ascending past-return decile 1..10
+    units: group id
+    available_at: formation month end
+  capability_gaps:
+  - missing: overlapping_portfolios theoretical long-short is computed by paper_methods (generic operator), not by a single Spec V2 expression
+understanding:
+  fields:
+    basic_info:
+      value: 'Narasimhan Jegadeesh & Sheridan Titman (1993), ''Returns to Buying Winners and Selling Losers: Implications for Stock Market Efficiency'', Journal of
+        Finance 48(1):65-91, DOI 10.1111/j.1540-6261.1993.tb04702.x'
+      status: VERIFIED
+      evidence_ids:
+      - 989c2bcd9269dda3
+      - 7472378859c74e71
+      notes: Local PDF is a 28-page JSTOR scan hosted on a university course page; PDF page 1 is JSTOR cover; article pages 65-91 map to PDF pages 2-28
+    research_question:
+      value: Do strategies buying past winners and selling past losers earn significant positive returns over 3- to 12-month holding periods?
+      status: VERIFIED
+      evidence_ids:
+      - 989c2bcd9269dda3
+      notes: from abstract
+    economic_rationale:
+      value: 'Tests market efficiency: price over/under-reaction to information; profitable relative-strength strategies would indicate inefficiency; article also
+        tests systematic risk and delayed reaction explanations'
+      status: EXTRACTED
+      evidence_ids:
+      - 989c2bcd9269dda3
+      - 7472378859c74e71
+      notes: abstract + introduction; exact mechanism tested in Sections III-IV
+    hypotheses:
+      value: Relative-strength (momentum) strategies earn positive zero-cost returns over 3-12 month horizons
+      status: VERIFIED
+      evidence_ids:
+      - 989c2bcd9269dda3
+      notes: H1 as stated in abstract
+    null_hypothesis:
+      value: Past-return-sorted winner-minus-loser portfolios earn zero abnormal return
+      status: INFERRED
+      evidence_ids:
+      - 989c2bcd9269dda3
+      notes: Null implied by efficient-market interpretation; not stated verbatim as a single sentence
+    market:
+      value: 'United States: NYSE and AMEX stocks (CRSP daily returns file)'
+      status: VERIFIED
+      evidence_ids:
+      - 614b1b7077a858bb
+      - e573c7ba6a48f7f0
+      notes: p.4/5
+    universe:
+      value: All NYSE/AMEX stocks with available returns data in the J months preceding portfolio formation (no explicit size filter found in extracted Section II)
+      status: VERIFIED
+      evidence_ids:
+      - 29741be5115cb66e
+      notes: p.6; CRSP daily returns; NASDAQ not mentioned as included
+    sample_period:
+      value: January 1965 to December 1989 (portfolio returns); CRSP daily data July 1962-December 1989
+      status: VERIFIED
+      evidence_ids:
+      - 3f5e82555830b0ef
+      - e573c7ba6a48f7f0
+      notes: Table I sample period p.70; footnote 4 p.69
+    data_sources:
+      value: CRSP daily returns file (stocks); monthly returns obtained by compounding daily returns; CRSP size/book? not in extracted sections for main test
+      status: VERIFIED
+      evidence_ids:
+      - e573c7ba6a48f7f0
+      notes: p.68-69
+    filters:
+      value: Stocks require available returns in the J months preceding formation; other exclusions not specified in extracted Section II
+      status: EXTRACTED
+      evidence_ids:
+      - 29741be5115cb66e
+      notes: null
+    factor_definitions:
+      value: Past J-month relative strength (J=3,6,9,12 months) with optional 1-week skip between formation and holding
+      status: VERIFIED
+      evidence_ids:
+      - 7014bc6298630733
+      - ffa3e0c8832aef9e
+      notes: p.68
+    original_formulas:
+      value: Formation return over past J months; 10 equal-weight decile portfolios; zero-cost winner minus loser; overlapping K-month holding periods (see formulas
+        jt_momentum_formation and jt_overlapping_portfolio_return)
+      status: VERIFIED
+      evidence_ids:
+      - ffa3e0c8832aef9e
+      - d20c91a1cad5ee67
+      - b6026b4dc055bc78
+      notes: null
+    variable_explanations:
+      value: J = formation period (months), K = holding period (months), buy = top past-return decile, sell = bottom decile, equal weight
+      status: VERIFIED
+      evidence_ids:
+      - ffa3e0c8832aef9e
+      - 7472378859c74e71
+      notes: Table I caption clarifies buy=highest past return decile, sell=lowest; note p.68 text has an apparent top/bottom 'losers/winners' wording inconsistency
+        resolved by the caption and return magnitudes
+    units:
+      value: Monthly decimal returns (Table I values e.g. 0.0095 = 0.95% per month); t-statistics in parentheses
+      status: VERIFIED
+      evidence_ids:
+      - 7472378859c74e71
+      - 677c148ff22dcf22
+      notes: Table I
+    windows:
+      value: J ∈ {3,6,9,12} months; K ∈ {3,6,9,12} months; 1-week skip variant
+      status: VERIFIED
+      evidence_ids:
+      - ffa3e0c8832aef9e
+      - 7014bc6298630733
+      notes: '32 strategies: 16 no skip + 16 skip-one-week'
+    information_availability:
+      value: Past returns measured through formation date; skip-week portfolios formed 1 week after lagged returns measured; returns realized during subsequent K
+        months
+      status: VERIFIED
+      evidence_ids:
+      - 7014bc6298630733
+      - d20c91a1cad5ee67
+      notes: p.68-70
+    sorting:
+      value: At beginning of each month t stocks ranked in ascending order on past J-month returns
+      status: VERIFIED
+      evidence_ids:
+      - ffa3e0c8832aef9e
+      notes: p.68
+    grouping:
+      value: Ten equal-count decile portfolios; equal weight within decile
+      status: VERIFIED
+      evidence_ids:
+      - b6026b4dc055bc78
+      notes: p.68
+    portfolio_construction:
+      value: Equal-weight decile portfolios; buy winner (top) decile, sell loser (bottom) decile; zero-cost long-short; rebalanced monthly (buy-and-hold checked and
+        similar, only rebalanced reported)
+      status: VERIFIED
+      evidence_ids:
+      - b6026b4dc055bc78
+      - ffa3e0c8832aef9e
+      notes: p.68; Table I caption p.70
+    holding_period:
+      value: K months (3,6,9,12) with overlapping cohorts simultaneously held
+      status: VERIFIED
+      evidence_ids:
+      - d20c91a1cad5ee67
+      notes: p.68
+    rebalance_frequency:
+      value: Monthly (portfolios rebalanced monthly to equal weights; one cohort initiated/closed each month)
+      status: VERIFIED
+      evidence_ids:
+      - d20c91a1cad5ee67
+      - ffa3e0c8832aef9e
+      notes: p.68
+    long_short_definition:
+      value: Zero-cost winner-minus-loser (buy top decile, sell bottom decile), t-statistics reported
+      status: VERIFIED
+      evidence_ids:
+      - b6026b4dc055bc78
+      - 7472378859c74e71
+      notes: null
+    costs:
+      value: Not explicitly modeled in main Table I returns; paper reports decile portfolio returns and t-stats without transaction costs in extracted sections
+      status: MISSING
+      evidence_ids: []
+      notes: No cost model found in extracted pages 1-7; do not assume zero costs for tradable claim
+    risk_adjustment:
+      value: Section III decomposes profits using factor models; Table II reports post-ranking betas and size; abstract states profitability not due to systematic
+        risk or delayed reaction; exact risk-adjustment tables not fully transcribed
+      status: AMBIGUOUS
+      evidence_ids:
+      - 989c2bcd9269dda3
+      notes: risk decomposition details beyond abstract not verified in this evidence set
+    regression:
+      value: Not a regression-based cross-section test in main Table I; factor-model decomposition in Section III (not fully extracted)
+      status: AMBIGUOUS
+      evidence_ids: []
+      notes: see Section III p.71+
+    statistical_tests:
+      value: Average monthly returns with t-statistics in parentheses for each strategy; 32 strategies considered (Bonferroni note)
+      status: VERIFIED
+      evidence_ids:
+      - 7472378859c74e71
+      - 9daf82944553037b
+      notes: p.69
+    original_main_results:
+      value: All 32 zero-cost strategies positive; most successful 12/3 skip-week yields 1.49%/month (t=4.28) and no-skip 1.31%/month (t=3.74); 6-month formation
+        about 1%/month; 6/6 no-skip 0.95%/month (t=3.07), skip 1.10% (t=3.61)
+      status: VERIFIED
+      evidence_ids:
+      - 9daf82944553037b
+      - b7e3844724812065
+      - 677c148ff22dcf22
+      - d2d96224d0bb90cb
+      - 7472378859c74e71
+      notes: null
+    robustness:
+      value: 32 strategies across formation/holding lengths and 1-week skip; buy-and-hold vs monthly rebalanced similar; profit decomposition and post-formation years
+        discussed (partly outside verified evidence)
+      status: AMBIGUOUS
+      evidence_ids:
+      - 7472378859c74e71
+      - 989c2bcd9269dda3
+      notes: main grid verified in Table I
+    paper_limitations:
+      value: Original sample US 1965-1989; no transaction-cost-adjusted main result in extracted Table I; paper notes first-year abnormal returns partly dissipate
+        over following two years (abstract)
+      status: EXTRACTED
+      evidence_ids:
+      - 989c2bcd9269dda3
+      notes: limitations inferred from abstract/sample, not a dedicated limitations section
+    local_replication_prerequisites:
+      value: A-share daily bars + adjusted close 2016-2025, PIT universe, monthly rebalance; original US long-short not tradable in long-only A-share engine -> theoretical
+        long-short separate
+      status: INFERRED
+      evidence_ids:
+      - 989c2bcd9269dda3
+      notes: agent prerequisite assessment for local replication
+  replication_assumptions:
+  - Month approximated as 21 trading days in Spec V2 expressions; generic paper methods use exact calendar month-end closes
+  - Local A-share monthly equal-weight cohort returns rebalanced monthly within cohort are an approximation to buy-and-hold (paper reports both are similar)
+  - Engine long-only runs approximate only the winner leg; winner-minus-loser theoretical spread is computed separately
+planning:
+  long_short: true
+  data_version: dv_2718f96460ed
+  dimensions:
+    universe:
+      status: APPROXIMATE
+      detail: US NYSE/AMEX CRSP universe vs local PIT SH/SZ universe
+    sample_length:
+      status: APPROXIMATE
+      detail: paper 1965-1989 vs local 2016-2025 (about 10 years); aligned 2019-07..2025-12
+    frequency:
+      status: APPROXIMATE
+      detail: paper calendar-month rebalance; engine expression config approximates months by 21 trading days; methods use exact month ends
+    short_capability:
+      status: PROXY
+      detail: paper long-short; local long-only -> theoretical long-short reported separately from tradable long-only
+    formula_support:
+      status: PROXY
+      detail: overlapping long-short computed generically by paper_methods; expression config approximates monthly windows with trading days
+  notes: 'CROSS_MARKET_REPLICATION: A-share tests of JT momentum; never claim original US result replicated.'
+comparison:
+  original_results:
+  - id: jt_12_3_skip
+    label: 12-month formation / 3-month holding skip-1-week winner-minus-loser mean monthly return
+    value: 0.0149
+    unit: decimal/month
+    period: 1965-1989
+    table_number: '1'
+    page_number: 7
+    evidence_ids:
+    - 9daf82944553037b
+    - d2d96224d0bb90cb
+  - id: jt_12_3_noskip
+    label: 12-month formation / 3-month holding no-skip mean monthly return
+    value: 0.0131
+    unit: decimal/month
+    period: 1965-1989
+    table_number: '1'
+    page_number: 7
+    evidence_ids:
+    - 9daf82944553037b
+    - d2d96224d0bb90cb
+  - id: jt_6_6_skip
+    label: 6-month formation / 6-month holding skip-1-week mean monthly return
+    value: 0.011
+    unit: decimal/month
+    period: 1965-1989
+    table_number: '1'
+    page_number: 7
+    evidence_ids:
+    - 677c148ff22dcf22
+    - b7e3844724812065
+  - id: jt_6_6_noskip
+    label: 6-month formation / 6-month holding no-skip mean monthly return
+    value: 0.0095
+    unit: decimal/month
+    period: 1965-1989
+    table_number: '1'
+    page_number: 7
+    evidence_ids:
+    - 677c148ff22dcf22
+    - b7e3844724812065
+  comparisons:
+  - id: jt_cmp_12_3_skip_sign
+    paper_claim_id: jt_12_3_skip
+    local_source: methods:cross_market:analyses.jt_grid.grid.J12_K3_S1.long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Compare sign of local A-share 12-month/3-month skip-1-month decile theoretical long-short mean monthly return with paper positive 1.49%/month; cross-market,
+      not original replication
+  - id: jt_cmp_6_6_noskip_sign
+    paper_claim_id: jt_6_6_noskip
+    local_source: methods:cross_market:analyses.jt_grid.grid.J6_K6_S0.long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Compare sign of local A-share 6/6 no-skip decile theoretical long-short mean monthly return
+factors:
+- name: momentum_12_1
+  datasets:
+  - close
+  - adj_factors
+  - stock_dividends
+  evidence_ids:
+  - ffa3e0c8832aef9e
+  - 7014bc6298630733
+- name: momentum_6_1
+  datasets:
+  - close
+  evidence_ids:
+  - ffa3e0c8832aef9e
+relations:
+- src: jegadeesh_titman_1993
+  src_type: Paper
+  rel: EXTENDS
+  dst: jegadeesh_1990
+  dst_type: Paper
+  claim_type: original_paper
+  note: JT 1993 cites Jegadeesh (1990) short-term reversals and extends to 3-12 month horizons
+contradictions: []
+methodology:
+  data:
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  expressions:
+    size_log: log(market_cap)
+    amt20: rolling_mean(amount, 20)
+    vol20: rolling_std(daily_return, 20)
+    mom_12_1: pct_change(lag(close, 21), 252)
+    mom_6_1: pct_change(lag(close, 21), 126)
+  analyses:
+  - id: jt_grid
+    type: overlapping_long_short
+    signal: formation_return
+    formation_months:
+    - 3
+    - 6
+    - 9
+    - 12
+    holding_months:
+    - 3
+    - 6
+    - 9
+    - 12
+    skip_months:
+    - 0
+    - 1
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    rolling_window_months: 24
+  - id: mom_12_1_sort
+    type: univariate_sort
+    signal: mom_12_1
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: fama_macbeth_mom
+    type: fama_macbeth
+    variables:
+    - mom_12_1
+    controls:
+    - size_log
+    - amt20
+    industry: true
+    hac_lag: 4
+    standardize: rank
+    min_names: 50
+  - id: bivariate_mom_size
+    type: bivariate_sort
+    signal: mom_12_1
+    control: size_log
+    kind: conditional
+    n_quantiles: 5
+    n_control_groups: 5
+    direction: high_long
+    min_names: 50
+    hac_lag: 4
+standardized_methodology:
+  data:
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  expressions:
+    mom_12_1: pct_change(lag(close, 21), 252)
+    small_cap: negate(log(market_cap))
+  analyses:
+  - id: std_momentum_12_1
+    type: univariate_sort
+    signal: mom_12_1
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: std_small_cap
+    type: univariate_sort
+    signal: small_cap
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+standardized_factors:
+- factor: medium_momentum_12_1
+  analysis_id: std_momentum_12_1
+  engine_variant: cross_market
+  engine_feature: mom_12_1
+- factor: small_cap
+  analysis_id: std_small_cap
+standardized_methodology_aligned:
+  analyses:
+  - direction: high_long
+    hac_lag: 1
+    id: std_momentum_12_1
+    min_names: 50
+    n_quantiles: 10
+    signal: mom_12_1
+    type: univariate_sort
+  - direction: high_long
+    hac_lag: 1
+    id: std_small_cap
+    min_names: 50
+    n_quantiles: 10
+    signal: small_cap
+    type: univariate_sort
+  data:
+    end: '2025-12-31'
+    float_shares_overlay: true
+    start: '2019-07-08'
+    warmup_days: 500
+  expressions:
+    mom_12_1: pct_change(lag(close, 21), 252)
+    small_cap: negate(log(market_cap))
+  universe:
+    exclude_st: true
+    exclude_suspended: true
+    exclude_zero_volume: true
+    markets:
+    - SH
+    - SZ
+    min_listing_days: 250
+    st_mode: research

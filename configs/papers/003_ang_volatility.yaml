@@ -1,0 +1,1440 @@
+paper_id: ang_hodrick_xing_zhang_2006
+study_slug: 003_ang_volatility
+title: Ang, Hodrick, Xing & Zhang (2006; local 2003 working paper) — The Cross-Section of Volatility and Expected Returns
+base_spec:
+  apiVersion: quantlab/v2
+  kind: Research
+  metadata:
+    id: placeholder
+    name: 003 Ang-Hodrick-Xing-Zhang volatility paper study
+    version: 1
+    description: Phase 5 paper study 003; 2003 working paper version (Rice author page) of Ang et al. (2006 JF); EXPLORATORY cross-market A-share study; FF-3 factors
+      unavailable -> market-model proxy declared
+    tags:
+    - phase5
+    - paper_study
+    parent_research: null
+    created_at: '2026-12-28'
+  spec:
+    question: Paper research replication / cross-market study (see paper config).
+    hypothesis: See paper study config / understanding; pre-registered direction.
+    null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+    economic_rationale: See paper study config.
+    research_stage: EXPLORATORY
+    data:
+      dataset: stock_bars
+      version: dv_2718f96460ed
+      start: '2016-01-01'
+      end: '2025-12-31'
+      warmup_days: 500
+      markets:
+      - SH
+      - SZ
+      label_horizon: 5
+      adjustment: total_return
+      float_shares_overlay: true
+    universe:
+      markets:
+      - SH
+      - SZ
+      exclude_st: true
+      st_mode: research
+      exclude_suspended: true
+      exclude_zero_volume: true
+      min_listing_days: 250
+    features: {}
+    transformations: []
+    signals: {}
+    portfolio:
+      method: top_n
+      top_n: 30
+      quantile: 0.1
+      weighting: equal_weight
+      rebalance: monthly
+      max_weight: 0.1
+      cash_buffer: 0.01
+    execution:
+      initial_capital: 1000000.0
+      price: next_open
+      lot_size: 100
+      board_lot_rules: true
+      fill_model: open_full
+      max_participation: 0.1
+      lag_days: 1
+      limit_price_model: theoretical
+      delisted_policy: settle_last_close
+      delisted_haircut: 0.0
+    costs:
+      commission_rate: 0.0003
+      min_commission: 5.0
+      stamp_duty: historical
+      transfer_fee: historical
+      slippage_bps: 5.0
+      cost_multiplier: 1.0
+    benchmarks:
+    - theoretical_equal_weight
+    - csi500
+    experiments:
+      type: baseline
+      baseline: {}
+      variations: []
+      periods:
+      - name: full
+        start: '2016-01-01'
+        end: '2025-12-31'
+      - name: aligned
+        start: '2019-07-08'
+        end: '2025-12-31'
+    validation:
+      walk_forward:
+        enabled: false
+        train_years: 3
+        validation_months: 6
+        test_months: 6
+        step_months: 6
+        embargo_days: 5
+      purge: true
+      embargo_days: 5
+      truncation_test: true
+    statistics:
+    - rank_ic
+    - ic
+    - icir
+    - hac_t
+    - quantile_analysis
+    - annual_return
+    - sharpe
+    - max_drawdown
+    - turnover
+    - multiple_testing
+    attribution:
+      enabled: true
+      style_controls:
+      - log_market_cap
+      - amount_mean_20
+      - volatility_20
+      - momentum_20
+      - reversal_20
+      industry: true
+      rolling_months: 12
+    robustness: []
+    quality_gates:
+    - all
+    acceptance_criteria: []
+    rejection_criteria: []
+    resources:
+      max_experiments: 60
+      max_total_backtests: 200
+      threads: 1
+      memory_budget_mb: 0
+      timeout_seconds: 0
+      random_seed: 0
+      budget_policy: error
+    reporting:
+      formats:
+      - html
+      - markdown
+      - json
+      title: 003 Ang-Hodrick-Xing-Zhang volatility paper study
+      note: Phase 5 paper study 003; 2003 working paper version (Rice author page) of Ang et al. (2006 JF); EXPLORATORY cross-market A-share study; FF-3 factors unavailable
+        -> market-model proxy declared
+specs:
+  original_method:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_003_ang_original
+      name: 003 Ang et al. original-method design (A-share, total-vol decile)
+      version: 1
+      description: Phase 5 paper study 003; 2003 working paper version (Rice author page) of Ang et al. (2006 JF); EXPLORATORY cross-market A-share study; FF-3 factors
+        unavailable -> market-model proxy declared
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        vol_21:
+          expr: rolling_std(daily_return, 21)
+      transformations: []
+      signals:
+        primary:
+          feature: vol_21
+          direction: ascending
+      portfolio:
+        method: quantile_select
+        top_n: 30
+        quantile: 0.2
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: baseline
+        baseline: {}
+        variations: []
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 003 Ang et al. original-method design (A-share, total-vol decile)
+        note: Original 1/0/1 quintile value-weighted design approximated by monthly quantile_select top decile long-only ascending volatility on A-shares; value weighting
+          unavailable in engine -> equal weight; FF-3 unavailable; NOT original replication.
+  cross_market:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_003_ang_cross_market
+      name: 003 Ang et al. A-share cross-market IVOL proxy (top50 monthly)
+      version: 1
+      description: Phase 5 paper study 003; 2003 working paper version (Rice author page) of Ang et al. (2006 JF); EXPLORATORY cross-market A-share study; FF-3 factors
+        unavailable -> market-model proxy declared
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        ivol_capm_21:
+          expr: rolling_residual_std(daily_return, market_return, window=21)
+          description: 'Idiosyncratic volatility proxy: 21-day rolling residual std from 1-factor market model using local equal-weight market_return field (FF-3
+            unavailable)'
+      transformations: []
+      signals:
+        primary:
+          feature: ivol_capm_21
+          direction: ascending
+      portfolio:
+        method: top_n
+        top_n: 50
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.05
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: baseline
+        baseline: {}
+        variations: []
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 003 Ang et al. A-share cross-market IVOL proxy (top50 monthly)
+        note: 'Cross-market A-share adaptation: 21-day market-model residual volatility proxy top50 equal-weight monthly long-only; FF-3 factors unavailable (declared
+          data gap).'
+  tradable:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_003_ang_tradable
+      name: 003 Ang et al. tradable-constraint volatility (top30 monthly)
+      version: 1
+      description: Phase 5 paper study 003; 2003 working paper version (Rice author page) of Ang et al. (2006 JF); EXPLORATORY cross-market A-share study; FF-3 factors
+        unavailable -> market-model proxy declared
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        ivol_capm_21:
+          expr: rolling_residual_std(daily_return, market_return, window=21)
+          description: 'Idiosyncratic volatility proxy: 21-day rolling residual std from 1-factor market model using local equal-weight market_return field (FF-3
+            unavailable)'
+        vol_21:
+          expr: rolling_std(daily_return, 21)
+        ivol_capm_60:
+          expr: rolling_residual_std(daily_return, market_return, window=60)
+        size_log:
+          expr: log(market_cap)
+        amt20:
+          expr: rolling_mean(amount, 20)
+      transformations:
+      - op: neutralize
+        input: ivol_capm_21
+        controls:
+        - size_log
+        - amt20
+        - industry
+        include_industry: true
+        output: ivol_capm_21_style
+        min_names: 50
+      signals:
+        primary:
+          feature: ivol_capm_21
+          direction: ascending
+      portfolio:
+        method: top_n
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      - random_top_n
+      experiments:
+        type: paired_comparison
+        baseline: {}
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+        variations:
+        - name: vol_21_total
+          overrides:
+            signals:
+              primary:
+                feature: vol_21
+                direction: ascending
+        - name: ivol_capm_21_style
+          overrides:
+            signals:
+              primary:
+                feature: ivol_capm_21_style
+                direction: ascending
+        - name: ivol_capm_60
+          overrides:
+            signals:
+              primary:
+                feature: ivol_capm_60
+                direction: ascending
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 003 Ang et al. tradable-constraint volatility (top30 monthly)
+        note: 'Tradable-constraint config: top30 equal-weight monthly low-volatility / low-IVOL proxy with style-neutral comparison.'
+  robustness:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_003_ang_robustness
+      name: 003 Ang et al. robustness grid (total vs idiosyncratic vol, windows, neutralization)
+      version: 1
+      description: Phase 5 paper study 003; 2003 working paper version (Rice author page) of Ang et al. (2006 JF); EXPLORATORY cross-market A-share study; FF-3 factors
+        unavailable -> market-model proxy declared
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        vol_21:
+          expr: rolling_std(daily_return, 21)
+        vol_60:
+          expr: rolling_std(daily_return, 60)
+        ivol_capm_21:
+          expr: rolling_residual_std(daily_return, market_return, window=21)
+          description: 'Idiosyncratic volatility proxy: 21-day rolling residual std from 1-factor market model using local equal-weight market_return field (FF-3
+            unavailable)'
+        ivol_capm_120:
+          expr: rolling_residual_std(daily_return, market_return, window=120)
+        size_log:
+          expr: log(market_cap)
+        amt20:
+          expr: rolling_mean(amount, 20)
+      transformations:
+      - op: neutralize
+        input: vol_21
+        controls:
+        - size_log
+        - amt20
+        - industry
+        include_industry: true
+        output: vol_21_style
+        min_names: 50
+      - op: industry_neutralize
+        input: ivol_capm_21
+        output: ivol_capm_21_ind
+        min_names: 50
+      signals:
+        primary:
+          feature: ivol_capm_21
+          direction: ascending
+      portfolio:
+        method: top_n
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: paired_comparison
+        baseline: {}
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+        variations:
+        - name: vol_60
+          overrides:
+            signals:
+              primary:
+                feature: vol_60
+                direction: ascending
+        - name: ivol_capm_120
+          overrides:
+            signals:
+              primary:
+                feature: ivol_capm_120
+                direction: ascending
+        - name: vol_21_style
+          overrides:
+            signals:
+              primary:
+                feature: vol_21_style
+                direction: ascending
+        - name: ivol_capm_21_ind
+          overrides:
+            signals:
+              primary:
+                feature: ivol_capm_21_ind
+                direction: ascending
+        - name: vol_21_total
+          overrides:
+            signals:
+              primary:
+                feature: vol_21
+                direction: ascending
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 003 Ang et al. robustness grid (total vs idiosyncratic vol, windows, neutralization)
+        note: 'Robustness: total vs residual vol, 21/60/120-day windows, size/amount/industry neutralized; top30 monthly.'
+primary_variant: cross_market
+formulas:
+- formula_id: ang_total_volatility
+  equation_number: text (volatility measures)
+  page_number: 8
+  evidence_ids:
+  - 1a9ba1e35b521c23
+  math: 'Total volatility: sample standard deviation of daily returns over the formation window (paper uses daily volatility measures; total volatility sort uses
+    volatility of daily returns).'
+  quantlab_expression: rolling_std(daily_return, 21)
+  variables:
+  - paper_symbol: sigma_i
+    quantlab_field: daily_return
+    definition: daily stock return
+    units: fraction
+    available_at: close of day t
+    adjustment: total_return
+  units_notes: daily returns as decimal fractions; annualization is sqrt(252) scaling for display only
+  timing_notes: trailing 21-trading-day window ending at close t; 1/0/1 strategy uses past month daily returns
+  assumptions:
+  - 21 trading days approximates the paper's 1-month formation window
+  hand_example:
+    inputs:
+      daily_return:
+      - 0.01
+      - -0.01
+      - 0.01
+      - -0.01
+      - 0.01
+      - -0.01
+      - 0.01
+      - -0.01
+      - 0.01
+      - -0.01
+      - 0.01
+      - -0.01
+      - 0.01
+      - -0.01
+      - 0.01
+      - -0.01
+      - 0.01
+      - -0.01
+      - 0.01
+      - -0.01
+      - 0.01
+      - -0.01
+      - 0.01
+      - -0.01
+    expected:
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - 0.01023532631438318
+    - 0.01023532631438318
+    - 0.01023532631438318
+    - 0.01023532631438318
+    note: alternating +1%/-1% daily returns; rolling sample std (ddof=1) over 21 observations from day 21 onward
+- formula_id: ang_ivol_ff3_proxy
+  equation_number: '12'
+  page_number: 20
+  evidence_ids:
+  - a77dca84999c9fc1
+  - 1a9ba1e35b521c23
+  math: 'Original FF-3: r_i,t = alpha_i + beta_MKT MKT_t + beta_SMB SMB_t + beta_HML HML_t + eps_i,t; IVOL = sqrt(var(eps_i,t)) estimated from daily returns over
+    past month (1/0/1). LOCAL APPROXIMATION: 1-factor market model with local equal-weight market_return field; SMB/HML factors unavailable.'
+  quantlab_expression: rolling_residual_std(daily_return, market_return, window=21)
+  variables:
+  - paper_symbol: r_i,t
+    quantlab_field: daily_return
+    units: fraction
+    available_at: close t
+    adjustment: total_return
+  - paper_symbol: MKT_t, SMB_t, HML_t
+    quantlab_field: market_return (only MKT proxy)
+    definition: local equal-weight cross-sectional mean daily return as single market factor
+    units: fraction
+    available_at: close t
+    mapping_note: SMB and HML Fama-French factors are NOT available in the warehouse; FF-3 IVOL cannot be computed exactly -> data gap declared
+  units_notes: residual std in decimal daily return units
+  timing_notes: trailing 21-trading-day daily regression per stock, with intercept; no look-ahead
+  capability_gaps:
+  - missing: Fama-French SMB and HML daily factor returns (FF-3 model)
+  - missing: VIX / aggregate volatility innovation factor (exposure tests unavailable; no options/VIX data)
+  assumptions:
+  - Local market_return is an equal-weight A-share proxy, not the CRSP value-weighted market or Fama-French MKT
+  - Value-weighted quintile portfolios approximated by equal-weight long-only engine portfolios; theoretical long-short computed separately
+  hand_example:
+    inputs:
+      daily_return:
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 1.0
+      market_return:
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+      - 0.0
+    expected:
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - 0.0
+    - 0.23002185311411807
+    note: 'At t=20 all residuals 0; at t=21 window has twenty zeros and one 1.0 with constant x=0: residual SS=20/21, denom=21-2-1=18 -> std=sqrt((20/21)/18)'
+understanding:
+  fields:
+    basic_info:
+      value: Andrew Ang, Robert J. Hodrick, Yuhang Xing, Xiaoyan Zhang, 'The Cross-Section of Volatility and Expected Returns', local full text is the 13 August 2003
+        working paper version hosted on Rice University co-author page; published in Journal of Finance 2006, 61(1):259-299, DOI 10.1111/j.1540-6261.2006.00836.x
+        (NBER WP 10852)
+      status: VERIFIED
+      evidence_ids:
+      - eb2df32159f65a50
+      notes: version confirmed p.1 of local PDF; page/equation numbers refer to 2003 working paper PDF
+    research_question:
+      value: How is volatility risk—both aggregate market volatility and individual idiosyncratic volatility—priced in the cross-section of expected stock returns?
+      status: VERIFIED
+      evidence_ids:
+      - 1f80a6546bc8955b
+      notes: null
+    economic_rationale:
+      value: Aggregate volatility innovations are a priced risk factor (negative price of risk); idiosyncratic volatility should not earn a premium in complete markets,
+        yet high-IVOL stocks earn abysmally low returns
+      status: VERIFIED
+      evidence_ids:
+      - 1f80a6546bc8955b
+      notes: null
+    hypotheses:
+      value: High sensitivity to aggregate volatility innovations predicts low returns; high idiosyncratic volatility stocks have low average returns/negative alphas
+      status: VERIFIED
+      evidence_ids:
+      - 1f80a6546bc8955b
+      notes: null
+    null_hypothesis:
+      value: Volatility (total/idiosyncratic/aggregate) exposure is unrelated to cross-sectional expected returns
+      status: INFERRED
+      evidence_ids:
+      - 1f80a6546bc8955b
+      notes: null
+    market:
+      value: 'United States: CRSP stocks (NYSE/AMEX/NASDAQ in cross-section; robustness uses NYSE only); Compustat for FF-3/BT factors'
+      status: EXTRACTED
+      evidence_ids:
+      - e1908dfc5cfb3b2a
+      - 7afd96acb4889204
+      notes: null
+    universe:
+      value: US common stocks with daily returns and FF-3 factor regressions; robustness restricts to NYSE and size/book-to-market groups; exact filters not fully
+        extracted
+      status: AMBIGUOUS
+      evidence_ids:
+      - 7afd96acb4889204
+      - 234a9b10364147f2
+      notes: null
+    sample_period:
+      value: July 1963 to December 2000 for cross-sectional volatility tests (Table 8/9/10 notes); VIX-based aggregate volatility tests use January 1986 to December
+        2000
+      status: VERIFIED
+      evidence_ids:
+      - e1908dfc5cfb3b2a
+      notes: null
+    data_sources:
+      value: CRSP daily returns, Fama-French (1993) factors, VIX index (CBOE), Compustat/CRSP size and book-to-market; CRSP equal/liquidity/volume controls
+      status: EXTRACTED
+      evidence_ids:
+      - 1a9ba1e35b521c23
+      - 7afd96acb4889204
+      notes: null
+    filters:
+      value: 'Requires valid daily returns and factor regression data; robustness: NYSE-only, size/BT groups, liquidity/volume controls, momentum control; exact exclusions
+        not fully extracted'
+      status: AMBIGUOUS
+      evidence_ids:
+      - 7afd96acb4889204
+      - 234a9b10364147f2
+      notes: null
+    factor_definitions:
+      value: Total volatility, CAPM idiosyncratic volatility, FF-3 idiosyncratic volatility (residual std from daily FF-3 regression), aggregate volatility exposure
+        beta to volatility innovations (VIX/SVOL/RVOL)
+      status: VERIFIED
+      evidence_ids:
+      - 1a9ba1e35b521c23
+      - a77dca84999c9fc1
+      notes: null
+    original_formulas:
+      value: 'Equation (12): r_i = alpha_i + beta_MKT MKT + beta_SMB SMB + beta_HML HML + eps_i; IVOL = sqrt(var(eps_i)); L/M/N timing'
+      status: VERIFIED
+      evidence_ids:
+      - a77dca84999c9fc1
+      - 71aa7f5bfd3e05c2
+      notes: null
+    variable_explanations:
+      value: r_i daily stock return; MKT/SMB/HML Fama-French factors; eps residual; L formation months, M waiting months, N holding months; IVOL standard deviation
+        of residuals
+      status: VERIFIED
+      evidence_ids:
+      - a77dca84999c9fc1
+      - 71aa7f5bfd3e05c2
+      notes: null
+    units:
+      value: Daily returns and factor returns in decimal; annualized volatility reported in percent; portfolio returns/alpha in percent per month
+      status: VERIFIED
+      evidence_ids:
+      - 1f80a6546bc8955b
+      - 033ce2cc407beabc
+      notes: null
+    windows:
+      value: '1/0/1 strategy: L=1 month formation (daily returns past month), M=0 waiting, N=1 month holding; robustness 12/1/6 etc; local 21/60/120-day windows'
+      status: VERIFIED
+      evidence_ids:
+      - 71aa7f5bfd3e05c2
+      - bbdc30f9f3f978bb
+      notes: null
+    information_availability:
+      value: Idiosyncratic volatilities at month t estimated from daily data over months t-L-M to t-M (strictly lagged; no look-ahead)
+      status: VERIFIED
+      evidence_ids:
+      - 71aa7f5bfd3e05c2
+      notes: null
+    sorting:
+      value: Sort stocks into quintile portfolios based on level of idiosyncratic volatility (also total volatility and volatility-exposure sorts)
+      status: VERIFIED
+      evidence_ids:
+      - bbdc30f9f3f978bb
+      notes: null
+    grouping:
+      value: Quintile portfolios (5 groups); L/M/N portfolios value-weighted; 1/0/1 quintiles rebalanced monthly
+      status: VERIFIED
+      evidence_ids:
+      - bbdc30f9f3f978bb
+      - 71aa7f5bfd3e05c2
+      notes: null
+    portfolio_construction:
+      value: Value-weighted portfolios (quintiles); L/M/N portfolios are simple average of N overlapping value-weighted portfolios; local engine long-only equal-weight
+        approximation noted
+      status: VERIFIED
+      evidence_ids:
+      - bbdc30f9f3f978bb
+      - 71aa7f5bfd3e05c2
+      notes: null
+    holding_period:
+      value: N=1 month holding for main 1/0/1 strategy; portfolio held one month then rebalanced
+      status: VERIFIED
+      evidence_ids:
+      - bbdc30f9f3f978bb
+      notes: null
+    rebalance_frequency:
+      value: Monthly rebalanced (portfolios rebalanced each month)
+      status: VERIFIED
+      evidence_ids:
+      - bbdc30f9f3f978bb
+      notes: null
+    long_short_definition:
+      value: Quintile 1 (low IVOL) minus quintile 5 (high IVOL) spread and FF-3 alphas; high minus low spread reported as negative (e.g., 5-1 raw -1.06%/month)
+      status: VERIFIED
+      evidence_ids:
+      - 3b7ab1cab31ccfb9
+      - 033ce2cc407beabc
+      notes: null
+    costs:
+      value: No transaction cost model in extracted sections; results are gross returns/alphas
+      status: MISSING
+      evidence_ids: []
+      notes: costs not discussed in extracted methodology
+    risk_adjustment:
+      value: CAPM and Fama-French (1993) 3-factor alphas; also FF-3 + volatility factor; Newey-West robust t-statistics noted in tables
+      status: VERIFIED
+      evidence_ids:
+      - 1f80a6546bc8955b
+      - 033ce2cc407beabc
+      - 234a9b10364147f2
+      notes: null
+    regression:
+      value: Time-series FF-3/CAPM regressions for alphas; cross-sectional sorts; daily time-series regression (12) for IVOL estimation
+      status: VERIFIED
+      evidence_ids:
+      - a77dca84999c9fc1
+      - 033ce2cc407beabc
+      notes: null
+    statistical_tests:
+      value: Portfolio alpha spreads with t-statistics; raw average returns; robustness across NYSE/size/BT/liquidity/momentum/analyst dispersion; Fama-MacBeth not
+        extracted in verified pages
+      status: EXTRACTED
+      evidence_ids:
+      - 033ce2cc407beabc
+      - 234a9b10364147f2
+      notes: null
+    original_main_results:
+      value: High IVOL stocks earn abysmally low returns; FF-3 quintile 5 average return -0.02%/month; raw 5-1 difference -1.06%/month; CAPM/FF-3 alpha spread -1.38%/-1.31%
+        per month; total-vol quintile 1 to 5 raw spread -0.97%/month; momentum-controlled 5-1 alpha -0.66%/month
+      status: VERIFIED
+      evidence_ids:
+      - 1f80a6546bc8955b
+      - c4d38a5c16851cde
+      - 033ce2cc407beabc
+      - 3b7ab1cab31ccfb9
+      - 234a9b10364147f2
+      notes: 'Sign convention: paper Table 10/11 footnote defines reported ''5-1'' spread as portfolio 5 (high IVOL) minus portfolio 1 (low IVOL); abstract/p.21 wording
+        ''between quintile 1 and 5'' is read with that convention. Local comparison inverts local low-minus-high to match.'
+    robustness:
+      value: NYSE-only 5-1 alpha -0.66%; size/BT controlled spreads; liquidity/volume controls; momentum control 5-1 alpha -0.66%; analyst dispersion reduces but
+        does not eliminate effect
+      status: EXTRACTED
+      evidence_ids:
+      - 234a9b10364147f2
+      - 7afd96acb4889204
+      notes: null
+    paper_limitations:
+      value: High IVOL quintile is small stocks (~1.9% of market) and illiquid; authors address size/BT/liquidity/momentum controls; local full text is 2003 working
+        paper version differing from 2006 published version
+      status: EXTRACTED
+      evidence_ids:
+      - 7afd96acb4889204
+      - eb2df32159f65a50
+      notes: null
+    local_replication_prerequisites:
+      value: Requires daily returns, market and size/value factors (FF-3 unavailable locally) and VIX/aggregate volatility data (unavailable); local uses 1-factor
+        market proxy and total-volatility comparison only; declared data gap
+      status: INFERRED
+      evidence_ids:
+      - a77dca84999c9fc1
+      notes: agent prerequisite assessment
+  replication_assumptions:
+  - Local full text is the 2003 working paper, not the published 2006 JF version; evidence page numbers refer to the working paper PDF
+  - FF-3 SMB/HML and VIX/aggregate volatility data unavailable; local IVOL uses 1-factor market model residual std with equal-weight market_return proxy; value-weighted
+    portfolios approximated by equal-weight local engine; not exact replication
+planning:
+  long_short: true
+  uses_ml_model: false
+  data_version: dv_2718f96460ed
+  dimensions:
+    paper_market:
+      status: APPROXIMATE
+      detail: US CRSP paper vs local A-share SH/SZ (cross-market)
+    formula_support:
+      status: PROXY
+      detail: FF-3 IVOL approximated by 1-factor market model residual std; SMB/HML and VIX factors unavailable (data gap)
+    financial_coverage:
+      status: UNAVAILABLE
+      detail: Fama-French factor returns and VIX/aggregate volatility data unavailable in warehouse
+    industry_classification:
+      status: APPROXIMATE
+      detail: US FF-3/size/BT controls approximated with PIT CSRC industry + local market cap/amount
+    short_capability:
+      status: PROXY
+      detail: paper quintile long-short spreads; local engine long-only -> theoretical long-short separate
+  notes: CROSS_MARKET_REPLICATION using 2003 working paper version; IVOL is a declared proxy (market model); never claim exact FF-3 IVOL replication.
+comparison:
+  original_results:
+  - id: ang_ff3_alpha_spread
+    label: FF-3 alpha spread '5-1' (highest-IVOL quintile 5 minus lowest quintile 1; Table 8/10 convention), reported -1.31%/month
+    value: -1.31
+    unit: percent/month
+    period: 1963-07..2000-12
+    table_number: '8'
+    page_number: 21
+    evidence_ids:
+    - 1f80a6546bc8955b
+    - 033ce2cc407beabc
+    - 9dab63404549d9b5
+    note: As reported in abstract and p.21; Table 10 footnote defines '5-1' as portfolio 5 minus portfolio 1 (high IVOL underperforms)
+  - id: ang_raw_spread
+    label: Raw average return difference '5-1' (highest-IVOL quintile 5 minus lowest quintile 1), -1.06%/month
+    value: -1.06
+    unit: percent/month
+    period: 1963-07..2000-12
+    table_number: '8'
+    page_number: 21
+    evidence_ids:
+    - 3b7ab1cab31ccfb9
+    - 033ce2cc407beabc
+    - 9dab63404549d9b5
+    note: As reported p.21 ('between quintile 1 and 5 is a very large -1.06% per month'); Table 10 convention shows 5-1 = portfolio 5 minus 1
+  - id: ang_total_vol_spread
+    label: Total volatility quintile '5-1' raw average return spread (highest minus lowest), reported -0.97%/month
+    value: -0.97
+    unit: percent/month
+    period: 1963-07..2000-12
+    table_number: '8'
+    page_number: 21
+    evidence_ids:
+    - c4d38a5c16851cde
+    - 9dab63404549d9b5
+    note: p.21 states spread between quintiles 1 and 5 is -0.97% per month; 5-1 convention = high minus low
+  - id: ang_q5_return
+    label: FF-3 IVOL quintile 5 average return
+    value: -0.02
+    unit: percent/month
+    period: 1963-07..2000-12
+    table_number: '8'
+    page_number: 21
+    evidence_ids:
+    - c4d38a5c16851cde
+  comparisons:
+  - id: ang_cmp_total_vol_sign
+    paper_claim_id: ang_total_vol_spread
+    local_source: methods:cross_market:analyses.vol_total_sort.result.long_short.mean_monthly
+    rule:
+      kind: sign
+      invert_local: true
+    note: Local low-minus-high total-vol spread (low_long direction -> long lowest vol minus highest vol) vs paper total-vol quintile 1 minus 5 negative -0.97%/month;
+      local decimal/month; sign agreement only ; local low_long direction is low-minus-high, inverted to match paper 5-1 (high-minus-low) convention; Table 10 footnote
+      verifies 5-1 direction
+  - id: ang_cmp_ivol_sign
+    paper_claim_id: ang_raw_spread
+    local_source: methods:cross_market:analyses.ivol_proxy_sort.result.long_short.mean_monthly
+    rule:
+      kind: sign
+      invert_local: true
+    note: Local low-minus-high IVOL proxy spread vs paper raw -1.06%/month; local uses 1-factor market-model proxy and equal-weight sort, not FF-3/value-weighted
+      replication ; local low_long direction is low-minus-high, inverted to match paper 5-1 (high-minus-low) convention; Table 10 footnote verifies 5-1 direction
+factors:
+- name: low_volatility_21
+  datasets:
+  - close
+  - adj_factors
+  - stock_dividends
+  evidence_ids:
+  - 1a9ba1e35b521c23
+- name: ivol_market_model_21
+  datasets:
+  - close
+  - adj_factors
+  - stock_dividends
+  evidence_ids:
+  - a77dca84999c9fc1
+  notes: proxy; FF-3 factors unavailable
+relations:
+- src: ang_hodrick_xing_zhang_2006
+  src_type: Paper
+  rel: RELATED_TO
+  dst: Ang et al. low-volatility anomaly / high idiosyncratic volatility puzzle
+  dst_type: ResearchQuestion
+  claim_type: original_paper
+contradictions: []
+methodology:
+  data:
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  expressions:
+    vol_21: rolling_std(daily_return, 21)
+    ivol_capm_21: rolling_residual_std(daily_return, market_return, window=21)
+    size_log: log(market_cap)
+    amt20: rolling_mean(amount, 20)
+  analyses:
+  - id: vol_total_sort
+    type: univariate_sort
+    signal: vol_21
+    n_quantiles: 5
+    direction: low_long
+    min_names: 50
+    hac_lag: 1
+  - id: ivol_proxy_sort
+    type: univariate_sort
+    signal: ivol_capm_21
+    n_quantiles: 5
+    direction: low_long
+    min_names: 50
+    hac_lag: 1
+  - id: fama_macbeth_ivol
+    type: fama_macbeth
+    variables:
+    - ivol_capm_21
+    - vol_21
+    controls:
+    - size_log
+    - amt20
+    industry: true
+    hac_lag: 4
+    standardize: rank
+    min_names: 50
+  - id: bivariate_ivol_size
+    type: bivariate_sort
+    signal: ivol_capm_21
+    control: size_log
+    kind: conditional
+    n_quantiles: 5
+    n_control_groups: 5
+    direction: low_long
+    min_names: 50
+    hac_lag: 4
+standardized_methodology:
+  data:
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  expressions:
+    vol_21: rolling_std(daily_return, 21)
+    ivol_capm_21: rolling_residual_std(daily_return, market_return, window=21)
+  analyses:
+  - id: std_low_vol
+    type: univariate_sort
+    signal: vol_21
+    n_quantiles: 10
+    direction: low_long
+    min_names: 50
+    hac_lag: 1
+  - id: std_ivol_proxy
+    type: univariate_sort
+    signal: ivol_capm_21
+    n_quantiles: 10
+    direction: low_long
+    min_names: 50
+    hac_lag: 1
+standardized_factors:
+- factor: low_volatility_21
+  analysis_id: std_low_vol
+  engine_variant: original_method
+  engine_feature: vol_21
+- factor: ivol_market_model_21_proxy
+  analysis_id: std_ivol_proxy
+  engine_variant: cross_market
+  engine_feature: ivol_capm_21
+standardized_methodology_aligned:
+  analyses:
+  - direction: low_long
+    hac_lag: 1
+    id: std_low_vol
+    min_names: 50
+    n_quantiles: 10
+    signal: vol_21
+    type: univariate_sort
+  - direction: low_long
+    hac_lag: 1
+    id: std_ivol_proxy
+    min_names: 50
+    n_quantiles: 10
+    signal: ivol_capm_21
+    type: univariate_sort
+  data:
+    end: '2025-12-31'
+    float_shares_overlay: true
+    start: '2019-07-08'
+    warmup_days: 500
+  expressions:
+    ivol_capm_21: rolling_residual_std(daily_return, market_return, window=21)
+    vol_21: rolling_std(daily_return, 21)
+  universe:
+    exclude_st: true
+    exclude_suspended: true
+    exclude_zero_volume: true
+    markets:
+    - SH
+    - SZ
+    min_listing_days: 250
+    st_mode: research

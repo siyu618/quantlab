@@ -723,24 +723,36 @@ def run_methodology(
             results["analyses"][aid] = {"type": atype, "signal": sig_cfg, "control": ctl_cfg, "kind": res["kind"], "result": res}
         elif atype == "fama_macbeth":
             exposures: dict[str, np.ndarray] = {}
-            for v in a.get("variables") or []:
+
+            def _exposure(v: Any, aid_: str = aid) -> tuple[str, np.ndarray]:
+                if isinstance(v, dict) and v.get("kind") == "monthly_lag":
+                    return str(v["name"]), shift_signal(mret, int(v.get("lag", 1)) - 1)
                 if isinstance(v, dict) and v.get("kind") == "formation_return":
-                    exposures[str(v["name"])] = formation_return_signal(close_me, int(v.get("months", 12)), int(v.get("skip", 0)))
-                elif isinstance(v, str):
+                    return str(v["name"]), formation_return_signal(close_me, int(v.get("months", 12)), int(v.get("skip", 0)))
+                if isinstance(v, str):
                     if v not in monthly_expr:
-                        raise KeyError(f"analysis {aid}: unknown variable expression {v!r}")
-                    exposures[v] = monthly_expr[v]
-                else:
-                    raise ValueError(f"analysis {aid}: invalid variable {v!r}")
+                        raise KeyError(f"analysis {aid_}: unknown variable expression {v!r}")
+                    return v, monthly_expr[v]
+                raise ValueError(f"analysis {aid_}: invalid variable {v!r}")
+
+            for v in a.get("variables") or []:
+                nm, arr = _exposure(v)
+                exposures[nm] = arr
+
             for c in a.get("controls") or []:
-                if isinstance(c, dict) and c.get("kind") == "formation_return":
-                    exposures[str(c["name"])] = formation_return_signal(close_me, int(c.get("months", 12)), int(c.get("skip", 0)))
-                elif isinstance(c, str):
-                    if c not in monthly_expr:
-                        raise KeyError(f"analysis {aid}: unknown control expression {c!r}")
-                    exposures[c] = monthly_expr[c]
-                else:
-                    raise ValueError(f"analysis {aid}: invalid control {c!r}")
+                if isinstance(c, str) and c in ("log_market_cap", "market_cap", "amount_mean_20", "volatility_20", "reversal_20", "momentum_20"):
+                    # allow canonical field/factor names directly as controls
+                    from quantlab.engine.expressions import evaluate_dense, normalize_expression
+                    if c == "log_market_cap":
+                        arr = np.asarray(ctx.field("log_market_cap"), dtype=np.float64)[np.asarray(me_rows, dtype=np.int64)]
+                    elif c == "market_cap":
+                        arr = np.asarray(ctx.field("market_cap"), dtype=np.float64)[np.asarray(me_rows, dtype=np.int64)]
+                    else:
+                        arr = np.asarray(evaluate_dense(normalize_expression(f"existing_factor(factor=\"{c}\")"), panel), dtype=np.float64)[np.asarray(me_rows, dtype=np.int64)]
+                    exposures[c] = arr
+                    continue
+                nm, arr = _exposure(c)
+                exposures[nm] = arr
             ind = None
             if a.get("industry", False):
                 ind = panel.industry_code[np.asarray(me_rows, dtype=np.int64)].astype(np.float64) if me_rows else None

@@ -1,0 +1,119 @@
+[
+  {
+    "page_number": 4,
+    "source_text": "The illiquidity of stock j on day d is measured by ILLIQ =",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "2 Construction of the Illiquid-Minus-Liquid Factor",
+    "evidence_type": "formula",
+    "extraction_method": "pdfplumber",
+    "note": "continued: '|return|/dollarvolume andisaveragedovera12-monthperiodthatendsin Novemberofeachyear y.'; PDF p.4 = journal p.206",
+    "document_version": "published"
+  },
+  {
+    "page_number": 4,
+    "source_text": "isusedtoanalyzestockreturns inyear y+1,asinAmihud(2002).",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "2 Construction of the Illiquid-Minus-Liquid Factor",
+    "evidence_type": "methodology",
+    "extraction_method": "pdfplumber",
+    "document_version": "published"
+  },
+  {
+    "page_number": 4,
+    "source_text": "IncalculatingannualILLIQ values,Idelete stock–dayswithanegativeprice,8 atradingvolumeoflessthan100shares,or a return of less than −100% and I delete the highest daily value of ILLIQ in eachyear.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "2 Construction of the Illiquid-Minus-Liquid Factor",
+    "evidence_type": "filters",
+    "extraction_method": "pdfplumber",
+    "document_version": "published"
+  },
+  {
+    "page_number": 4,
+    "source_text": "Astockisincludedif,duringthe12-monthperiod,itspriceisbetween $5and$1,000andithasmorethan200daysofvalidreturnandvolumedata.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "2 Construction of the Illiquid-Minus-Liquid Factor",
+    "evidence_type": "filters",
+    "extraction_method": "pdfplumber",
+    "document_version": "published"
+  },
+  {
+    "page_number": 4,
+    "source_text": "StocksaresortedonSD j,y−1 intothreeportfoliosand,withineachvolatilityport- folio, they are sorted by ILLIQ j,y−1 into five portfolios, resulting in 15 (3×5) portfolios.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "2 Construction of the Illiquid-Minus-Liquid Factor",
+    "evidence_type": "portfolio_construction",
+    "extraction_method": "pdfplumber",
+    "document_version": "published"
+  },
+  {
+    "page_number": 5,
+    "source_text": "Ithencalculatethemonthly weightedaverage returnforeachportfoliousingthecapitalizationsoftheprevious month as weights.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "2 Construction of the Illiquid-Minus-Liquid Factor",
+    "evidence_type": "portfolio_construction",
+    "extraction_method": "pdfplumber",
+    "document_version": "published"
+  },
+  {
+    "page_number": 5,
+    "source_text": "Finally, IML istheaverageofthereturns of",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "2 Construction of the Illiquid-Minus-Liquid Factor",
+    "evidence_type": "definition",
+    "extraction_method": "pdfplumber",
+    "document_version": "published"
+  },
+  {
+    "page_number": 5,
+    "source_text": "Table1presentsestimatedstatisticsofIMLfortwo periods: PeriodI,1964to1997 (408months)istheperiodstudiedinmy2002articleandPeriodII,1998to2017 (240months),extendstheanalysisuntilthepresent.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "3 The Risk-Adjusted Premium on IML",
+    "table_number": "1",
+    "evidence_type": "sample",
+    "extraction_method": "pdfplumber",
+    "document_version": "published"
+  },
+  {
+    "page_number": 6,
+    "source_text": "Mean 0.635(4.47) 0.430(2.14)",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Table 1 Panel A",
+    "table_number": "1",
+    "evidence_type": "result",
+    "extraction_method": "pdfplumber",
+    "note": "Period I 1964-1997 vs Period II 1998-2017 IML mean monthly return (%) with t-statistics; table OCR spacing normalized",
+    "document_version": "published"
+  },
+  {
+    "page_number": 6,
+    "source_text": "alpha is 0.372% with t = 3.80 for Period I and 0.403% with t = 3.12 for Pe-",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "3 The Risk-Adjusted Premium on IML",
+    "table_number": "1",
+    "evidence_type": "result",
+    "extraction_method": "pdfplumber",
+    "document_version": "published"
+  },
+  {
+    "page_number": 6,
+    "source_text": "Table1:EstimatesofRisk-AdjustedReturnsonanIlliquid-Minus-Liquid(IML)Portfolio.",
+    "verification_status": "VERIFIED",
+    "confidence": "high",
+    "section": "Table 1",
+    "table_number": "1",
+    "evidence_type": "table",
+    "extraction_method": "pdfplumber",
+    "note": "Table 1 caption; Panel B2 Alpha 0.372(3.80) / 0.403(3.12); Panel A Mean 0.635(4.47)/0.430(2.14)",
+    "document_version": "published"
+  }
+]

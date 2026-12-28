@@ -93,20 +93,28 @@ def build_feasibility(
         gaps = [t for t in trans if t.get("status") == "CAPABILITY_GAP"]
         invalid = [t for t in trans if t.get("status") == "INVALID_EVIDENCE"]
         failed = [v for v in vals if v.get("status") == "FAIL"]
-        if gaps:
-            dims["formula_support"] = _dimension_norm("formula_support", "UNAVAILABLE", f"{len(gaps)} formula(s) cannot be expressed with current operators/fields: {[g.get('formula_id') for g in gaps]}")
-            dims["fields"] = _dimension_norm("fields", "UNAVAILABLE", "required fields/operators unavailable for at least one core formula")
+        if gaps and len(gaps) == len(trans):
+            dims["formula_support"] = _dimension_norm("formula_support", "UNAVAILABLE", f"all {len(gaps)} formula(s) cannot be expressed with current operators/fields: {[g.get('formula_id') for g in gaps]}")
+            dims["fields"] = _dimension_norm("fields", "UNAVAILABLE", "required fields/operators unavailable for every core formula")
+        elif gaps:
+            translated_n = len(trans) - len(gaps)
+            dims["formula_support"] = _dimension_norm("formula_support", "PROXY", f"{translated_n} formula(s) translated; {len(gaps)} formula(s) not single expressions (gap declared): {[g.get('formula_id') for g in gaps]}")
+            dims["fields"] = _dimension_norm("fields", "EXACT", "required fields mapped for translated formulas; remaining gaps recorded in capability_gap_report")
         elif failed:
             dims["formula_support"] = _dimension_norm("formula_support", "PROXY", f"{len(failed)} formula validation(s) failed or partial: {[v.get('formula_id') for v in failed]}")
         elif invalid:
             dims["formula_support"] = _dimension_norm("formula_support", "APPROXIMATE", f"{len(invalid)} formula(s) lack valid evidence")
         else:
-            exact_ok = all((v.get("status") == "PASS") for v in vals) and bool(vals)
-            dims["formula_support"] = _dimension_norm(
-                "formula_support", "EXACT" if exact_ok else "APPROXIMATE",
-                "all formulas translated and validated against independent reference" if exact_ok else "formulas translated; some reference/hand checks partial",
-            )
-            dims["fields"] = _dimension_norm("fields", "EXACT" if exact_ok else "APPROXIMATE", "required fields mapped to canonical QuantLab fields" if exact_ok else "fields mapped; reference validation partial")
+            approx_reasons = [g for t in trans for g in (t.get("capability_gaps") or [])]
+            exact_ok = all((v.get("status") == "PASS") for v in vals) and bool(vals) and not approx_reasons
+            if approx_reasons:
+                dims["formula_support"] = _dimension_norm("formula_support", "PROXY", f"formula(s) approximated / capability gaps declared: {[g.get('missing') for g in approx_reasons][:4]}")
+            else:
+                dims["formula_support"] = _dimension_norm(
+                    "formula_support", "EXACT" if exact_ok else "APPROXIMATE",
+                    "all formulas translated and validated against independent reference" if exact_ok else "formulas translated; some reference/hand checks partial",
+                )
+            dims["fields"] = _dimension_norm("fields", "EXACT" if exact_ok else "APPROXIMATE", "required fields mapped to canonical QuantLab fields" if exact_ok else "fields mapped; reference validation partial or proxy declared")
     elif plan_cfg.get("requires_formulas", True):
         dims["formula_support"] = _dimension_norm("formula_support", "UNAVAILABLE", "no translated formulas with evidence supplied")
         dims["fields"] = _dimension_norm("fields", "UNAVAILABLE", "no formula evidence")

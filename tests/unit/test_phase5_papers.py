@@ -233,7 +233,7 @@ def test_formula_translation_reference_signs_units_truncation_and_gaps(tmp_path:
     bad_val = validate_formula(tr, hand_example={"inputs": {"close": [100.0, 110.0, 121.0]}, "expected": [None, None, 0.99]})
     assert bad_val["tests"]["hand_example"]["status"] == "FAIL" and bad_val["status"] == "FAIL"
     # independent reference vs engine on synthetic arrays + truncation
-    panel = MutationSyntheticProvider()
+    MutationSyntheticProvider()
     days, syms = 120, 6
     rng = np.random.default_rng(3)
     close = np.full((days, syms), np.nan)
@@ -425,7 +425,7 @@ def _synthetic_study(tmp_path: Path) -> tuple[DataStore, MutationSyntheticProvid
     raw["spec"]["data"]["start"] = prov.dates[300].isoformat()
     raw["spec"]["data"]["end"] = prov.dates[-1].isoformat()
     base = {"apiVersion": "quantlab/v2", "kind": "Research", "metadata": raw["metadata"], "spec": raw["spec"]}
-    study_cfg = {
+    {
         "paper_id": "synth_paper",
         "study_slug": "phase5_synth_test",
         "title": "Synthetic Paper Study (TEST DATA)",
@@ -483,7 +483,7 @@ def test_end_to_end_paper_pipeline_report_reproduce_kb_dashboard(tmp_path: Path)
                                            "source_text": "Decile 10 0.03 0.04", "verification_status": "VERIFIED"})
     # fix hand example for rolling_std(window=3)
     days = [0.01, -0.01, 0.02, 0.0, -0.02]
-    exp3 = [None, None, float(np.std(days[:3], ddof=1)), float(np.std(days[1:4], ddof=1)), float(np.std(days[2:5], ddof=1))]
+    [None, None, float(np.std(days[:3], ddof=1)), float(np.std(days[1:4], ddof=1)), float(np.std(days[2:5], ddof=1))]
     study_cfg = {
         "paper_id": "synth_paper",
         "study_slug": "phase5_synth_test",

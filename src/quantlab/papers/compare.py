@@ -52,10 +52,12 @@ def _compare_value(paper_value: Any, local_value: Any, rule: dict[str, Any]) -> 
     if not (math.isfinite(pv) and math.isfinite(lv)):
         return {"status": "INCONCLUSIVE", "reason": "non-finite values"}
     if kind == "sign":
+        if bool(rule.get("invert_local")):
+            lv = -lv
         if pv == 0 or lv == 0:
             return {"status": "INCONCLUSIVE", "reason": "zero value"}
         same = (pv > 0) == (lv > 0)
-        return {"status": "SUPPORTS" if same else "CONTRADICTS", "reason": f"paper sign={'+' if pv > 0 else '-'} local sign={'+' if lv > 0 else '-'} ({rule.get('note') or 'sign agreement'})"}
+        return {"status": "SUPPORTS" if same else "CONTRADICTS", "reason": f"paper sign={'+' if pv > 0 else '-'} local sign={'+' if lv > 0 else '-'}{' (local inverted to match paper 5-1 convention)' if rule.get('invert_local') else ''} ({rule.get('note') or 'sign agreement'})"}
     if kind == "direction_with_threshold":
         thr = float(rule.get("threshold", 0.0))
         paper_sign = 1 if pv > 0 else (-1 if pv < 0 else 0)
@@ -286,7 +288,8 @@ def cross_paper_table(paper_records: list[dict[str, Any]]) -> dict[str, Any]:
         })
         if r.get("series"):
             s = np.asarray([np.nan if v is None else float(v) for v in r["series"]], dtype=np.float64)
-            series_map[str(r.get("paper_id"))] = s
+            key = f"{r.get('paper_id')}::{r.get('factor')}" if r.get("factor") else str(r.get("paper_id"))
+            series_map[key] = s
     # pairwise monthly long-short return correlations (aligned by position only if same length; else prefix)
     corr: dict[str, dict[str, float | None]] = {}
     ids = sorted(series_map)

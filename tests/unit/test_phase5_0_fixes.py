@@ -619,3 +619,30 @@ def test_multiperiod_benchmark_cv_and_matched_random_seed_names(tmp_path: Path):
     }
     assert mr_summary["randomized_matched_sampling_seed0"]["seed"] == 0
     assert mr_summary["randomized_matched_sampling_seed1"]["seed"] == 1
+
+
+def test_monthly_rebalance_benchmark_cache_key_and_cross_validation(tmp_path: Path):
+    """Independent theoretical EW depends on rebalance frequency; cache key must include it."""
+    from quantlab.engine.expander import apply_overrides
+    from quantlab.engine.spec_v2 import validate_spec_v2
+
+    env = _simple_env(tmp_path)
+    base = validate_spec_v2(mutation_spec(env["provider"]) | {"spec": {**mutation_spec(env["provider"])["spec"], "data": {**mutation_spec(env["provider"])["spec"]["data"], "version": env["dv"]}}})
+    monthly = apply_overrides(base, {"portfolio": {"rebalance": "monthly", "top_n": 20}})
+    weekly = apply_overrides(base, {"portfolio": {"rebalance": "weekly", "top_n": 20}})
+    for name, spec in (("monthly", monthly), ("weekly", weekly)):
+        plan, res = _run(env, spec)
+        bnode = next(n for n in plan["nodes"] if n["node_id"].startswith("benchmark.theoretical_equal_weight"))
+        gate = env["lineage"].get_content(res["artifact_ids"]["validation.quality_gate"])
+        bv = next(c for c in gate["checks"] if c["check_id"] == "benchmark_validity")
+        assert bv["evidence"]["cross_validation_status_by_period"]["full"] == "PASS", bv
+        theo = env["lineage"].get_content(res["artifact_ids"][bnode["node_id"]])
+        assert theo["periods"]["full"]["metrics"].get("n_rebalances") is not None
+        if name == "monthly":
+            monthly_key = bnode["cache_key"]
+            monthly_aid = res["artifact_ids"][bnode["node_id"]]
+        else:
+            weekly_key = bnode["cache_key"]
+            weekly_aid = res["artifact_ids"][bnode["node_id"]]
+    assert monthly_key != weekly_key
+    assert monthly_aid != weekly_aid

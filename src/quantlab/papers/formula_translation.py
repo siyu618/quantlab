@@ -123,55 +123,75 @@ def _ref_neutralize(x: np.ndarray, controls: list[np.ndarray], kw: dict[str, Any
 
 
 def _ref_rolling(x: np.ndarray, op: str, w: int, min_obs: int, *, ddof: int = 1, y: np.ndarray | None = None) -> np.ndarray:
+    """Independent trailing rolling operations (vectorised over symbols per day)."""
     n_days, n_syms = x.shape
-    out = np.full((n_days, n_syms), np.nan)
+    out = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+    import warnings as _w
+
     for t in range(w - 1, n_days):
         xw = x[t - w + 1: t + 1]
-        yw = y[t - w + 1: t + 1] if y is not None else None
-        for c in range(n_syms):
-            xv = xw[:, c]
-            ok = np.isfinite(xv)
-            if yw is not None:
-                ok &= np.isfinite(yw[:, c])
-            n_ok = int(ok.sum())
-            if n_ok < min_obs:
-                continue
-            vals = xv[ok]
-            if op == "rolling_mean":
-                out[t, c] = float(np.mean(vals))
-            elif op == "rolling_sum":
-                out[t, c] = float(np.sum(vals))
-            elif op == "rolling_std":
-                if n_ok > ddof:
-                    out[t, c] = float(np.std(vals, ddof=ddof))
-            elif op == "rolling_min":
-                out[t, c] = float(np.min(vals))
-            elif op == "rolling_max":
-                out[t, c] = float(np.max(vals))
-            elif op == "rolling_median":
-                out[t, c] = float(np.median(vals))
+        ok = np.isfinite(xw)
+        yw = None
+        if y is not None:
+            yw = y[t - w + 1: t + 1]
+            ok = ok & np.isfinite(yw)
+        cnt = ok.sum(axis=0)
+        valid = cnt >= min_obs
+        if not valid.any():
+            continue
+        xz = np.where(ok, xw, 0.0)
+        if op == "rolling_mean":
+            m = xz.sum(axis=0) / np.maximum(cnt, 1)
+            out[t] = np.where(valid, m, np.nan)
+        elif op == "rolling_sum":
+            out[t] = np.where(valid, xz.sum(axis=0), np.nan)
+        elif op == "rolling_std":
+            m = xz.sum(axis=0) / np.maximum(cnt, 1)
+            dev = np.where(ok, xw - m[None, :], 0.0)
+            var = (dev ** 2).sum(axis=0) / np.maximum(cnt - ddof, 1)
+            out[t] = np.where(valid & (cnt > ddof), np.sqrt(np.maximum(var, 0.0)), np.nan)
+        elif op in ("rolling_min", "rolling_max", "rolling_median"):
+            xm = np.where(ok, xw, np.nan)
+            with _w.catch_warnings():
+                _w.simplefilter("ignore", RuntimeWarning)
+                if op == "rolling_min":
+                    v = np.nanmin(xm, axis=0)
+                elif op == "rolling_max":
+                    v = np.nanmax(xm, axis=0)
+                else:
+                    v = np.nanmedian(xm, axis=0)
+            out[t] = np.where(valid, v, np.nan)
+        elif op in ("rolling_corr", "rolling_cov", "rolling_beta", "rolling_residual_std"):
+            if yw is None:
+                raise FormulaError(f"reference: {op} requires a second series")
+            yz = np.where(ok, yw, 0.0)
+            mx = xz.sum(axis=0) / np.maximum(cnt, 1)
+            my = yz.sum(axis=0) / np.maximum(cnt, 1)
+            dx = np.where(ok, xw - mx[None, :], 0.0)
+            dy = np.where(ok, yw - my[None, :], 0.0)
+            sxy = (dx * dy).sum(axis=0)
+            sxx = (dx * dx).sum(axis=0)
+            syy = (dy * dy).sum(axis=0)
+            if op == "rolling_cov":
+                v = sxy / np.maximum(cnt - ddof, 1)
+                out[t] = np.where(valid & (cnt > ddof), v, np.nan)
             elif op == "rolling_corr":
-                yv = yw[:, c][ok]
-                if np.std(vals) > 0 and np.std(yv) > 0:
-                    out[t, c] = float(np.corrcoef(vals, yv)[0, 1])
-            elif op == "rolling_cov":
-                yv = yw[:, c][ok]
-                if n_ok > ddof:
-                    out[t, c] = float(np.cov(vals, yv, ddof=ddof)[0, 1])
+                denom = np.sqrt(sxx * syy)
+                v = np.where(denom > 0, sxy / np.where(denom > 0, denom, 1.0), np.nan)
+                out[t] = np.where(valid & (cnt > ddof), v, np.nan)
             elif op == "rolling_beta":
-                yv = yw[:, c][ok]
-                xc = vals - np.mean(vals)
-                yc = yv - np.mean(yv)
-                denom = float(np.dot(xc, xc))
-                if denom > 1e-18:
-                    out[t, c] = float(np.dot(xc, yc) / denom)
-            elif op == "rolling_residual_std":
-                yv = yw[:, c][ok]
-                X = np.column_stack([np.ones(n_ok), vals])
-                beta, *_ = np.linalg.lstsq(X, yv, rcond=None)
-                resid = yv - X @ beta
-                if n_ok > 2 + ddof:
-                    out[t, c] = float(np.sqrt(np.dot(resid, resid) / (n_ok - 2 - ddof)))
+                v = np.where(sxx > 1e-18, sxy / np.where(sxx > 1e-18, sxx, 1.0), np.nan)
+                out[t] = np.where(valid, v, np.nan)
+            else:  # rolling_residual_std: y is dependent, x is single regressor (with intercept)
+                slope = np.where(sxx > 1e-18, sxy / np.where(sxx > 1e-18, sxx, 1.0), 0.0)
+                intercept = my - slope * mx
+                resid = np.where(ok, yw - (intercept[None, :] + slope[None, :] * xw), 0.0)
+                sse = (resid ** 2).sum(axis=0)
+                denom = cnt - 2 - ddof
+                v = np.where(denom > 0, np.sqrt(np.maximum(sse / np.maximum(denom, 1), 0.0)), np.nan)
+                out[t] = np.where(valid & (denom > 0), v, np.nan)
+        else:
+            raise FormulaError(f"reference: unsupported rolling op {op!r}")
     return out
 
 
@@ -269,11 +289,13 @@ def reference_eval(ast: dict[str, Any], arrays: dict[str, np.ndarray], *, featur
         if op in ("rolling_corr", "rolling_cov"):
             return _ref_rolling(x, op, w, min_obs, ddof=ddof, y=np.asarray(vals[1], dtype=np.float64))
         if op == "rolling_beta":
-            return _ref_rolling(x, op, w, min_obs, y=np.asarray(vals[1], dtype=np.float64))
+            # args: (y, x) with y dependent and x single regressor
+            return _ref_rolling(np.asarray(vals[1], dtype=np.float64), op, w, min_obs, y=np.asarray(vals[0], dtype=np.float64))
         if op == "rolling_residual_std":
             if len(vals) > 2:
                 raise FormulaError("reference: rolling_residual_std supports one control in reference implementation")
-            return _ref_rolling(x, op, w, min_obs, ddof=ddof, y=np.asarray(vals[1], dtype=np.float64))
+            # args: (y, x...) with y dependent and x control
+            return _ref_rolling(np.asarray(vals[1], dtype=np.float64), op, w, min_obs, ddof=ddof, y=np.asarray(vals[0], dtype=np.float64))
         if op in ("rolling_mean", "rolling_sum", "rolling_std", "rolling_min", "rolling_max", "rolling_median"):
             return _ref_rolling(x, op, w, min_obs, ddof=ddof)
         raise FormulaError(f"reference: unsupported rolling op {op!r}")
@@ -351,6 +373,15 @@ def panel_field_arrays(panel: Any, names: list[str]) -> dict[str, np.ndarray]:
             arr = np.asarray(raw, dtype=np.float64)
         elif name == "industry":
             arr = np.asarray(panel.industry_code, dtype=np.float64)
+        elif name == "market_return":
+            dr = panel_field_arrays(panel, ["daily_return"])["daily_return"]
+            with np.errstate(all="ignore"):
+                import warnings
+
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore", RuntimeWarning)
+                    m = np.nanmean(dr, axis=1)
+            arr = np.repeat(m[:, None], dr.shape[1], axis=1)
         elif name == "listing_age":
             arr = ex.EvalContext(panel).field("listing_age")
         else:

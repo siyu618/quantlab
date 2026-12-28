@@ -1,0 +1,175 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: paper_001_jt1993_tradable
+  name: 001 JT1993 tradable-constraint momentum (top30 monthly)
+  version: 1
+  description: Phase 5 paper study 001; EXPLORATORY cross-market A-share study; not
+    original US market replication
+  tags:
+  - paper:jegadeesh_titman_1993
+  - paper_study
+  - phase5
+  - variant:tradable
+  parent_research: null
+  created_at: '2026-12-28'
+spec:
+  question: Paper research replication / cross-market study (see paper config).
+  hypothesis: See paper study config / understanding; pre-registered direction.
+  null_hypothesis: No cross-sectional predictive power / no long-short spread after
+    controls.
+  economic_rationale: See paper study config.
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_2718f96460ed
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    markets:
+    - SH
+    - SZ
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  features:
+    mom_12_1:
+      expr: pct_change(lag(close, 21), 252)
+      description: 12-month return skipping most recent month
+    ret_12:
+      expr: pct_change(close, 252)
+      description: 12-month formation return (252 trading days, no skip)
+    mom_6_1:
+      expr: pct_change(lag(close, 21), 126)
+      description: 6-month return skipping most recent month
+    ret_6:
+      expr: pct_change(close, 126)
+      description: 6-month formation return (126 trading days)
+  transformations: []
+  signals:
+    primary:
+      feature: mom_12_1
+      direction: descending
+  portfolio:
+    method: top_n
+    top_n: 30
+    quantile: 0.1
+    weighting: equal_weight
+    rebalance: monthly
+    max_weight: 0.1
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000.0
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    max_participation: 0.1
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+  - theoretical_equal_weight
+  - csi500
+  - random_top_n
+  experiments:
+    type: paired_comparison
+    baseline: {}
+    variations:
+    - name: mom_12_0_noskip
+      overrides:
+        signals:
+          primary:
+            feature: ret_12
+            direction: descending
+    - name: mom_6_1
+      overrides:
+        signals:
+          primary:
+            feature: mom_6_1
+            direction: descending
+    - name: mom_6_0_noskip
+      overrides:
+        signals:
+          primary:
+            feature: ret_6
+            direction: descending
+    periods:
+    - name: full
+      start: '2016-01-01'
+      end: '2025-12-31'
+    - name: aligned
+      start: '2019-07-08'
+      end: '2025-12-31'
+  validation:
+    walk_forward:
+      enabled: false
+      train_years: 3
+      validation_months: 6
+      test_months: 6
+      step_months: 6
+      embargo_days: 5
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics:
+  - rank_ic
+  - ic
+  - icir
+  - hac_t
+  - quantile_analysis
+  - annual_return
+  - sharpe
+  - max_drawdown
+  - turnover
+  - multiple_testing
+  attribution:
+    enabled: true
+    style_controls:
+    - log_market_cap
+    - amount_mean_20
+    - volatility_20
+    - momentum_20
+    - reversal_20
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates:
+  - all
+  acceptance_criteria: []
+  rejection_criteria: []
+  resources:
+    max_experiments: 60
+    max_total_backtests: 200
+    threads: 1
+    memory_budget_mb: 0
+    timeout_seconds: 0
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats:
+    - html
+    - markdown
+    - json
+    title: 001 JT1993 tradable-constraint momentum (top30 monthly)
+    note: 'Tradable-constraint config: top30 equal-weight monthly, board lots/T+1/next-open/costs;
+      paired comparison of skip-month vs no-skip and 6 vs 12 month formation. | Phase
+      5 paper study jegadeesh_titman_1993 variant=tradable; evidence equations=[''jt_momentum_formation'',
+      ''jt_overlapping_portfolio_return'']; see docs/papers/.'

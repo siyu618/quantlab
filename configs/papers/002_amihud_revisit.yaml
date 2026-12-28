@@ -1,0 +1,1430 @@
+paper_id: amihud_2019_revisit
+study_slug: 002_amihud_revisit
+title: Amihud (2002) ILLIQ — conceptual cross-market study using legal secondary source Amihud (2019) revisit (2002 full text blocked)
+base_spec:
+  apiVersion: quantlab/v2
+  kind: Research
+  metadata:
+    id: placeholder
+    name: 002 Amihud ILLIQ paper study
+    version: 1
+    description: Phase 5 paper study 002; original Amihud (2002) full text ACCESS BLOCKED; ILLIQ formula and design described in legal secondary source Amihud (2019)
+      revisit; EXPLORATORY cross-market A-share study
+    tags:
+    - phase5
+    - paper_study
+    parent_research: null
+    created_at: '2026-12-28'
+  spec:
+    question: Paper research replication / cross-market study (see paper config).
+    hypothesis: See paper study config / understanding; pre-registered direction.
+    null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+    economic_rationale: See paper study config.
+    research_stage: EXPLORATORY
+    data:
+      dataset: stock_bars
+      version: dv_2718f96460ed
+      start: '2016-01-01'
+      end: '2025-12-31'
+      warmup_days: 500
+      markets:
+      - SH
+      - SZ
+      label_horizon: 5
+      adjustment: total_return
+      float_shares_overlay: true
+    universe:
+      markets:
+      - SH
+      - SZ
+      exclude_st: true
+      st_mode: research
+      exclude_suspended: true
+      exclude_zero_volume: true
+      min_listing_days: 250
+    features: {}
+    transformations: []
+    signals: {}
+    portfolio:
+      method: top_n
+      top_n: 30
+      quantile: 0.1
+      weighting: equal_weight
+      rebalance: monthly
+      max_weight: 0.1
+      cash_buffer: 0.01
+    execution:
+      initial_capital: 1000000.0
+      price: next_open
+      lot_size: 100
+      board_lot_rules: true
+      fill_model: open_full
+      max_participation: 0.1
+      lag_days: 1
+      limit_price_model: theoretical
+      delisted_policy: settle_last_close
+      delisted_haircut: 0.0
+    costs:
+      commission_rate: 0.0003
+      min_commission: 5.0
+      stamp_duty: historical
+      transfer_fee: historical
+      slippage_bps: 5.0
+      cost_multiplier: 1.0
+    benchmarks:
+    - theoretical_equal_weight
+    - csi500
+    experiments:
+      type: baseline
+      baseline: {}
+      variations: []
+      periods:
+      - name: full
+        start: '2016-01-01'
+        end: '2025-12-31'
+      - name: aligned
+        start: '2019-07-08'
+        end: '2025-12-31'
+    validation:
+      walk_forward:
+        enabled: false
+        train_years: 3
+        validation_months: 6
+        test_months: 6
+        step_months: 6
+        embargo_days: 5
+      purge: true
+      embargo_days: 5
+      truncation_test: true
+    statistics:
+    - rank_ic
+    - ic
+    - icir
+    - hac_t
+    - quantile_analysis
+    - annual_return
+    - sharpe
+    - max_drawdown
+    - turnover
+    - multiple_testing
+    attribution:
+      enabled: true
+      style_controls:
+      - log_market_cap
+      - amount_mean_20
+      - volatility_20
+      - momentum_20
+      - reversal_20
+      industry: true
+      rolling_months: 12
+    robustness: []
+    quality_gates:
+    - all
+    acceptance_criteria: []
+    rejection_criteria: []
+    resources:
+      max_experiments: 60
+      max_total_backtests: 200
+      threads: 1
+      memory_budget_mb: 0
+      timeout_seconds: 0
+      random_seed: 0
+      budget_policy: error
+    reporting:
+      formats:
+      - html
+      - markdown
+      - json
+      title: 002 Amihud ILLIQ paper study
+      note: Phase 5 paper study 002; original Amihud (2002) full text ACCESS BLOCKED; ILLIQ formula and design described in legal secondary source Amihud (2019) revisit;
+        EXPLORATORY cross-market A-share study
+specs:
+  original_method:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_002_amihud_original
+      name: 002 Amihud original-method design (A-share, rolling-252 proxy)
+      version: 1
+      description: Phase 5 paper study 002; original Amihud (2002) full text ACCESS BLOCKED; ILLIQ formula and design described in legal secondary source Amihud (2019)
+        revisit; EXPLORATORY cross-market A-share study
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        amihud_252:
+          expr: multiply(rolling_mean(divide(abs(daily_return), amount), 252), 1000000000)
+          description: 252-trading-day rolling Amihud ILLIQ * 1e9 (rolling annual analog; original averages daily ILLIQ over calendar 12 months ending November and
+            applies to next year)
+      transformations: []
+      signals:
+        primary:
+          feature: amihud_252
+          direction: descending
+      portfolio:
+        method: quantile_select
+        top_n: 30
+        quantile: 0.2
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: baseline
+        baseline: {}
+        variations: []
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 002 Amihud original-method design (A-share, rolling-252 proxy)
+        note: Amihud (2002) design (annual ILLIQ, double sort SD x ILLIQ, value-weighted quintiles, IML) approximated with 252-day rolling ILLIQ and 21-day rolling
+          proxy on A-shares; original full text blocked; NOT a formal replication.
+  cross_market:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_002_amihud_cross_market
+      name: 002 Amihud A-share cross-market ILLIQ (top50 monthly)
+      version: 1
+      description: Phase 5 paper study 002; original Amihud (2002) full text ACCESS BLOCKED; ILLIQ formula and design described in legal secondary source Amihud (2019)
+        revisit; EXPLORATORY cross-market A-share study
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        amihud_21:
+          expr: multiply(rolling_mean(divide(abs(daily_return), amount), 21), 1000000000)
+          description: 21-trading-day rolling Amihud ILLIQ * 1e9 (short-window proxy; NOT original annual ILLIQ)
+      transformations: []
+      signals:
+        primary:
+          feature: amihud_21
+          direction: descending
+      portfolio:
+        method: top_n
+        top_n: 50
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.05
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: baseline
+        baseline: {}
+        variations: []
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 002 Amihud A-share cross-market ILLIQ (top50 monthly)
+        note: 'Cross-market A-share adaptation: 21-day rolling Amihud ILLIQ top50 monthly equal-weight long-only; clearly NOT original annual ILLIQ replication.'
+  tradable:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_002_amihud_tradable
+      name: 002 Amihud tradable-constraint ILLIQ (top30 monthly) vs low-amount
+      version: 1
+      description: Phase 5 paper study 002; original Amihud (2002) full text ACCESS BLOCKED; ILLIQ formula and design described in legal secondary source Amihud (2019)
+        revisit; EXPLORATORY cross-market A-share study
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        amihud_21:
+          expr: multiply(rolling_mean(divide(abs(daily_return), amount), 21), 1000000000)
+          description: 21-trading-day rolling Amihud ILLIQ * 1e9 (short-window proxy; NOT original annual ILLIQ)
+        amihud_252:
+          expr: multiply(rolling_mean(divide(abs(daily_return), amount), 252), 1000000000)
+          description: 252-trading-day rolling Amihud ILLIQ * 1e9 (rolling annual analog; original averages daily ILLIQ over calendar 12 months ending November and
+            applies to next year)
+        low_amount:
+          expr: existing_factor(factor="amount_mean_20")
+          description: Simple low-amount baseline (20-day mean turnover amount)
+        size_log:
+          expr: log(market_cap)
+        amt20:
+          expr: rolling_mean(amount, 20)
+        vol20: &id001
+          expr: rolling_std(daily_return, 20)
+      transformations:
+      - op: neutralize
+        input: amihud_21
+        controls:
+        - size_log
+        - amt20
+        - vol20
+        - industry
+        include_industry: true
+        output: amihud_21_style
+        min_names: 50
+      signals:
+        primary:
+          feature: amihud_21
+          direction: descending
+      portfolio:
+        method: top_n
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      - random_top_n
+      experiments:
+        type: paired_comparison
+        baseline: {}
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+        variations:
+        - name: amihud_252
+          overrides:
+            signals:
+              primary:
+                feature: amihud_252
+                direction: descending
+        - name: amihud_21_style
+          overrides:
+            signals:
+              primary:
+                feature: amihud_21_style
+                direction: descending
+        - name: low_amount_long
+          overrides:
+            signals:
+              primary:
+                feature: low_amount
+                direction: ascending
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 002 Amihud tradable-constraint ILLIQ (top30 monthly) vs low-amount
+        note: 'Tradable-constraint config: top30 monthly equal-weight ILLIQ vs style-neutral ILLIQ vs low-amount baseline.'
+  robustness:
+    apiVersion: quantlab/v2
+    kind: Research
+    metadata:
+      id: paper_002_amihud_robustness
+      name: 002 Amihud robustness grid (20d/60d/120d/252d, neutralization)
+      version: 1
+      description: Phase 5 paper study 002; original Amihud (2002) full text ACCESS BLOCKED; ILLIQ formula and design described in legal secondary source Amihud (2019)
+        revisit; EXPLORATORY cross-market A-share study
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-28'
+    spec:
+      question: Paper research replication / cross-market study (see paper config).
+      hypothesis: See paper study config / understanding; pre-registered direction.
+      null_hypothesis: No cross-sectional predictive power / no long-short spread after controls.
+      economic_rationale: See paper study config.
+      research_stage: EXPLORATORY
+      data:
+        dataset: stock_bars
+        version: dv_2718f96460ed
+        start: '2016-01-01'
+        end: '2025-12-31'
+        warmup_days: 500
+        markets:
+        - SH
+        - SZ
+        label_horizon: 5
+        adjustment: total_return
+        float_shares_overlay: true
+      universe:
+        markets:
+        - SH
+        - SZ
+        exclude_st: true
+        st_mode: research
+        exclude_suspended: true
+        exclude_zero_volume: true
+        min_listing_days: 250
+      features:
+        amihud_21:
+          expr: multiply(rolling_mean(divide(abs(daily_return), amount), 21), 1000000000)
+          description: 21-trading-day rolling Amihud ILLIQ * 1e9 (short-window proxy; NOT original annual ILLIQ)
+        amihud_60:
+          expr: multiply(rolling_mean(divide(abs(daily_return), amount), 60), 1000000000)
+        amihud_120:
+          expr: multiply(rolling_mean(divide(abs(daily_return), amount), 120), 1000000000)
+        amihud_252:
+          expr: multiply(rolling_mean(divide(abs(daily_return), amount), 252), 1000000000)
+          description: 252-trading-day rolling Amihud ILLIQ * 1e9 (rolling annual analog; original averages daily ILLIQ over calendar 12 months ending November and
+            applies to next year)
+        size_log:
+          expr: log(market_cap)
+        amt20:
+          expr: rolling_mean(amount, 20)
+        vol20: *id001
+      transformations:
+      - op: neutralize
+        input: amihud_21
+        controls:
+        - size_log
+        - amt20
+        - vol20
+        - industry
+        include_industry: true
+        output: amihud_21_style
+        min_names: 50
+      - op: neutralize
+        input: amihud_252
+        controls:
+        - size_log
+        - amt20
+        - vol20
+        - industry
+        include_industry: true
+        output: amihud_252_style
+        min_names: 50
+      signals:
+        primary:
+          feature: amihud_21
+          direction: descending
+      portfolio:
+        method: top_n
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      execution:
+        initial_capital: 1000000.0
+        price: next_open
+        lot_size: 100
+        board_lot_rules: true
+        fill_model: open_full
+        max_participation: 0.1
+        lag_days: 1
+        limit_price_model: theoretical
+        delisted_policy: settle_last_close
+        delisted_haircut: 0.0
+      costs:
+        commission_rate: 0.0003
+        min_commission: 5.0
+        stamp_duty: historical
+        transfer_fee: historical
+        slippage_bps: 5.0
+        cost_multiplier: 1.0
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: paired_comparison
+        baseline: {}
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+        variations:
+        - name: amihud_60
+          overrides:
+            signals:
+              primary:
+                feature: amihud_60
+                direction: descending
+        - name: amihud_120
+          overrides:
+            signals:
+              primary:
+                feature: amihud_120
+                direction: descending
+        - name: amihud_21_cap
+          overrides:
+            signals:
+              primary:
+                feature: amihud_21_style
+                direction: descending
+        - name: amihud_252_joint
+          overrides:
+            signals:
+              primary:
+                feature: amihud_252_style
+                direction: descending
+      validation:
+        walk_forward:
+          enabled: false
+          train_years: 3
+          validation_months: 6
+          test_months: 6
+          step_months: 6
+          embargo_days: 5
+        purge: true
+        embargo_days: 5
+        truncation_test: true
+      statistics:
+      - rank_ic
+      - ic
+      - icir
+      - hac_t
+      - quantile_analysis
+      - annual_return
+      - sharpe
+      - max_drawdown
+      - turnover
+      - multiple_testing
+      attribution:
+        enabled: true
+        style_controls:
+        - log_market_cap
+        - amount_mean_20
+        - volatility_20
+        - momentum_20
+        - reversal_20
+        industry: true
+        rolling_months: 12
+      robustness: []
+      quality_gates:
+      - all
+      acceptance_criteria: []
+      rejection_criteria: []
+      resources:
+        max_experiments: 60
+        max_total_backtests: 200
+        threads: 1
+        memory_budget_mb: 0
+        timeout_seconds: 0
+        random_seed: 0
+        budget_policy: error
+      reporting:
+        formats:
+        - html
+        - markdown
+        - json
+        title: 002 Amihud robustness grid (20d/60d/120d/252d, neutralization)
+        note: 'Robustness: 21/60/120/252-day ILLIQ windows, amount/cap/industry neutralization, low-amount comparison; top30 monthly.'
+primary_variant: cross_market
+formulas:
+- formula_id: amihud_illiq_daily_proxy
+  equation_number: text (Section 2, revisit)
+  page_number: 4
+  evidence_ids:
+  - 655c1d83b148070e
+  - 40fd921515db8763
+  math: 'ILLIQ_j,d = |return_j,d| / dollar_volume_j,d ; ILLIQ_j,y = average over 12 months ending November; applied to year y+1. Local rolling proxy: 21-day rolling
+    mean of |daily_return|/amount * 1e9.'
+  quantlab_expression: multiply(rolling_mean(divide(abs(daily_return), amount), 21), 1000000000)
+  variables:
+  - paper_symbol: return_j,d
+    quantlab_field: daily_return
+    definition: daily stock return (local total-return adjusted close)
+    units: fraction
+    available_at: close of day d
+    adjustment: total_return
+  - paper_symbol: dollar volume_j,d
+    quantlab_field: amount
+    definition: daily traded turnover amount
+    units: CNY
+    available_at: close of day d
+    mapping_note: amount (currency turnover), not share volume
+  - paper_symbol: 12-month average ending November
+    quantlab_field: rolling_mean(...,21/252)
+    definition: local 21-day (short proxy) / 252-day rolling (annual analog)
+    units: trading days
+    available_at: close of day t
+    mapping_note: Original annual calendar aggregation ending November and next-year application are NOT exact in a rolling daily factor; documented approximation/gap
+  units_notes: ILLIQ is price-impact per currency unit; multiplied by 1e9 to avoid tiny values; original uses dollar volume; paper reports ILLIQ scaled for display;
+    annual values are multiplied by 1e6 in some literature - verify scale before comparing levels
+  timing_notes: paper computes annual ILLIQ over 12 months ending November y and uses it for returns in year y+1 (no look-ahead); local rolling window uses trailing
+    data only
+  capability_gaps:
+  - missing: calendar-year ILLIQ ending November applied next year (local uses rolling windows instead)
+  - missing: Shumway delisting-return adjustment and detailed 2002 sample filters (price $5-$1000, >200 days, <100 shares volume, top 1% trimming) not identical to
+      local universe in Spec V2 run
+  hand_example:
+    inputs:
+      daily_return:
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      - 0.01
+      amount:
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+      - 1000000000.0
+    expected:
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - 0.01
+    - 0.01
+    - 0.01
+    note: constant |return|/amount = 1e-11 averaged over 21 days times 1e9 = 0.01 from day 21 onward
+- formula_id: amihud_iml_double_sort
+  equation_number: text (Section 2)
+  page_number: 4
+  evidence_ids:
+  - ce0f83288dd0f457
+  - c33db803b2d58d3e
+  - b0ebf84783734474
+  math: Sort on SD into 3 portfolios, then within each SD group sort on ILLIQ into 5 portfolios (15 portfolios), value-weighted by previous-month capitalization;
+    IML = average top-ILLIQ quintile returns across 3 SD groups minus average bottom-ILLIQ quintile returns.
+  quantlab_expression: null
+  capability_gap_reason: double sort and value-weighted IML portfolio construction implemented generically in engine.paper_methods.bivariate_sort / overlapping_analysis(weight='cap_weight')
+    but not as a single Spec V2 expression
+  variables:
+  - paper_symbol: SD
+    quantlab_field: volatility_20 / volatility_60
+    definition: daily return standard deviation over 12 months
+    units: fraction
+    available_at: month end
+  - paper_symbol: ILLIQ
+    quantlab_field: amihud_21/amihud_252
+    definition: rolling ILLIQ proxy
+    units: price impact scale
+  capability_gaps:
+  - missing: IML double-sort value-weighted factor computed generically in paper_methods, not as a Spec V2 expression
+understanding:
+  fields:
+    basic_info:
+      value: 'Secondary source: Yakov Amihud (2019), ''Illiquidity and Stock Returns: A Revisit'', Critical Finance Review 8:203-221 (legal open journal PDF). Target
+        original paper Amihud (2002) ''Illiquidity and Stock Returns: Cross-Section and Time-Series Effects'', Journal of Financial Markets 5(1):31-56, DOI 10.1016/S1386-4181(01)00024-6
+        — full text NOT available (NYU archive HTTP 503 maintenance on 2026-12-28; Elsevier paywalled). Metadata-only import amihud_2002.'
+      status: VERIFIED
+      evidence_ids:
+      - ed63dbfda3faeda1
+      notes: This understanding describes what the 2019 revisit states about the 2002 design; original 2002 tables/results not directly verified
+    research_question:
+      value: Does illiquidity affect stock returns cross-sectionally and over time (illiquidity premium), and does the ILLIQ measure capture it?
+      status: VERIFIED
+      evidence_ids:
+      - ed63dbfda3faeda1
+      - 40fd921515db8763
+      notes: revisit explains/extends 2002 paper
+    economic_rationale:
+      value: 'Illiquidity is a priced friction: investors require higher expected returns for illiquid stocks; market illiquidity shocks affect returns negatively
+        (especially illiquid stocks)'
+      status: VERIFIED
+      evidence_ids:
+      - ed63dbfda3faeda1
+      notes: abstract of revisit
+    hypotheses:
+      value: 'Illiquidity premium: high ILLIQ predicts higher expected returns; IML factor has positive risk-adjusted alpha'
+      status: EXTRACTED
+      evidence_ids:
+      - ac91553d00acf520
+      - b0ebf84783734474
+      notes: null
+    null_hypothesis:
+      value: No cross-sectional/time-series relation between illiquidity and expected returns
+      status: INFERRED
+      evidence_ids:
+      - ed63dbfda3faeda1
+      notes: implied null
+    market:
+      value: United States NYSE/AMEX common stocks (codes 10 and 11) in the 2019 revisit/2002 design
+      status: VERIFIED
+      evidence_ids:
+      - ce0f83288dd0f457
+      notes: null
+    universe:
+      value: 'NYSE/AMEX common stocks meeting 12-month filters: price $5-$1000, >200 valid days, volume >=100 shares, delete highest daily ILLIQ per year, exclude
+        top 1% ILLIQ; exist at end of preceding month'
+      status: VERIFIED
+      evidence_ids:
+      - 25faf678cbaefdce
+      - 0feb16f72be61098
+      notes: null
+    sample_period:
+      value: 'Revisit periods: Period I 1964-1997 (408 months; period studied in 2002 article) and Period II 1998-2017 (240 months)'
+      status: VERIFIED
+      evidence_ids:
+      - 90e94bdda05e57c4
+      notes: original 2002 paper sample likely 1963-1997 per metadata; revisit states Period I 1964-1997
+    data_sources:
+      value: CRSP (stocks; 2019 revisit) and Compustat/book equity in follow-up (not extracted); original 2002 full text unavailable
+      status: AMBIGUOUS
+      evidence_ids:
+      - ce0f83288dd0f457
+      notes: revisit details; original 2002 data section not directly verified
+    filters:
+      value: price $5-$1000 during 12-month period; >200 valid return/volume days; delete stock-days with negative price, volume <100 shares, return <-100%; delete
+        highest daily ILLIQ per year; exclude top 1% annual ILLIQ
+      status: VERIFIED
+      evidence_ids:
+      - 25faf678cbaefdce
+      - 0feb16f72be61098
+      notes: null
+    factor_definitions:
+      value: ILLIQ_j,d = |return|/dollar volume averaged over 12 months ending November (annual ILLIQ used next year); SD = std of daily returns over same 12 months
+      status: VERIFIED
+      evidence_ids:
+      - 655c1d83b148070e
+      - 40fd921515db8763
+      notes: null
+    original_formulas:
+      value: ILLIQ daily ratio and 12-month average; 3x5 SD×ILLIQ double sort; value-weighted portfolios; IML top-minus-bottom ILLIQ quintile average
+      status: VERIFIED
+      evidence_ids:
+      - 655c1d83b148070e
+      - ce0f83288dd0f457
+      - c33db803b2d58d3e
+      - b0ebf84783734474
+      notes: null
+    variable_explanations:
+      value: ILLIQ = absolute daily return divided by dollar volume; SD = standard deviation of daily returns over same 12 months; IML = illiquid-minus-liquid portfolio
+        return
+      status: VERIFIED
+      evidence_ids:
+      - 655c1d83b148070e
+      - ce0f83288dd0f457
+      - b0ebf84783734474
+      notes: null
+    units:
+      value: ILLIQ = price impact per currency unit (|return| decimal / dollar volume); IML/alpha reported in percent per month
+      status: VERIFIED
+      evidence_ids:
+      - 655c1d83b148070e
+      - ced2e4e8c8ee48a5
+      - ac91553d00acf520
+      notes: null
+    windows:
+      value: 12-month period ending November each year y; monthly portfolio formation within year y+1
+      status: VERIFIED
+      evidence_ids:
+      - 655c1d83b148070e
+      - 40fd921515db8763
+      - ce0f83288dd0f457
+      notes: null
+    information_availability:
+      value: ILLIQ_j,y uses daily data over 12 months ending November y and is used to analyze returns in year y+1 (no look-ahead)
+      status: VERIFIED
+      evidence_ids:
+      - 40fd921515db8763
+      notes: null
+    sorting:
+      value: Sort on SD_{j,y-1} into 3 portfolios, then within each volatility portfolio sort on ILLIQ_{j,y-1} into 5 portfolios
+      status: VERIFIED
+      evidence_ids:
+      - ce0f83288dd0f457
+      notes: null
+    grouping:
+      value: 3 SD groups x 5 ILLIQ quintiles = 15 portfolios
+      status: VERIFIED
+      evidence_ids:
+      - ce0f83288dd0f457
+      notes: null
+    portfolio_construction:
+      value: Monthly value-weighted average returns using previous-month capitalizations as weights; delisting returns adjusted by Shumway (1997) method
+      status: VERIFIED
+      evidence_ids:
+      - c33db803b2d58d3e
+      notes: delisting adjustment detail stated p.207 (PDF p.5)
+    holding_period:
+      value: Monthly portfolio holding (portfolios formed each month t in year y and held for month t)
+      status: EXTRACTED
+      evidence_ids:
+      - ce0f83288dd0f457
+      notes: monthly formation/return; holding period is one month per observation
+    rebalance_frequency:
+      value: Monthly portfolio formation (January to December in year y)
+      status: VERIFIED
+      evidence_ids:
+      - ce0f83288dd0f457
+      notes: null
+    long_short_definition:
+      value: 'IML: average highest-ILLIQ quintile portfolio returns across three SD portfolios minus average lowest-ILLIQ quintile portfolio returns; zero-investment
+        factor in months'
+      status: VERIFIED
+      evidence_ids:
+      - b0ebf84783734474
+      notes: null
+    costs:
+      value: Not modeled in IML factor returns in revisit; transaction costs not discussed in extracted pages
+      status: MISSING
+      evidence_ids: []
+      notes: do not assume costless tradability for local claims
+    risk_adjustment:
+      value: IML regressed on Fama-French-Carhart factors (RMrf, SMB, HML, UMD) plus constant (alpha); Panel B1 market-only and B2 four factors
+      status: VERIFIED
+      evidence_ids:
+      - 83ab0c8441653e5f
+      - ac91553d00acf520
+      notes: null
+    regression:
+      value: Time-series regression of IML_t on RMrf, SMB, HML, UMD; alpha intercept; t-statistics reported (revisit equation 1); original 2002 cross-section/time-series
+        regressions not directly verified
+      status: VERIFIED
+      evidence_ids:
+      - 83ab0c8441653e5f
+      - ac91553d00acf520
+      notes: null
+    statistical_tests:
+      value: Newey-West/OLS t-statistics reported in Table 1; means, medians, percent positive; Fama-French-Carhart regression alphas
+      status: EXTRACTED
+      evidence_ids:
+      - ced2e4e8c8ee48a5
+      - ac91553d00acf520
+      notes: t-statistics in Table 1
+    original_main_results:
+      value: 'Revisit Table 1: IML mean 0.635%/month (t=4.47) Period I 1964-1997 and 0.430% (t=2.14) Period II 1998-2017; FF-Carhart alpha 0.372% (t=3.80) Period
+        I and 0.403% (t=3.12) Period II. Original 2002 result table not verified (full text blocked).'
+      status: VERIFIED
+      evidence_ids:
+      - ced2e4e8c8ee48a5
+      - ac91553d00acf520
+      - 83ab0c8441653e5f
+      notes: null
+    robustness:
+      value: Revisit extends sample to 2017 and reports rolling 1-month-ahead alpha; original 2002 robustness not directly verified
+      status: EXTRACTED
+      evidence_ids:
+      - 83ab0c8441653e5f
+      notes: null
+    paper_limitations:
+      value: Original 2002 full text unavailable; revisit notes illiquidity premium lower after 2002; ILLIQ focuses on price impact and is correlated with volatility/size;
+        exact sample filters dominate results
+      status: EXTRACTED
+      evidence_ids:
+      - ed63dbfda3faeda1
+      - 90e94bdda05e57c4
+      notes: limitations partly inferred from revisit discussion
+    local_replication_prerequisites:
+      value: A-share daily returns and amount, PIT share capital, monthly rebalance; original annual calendar aggregation and Shumway delisting adjustment approximated/absent;
+        rolling proxies only
+      status: INFERRED
+      evidence_ids:
+      - 655c1d83b148070e
+      notes: agent assessment
+  replication_assumptions:
+  - Original Amihud (2002) full text is blocked; only the legal 2019 revisit is used for ILLIQ formula/design description; no 2002 table values are claimed as verified
+    via original text
+  - Local 21/252-day rolling ILLIQ is NOT the original calendar-year annual ILLIQ ending November; treated as an approximate cross-market proxy
+  - Local cap-weighted theoretical long-short uses paper_methods; engine long-only runs approximate one leg; delisting returns approximated by local engine settlement
+    policy
+planning:
+  long_short: true
+  data_version: dv_2718f96460ed
+  dimensions:
+    paper_market:
+      status: APPROXIMATE
+      detail: US NYSE/AMEX paper vs local A-share SH/SZ (cross-market)
+    universe:
+      status: APPROXIMATE
+      detail: paper $5-$1000, >200 days, volume >=100 shares, top 1% trim, NYSE/AMEX vs local PIT SH/SZ universe
+    formula_support:
+      status: PROXY
+      detail: ILLIQ rolling 21/252-day proxy; original calendar-year annual ILLIQ and Shumway delisting adjustment approximated; IML computed via generic paper_methods
+    frequency:
+      status: APPROXIMATE
+      detail: monthly rebalance; annual ILLIQ aggregation approximated by rolling windows
+    short_capability:
+      status: PROXY
+      detail: paper long-short IML; local long-only engine -> theoretical IML long-short separated
+    data_licensing_access:
+      status: APPROXIMATE
+      detail: Amihud (2002) full text ACCESS BLOCKED (NYU archive HTTP 503 + paywall); ILLIQ formula from legal secondary source Amihud (2019) revisit (paper id amihud_2019_revisit);
+        not formal replication of 2002 original
+  notes: Original Amihud (2002) is metadata-only ACCESS_BLOCKED; this study is a conceptual/secondary-source cross-market A-share ILLIQ study. Never label as formal
+    Amihud (2002) replication.
+comparison:
+  original_results:
+  - id: am_iml_mean_period1
+    label: IML mean monthly return Period I (1964-1997), revisit Table 1 Panel A
+    value: 0.635
+    unit: percent/month
+    period: 1964-1997
+    table_number: '1'
+    page_number: 6
+    evidence_ids:
+    - ced2e4e8c8ee48a5
+    - 83ab0c8441653e5f
+  - id: am_iml_alpha_period1
+    label: FF-Carhart alpha of IML Period I, revisit Table 1 Panel B2
+    value: 0.372
+    unit: percent/month
+    period: 1964-1997
+    table_number: '1'
+    page_number: 6
+    evidence_ids:
+    - ac91553d00acf520
+    - 83ab0c8441653e5f
+  - id: am_iml_alpha_period2
+    label: FF-Carhart alpha of IML Period II (1998-2017), revisit Table 1 Panel B2
+    value: 0.403
+    unit: percent/month
+    period: 1998-2017
+    table_number: '1'
+    page_number: 6
+    evidence_ids:
+    - ac91553d00acf520
+    - 83ab0c8441653e5f
+  comparisons:
+  - id: am_cmp_21d_sort_sign
+    paper_claim_id: am_iml_mean_period1
+    local_source: methods:cross_market:analyses.amihud_21_sort.result.long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Sign of local A-share 21-day rolling ILLIQ high-minus-low mean monthly return vs paper positive IML (0.635%/month); local value is decimal/month; rolling
+      proxy, not annual ILLIQ
+  - id: am_cmp_252d_sort_sign
+    paper_claim_id: am_iml_alpha_period1
+    local_source: methods:cross_market:analyses.amihud_252_sort.result.long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Sign of local 252-day rolling ILLIQ spread vs paper positive alpha; conceptual consistency only
+  - id: am_cmp_fm_residual_sign
+    paper_claim_id: am_iml_alpha_period1
+    local_source: methods:cross_market:analyses.fama_macbeth_amihud.result.variables.amihud_21.mean_beta
+    rule:
+      kind: sign
+    note: Local rank-standardized Fama-MacBeth coefficient on 21-day Amihud proxy after size, amount, volatility, industry controls vs paper positive risk-adjusted
+      alpha 0.372%/month; different controls/method/market, sign test only
+factors:
+- name: amihud_illiq_21
+  datasets:
+  - close
+  - amount
+  - adj_factors
+  - stock_dividends
+  evidence_ids:
+  - 655c1d83b148070e
+- name: amihud_illiq_252
+  datasets:
+  - close
+  - amount
+  evidence_ids:
+  - 655c1d83b148070e
+relations:
+- src: amihud_2019_revisit
+  src_type: Paper
+  rel: EXTENDS
+  dst: amihud_2002
+  dst_type: Paper
+  claim_type: original_paper
+  note: Revisit explains and extends the 2002 paper (ILLIQ/IML)
+contradictions:
+- rel: CONTRADICTS
+  against: 'Amihud (2002): high ILLIQ predicts higher returns (illiquidity premium)'
+  against_type: ResearchQuestion
+  claim: Local A-share 21-day rolling ILLIQ residual after amount/cap/vol/industry controls
+  claim_type: quantlab_local
+  evidence_ids:
+  - 655c1d83b148070e
+  note: Contradiction/support status is determined by the cross-market comparison results in the report, not assumed here
+methodology:
+  data:
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  expressions:
+    amihud_21: multiply(rolling_mean(divide(abs(daily_return), amount), 21), 1000000000)
+    amihud_252: multiply(rolling_mean(divide(abs(daily_return), amount), 252), 1000000000)
+    low_amount: existing_factor(factor="amount_mean_20")
+    size_log: log(market_cap)
+    amt20: rolling_mean(amount, 20)
+    vol20: rolling_std(daily_return, 20)
+  analyses:
+  - id: amihud_21_sort
+    type: univariate_sort
+    signal: amihud_21
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: amihud_252_sort
+    type: univariate_sort
+    signal: amihud_252
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: low_amount_sort
+    type: univariate_sort
+    signal: low_amount
+    n_quantiles: 10
+    direction: low_long
+    min_names: 50
+    hac_lag: 1
+  - id: fama_macbeth_amihud
+    type: fama_macbeth
+    variables:
+    - amihud_21
+    controls:
+    - size_log
+    - amt20
+    - vol20
+    industry: true
+    hac_lag: 4
+    standardize: rank
+    min_names: 50
+  - id: bivariate_amihud_amount
+    type: bivariate_sort
+    signal: amihud_21
+    control: amt20
+    kind: conditional
+    n_quantiles: 5
+    n_control_groups: 5
+    direction: high_long
+    min_names: 50
+    hac_lag: 4
+standardized_methodology:
+  data:
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  expressions:
+    amihud_21: multiply(rolling_mean(divide(abs(daily_return), amount), 21), 1000000000)
+    amihud_252: multiply(rolling_mean(divide(abs(daily_return), amount), 252), 1000000000)
+    low_amount: existing_factor(factor="amount_mean_20")
+  analyses:
+  - id: std_amihud_21
+    type: univariate_sort
+    signal: amihud_21
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: std_amihud_252
+    type: univariate_sort
+    signal: amihud_252
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: std_low_amount
+    type: univariate_sort
+    signal: low_amount
+    n_quantiles: 10
+    direction: low_long
+    min_names: 50
+    hac_lag: 1
+standardized_factors:
+- factor: amihud_illiq_21
+  analysis_id: std_amihud_21
+- factor: amihud_illiq_252
+  analysis_id: std_amihud_252
+- factor: low_amount
+  analysis_id: std_low_amount
+standardized_methodology_aligned:
+  analyses:
+  - direction: high_long
+    hac_lag: 1
+    id: std_amihud_21
+    min_names: 50
+    n_quantiles: 10
+    signal: amihud_21
+    type: univariate_sort
+  - direction: high_long
+    hac_lag: 1
+    id: std_amihud_252
+    min_names: 50
+    n_quantiles: 10
+    signal: amihud_252
+    type: univariate_sort
+  - direction: low_long
+    hac_lag: 1
+    id: std_low_amount
+    min_names: 50
+    n_quantiles: 10
+    signal: low_amount
+    type: univariate_sort
+  data:
+    end: '2025-12-31'
+    float_shares_overlay: true
+    start: '2019-07-08'
+    warmup_days: 500
+  expressions:
+    amihud_21: multiply(rolling_mean(divide(abs(daily_return), amount), 21), 1000000000)
+    amihud_252: multiply(rolling_mean(divide(abs(daily_return), amount), 252), 1000000000)
+    low_amount: existing_factor(factor="amount_mean_20")
+  universe:
+    exclude_st: true
+    exclude_suspended: true
+    exclude_zero_volume: true
+    markets:
+    - SH
+    - SZ
+    min_listing_days: 250
+    st_mode: research

@@ -243,3 +243,12 @@ Frozen platform commit `4b29528` (recorded by HEAD `ece810f`). `git status --sho
 ## 12. Explicit exploratory statement
 
 **All results in this report are EXPLORATORY.** 2016–2025 and 2019-07..2025-12 history was already viewed in earlier phases; there is no pristine holdout, no true out-of-sample validation, and true prospective shadow records = 0. The findings are historical simulations on viewed data; they are not formal Alpha and not investment advice. All 20 experiment cells (including all losses/failures) were retained; the pre-registered hypothesis was rejected by the observed sign and no parameter was tuned on out-of-sample data and no post-hoc direction flip or deletion was done.
+
+---
+
+## Correction addendum (Phase 5.0, 2026-12-28)
+
+After Phase 5.0 trust fixes (effective-universe cross-section transforms; evidence-derived quality gate), the blind-test study was rerun from the same frozen spec/config with old artifacts preserved at `artifacts/research/phase4_1/pre_phase5_0/blind_test_r2_overnight_intraday/`:
+- **What changed**: the base universe uses `min_avg_amount_20: 20m`, which Phase 4.1's `an.eligible_mask` did not apply to cross-section transforms/analytics; after the fix the neutralization/rank cross-sections use the effective universe (weekly mean names in rank IC 2,928 → **2,701**), and the `min_avg_amount_20: 50m` variant now recomputes transforms on its own effective universe instead of reusing base transforms. Benchmark cross-validation now passes and is recorded per period.
+- **Old vs new key numbers** (full/aligned; all other cells preserved in artifacts): `tug_20_style` mean Rank IC 0.03357 → **0.03410**, HAC t 9.120 → **9.291** (aligned t 7.155 → **7.252**); `tug_60_style` Rank IC 0.02650 → 0.02642 (t 7.962 → 7.946); `intraday_20_style` Rank IC −0.04526 → −0.04613 (t −9.514 → −9.738); `tug_20_style_vol` Rank IC 0.02816 → 0.02863 (t 7.539 → 7.660); baseline long-only cumulative −91.62% → **−91.41%** full, −62.08% → **−61.52%** aligned.
+- **Conclusion unchanged**: pre-registered negative-direction hypothesis remains **REJECTED** (0/3 metric criteria; observed t positive +9.29 vs required ≤ −2; `tug_20_style_vol` t +7.66); no direction flip. Quality gate now WARNING with non-critical failed check `delisting` (raw data-quality alignment FAIL preserved), reproducibility INCONCLUSIVE (no independent recompute evidence), benchmark_validity PASS; old report preserved in backup above. Full provenance/commands/artifacts under `artifacts/research/phase4_1/blind_test_r2_overnight_intraday/`.
