@@ -21,6 +21,7 @@ import math
 import resource
 import sys
 import time
+import warnings
 from pathlib import Path
 from typing import Any
 
@@ -51,6 +52,7 @@ from quantlab.engine.expressions import (
     _rank01_row,
     evaluate_dense,
     expression_hash,
+    feature_dependency_order,
     neutralize_arrays,
 )
 from quantlab.engine.lineage import (
@@ -264,6 +266,15 @@ class ResearchExecutor:
         self._grid_index: dict[int, int] = {}
         self._feature_artifact_ids: dict[str, str] = {}
         self._transform_artifact_ids: dict[str, str] = {}
+        self._variant_transform_arrays: dict[tuple[str, str], np.ndarray] = {}
+        self._variant_transform_artifacts: dict[tuple[str, str], str] = {}
+        self._variant_transform_stats: dict[tuple[str, str], dict[str, Any]] = {}
+        self._transform_by_output: dict[str, dict[str, Any]] = {t["output"]: t for t in self.sp["transformations"]}
+        self._universe_mask_cache: dict[str, np.ndarray] = {}
+        self._avg_amount20_dense: np.ndarray | None = None
+        self._market_cap_dense: np.ndarray | None = None
+        self._base_universe_sig: str = self._universe_signature(self.sp["universe"])
+        self._last_experiment_transform_info: dict[str, Any] = {}
         self._data_artifact_id: str | None = None
         self._artifacts_by_node: dict[str, str] = {}
         self.results: dict[str, Any] = {
@@ -280,6 +291,62 @@ class ResearchExecutor:
 
     def _node(self, node_id: str) -> dict[str, Any]:
         return self.node_index[node_id]
+
+    # ------------------------------------------------------ universe helpers
+    @staticmethod
+    def _universe_signature(universe: dict[str, Any]) -> str:
+        blob = json.dumps(universe, sort_keys=True, separators=(",", ":"), default=str)
+        return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
+
+    def _dense_avg_amount20(self) -> np.ndarray:
+        if self._avg_amount20_dense is not None:
+            return self._avg_amount20_dense
+        panel = self.ensure_panel()
+        amt = np.where(panel.valid, panel.amount.astype(np.float64), np.nan)
+        n_days = amt.shape[0]
+        out = np.full_like(amt, np.nan)
+        if n_days >= 20:
+            win = np.lib.stride_tricks.sliding_window_view(amt, 20, axis=0)
+            with np.errstate(all="ignore"), warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
+                mean20 = np.nanmean(win, axis=2)
+            out[19:] = mean20
+        self._avg_amount20_dense = out
+        return out
+
+    def _dense_market_cap(self) -> np.ndarray:
+        if self._market_cap_dense is None:
+            self._market_cap_dense = np.asarray(self.eval_ctx().field("market_cap"), dtype=np.float64)
+        return self._market_cap_dense
+
+    def _universe_mask(self, universe: dict[str, Any] | None = None) -> np.ndarray:
+        un = universe if universe is not None else self.sp["universe"]
+        sig = self._universe_signature(un)
+        if sig in self._universe_mask_cache:
+            return self._universe_mask_cache[sig]
+        self.ensure_panel()
+        cap = self._dense_market_cap() if (float(un.get("min_market_cap", 0.0)) > 0 or float(un.get("max_market_cap", 0.0)) > 0) else None
+        amt = self._dense_avg_amount20() if float(un.get("min_avg_amount_20", 0.0)) > 0 else None
+        mask = an.eligible_mask(self.ensure_panel(), un, market_cap_dense=cap, avg_amount20_dense=amt)
+        self._universe_mask_cache[sig] = mask
+        return mask
+
+    def _transform_reference_universe(self, t: dict[str, Any], effective_universe: dict[str, Any] | None) -> tuple[dict[str, Any], str]:
+        """Resolve the universe used by a cross-section transform.
+
+        ``reference_universe``:
+        * ``effective`` (default) — the universe of the experiment/plan being evaluated;
+        * ``base`` — the plan's base spec universe (fixed reference);
+        * ``fixed`` — base universe overlaid with explicit ``fixed_universe`` filters.
+        """
+        mode = str(t.get("reference_universe", "effective"))
+        if mode == "base":
+            return self.sp["universe"], "base"
+        if mode == "fixed":
+            merged = copy.deepcopy(self.sp["universe"])
+            merged.update(t.get("fixed_universe") or {})
+            return merged, "fixed"
+        return (effective_universe if effective_universe is not None else self.sp["universe"]), "effective"
 
     def _cache_lookup(self, key: str) -> tuple[str, Any] | None:
         if self.force:
@@ -446,7 +513,8 @@ class ResearchExecutor:
         if float(un.get("min_avg_amount_20", 0.0)) > 0:
             amt = np.where(panel.valid, panel.amount.astype(np.float64), np.nan)
             win = np.lib.stride_tricks.sliding_window_view(amt, 20, axis=0)
-            with np.errstate(all="ignore"):
+            with np.errstate(all="ignore"), warnings.catch_warnings():
+                warnings.simplefilter("ignore", RuntimeWarning)
                 mean20 = np.nanmean(win, axis=2)
             tmp = np.full_like(amt, np.nan)
             tmp[19:] = mean20
@@ -485,8 +553,11 @@ class ResearchExecutor:
     # ------------------------------------------------------------ features
     def ensure_features(self) -> None:
         t0 = time.perf_counter()
-        missing = []
-        for fname in self.sp["features"]:
+        feats = self.sp["features"]
+        # dependency order (referenced features first); specs are validated for cycles
+        order = feature_dependency_order({n: m["ast"] for n, m in feats.items()})
+        cached_missing: list[str] = []
+        for fname in order:
             node = self._node(f"feature.{fname}")
             hit = self._cache_lookup(node["cache_key"])
             if hit is not None:
@@ -498,8 +569,8 @@ class ResearchExecutor:
                     self._artifacts_by_node[node["node_id"]] = aid
                     self._cached_nodes += 1
                     continue
-            missing.append(fname)
-        if not missing:
+            cached_missing.append(fname)
+        if not cached_missing:
             return
         panel = self.ensure_panel()
         node_id = "data.load_market_data"
@@ -507,28 +578,57 @@ class ResearchExecutor:
         if hit is not None:
             self._artifacts_by_node.setdefault(node_id, hit[0])
             self._data_artifact_id = hit[0]
-        for fname in missing:
-            meta = self.sp["features"][fname]
+        # common-subexpression reuse: identical resolved (expanded) ASTs share the
+        # evaluated array; feature references reuse the referenced array via
+        # ``feature_arrays`` instead of recomputing it.
+        hash_to_array: dict[str, np.ndarray] = {}
+        for name, arr in self._feature_arrays.items():
+            meta = feats.get(name) or {}
+            h = meta.get("expression_hash") or expression_hash(meta.get("expanded_ast") or meta.get("ast") or {})
+            hash_to_array.setdefault(h, arr)
+        for fname in order:
+            if fname in self._feature_arrays:
+                continue
+            meta = feats[fname]
             node = self._node(f"feature.{fname}")
-            dense = evaluate_dense(meta["ast"], panel)
-            arr32 = np.asarray(dense, dtype=np.float32)
+            eh = meta.get("expression_hash") or expression_hash(meta.get("expanded_ast") or meta["ast"])
+            if eh in hash_to_array:
+                arr32 = np.asarray(hash_to_array[eh], dtype=np.float32)
+                reused_from = next((n for n, m in feats.items() if n in self._feature_arrays and (m.get("expression_hash") == eh)), None)
+            else:
+                dense = evaluate_dense(meta["ast"], panel, feature_arrays=self._feature_arrays)
+                arr32 = np.asarray(dense, dtype=np.float32)
+                reused_from = None
+                hash_to_array[eh] = arr32
             inputs = [self._data_artifact_id] if self._data_artifact_id else []
+            for ref in meta.get("referenced_features") or []:
+                if ref in self._feature_artifact_ids:
+                    inputs.append(self._feature_artifact_ids[ref])
             rec = self.lineage.put_array(
                 kind="feature_matrix",
                 arr=arr32,
                 producer_operator="factor_expression",
                 producer_version=node["operator_version"],
-                inputs=inputs,
+                inputs=sorted(set(inputs)),
                 data_version=self.data_version,
                 config_hash=self.plan["spec_hash"],
                 code_fingerprint=component_code_fingerprint("expression"),
-                metadata={"node_id": node["node_id"], "feature": fname, "expression": meta["expression"], "expression_hash": expression_hash(meta["ast"]), "plan_cache_key": node["cache_key"]},
+                metadata={
+                    "node_id": node["node_id"], "feature": fname, "expression": meta["expression"],
+                    "expanded_expression": meta.get("expanded_expression", meta["expression"]),
+                    "expression_hash": eh, "referenced_features": meta.get("referenced_features") or [],
+                    "provenance": meta.get("provenance") or {}, "time_dependency": meta.get("time_dependency") or {},
+                    "reused_from_feature": reused_from, "plan_cache_key": node["cache_key"],
+                },
             )
             self.lineage.store_node(cache_key_value=node["cache_key"], artifact_id=rec["artifact_id"], node_type="feature", key_payload=node["effective_params"])
             self._feature_arrays[fname] = arr32
             self._feature_artifact_ids[fname] = rec["artifact_id"]
             self._artifacts_by_node[node["node_id"]] = rec["artifact_id"]
-            self._computed_nodes += 1
+            if reused_from is None:
+                self._computed_nodes += 1
+            else:
+                self._cached_nodes += 1
         self._timings["features"] = round(time.perf_counter() - t0, 3)
 
     def _experiment_effective_spec(self, exp_entry: dict[str, Any]) -> dict[str, Any]:
@@ -561,16 +661,94 @@ class ResearchExecutor:
         blob = ",".join(d.isoformat() for d in (self._grid_dates or []))
         return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
-    def _transform_runtime_key(self, t: dict[str, Any], input_key: str) -> str:
+    def _transform_runtime_key(self, t: dict[str, Any], input_key: str, ref_sig: str, mode: str) -> str:
         tparams = {k: v for k, v in t.items() if k not in ("input", "output", "description")}
         return cache_key(
             node_type="transform", operator_id=t["op"], operator_version="1",
-            effective_params={"params": tparams, "input": t["input"], "signal_grid_hash": self._grid_hash()},
+            effective_params={
+                "params": tparams, "input": t["input"], "signal_grid_hash": self._grid_hash(),
+                "reference_universe_mode": mode, "reference_universe_signature": ref_sig,
+                "base_universe_signature": self._base_universe_sig,
+            },
             input_artifact_ids=[input_key, self._node("data.load_market_data")["cache_key"]],
             data_version=self.data_version,
             code_fingerprint=component_code_fingerprint("expression"),
             adjustment_version=str(self.sp["data"].get("adjustment", "total_return")) + "_v1",
         )
+
+    def _compute_transform_store(
+        self,
+        t: dict[str, Any],
+        universe: dict[str, Any],
+        *,
+        base_cache_key: str | None = None,
+        base_record: bool = False,
+    ) -> tuple[np.ndarray, str, dict[str, Any], bool]:
+        """Compute (or load cached) one transform under its resolved reference universe."""
+        self._ensure_grid()
+        grid_rows = self._grid_rows
+        assert grid_rows is not None
+        out = t["output"]
+        node_id = f"transform.{out}"
+        node = self._node(node_id)
+        ref_univ, mode = self._transform_reference_universe(t, universe)
+        ref_sig = self._universe_signature(ref_univ)
+        input_name = t["input"]
+        if input_name in self._feature_arrays:
+            input_grid = self._feature_arrays[input_name][grid_rows].astype(np.float64)
+            in_key = self._feature_artifact_ids.get(input_name, node.get("cache_key"))
+        else:
+            in_grid, in_aid, _ = self._get_transform_grid(input_name, universe)
+            input_grid = in_grid.astype(np.float64)
+            in_key = in_aid or self._node(f"transform.{input_name}")["cache_key"]
+        rkey = base_cache_key or self._transform_runtime_key(t, in_key, ref_sig, mode)
+        hit = self._cache_lookup(rkey)
+        if hit is not None:
+            aid, content = hit
+            arr = np.asarray(content)
+            if arr.ndim == 2 and arr.shape[0] == len(grid_rows):
+                stats = {"reused_cache": True, "reference_universe_mode": mode, "reference_universe_signature": ref_sig}
+                return arr.astype(np.float64, copy=False), aid, stats, True
+        result, stats = self._apply_transform(t, input_grid, grid_rows, universe=ref_univ)
+        stats = {
+            **stats,
+            "reference_universe_mode": mode,
+            "reference_universe_signature": ref_sig,
+            "base_universe_signature": self._base_universe_sig,
+            "references_base_universe": bool(ref_sig == self._base_universe_sig),
+            "op": t["op"],
+        }
+        arr32 = result.astype(np.float32)
+        base = self._node("data.load_market_data")
+        hit_d = self._cache_lookup(base["cache_key"])
+        inputs = [in_key] + ([hit_d[0]] if hit_d else [])
+        rec = self.lineage.put_array(
+            kind="transform_matrix",
+            arr=arr32,
+            producer_operator=t["op"],
+            producer_version="1",
+            inputs=sorted(set(inputs)),
+            data_version=self.data_version,
+            config_hash=self.plan["spec_hash"],
+            code_fingerprint=component_code_fingerprint("transform"),
+            metadata={
+                "node_id": node_id, "output": out, "input": input_name, "op": t["op"],
+                "grid_hash": self._grid_hash(), "stats": stats,
+                "reference_universe_mode": mode, "reference_universe_signature": ref_sig,
+                "base_universe_signature": self._base_universe_sig,
+                "plan_cache_key": node["cache_key"], "runtime_cache_key": rkey,
+                "base_record": base_record,
+            },
+        )
+        self.lineage.store_node(
+            cache_key_value=rkey, artifact_id=rec["artifact_id"], node_type="transform",
+            key_payload={
+                "op": t["op"], "output": out, "params": t,
+                "reference_universe_mode": mode, "reference_universe_signature": ref_sig,
+                "base_universe_signature": self._base_universe_sig,
+            },
+        )
+        return result.astype(np.float64), rec["artifact_id"], stats, False
 
     def ensure_transforms(self) -> None:
         if not self.sp["transformations"]:
@@ -585,47 +763,59 @@ class ResearchExecutor:
             out = t["output"]
             node_id = f"transform.{out}"
             node = self._node(node_id)
-            input_name = t["input"]
-            in_key = self._feature_artifact_ids[input_name] if input_name in self._feature_arrays else self._transform_artifact_ids.get(input_name, node.get("cache_key"))
-            rkey = node["cache_key"]
-            hit = self._cache_lookup(rkey)
-            if hit is not None:
-                aid, content = hit
-                arr = np.asarray(content)
-                if arr.ndim == 2 and arr.shape[0] == len(grid_rows):
-                    self._transform_arrays[out] = arr.astype(np.float64, copy=False)
-                    self._transform_artifact_ids[out] = aid
-                    self._artifacts_by_node[node_id] = aid
-                    self._cached_nodes += 1
-                    continue
-            input_grid = (self._feature_arrays[input_name][grid_rows] if input_name in self._feature_arrays else self._transform_arrays[input_name]).astype(np.float64)
-            result, stats = self._apply_transform(t, input_grid, grid_rows)
-            arr32 = result.astype(np.float32)
-            base = self._node("data.load_market_data")
-            hit_d = self._cache_lookup(base["cache_key"])
-            inputs = [in_key] + ([hit_d[0]] if hit_d else [])
-            rec = self.lineage.put_array(
-                kind="transform_matrix",
-                arr=arr32,
-                producer_operator=t["op"],
-                producer_version="1",
-                inputs=inputs,
-                data_version=self.data_version,
-                config_hash=self.plan["spec_hash"],
-                code_fingerprint=component_code_fingerprint("transform"),
-                metadata={"node_id": node_id, "output": out, "input": input_name, "op": t["op"], "grid_hash": self._grid_hash(), "stats": stats, "plan_cache_key": node["cache_key"], "runtime_cache_key": rkey},
+            result, aid, stats, cached = self._compute_transform_store(
+                t, self.sp["universe"], base_cache_key=node["cache_key"], base_record=True,
             )
-            self.lineage.store_node(cache_key_value=rkey, artifact_id=rec["artifact_id"], node_type="transform", key_payload=t)
-            self._transform_arrays[out] = result.astype(np.float64)
-            self._transform_artifact_ids[out] = rec["artifact_id"]
-            self._artifacts_by_node[node_id] = rec["artifact_id"]
-            self._computed_nodes += 1
+            self._transform_arrays[out] = result
+            self._transform_artifact_ids[out] = aid
+            self._artifacts_by_node[node_id] = aid
+            if cached:
+                self._cached_nodes += 1
+            else:
+                self._computed_nodes += 1
         self._timings["transforms"] = round(time.perf_counter() - t0, 3)
 
-    def _resolve_control_grid(self, name: str, grid_rows: np.ndarray, ctx: EvalContext) -> np.ndarray:
+    def _get_transform_grid(self, out: str, universe: dict[str, Any]) -> tuple[np.ndarray, str | None, dict[str, Any]]:
+        """Return grid-aligned transform matrix for the given effective universe.
+
+        Cross-section transforms default to ``reference_universe: effective`` so
+        a variant changing market/liquidity/cap/price/listing-age filters is
+        recomputed on that effective universe and cached under a distinct key
+        (recorded in lineage). ``reference_universe: base``/``fixed`` reuse the
+        plan base or the explicit fixed reference universe.
+        """
+        self._ensure_grid()
+        assert self._grid_rows is not None
+        t = self._transform_by_output[out]
+        ref_univ, mode = self._transform_reference_universe(t, universe)
+        ref_sig = self._universe_signature(ref_univ)
+        if ref_sig == self._base_universe_sig and out in self._transform_arrays:
+            return self._transform_arrays[out], self._transform_artifact_ids.get(out), {
+                "reference_universe_mode": mode, "reference_universe_signature": ref_sig,
+                "base_universe_signature": self._base_universe_sig, "reused_base_array": True,
+            }
+        key = (out, ref_sig)
+        if key in self._variant_transform_arrays:
+            return self._variant_transform_arrays[key], self._variant_transform_artifacts.get(key), self._variant_transform_stats.get(key, {})
+        result, aid, stats, cached = self._compute_transform_store(t, universe, base_cache_key=None, base_record=False)
+        if cached:
+            self._cached_nodes += 1
+        else:
+            self._computed_nodes += 1
+        self._variant_transform_arrays[key] = result
+        self._variant_transform_artifacts[key] = aid
+        self._variant_transform_stats[key] = stats
+        return result, aid, stats
+
+    def _resolve_control_grid(
+        self, name: str, grid_rows: np.ndarray, ctx: EvalContext, universe: dict[str, Any] | None = None,
+    ) -> np.ndarray:
         if name in self._feature_arrays:
             return self._feature_arrays[name][grid_rows].astype(np.float64)
-        if name in self._transform_arrays:
+        if name in self._transform_by_output:
+            if universe is not None:
+                arr, _, _ = self._get_transform_grid(name, universe)
+                return arr.astype(np.float64)
             return self._transform_arrays[name].astype(np.float64)
         from quantlab.engine.expressions import FIELDS
         from quantlab.factors.registry import normalize_factor
@@ -638,17 +828,32 @@ class ResearchExecutor:
         except Exception as exc:  # noqa: BLE001
             raise ExecutorError(f"unknown control matrix {name!r}: {exc}", code="E_INVALID_SPEC") from exc
 
-    def _apply_transform(self, t: dict[str, Any], input_grid: np.ndarray, grid_rows: np.ndarray) -> tuple[np.ndarray, dict[str, Any]]:
+    def _apply_transform(
+        self, t: dict[str, Any], input_grid: np.ndarray, grid_rows: np.ndarray,
+        *, universe: dict[str, Any] | None = None,
+    ) -> tuple[np.ndarray, dict[str, Any]]:
         op = t["op"]
         panel = self.ensure_panel()
         ctx = self.eval_ctx()
-        if op in ("neutralize", "residualize", "industry_neutralize", "market_cap_neutralize", "rank", "percentile", "zscore", "normalize", "winsorize", "quantile_group"):
-            elig_full = an.eligible_mask(panel, self.sp["universe"])
+        ref_univ = universe if universe is not None else self.sp["universe"]
+        ref_sig = self._universe_signature(ref_univ)
+        cross_section = (
+            "neutralize", "residualize", "industry_neutralize", "market_cap_neutralize",
+            "rank", "percentile", "zscore", "normalize", "winsorize", "quantile_group",
+        )
+        if op in cross_section:
+            elig_full = self._universe_mask(ref_univ)
             elig_grid = elig_full[np.asarray(grid_rows, dtype=np.int64)]
+            universe_stats = {
+                "universe_signature": ref_sig,
+                "universe_mean_eligible_names": float(np.mean(elig_grid.sum(axis=1))) if elig_grid.size else None,
+                "universe_min_eligible_names": int(elig_grid.sum(axis=1).min()) if elig_grid.size else None,
+            }
         else:
             elig_grid = None
+            universe_stats = {"universe_signature": ref_sig, "universe_note": "elementwise op; universe only recorded in lineage"}
         if op in ("neutralize", "residualize", "industry_neutralize", "market_cap_neutralize"):
-            controls = [self._resolve_control_grid(c, grid_rows, ctx) for c in (t.get("controls") or [])]
+            controls = [self._resolve_control_grid(c, grid_rows, ctx, ref_univ) for c in (t.get("controls") or [])]
             include_industry = bool(t.get("include_industry")) or op == "industry_neutralize"
             if include_industry:
                 lvl1_full, _ = _industry_level1(panel)
@@ -661,25 +866,25 @@ class ResearchExecutor:
                 use_rank=bool(t.get("rank", True)), min_names=int(t.get("min_names", 50)),
                 scale=float(t.get("scale", 100.0)), eligibility=elig_grid,
             )
-            return res.values, res.stats
+            return res.values, {**res.stats, **universe_stats}
         if op == "rank":
             x = np.where(elig_grid, input_grid, np.nan) if elig_grid is not None else input_grid
-            return np.vstack([_rank01_row(x[i]) for i in range(x.shape[0])]), {"op": "rank"}
+            return np.vstack([_rank01_row(x[i]) for i in range(x.shape[0])]), {"op": "rank", **universe_stats}
         if op == "percentile":
             x = np.where(elig_grid, input_grid, np.nan) if elig_grid is not None else input_grid
-            return np.vstack([_rank01_row(x[i]) * 100.0 for i in range(x.shape[0])]), {"op": "percentile"}
+            return np.vstack([_rank01_row(x[i]) * 100.0 for i in range(x.shape[0])]), {"op": "percentile", **universe_stats}
         if op in ("zscore", "normalize"):
             mn = int(t.get("min_names", 2))
             x = np.where(elig_grid, input_grid, np.nan) if elig_grid is not None else input_grid
-            return np.vstack([_cs_zscore(x[i], mn) for i in range(x.shape[0])]), {"op": "zscore", "min_names": mn}
+            return np.vstack([_cs_zscore(x[i], mn) for i in range(x.shape[0])]), {"op": "zscore", "min_names": mn, **universe_stats}
         if op == "winsorize":
             lo, hi = float(t.get("lower", 0.01)), float(t.get("upper", 0.99))
             x = np.where(elig_grid, input_grid, np.nan) if elig_grid is not None else input_grid
-            return np.vstack([_cs_winsorize(x[i], lo, hi) for i in range(x.shape[0])]), {"op": "winsorize", "lower": lo, "upper": hi}
+            return np.vstack([_cs_winsorize(x[i], lo, hi) for i in range(x.shape[0])]), {"op": "winsorize", "lower": lo, "upper": hi, **universe_stats}
         if op == "quantile_group":
             g = int(t.get("groups", 10))
             x = np.where(elig_grid, input_grid, np.nan) if elig_grid is not None else input_grid
-            return np.vstack([_cs_quantile_group(x[i], g) for i in range(x.shape[0])]), {"op": "quantile_group", "groups": g}
+            return np.vstack([_cs_quantile_group(x[i], g) for i in range(x.shape[0])]), {"op": "quantile_group", "groups": g, **universe_stats}
         if op == "clip":
             lo, hi = t.get("low"), t.get("high")
             out = input_grid.copy()
@@ -687,24 +892,28 @@ class ResearchExecutor:
                 out = np.where(out < float(lo), float(lo), out)
             if hi is not None:
                 out = np.where(out > float(hi), float(hi), out)
-            return out, {"op": "clip", "low": lo, "high": hi}
+            return out, {"op": "clip", "low": lo, "high": hi, **universe_stats}
         if op == "log":
             with np.errstate(divide="ignore", invalid="ignore"):
                 out = np.where(input_grid > 0, np.log(input_grid), np.nan)
-            return out, {"op": "log"}
+            return out, {"op": "log", **universe_stats}
         if op == "negate":
-            return -input_grid, {"op": "negate"}
+            return -input_grid, {"op": "negate", **universe_stats}
         if op == "abs":
-            return np.abs(input_grid), {"op": "abs"}
+            return np.abs(input_grid), {"op": "abs", **universe_stats}
         raise ExecutorError(f"unsupported transformation op {op!r}", code="UNSUPPORTED_CAPABILITY")
 
-    def _signal_matrix_at_rows(self, feature: str, rows: list[int]) -> np.ndarray:
+    def _signal_matrix_at_rows(self, feature: str, rows: list[int], *, universe: dict[str, Any] | None = None) -> np.ndarray:
         if feature in self._feature_arrays:
             return np.asarray(self._feature_arrays[feature][np.asarray(rows, dtype=np.int64)], dtype=np.float64)
-        if feature in self._transform_arrays:
+        if feature in self._transform_by_output:
             self._ensure_grid()
             idx = [self._grid_index[int(r)] for r in rows]
-            return np.asarray(self._transform_arrays[feature][idx], dtype=np.float64)
+            if universe is not None:
+                arr, _, _ = self._get_transform_grid(feature, universe)
+                return np.asarray(arr[idx], dtype=np.float64)
+            if feature in self._transform_arrays:
+                return np.asarray(self._transform_arrays[feature][idx], dtype=np.float64)
         raise ExecutorError(f"signal feature {feature!r} not computed", code="E_INVALID_SPEC")
 
     def _override_panel(self, eff_spec: dict[str, Any], period: dict[str, Any]) -> tuple[pl.DataFrame, list[dict[str, Any]], str]:
@@ -725,9 +934,22 @@ class ResearchExecutor:
                 cap_mask_dense &= np.isfinite(cap) & (cap <= hi)
         schedule = an.signal_schedule(panel, parse_date(period["start"]), parse_date(period["end"]), frequency=sp["portfolio"]["rebalance"], every_n=int(sp["portfolio"].get("rebalance_every_n", 5)))
         rows = [int(s["signal_row"]) for s in schedule]
+        un_sig = self._universe_signature(un)
+        self._last_experiment_transform_info = {
+            "signal_feature": feat,
+            "effective_universe": {k: un.get(k) for k in ("markets", "boards", "min_price", "min_avg_amount_20", "min_market_cap", "max_market_cap", "min_listing_days", "max_listing_days", "exclude_st", "st_mode", "exclude_suspended", "exclude_zero_volume")},
+            "effective_universe_signature": un_sig,
+            "base_universe_signature": self._base_universe_sig,
+            "effective_differs_from_base": bool(un_sig != self._base_universe_sig),
+        }
+        if feat in self._transform_by_output:
+            _, aid_t, stats_t = self._get_transform_grid(feat, un)
+            self._last_experiment_transform_info["transform"] = {
+                "output": feat, "artifact_id": aid_t, **stats_t,
+            }
         if not rows:
             return pl.DataFrame(schema={"date": pl.Date, "symbol": pl.String, "factor_value": pl.Float64}), schedule, feat
-        mat = self._signal_matrix_at_rows(feat, rows)
+        mat = self._signal_matrix_at_rows(feat, rows, universe=un)
         if cap_mask_dense is not None:
             mat = np.where(cap_mask_dense[np.asarray(rows, dtype=np.int64)], mat, np.nan)
         syms_arr = np.asarray(panel.symbols, dtype=object)
@@ -855,6 +1077,7 @@ class ResearchExecutor:
                     "period_name": period["name"], "overrides": exp.get("overrides"),
                     "signal_override_id": feat, "spot_count": len(schedule),
                     "portfolio_config": cfg.to_dict(),
+                    "transform_reference": self._last_experiment_transform_info,
                 })
                 rec["status"] = "ok"
             except Exception as exc:  # noqa: BLE001
@@ -1053,8 +1276,10 @@ class ResearchExecutor:
         max_dist = float(params.get("max_distance", 0.25))
         sampling = str(params.get("sampling", "random_eligible"))
         n_candidates = int(params.get("n_candidates", 0))
+        report_name = f"{mode}_seed{seed}" if mode == "randomized_matched_sampling" else mode
         out: dict[str, Any] = {
-            "name": mode, "mode": mode, "seed": seed if mode == "randomized_matched_sampling" else None,
+            "name": mode, "report_name": report_name, "mode": mode,
+            "seed": seed if mode == "randomized_matched_sampling" else None,
             "seed_recorded": seed, "sampling": sampling if mode == "randomized_matched_sampling" else None,
             "match_variables": match_vars_names, "target_feature": target_feature,
             "max_distance": max_dist, "top_n": top_n, "periods": {},
@@ -1067,7 +1292,7 @@ class ResearchExecutor:
             rows = [int(s["signal_row"]) for s in schedule]
             dates = [panel.calendar[r].isoformat() for r in rows]
             target = self._signal_matrix_at_rows(target_feature, rows) if rows else np.zeros((0, panel.n_syms), dtype=np.float64)
-            elig_full = an.eligible_mask(panel, un)
+            elig_full = self._universe_mask(un)
             elig = elig_full[np.asarray(rows, dtype=np.int64)] if rows else np.zeros((0, panel.n_syms), dtype=bool)
             mvs, ind = self._match_matrices(self.plan["spec"], match_vars_names, rows) if rows else ({}, None)
             res = mr.run_matched_random(target, mvs, elig, dates, mode=mode, top_n=top_n, direction=direction, industry=ind, max_distance=max_dist, seed=seed, sampling=sampling, n_candidates=n_candidates, symbols=list(panel.symbols))
@@ -1131,7 +1356,7 @@ class ResearchExecutor:
                     continue
                 per_out: dict[str, Any] = {}
                 series_out: dict[str, Any] = {}
-                elig_full = an.eligible_mask(panel, self.sp["universe"])
+                elig_full = self._universe_mask(self.sp["universe"])
                 for per in periods:
                     schedule = an.signal_schedule(panel, parse_date(per["start"]), parse_date(per["end"]), frequency="weekly", every_n=5)
                     rows = [int(s["signal_row"]) for s in schedule]
@@ -1270,7 +1495,7 @@ class ResearchExecutor:
             if not rows:
                 continue
             fmat = self._signal_matrix_at_rows(feat, rows)
-            elig = an.eligible_mask(panel, un)[np.asarray(rows, dtype=np.int64)]
+            elig = self._universe_mask(un)[np.asarray(rows, dtype=np.int64)]
             fwd = an.label_vector(panel, horizon, rows)
             lmask = an.label_valid_mask(panel, rows, horizon, parse_date(per["end"]))
             mats = self._style_mats_at_rows(rows, style_controls)
@@ -1384,9 +1609,10 @@ class ResearchExecutor:
         all_passed = True
         for fname, meta in self.sp["features"].items():
             full = self._feature_arrays.get(fname)
+            eval_ast = meta.get("expanded_ast") or meta["ast"]
             if full is None:
-                full = np.asarray(evaluate_dense(meta["ast"], panel), dtype=np.float32)
-            trunc = np.asarray(evaluate_dense(meta["ast"], trunc_panel), dtype=np.float32)
+                full = np.asarray(evaluate_dense(eval_ast, panel), dtype=np.float32)
+            trunc = np.asarray(evaluate_dense(eval_ast, trunc_panel), dtype=np.float32)
             n = min(full.shape[0], trunc.shape[0], cutoff_row + 1)
             a = full[:n].astype(np.float64)
             b = trunc[:n].astype(np.float64)
@@ -1411,6 +1637,45 @@ class ResearchExecutor:
             "features": per_feature,
         }
 
+    def _baseline_record_for_period(self, pname: str) -> dict[str, Any] | None:
+        exps = self.expansion.get("experiments", [])
+        base_entry = next(
+            (e for e in exps if e.get("source") == "baseline" and (e.get("period") or {}).get("name", "full") == pname),
+            None,
+        )
+        if base_entry is None:
+            base_entry = next((e for e in exps if (e.get("period") or {}).get("name", "full") == pname), None)
+        if base_entry is None:
+            return None
+        return self.results["experiments"]["by_id"].get(base_entry["experiment_id"], {}).get(pname)
+
+    def _cross_validation_for_period(self, per: dict[str, Any]) -> dict[str, Any] | None:
+        theo = self.results["benchmarks"].get("theoretical_equal_weight")
+        pr = ((theo or {}).get("periods") or {}).get(per["name"])
+        rec = self._baseline_record_for_period(per["name"])
+        if not pr or not rec or rec.get("status") != "ok" or not rec.get("nav_dates"):
+            return None
+        daily = pl.DataFrame({
+            "date": [dt.date.fromisoformat(d) for d in rec["nav_dates"]],
+            "nav": rec["nav_values"],
+            "benchmark_ew_nav": rec["ew_nav_values"] if rec.get("ew_nav_values") else [1.0] * len(rec["nav_values"]),
+        })
+        theo_p = {"dates": [dt.date.fromisoformat(d) for d in (pr.get("dates") or [])], "nav": pr.get("nav") or []}
+        try:
+            cv = cross_validate_ew(theo_p, daily, engine_initial_capital=float(self.sp["execution"]["initial_capital"]))
+        except Exception:  # noqa: BLE001
+            return None
+        pr["cross_validation_vs_engine_ew"] = cv
+        with contextlib.suppress(Exception):
+            pr["strategy_benchmark_audit"] = audit_benchmark_series(
+                name=f"{self.research_id}_{per['name']}_{per['name']}", daily=daily, role="strategy",
+                expected_fully_invested=True,
+                market_vol=float(((pr.get("metrics") or {}).get("annualized_volatility")) or 0.24),
+                benchmark_start=dt.date.fromisoformat(per["start"]),
+                benchmark_end=dt.date.fromisoformat(per["end"]),
+            )
+        return cv
+
     def _benchmark_audit(self) -> dict[str, Any]:
         out: dict[str, Any] = {}
         theo = self.results["benchmarks"].get("theoretical_equal_weight")
@@ -1433,8 +1698,11 @@ class ResearchExecutor:
         if theo:
             for per in self._resolve_bench_periods():
                 pr = (theo.get("periods") or {}).get(per["name"])
-                if pr and pr.get("cross_validation_vs_engine_ew"):
-                    out[f"theoretical_ew_cross_validation:{per['name']}"] = pr["cross_validation_vs_engine_ew"]
+                if not pr:
+                    continue
+                cv = pr.get("cross_validation_vs_engine_ew") or self._cross_validation_for_period(per)
+                if cv:
+                    out[f"theoretical_ew_cross_validation:{per['name']}"] = cv
         return out
 
     # --------------------------------------------------------- quality gate / acceptance
@@ -1452,6 +1720,243 @@ class ResearchExecutor:
             self._artifacts_by_node[node["node_id"]] = aid
             self.results["quality_gate"] = content
             self._computed_nodes += 1
+
+    @staticmethod
+    def _worst_status(levels: list[str]) -> str:
+        order = {"PASS": 0, "WARNING": 1, "INCONCLUSIVE": 2, "FAIL": 3}
+        clean = [str(x).upper() if str(x).upper() in order else "INCONCLUSIVE" for x in levels]
+        if not clean:
+            return "INCONCLUSIVE"
+        return max(clean, key=lambda x: order[x])
+
+    def _qg_delisting(self, checks_bias: dict[str, Any]) -> dict[str, Any]:
+        """Delisting check = worst of raw data-quality alignment and settlement policy.
+
+        Raw bias-audit level is preserved verbatim; a configured settlement
+        policy never upgrades a data-quality FAIL to PASS.
+        """
+        bias_c = checks_bias.get("delisting") if isinstance(checks_bias.get("delisting"), dict) else {}
+        data_status = _map_bias_level(bias_c.get("level", "INCONCLUSIVE"))
+        policy = str(self.sp["execution"].get("delisted_policy"))
+        haircut = float(self.sp["execution"].get("delisted_haircut", 0.0))
+        if policy in ("settle_last_close", "haircut", "zero_write_off"):
+            policy_status = "PASS"
+        elif policy:
+            policy_status = "INCONCLUSIVE"
+        else:
+            policy_status = "INCONCLUSIVE"
+        status = self._worst_status([data_status, policy_status])
+        return {
+            "status": status,
+            "evidence": {
+                "data_quality_status": data_status,
+                "data_quality_raw": bias_c,
+                "data_quality_metrics": bias_c.get("metrics"),
+                "settlement_policy_status": policy_status,
+                "settlement_policy": {"policy": policy, "haircut": haircut},
+                "component_statuses": {"data_quality": data_status, "settlement_policy": policy_status},
+            },
+            "reason": (
+                "delisting status = worst(data-quality alignment, settlement policy); "
+                "raw alignment failure is never upgraded by the settlement policy; "
+                f"data={data_status}, policy={policy_status} ({policy}, haircut={haircut})"
+            ),
+        }
+
+    def _qg_tradability(self, base_rec: dict[str, Any] | None, checks_bias: dict[str, Any]) -> dict[str, Any]:
+        """Derive tradability from actual run/bias statistics (no hardcoded PASS)."""
+        comps: dict[str, str] = {}
+        ev: dict[str, Any] = {}
+        if not base_rec or base_rec.get("status") != "ok":
+            return {
+                "status": "INCONCLUSIVE",
+                "evidence": {"base_experiment_status": (base_rec or {}).get("status"), "reason": "no completed baseline experiment record"},
+                "reason": "tradability evidence missing (baseline experiment not completed)",
+            }
+        m = base_rec.get("metrics") or {}
+        info = base_rec.get("info") or {}
+        avg_cash = base_rec.get("avg_cash_weight")
+        avg_pos = base_rec.get("avg_positions")
+        fill_rate = base_rec.get("fill_rate_proxy")
+        rej = base_rec.get("rejected_order_count")
+        n_trades = m.get("trade_count") if m.get("trade_count") is not None else m.get("n_trades")
+        # capital utilisation
+        if avg_cash is None:
+            comps["capital_utilization"] = "INCONCLUSIVE"
+        elif avg_cash > 0.5:
+            comps["capital_utilization"] = "FAIL"
+        elif avg_cash > 0.15:
+            comps["capital_utilization"] = "WARNING"
+        else:
+            comps["capital_utilization"] = "PASS"
+        ev["capital_utilization"] = {"avg_cash_weight": avg_cash, "avg_positions": avg_pos, "thresholds": {"pass_le": 0.15, "fail_gt": 0.5}}
+        if avg_pos is not None:
+            ev["positions"] = {"avg_positions": avg_pos, "trade_count": n_trades}
+            if avg_pos < 0.5 and n_trades == 0 and avg_cash is not None and avg_cash > 0.995:
+                comps.setdefault("positions", "FAIL")
+            else:
+                comps.setdefault("positions", "PASS")
+        # fill rate / rejected orders / unfilled reasons
+        if fill_rate is None:
+            comps["fill_rate"] = "INCONCLUSIVE"
+        elif fill_rate >= 0.8:
+            comps["fill_rate"] = "PASS"
+        elif fill_rate >= 0.5:
+            comps["fill_rate"] = "WARNING"
+        else:
+            comps["fill_rate"] = "FAIL"
+        ev["fills"] = {
+            "fill_rate_proxy": fill_rate, "trade_count": n_trades,
+            "rejected_order_count": rej,
+            "rejection_reasons": info.get("rejection_reasons"),
+            "note": "fill_rate_proxy = trades / (trades + rejected orders); unfilled orders are tracked as rejected with reasons",
+        }
+        if isinstance(info.get("rejection_reasons"), dict) and rej and rej > 0:
+            ev["unfilled_reasons"] = info.get("rejection_reasons")
+        # suspensions
+        excl_susp = bool(self.sp["universe"].get("exclude_suspended"))
+        comps["suspensions"] = "PASS" if excl_susp else "WARNING"
+        ev["suspensions"] = {
+            "exclude_suspended": excl_susp,
+            "exclude_zero_volume": bool(self.sp["universe"].get("exclude_zero_volume")),
+            "missing_bar_policy": "missing bar blocks trading and carries last close; suspension history partial (documented gap)",
+        }
+        # limit-price coverage from bias audit execution check
+        ex_c = checks_bias.get("execution") if isinstance(checks_bias.get("execution"), dict) else {}
+        ex_m = ex_c.get("metrics") if isinstance(ex_c.get("metrics"), dict) else {}
+        limit_cov = ex_m.get("limit_status_date_coverage")
+        if limit_cov is None:
+            comps["limit_price_coverage"] = "INCONCLUSIVE"
+        elif float(limit_cov) >= 0.5:
+            comps["limit_price_coverage"] = "PASS"
+        else:
+            comps["limit_price_coverage"] = "WARNING"
+        ev["limit_price"] = {
+            "limit_status_date_coverage": limit_cov,
+            "limit_price_model": self.sp["execution"].get("limit_price_model"),
+            "bias_audit_execution_level": ex_c.get("level"),
+            "note": "historical limit prices unavailable; theoretical price-limit model used, recent limit pool partial",
+        }
+        # board lots / T+1
+        lots = self.sp["execution"].get("board_lot_rules")
+        comps["board_lots"] = "PASS" if lots is not None else "INCONCLUSIVE"
+        ev["board_lots"] = {"board_lot_rules": lots, "lot_size": self.sp["execution"].get("lot_size"), "t_plus_one": True}
+        # liquidity constraints
+        fill_model = str(self.sp["execution"].get("fill_model"))
+        max_part = self.sp["execution"].get("max_participation")
+        if fill_model in ("open_full", "", "none"):
+            comps["liquidity_constraints"] = "WARNING"
+            liq_reason = "open_full fill model is unconstrained (no participation cap/impact) — disclosed"
+        else:
+            comps["liquidity_constraints"] = "PASS"
+            liq_reason = f"fill_model={fill_model}, max_participation={max_part}"
+        comps["liquidity_constraints"] = comps["liquidity_constraints"] if max_part else comps["liquidity_constraints"]
+        ev["liquidity_constraints"] = {
+            "fill_model": fill_model, "max_participation": max_part,
+            "min_avg_amount_20": self.sp["universe"].get("min_avg_amount_20"),
+            "note": liq_reason,
+        }
+        # cost model
+        co = self.sp["costs"]
+        cost_ok = all(k in co for k in ("commission_rate", "min_commission", "slippage_bps"))
+        comps["cost_model"] = "PASS" if cost_ok else "FAIL"
+        ev["cost_model"] = dict(co)
+        # delisting settlement
+        pol = str(self.sp["execution"].get("delisted_policy"))
+        comps["delisting_settlement"] = "PASS" if pol in ("settle_last_close", "haircut", "zero_write_off") else "INCONCLUSIVE"
+        ev["delisting_settlement"] = {"policy": pol, "haircut": self.sp["execution"].get("delisted_haircut"), "delisting_settlement_pnl": base_rec.get("delisting_settlement_pnl")}
+        ev["component_statuses"] = comps
+        status = self._worst_status(list(comps.values()))
+        bad = [k for k, v in comps.items() if v != "PASS"]
+        return {
+            "status": status,
+            "evidence": ev,
+            "reason": (
+                "tradability derived from actual run/bias evidence; "
+                + ("all components PASS" if not bad else f"non-PASS components: {bad}")
+            ),
+        }
+
+    def _qg_reproducibility(self, base_rec: dict[str, Any] | None) -> dict[str, Any]:
+        """Distinguish traceability / artifact completeness / cache verification /
+        independent recompute / numerical equality / full identity.
+
+        plan_hash + spec_hash + data_version prove traceability only, never
+        reproduction. Missing independent recompute evidence is INCONCLUSIVE.
+        """
+        supplied = self.results.get("validation", {}).get("reproducibility") or {}
+        traceable = bool(self.plan.get("plan_hash") and self.plan.get("spec_hash") and self.data_version)
+        node_ids = [n["node_id"] for n in self.plan["nodes"] if n["node_id"] not in ("report", "memory", "validation.quality_gate")]
+        missing_nodes = []
+        records_ok = 0
+        for nid in node_ids:
+            aid = self._artifacts_by_node.get(nid)
+            if aid is None:
+                node = self.node_index.get(nid)
+                if node is not None:
+                    aid = self.lineage.lookup_node(node["cache_key"])
+            if aid is None:
+                missing_nodes.append(nid)
+                continue
+            try:
+                rec = self.lineage.get_record(aid)
+                path_ok = Path(rec["path"]).exists()
+                if path_ok and rec.get("content_hash"):
+                    records_ok += 1
+                else:
+                    missing_nodes.append(nid)
+            except Exception:  # noqa: BLE001
+                missing_nodes.append(nid)
+        artifacts_complete = traceable and not missing_nodes
+        cache_verification = {
+            "verified": bool(artifacts_complete and records_ok == len(node_ids)),
+            "method": "artifact records present with content_hash and file existence (hash re-read is part of artifact verify / reproduce)",
+            "n_nodes": len(node_ids),
+            "n_records_ok": records_ok,
+            "missing_nodes": missing_nodes,
+            "limit": "presence/metadata check only; does not re-execute nodes or compare recomputed values",
+        }
+        independent_recompute = bool(supplied.get("independent_recompute"))
+        numerically_equal = supplied.get("numerically_equal")
+        fully_identical = supplied.get("fully_identical")
+        reproduction_class = supplied.get("reproduction_class") or supplied.get("class")
+        if supplied.get("status") in ("FAIL", "DIFFERENT", "MISSING_ARTIFACT", "INVALID", "FAILED") or not traceable:
+            status = "FAIL"
+        elif independent_recompute and (fully_identical is True or numerically_equal is True):
+            status = "PASS"
+        elif independent_recompute and (fully_identical is False or numerically_equal is False):
+            status = "FAIL"
+        elif independent_recompute or not artifacts_complete:
+            status = "WARNING"
+        else:
+            status = "INCONCLUSIVE"
+        if status == "INCONCLUSIVE" and not supplied and not artifacts_complete:
+            status = "INCONCLUSIVE"
+        return {
+            "status": status,
+            "evidence": {
+                "levels": {
+                    "traceable": traceable,
+                    "artifacts_complete": artifacts_complete,
+                    "cache_verification": cache_verification["verified"],
+                    "independent_recompute": independent_recompute,
+                    "numerically_equal": numerically_equal,
+                    "fully_identical": fully_identical,
+                },
+                "reproduction_class": reproduction_class or "NOT_VERIFIED",
+                "traceability": {"plan_hash": self.plan.get("plan_hash"), "spec_hash": self.plan.get("spec_hash"), "data_version": self.data_version},
+                "artifacts": {"n_nodes": len(node_ids), "n_records_ok": records_ok, "missing_nodes": missing_nodes},
+                "cache_verification": cache_verification,
+                "independent_recompute_evidence": supplied or None,
+            },
+            "reason": (
+                "plan/spec/data hashes provide traceability only; reproduction requires independent recompute evidence "
+                "(reproduce --mode full / cache_verification records). "
+                + ("independent recompute verified" if independent_recompute and status == "PASS" else
+                   "no independent recompute evidence supplied -> INCONCLUSIVE" if status == "INCONCLUSIVE" else
+                   "artifact completeness incomplete -> WARNING" if status == "WARNING" else "reproducibility evidence failed")
+            ),
+        }
 
     def _run_quality_gate(self) -> dict[str, Any]:
         tr = self.results["validation"].get("truncation_test") or {}
@@ -1477,38 +1982,50 @@ class ResearchExecutor:
         bench_audits = self.results["validation"].get("benchmark_audit") or {}
         bench_status = "INCONCLUSIVE"
         bench_ev: dict[str, Any] = {}
-        if bench_audits:
-            main_levels = []
-            tew_levels = []
-            for k, v in bench_audits.items():
-                if not isinstance(v, dict):
-                    continue
-                lv = v.get("overall_status") or v.get("level")
-                bench_ev[k] = lv
-                if k.startswith("tradable_equal_weight"):
-                    tew_levels.append(str(lv))
-                elif k.startswith("theoretical_ew_cross_validation"):
-                    main_levels.append("PASS" if str(lv) == "PASS" else "WARNING")
-                else:
-                    main_levels.append(str(lv))
-            order = {"PASS": 0, "WARNING": 1, "INCONCLUSIVE": 2, "FAIL": 3}
-            worst_main = max(main_levels, key=lambda x: order.get(x, 2)) if main_levels else None
-            if worst_main == "FAIL":
-                bench_status = "FAIL"
-            elif worst_main in ("WARNING", "INCONCLUSIVE") or any(x == "FAIL" for x in tew_levels) or tew_levels:
-                bench_status = "WARNING" if worst_main != "PASS" or tew_levels else "PASS"
-            elif worst_main == "PASS":
-                bench_status = "PASS"
-            if tew_levels and "tradable_equal_weight_note" not in bench_ev:
-                bench_ev["tradable_equal_weight_note"] = "tradable EW at small capital with board lots can be cash-constrained; audit FAIL/WARNING disclosed as reference, not market benchmark"
-        def _non_pass_is_warning(level: str) -> str:
-            lv = _map_bias_level(level)
-            return "PASS" if lv == "PASS" else ("FAIL" if lv == "FAIL" else "WARNING")
-
-        surv_raw = lvl("survivorship")
+        cv_levels: dict[str, str] = {}
+        tew_levels: list[str] = []
+        raw_levels: dict[str, str] = {}
+        for k, v in bench_audits.items():
+            if not isinstance(v, dict):
+                continue
+            # cross_validate_ew / audit_benchmark_series use `status` / `overall_status`
+            lv = v.get("overall_status") or v.get("status") or v.get("level")
+            lv = _map_bias_level(str(lv)) if lv is not None else "INCONCLUSIVE"
+            raw_levels[k] = lv
+            bench_ev[k] = lv
+            if k.startswith("tradable_equal_weight"):
+                tew_levels.append(lv)
+            elif k.startswith("theoretical_ew_cross_validation"):
+                cv_levels[k.split(":", 1)[1]] = lv
+        period_names = [p["name"] for p in self._resolve_bench_periods()]
+        missing_cv = [p for p in period_names if p not in cv_levels]
+        main_levels = [cv_levels[p] for p in period_names if p in cv_levels]
+        if missing_cv:
+            bench_ev["cross_validation_missing_periods"] = missing_cv
+            main_levels.append("INCONCLUSIVE")
+        worst_main = self._worst_status(main_levels) if main_levels else "INCONCLUSIVE"
+        if worst_main == "FAIL":
+            bench_status = "FAIL"
+        elif tew_levels:
+            bench_status = "WARNING" if worst_main == "PASS" else self._worst_status([worst_main, "WARNING"])
+        else:
+            bench_status = worst_main
+        bench_ev["cross_validation_status_by_period"] = cv_levels
+        bench_ev["raw_audit_levels"] = raw_levels
+        if tew_levels:
+            bench_ev["tradable_equal_weight_note"] = "tradable EW at small capital with board lots can be cash-constrained; audit FAIL/WARNING disclosed as reference, not market benchmark"
+        delist_qg = self._qg_delisting(checks_bias)
+        trad_qg = self._qg_tradability(base_rec, checks_bias)
+        repro_qg = self._qg_reproducibility(base_rec)
+        stage = str(self.sp["research_stage"]).upper()
+        holdout_qg = (
+            {"status": "WARNING", "evidence": {"research_stage": stage, "holdout_used": True, "holdout_exists": False, "true_prospective_records": 0}, "reason": "2016-2025 history was already viewed in earlier phases; exploratory, NOT an independent holdout"}
+            if stage == "EXPLORATORY"
+            else {"status": "INCONCLUSIVE", "evidence": {"research_stage": stage, "true_prospective_records": 0}, "reason": "no prospective validation evidence supplied"}
+        )
         context = {
             "look_ahead": {"passed": bool(tr.get("passed")), "evidence": tr},
-            "survivorship": {"status": _map_bias_level(surv_raw), "evidence": checks_bias.get("survivorship"), "reason": "PIT universe includes delisted names (stock_list + delistings); delisted holdings settled under configured policy"},
+            "survivorship": {"status": _map_bias_level(lvl("survivorship")), "evidence": checks_bias.get("survivorship"), "reason": "PIT universe includes delisted names (stock_list + delistings); delisted holdings settled under configured policy"},
             "selection": {"status": "WARNING", "evidence": {"bias_audit": checks_bias.get("selection"), "universe": self.sp["universe"], "st_note": "ST legacy SZ only; SH/BJ unknown kept in research mode"}, "reason": "PIT universe definition documented; ST history incomplete for SH/BJ (known limitation)"},
             "overfitting": {"status": "WARNING", "reason": "no model training on this spec; exploratory parameter variants kept; walk_forward=" + str(bool(self.sp["validation"]["walk_forward"].get("enabled"))), "evidence": {"validation": self.sp["validation"]}},
             "train_test_leakage": {
@@ -1519,21 +2036,21 @@ class ResearchExecutor:
             "label_leakage": {"status": "PASS", "evidence": {"label": "execution-aware forward returns evaluation-only", "label_valid_excludes_period_end": True}},
             "pit_availability": {"status": "WARNING" if (self.sp["universe"]["st_mode"] == "research" and self.sp["universe"]["exclude_st"]) else "PASS", "evidence": {"st": "legacy SZ only; SH/BJ unknown kept", "float_shares": "remediated overlay estimated for delisted", "industry": "PIT CSRC snapshots"}},
             "corporate_actions": {"status": _map_bias_level(lvl("corporate_action")), "evidence": checks_bias.get("corporate_action"), "reason": "raw prices + cash dividends on ex-date + bonus shares; accounting identity tested"},
-            "delisting": {"status": "PASS", "evidence": {"bias_audit_delisting": checks_bias.get("delisting"), "policy": self.sp["execution"]["delisted_policy"], "haircut": self.sp["execution"]["delisted_haircut"]}, "reason": "delisted holdings settled at last close/haircut under configured policy; raw alignment caveat recorded in bias audit"},
-            "tradability": {"status": "PASS", "evidence": {"exclude_suspended": self.sp["universe"]["exclude_suspended"], "limit_price_model": self.sp["execution"]["limit_price_model"], "t_plus_one": True, "board_lots": self.sp["execution"]["board_lot_rules"]}},
+            "delisting": delist_qg,
+            "tradability": trad_qg,
             "missing_data": {"status": "WARNING", "evidence": {"bias_audit": checks_bias.get("missing_data"), "known_gaps": ["ST SH/BJ unknown", "industry PIT coverage limited before 2019", "float shares delisted estimated overlay", "limit prices/auction volume/impact unavailable"]}, "reason": "documented data gaps; missing bars never fabricated"},
             "universe_construction": {"status": _map_bias_level(lvl("universe_construction")), "evidence": checks_bias.get("universe_construction")},
-            "benchmark_audit": {"status": bench_status, "evidence": bench_ev, "reason": "theoretical EW independent implementation cross-validated; CSI indices are price indices; tradable EW cash-constrained FAIL disclosed as reference"},
-            "transaction_cost": {"status": "PASS", "evidence": self.sp["costs"]},
-            "liquidity": {"status": "PASS" if self.sp["execution"]["fill_model"] == "open_full" else "WARNING", "evidence": {"fill_model": self.sp["execution"]["fill_model"], "min_avg_amount_20": self.sp["universe"]["min_avg_amount_20"]}},
+            "benchmark_audit": {"status": bench_status, "evidence": bench_ev, "reason": "theoretical EW independent implementation cross-validated per period; CSI indices are price indices; tradable EW cash-constrained FAIL disclosed as reference"},
+            "transaction_cost": {"status": "PASS" if all(k in self.sp["costs"] for k in ("commission_rate", "min_commission", "slippage_bps")) else "INCONCLUSIVE", "evidence": self.sp["costs"]},
+            "liquidity": {"status": "WARNING" if str(self.sp["execution"]["fill_model"]) == "open_full" else "PASS", "evidence": {"fill_model": self.sp["execution"]["fill_model"], "min_avg_amount_20": self.sp["universe"]["min_avg_amount_20"]}},
             "capacity": {"status": "WARNING", "evidence": {"note": "capacity diagnostics are model-conditional; no calibrated market impact"}},
             "target_vs_actual": {"status": "PASS" if base_rec and base_rec.get("status") == "ok" else "INCONCLUSIVE", "evidence": {"avg_cash_weight": (base_rec or {}).get("avg_cash_weight"), "avg_positions": (base_rec or {}).get("avg_positions"), "rejected_order_count": (base_rec or {}).get("rejected_order_count")}},
             "multiple_testing": {"status": "PASS" if mt else "INCONCLUSIVE", "evidence": mt},
-            "reproducibility": {"status": "PASS", "evidence": {"plan_hash": self.plan["plan_hash"], "spec_hash": self.plan["spec_hash"], "data_version": self.data_version}},
+            "reproducibility": repro_qg,
             "data_version_consistency": {"run_data_version": self.data_version, "spec_data_version": self.data_version},
-            "holdout_used": {"status": "PASS" if self.sp["research_stage"] == "EXPLORATORY" else "INCONCLUSIVE", "evidence": {"research_stage": self.sp["research_stage"], "true_prospective_records": 0}},
-            "holdout_used_check": {"status": "PASS" if self.sp["research_stage"] == "EXPLORATORY" else "INCONCLUSIVE", "evidence": {"research_stage": self.sp["research_stage"]}},
-            "data_snooping": {"status": "WARNING" if self.sp["research_stage"] == "EXPLORATORY" else "PASS", "reason": "2016-2025 history already viewed in earlier phases; exploratory only", "evidence": {"research_stage": self.sp["research_stage"]}},
+            "holdout_used": holdout_qg,
+            "holdout_used_check": holdout_qg,
+            "data_snooping": {"status": "WARNING" if stage == "EXPLORATORY" else "PASS", "reason": "2016-2025 history already viewed in earlier phases; exploratory only", "evidence": {"research_stage": stage}},
         }
         res = run_quality_gate(self.store, qg_spec, context)
         res["selected_checks"] = self.sp["quality_gates"]

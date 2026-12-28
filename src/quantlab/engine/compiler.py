@@ -250,7 +250,7 @@ def validate_semantics(spec: dict[str, Any], *, store: Any = None, allow_data_mi
         "adj_factors", "stock_dividends",
     }
     for meta in sp["features"].values():
-        required_ds |= _ast_datasets(meta["ast"])
+        required_ds |= _ast_datasets(meta.get("expanded_ast") or meta["ast"])
     for t in sp["transformations"]:
         if t.get("include_industry"):
             required_ds.add("industry_csrc")
@@ -374,15 +374,21 @@ def compile_spec_v2(
     feature_keys: dict[str, str] = {}
     feature_datasets: dict[str, set[str]] = {}
     for fname, meta in sp["features"].items():
-        deps_ds = _ast_datasets(meta["ast"])
+        expanded = meta.get("expanded_ast") or meta["ast"]
+        deps_ds = _ast_datasets(expanded)
+        deps_for_key = [data_key]
+        for ref in meta.get("referenced_features") or []:
+            if ref in feature_keys:
+                deps_for_key.append(feature_keys[ref])
         fkey = cache_key(
             node_type="feature", operator_id="factor_expression", operator_version=ex.EXPRESSION_VERSION,
             effective_params={
-                "expression_ast": meta["ast"], "expression_hash": expression_hash(meta["ast"]),
+                "expression_ast": expanded, "expression_hash": expression_hash(expanded),
+                "source_expression": meta["expression"],
                 "missing_policy": "drop", "adjustment": data["adjustment"],
                 "window_mode": "trading_days",
             },
-            input_artifact_ids=[data_key], data_version=data_version,
+            input_artifact_ids=sorted(set(deps_for_key)), data_version=data_version,
             code_fingerprint=component_fp["expression"], adjustment_version=adjustment_version,
         )
         feature_keys[fname] = fkey
@@ -390,9 +396,13 @@ def compile_spec_v2(
         add_node(
             f"feature.{fname}", "factor_expression", "time_series/cross_section/arithmetic",
             inputs={"panel": data_node_id}, outputs={f"feature.{fname}": "daily->signal matrix"},
-            deps=[data_node_id],
+            deps=[data_node_id, *(f"feature.{r}" for r in (meta.get("referenced_features") or []) if r in feature_keys)],
             effective_params={
-                "expression": meta["expression"], "ast": meta["ast"], "deps": meta["deps"],
+                "expression": meta["expression"], "expanded_expression": meta.get("expanded_expression", meta["expression"]),
+                "ast": meta["ast"], "expanded_ast": expanded, "deps": meta["deps"],
+                "referenced_features": meta.get("referenced_features") or [],
+                "provenance": meta.get("provenance") or {},
+                "time_dependency": meta.get("time_dependency") or {},
                 "missing_policy": "drop", "adjustment": data["adjustment"],
             },
             key=fkey, data_deps=sorted(deps_ds),
@@ -832,6 +842,12 @@ def _check_unused_references(spec: dict[str, Any], expansion: dict[str, Any]) ->
                     changed = True
                 if r in transforms and r not in used_transforms:
                     used_transforms.add(r)
+                    changed = True
+        # features referenced by other features are part of the computation graph
+        for fname in list(used_features):
+            for r in (sp["features"].get(fname) or {}).get("referenced_features") or []:
+                if r in features and r not in used_features:
+                    used_features.add(r)
                     changed = True
     unused_features = sorted(features - used_features)
     unused_transforms = sorted(set(transforms) - used_transforms)

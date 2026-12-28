@@ -213,14 +213,27 @@ def build_payload(
     for node_id, content in (results.get("matched_random") or {}).items():
         if not isinstance(content, dict):
             continue
-        matched_summary[content.get("name", node_id)] = {
-            pname: {
-                "metrics": pr.get("metrics"),
-                "diagnostics": (pr.get("diagnostics") or {}).get("aggregate"),
-                "overlap_vs_deterministic_nearest": pr.get("overlap_vs_deterministic_nearest"),
-            }
-            for pname, pr in (content.get("periods") or {}).items()
+        # distinct key per mode+seed: randomized seeds must not collide by name
+        base_name = content.get("name", node_id)
+        seed_val = content.get("seed") if content.get("seed") is not None else content.get("seed_recorded")
+        key = content.get("report_name") or (f"{base_name}_seed{seed_val}" if content.get("mode") == "randomized_matched_sampling" and seed_val is not None else base_name)
+        matched_summary[key] = {
+            "mode": content.get("mode", base_name),
+            "seed": content.get("seed"),
+            "seed_recorded": content.get("seed_recorded"),
+            "sampling": content.get("sampling"),
+            "periods": {
+                pname: {
+                    "metrics": pr.get("metrics"),
+                    "diagnostics": (pr.get("diagnostics") or {}).get("aggregate"),
+                    "overlap_vs_deterministic_nearest": pr.get("overlap_vs_deterministic_nearest"),
+                }
+                for pname, pr in (content.get("periods") or {}).items()
+            },
         }
+        # flattened period access kept for the existing report template
+        for pname in (content.get("periods") or {}):
+            matched_summary[key][pname] = matched_summary[key]["periods"][pname]
     if not matched_summary:
         matched_summary = results.get("matched_random_summary") or {}
     index_validity: dict[str, Any] = {}

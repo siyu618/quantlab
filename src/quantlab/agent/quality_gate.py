@@ -157,9 +157,10 @@ def run_quality_gate(store: Any, spec: dict[str, Any], context: dict[str, Any] |
         status = {"PASS": "PASS", "WARNING": "WARNING", "FAIL": "FAIL", "INCONCLUSIVE": "INCONCLUSIVE"}.get(bs, "INCONCLUSIVE")
         ev = {"overall_status": bs, "failed_checks": v.get("failed_checks"), "checks": v.get("checks")}
         reason = "benchmark audit passed" if status == "PASS" else f"benchmark audit {status}: {v.get('failed_checks') or v.get('warning_checks')}"
-    elif isinstance(v, dict) and v.get("status"):
-        status = str(v["status"])
-        ev, reason = v, "benchmark validity evidence"
+    elif isinstance(v, dict) and (v.get("status") or v.get("level")):
+        status = str(v.get("status") or v.get("level"))
+        extra = v.get("evidence") if isinstance(v.get("evidence"), dict) else {}
+        ev, reason = {**v, **extra}, v.get("reason") or "benchmark validity evidence"
     else:
         status, ev, reason = "INCONCLUSIVE", None, "no benchmark audit evidence supplied"
     results.append(_chk("benchmark_validity", CHECKS[8][1], status, ev, reason))
@@ -289,6 +290,19 @@ def run_quality_gate(store: Any, spec: dict[str, Any], context: dict[str, Any] |
             ev = {"research_stage": stage}
             reason = "historical validation stage requires explicit pre-registration evidence"
     results.append(_chk("holdout_used_check", CHECKS[19][1], status, ev, reason))
+
+    # optional engine-supplied tradability check (capital utilisation, fills,
+    # unfilled reasons, suspensions, limit-price coverage, board lots, liquidity
+    # constraints, cost model, delisting settlement). Kept additive so legacy
+    # callers that do not supply tradability evidence still see 20 checks.
+    if "tradability" in ctx:
+        v = ctx.get("tradability")
+        if isinstance(v, dict):
+            tstatus = v.get("status", "INCONCLUSIVE")
+            tev, treason = v.get("evidence", v), v.get("reason", "tradability evidence derived from run/bias checks")
+        else:
+            tstatus, tev, treason = "INCONCLUSIVE", None, "no tradability evidence supplied"
+        results.append(_chk("tradability", "Tradability (capital utilisation, fills/unfilled reasons, suspensions, limit-price coverage, board lots, liquidity constraints, cost model, delisting settlement)", tstatus, tev, treason, critical=False))
 
     failed = [r for r in results if r["status"] == "FAIL"]
     critical_fail = [r for r in failed if r["critical"]]

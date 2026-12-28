@@ -192,6 +192,8 @@ FUNCTIONS: dict[str, FunctionSpec] = {
     "rolling_rank": FunctionSpec("rolling_rank", "time_series", ("x",), {"window": _p("int", None, 2, 1000), "min_observations": _p("int", None, 2, 1000)}, "series", "Percentile rank of the current value within its trailing window"),
     "rolling_corr": FunctionSpec("rolling_corr", "time_series", ("x", "y"), {"window": _p("int", None, 2, 1000), "min_observations": _p("int", None, 3, 1000)}, "series", "Trailing rolling Pearson correlation over valid pairs"),
     "rolling_cov": FunctionSpec("rolling_cov", "time_series", ("x", "y"), {"window": _p("int", None, 2, 1000), "min_observations": _p("int", None, 3, 1000), "ddof": _p("int", 1, 0, 2)}, "series", "Trailing rolling sample covariance over valid pairs"),
+    "rolling_beta": FunctionSpec("rolling_beta", "time_series", ("y", "x"), {"window": _p("int", None, 2, 1000), "min_observations": _p("int", None, 3, 1000)}, "series", "Trailing rolling OLS slope of y on x (single regressor, with intercept; valid pairs only)", True),
+    "rolling_residual_std": FunctionSpec("rolling_residual_std", "time_series", ("y", "x"), {"window": _p("int", None, 3, 1000), "min_observations": _p("int", None, 3, 1000), "ddof": _p("int", 1, 0, 2), "add_constant": _p("bool", True)}, "series", "Trailing rolling OLS residual standard deviation of y on one or more regressors (variadic controls; with intercept by default; valid rows only)", True),
     "rolling_skew": FunctionSpec("rolling_skew", "time_series", ("x",), {"window": _p("int", None, 3, 1000), "min_observations": _p("int", None, 3, 1000)}, "series", "Trailing rolling sample skewness (moment ratio)"),
     "rolling_kurtosis": FunctionSpec("rolling_kurtosis", "time_series", ("x",), {"window": _p("int", None, 4, 1000), "min_observations": _p("int", None, 4, 1000)}, "series", "Trailing rolling excess kurtosis (Fisher)"),
     "exponential_mean": FunctionSpec("exponential_mean", "time_series", ("x",), {"window": _p("int", None, 1, 1000), "min_observations": _p("int", None, 1, 1000)}, "series", "Exponential moving average alpha = 2/(window+1), ignoring missing values"),
@@ -221,6 +223,8 @@ POSITIONAL_PARAMS: dict[str, tuple[str, ...]] = {
     "rolling_rank": ("window", "min_observations"),
     "rolling_corr": ("window", "min_observations"),
     "rolling_cov": ("window", "min_observations", "ddof"),
+    "rolling_beta": ("window", "min_observations"),
+    "rolling_residual_std": ("window", "min_observations", "ddof", "add_constant"),
     "rolling_skew": ("window", "min_observations"),
     "rolling_kurtosis": ("window", "min_observations"),
     "exponential_mean": ("window", "min_observations"),
@@ -260,10 +264,11 @@ def _tokenize(text: str) -> list[tuple[str, str]]:
 
 
 class _Parser:
-    def __init__(self, tokens: list[tuple[str, str]], text: str):
+    def __init__(self, tokens: list[tuple[str, str]], text: str, feature_names: set[str] | None = None):
         self.tokens = tokens
         self.i = 0
         self.text = text
+        self.feature_names = set(feature_names or ())
 
     def peek(self) -> tuple[str, str] | None:
         return self.tokens[self.i] if self.i < len(self.tokens) else None
@@ -357,7 +362,12 @@ class _Parser:
                 return {"op": "const", "value": name == "true"}
             if name in FIELDS:
                 return {"op": "field", "name": FIELD_ALIASES.get(name, name)}
-            raise ExpressionError(f"unknown field/function {name!r} in expression {self.text!r}")
+            if name in self.feature_names:
+                return {"op": "feature_ref", "name": name}
+            raise ExpressionError(
+                f"unknown field/function/feature {name!r} in expression {self.text!r} "
+                "(not a registered field, function, or feature defined in spec.features)"
+            )
         if tok == ("op", "("):
             node = self.expr()
             self.expect_op(")")
@@ -365,10 +375,24 @@ class _Parser:
         raise ExpressionError(f"unexpected token {tok!r} in expression {self.text!r}")
 
 
-def _validate_ast(node: Any, *, path: str = "root") -> dict[str, Any]:
+def _validate_ast(node: Any, *, path: str = "root", feature_names: set[str] | None = None) -> dict[str, Any]:
+    if isinstance(node, dict) and "op" not in node and "feature" in node:
+        node = {"op": "feature_ref", "name": str(node["feature"])}
     if not isinstance(node, dict) or "op" not in node:
         raise ExpressionError(f"invalid AST node at {path}: expected mapping with 'op'")
     op = str(node["op"])
+    if op == "feature_ref":
+        name = str(node.get("name", ""))
+        if feature_names is not None and name not in feature_names:
+            raise ExpressionError(
+                f"feature_ref {name!r} at {path} is not a defined feature/transform output",
+                code="E_UNDEFINED_FEATURE",
+            )
+        if not name or not re.match(r"^[A-Za-z_][A-Za-z0-9_.-]*$", name):
+            raise ExpressionError(f"invalid feature_ref name {name!r} at {path}")
+        if name in FIELDS:
+            raise ExpressionError(f"feature_ref {name!r} collides with a built-in field at {path}")
+        return {"op": "feature_ref", "name": name}
     if op == "const":
         v = node.get("value")
         if not isinstance(v, (int, float, bool, str)):
@@ -461,12 +485,16 @@ def _validate_ast(node: Any, *, path: str = "root") -> dict[str, Any]:
         mo = clean_kw.get("min_observations")
         if mo is not None and int(mo) > int(w):
             raise ExpressionError(f"{op}: min_observations ({mo}) > window ({w}) at {path}")
-    clean_args = [_validate_ast(a, path=f"{path}.{op}[{i}]") for i, a in enumerate(args)]
+    clean_args = [_validate_ast(a, path=f"{path}.{op}[{i}]", feature_names=feature_names) for i, a in enumerate(args)]
     return {"op": op, "args": clean_args, "kwargs": clean_kw}
 
 
-def parse_expression(text: str) -> dict[str, Any]:
-    """Parse a safe expression string into a canonical validated AST."""
+def parse_expression(text: str, *, feature_names: set[str] | None = None) -> dict[str, Any]:
+    """Parse a safe expression string into a canonical validated AST.
+
+    ``feature_names`` enables references to previously defined features/transforms
+    (canonical AST node ``{"op": "feature_ref", "name": ...}``).
+    """
     if not isinstance(text, str) or not text.strip():
         raise ExpressionError("expression must be a non-empty string")
     if len(text) > 4000:
@@ -474,14 +502,14 @@ def parse_expression(text: str) -> dict[str, Any]:
     tokens = _tokenize(text)
     if not tokens:
         raise ExpressionError("empty expression")
-    raw = _Parser(tokens, text).parse()
-    return _validate_ast(raw)
+    raw = _Parser(tokens, text, feature_names=feature_names).parse()
+    return _validate_ast(raw, feature_names=feature_names)
 
 
-def normalize_expression(expr: Any) -> dict[str, Any]:
+def normalize_expression(expr: Any, *, feature_names: set[str] | None = None) -> dict[str, Any]:
     """Normalize a string expression or structured YAML/JSON AST to canonical AST."""
     if isinstance(expr, str):
-        return parse_expression(expr)
+        return parse_expression(expr, feature_names=feature_names)
     if isinstance(expr, dict):
         # structured form: {op: rolling_std, args: [...], kwargs: {...}} or {op, inputs/params}
         node = dict(expr)
@@ -491,11 +519,15 @@ def normalize_expression(expr: Any) -> dict[str, Any]:
             node["kwargs"] = node.pop("params")
         if "func" in node and "op" not in node:
             node["op"] = node.pop("func")
+        if "feature" in node and "op" not in node:
+            return _validate_ast({"op": "feature_ref", "name": str(node["feature"])}, feature_names=feature_names)
         # compact structured form: {op: rolling_std, input: daily_return, window: 20}
         if "args" not in node:
             op = node.get("op")
             if op == "field" and "name" in node:
                 return _validate_ast({"op": "field", "name": node["name"]})
+            if op == "feature_ref" and "name" in node:
+                return _validate_ast({"op": "feature_ref", "name": str(node["name"])}, feature_names=feature_names)
             if op in FUNCTIONS:
                 fs = FUNCTIONS[op]
                 args = []
@@ -505,9 +537,79 @@ def normalize_expression(expr: Any) -> dict[str, Any]:
                 elif "inputs" in node:
                     args.extend(node["inputs"])
                 kwargs = {k: v for k, v in node.items() if k not in ("op", "input", "inputs", "args", "kwargs")}
-                return _validate_ast({"op": op, "args": args, "kwargs": kwargs})
-        return _validate_ast(node)
+                return _validate_ast({"op": op, "args": args, "kwargs": kwargs}, feature_names=feature_names)
+        return _validate_ast(node, feature_names=feature_names)
     raise ExpressionError(f"expression must be string or mapping, got {type(expr).__name__}")
+
+
+def collect_feature_refs(ast: dict[str, Any]) -> list[str]:
+    """All feature_ref names mentioned in an AST (sorted, unique)."""
+    out: set[str] = set()
+
+    def walk(node: dict[str, Any]) -> None:
+        if node.get("op") == "feature_ref":
+            out.add(str(node["name"]))
+            return
+        for a in node.get("args", []):
+            walk(a)
+
+    walk(ast)
+    return sorted(out)
+
+
+def expand_feature_refs(
+    ast: dict[str, Any],
+    feature_asts: dict[str, dict[str, Any]],
+    *,
+    _stack: tuple[str, ...] = (),
+) -> dict[str, Any]:
+    """Recursively inline feature_ref nodes into a primitive AST.
+
+    Detects undefined references, cycles, and feature names that collide with a
+    built-in field. The expansion preserves trailing-only semantics (a feature
+    is available at the close of day t just like its constituent fields) and is
+    used for evaluation, dependency collection and truncation checks.
+    """
+    if ast.get("op") == "feature_ref":
+        name = str(ast["name"])
+        if name in FIELDS:
+            raise ExpressionError(f"feature reference {name!r} collides with a built-in field", code="E_INVALID_SPEC")
+        if name not in feature_asts:
+            raise ExpressionError(f"undefined feature reference {name!r}", code="E_UNDEFINED_FEATURE")
+        if name in _stack:
+            chain = " -> ".join([*_stack, name])
+            raise ExpressionError(f"cyclic feature reference detected: {chain}", code="E_CYCLE")
+        return expand_feature_refs(feature_asts[name], feature_asts, _stack=(*_stack, name))
+    out = dict(ast)
+    if "args" in ast:
+        out["args"] = [expand_feature_refs(a, feature_asts, _stack=_stack) for a in ast["args"]]
+    return out
+
+
+def feature_dependency_order(feature_asts: dict[str, dict[str, Any]]) -> list[str]:
+    """Deterministic topological order (dependencies first); raises on cycles."""
+    state: dict[str, int] = {}
+    order: list[str] = []
+    refs = {n: collect_feature_refs(a) for n, a in feature_asts.items()}
+
+    def visit(n: str, stack: tuple[str, ...]) -> None:
+        if n not in feature_asts:
+            raise ExpressionError(f"undefined feature reference {n!r}", code="E_UNDEFINED_FEATURE")
+        st = state.get(n, 0)
+        if st == 1:
+            chain = " -> ".join([*stack, n])
+            raise ExpressionError(f"cyclic feature reference detected: {chain}", code="E_CYCLE")
+        if st == 2:
+            return
+        state[n] = 1
+        for r in refs.get(n, []):
+            visit(r, (*stack, n))
+        state[n] = 2
+        order.append(n)
+
+    for name in sorted(feature_asts):
+        visit(name, ())
+    return order
 
 
 def canonical_expression(ast: dict[str, Any]) -> str:
@@ -524,6 +626,7 @@ def expression_deps(ast: dict[str, Any]) -> dict[str, Any]:
     fields: set[str] = set()
     funcs: set[str] = set()
     existing: list[str] = []
+    feature_refs: set[str] = set()
     max_lag = 0
     cross_section = False
 
@@ -534,6 +637,8 @@ def expression_deps(ast: dict[str, Any]) -> dict[str, Any]:
             fields.add(node["name"])
         elif op == "const":
             pass
+        elif op == "feature_ref":
+            feature_refs.add(str(node["name"]))
         else:
             funcs.add(op)
             if op == "existing_factor":
@@ -566,7 +671,11 @@ def expression_deps(ast: dict[str, Any]) -> dict[str, Any]:
                     pass
         except Exception:  # noqa: BLE001
             pass
-    return {"fields": sorted(fields), "functions": sorted(funcs), "existing_factors": sorted(set(existing)), "max_daily_lookback": max_lag, "cross_section": cross_section}
+    return {
+        "fields": sorted(fields), "functions": sorted(funcs),
+        "existing_factors": sorted(set(existing)), "feature_refs": sorted(feature_refs),
+        "max_daily_lookback": max_lag, "cross_section": cross_section,
+    }
 
 
 # ---------------------------------------------------------------- panel eval
@@ -1075,10 +1184,70 @@ def neutralize_arrays(
     return NeutralizeResult(values=out, stats=stats)
 
 
+def _rolling_regression(
+    y: np.ndarray,
+    controls: list[np.ndarray],
+    w: int,
+    min_obs: int,
+    *,
+    ddof: int = 1,
+    add_constant: bool = True,
+    beta_only: bool = False,
+) -> np.ndarray:
+    """Trailing rolling OLS per symbol: slope (beta_only) or residual std.
+
+    Valid rows require y and all controls finite; rows are time-aligned within
+    the trailing window only (no future data). Returns NaN where the window has
+    fewer than ``min_obs`` valid rows or degenerate design.
+    """
+    n_days, n_syms = y.shape
+    out = np.full((n_days, n_syms), np.nan, dtype=np.float64)
+    k = len(controls)
+    need = max(int(min_obs), k + (2 if add_constant else 1) if not beta_only else 3)
+    for t in range(w - 1, n_days):
+        yw = y[t - w + 1 : t + 1]
+        cw = [c[t - w + 1 : t + 1] for c in controls]
+        for c in range(n_syms):
+            yy = yw[:, c]
+            ok = np.isfinite(yy)
+            for cc in cw:
+                ok &= np.isfinite(cc[:, c])
+            n_ok = int(ok.sum())
+            if n_ok < need:
+                continue
+            yv = yy[ok].astype(np.float64)
+            if beta_only:
+                xv = cw[0][ok, c].astype(np.float64)
+                if add_constant:
+                    xv = xv - xv.mean()
+                    yv = yv - yv.mean()
+                vx = float(np.dot(xv, xv))
+                if vx <= 1e-18:
+                    continue
+                out[t, c] = float(np.dot(xv, yv) / vx)
+                continue
+            cols = []
+            if add_constant:
+                cols.append(np.ones(n_ok, dtype=np.float64))
+            for cc in cw:
+                cols.append(cc[ok, c].astype(np.float64))
+            X = np.column_stack(cols)
+            if X.shape[1] >= n_ok:
+                continue
+            beta, *_ = np.linalg.lstsq(X, yv, rcond=None)
+            resid = yv - X @ beta
+            denom = n_ok - (X.shape[1] if add_constant else 0) - ddof
+            if denom <= 0:
+                continue
+            out[t, c] = float(np.sqrt(max(float(np.dot(resid, resid)) / denom, 0.0)))
+    return out
+
+
 # ---------------------------------------------------------------- evaluator
 class Evaluator:
-    def __init__(self, ctx: EvalContext):
+    def __init__(self, ctx: EvalContext, feature_arrays: dict[str, np.ndarray] | None = None):
         self.ctx = ctx
+        self.feature_arrays = feature_arrays or {}
         self._node_cache: dict[str, np.ndarray | float] = {}
         self.industry: np.ndarray | None = None
 
@@ -1098,6 +1267,15 @@ class Evaluator:
             return res
         if op == "field":
             arr = self.ctx.field(node["name"])
+            self._node_cache[key] = arr
+            return arr
+        if op == "feature_ref":
+            name = str(node["name"])
+            if name not in self.feature_arrays:
+                raise ExpressionError(
+                    f"feature reference {name!r} was not evaluated before use", code="E_UNDEFINED_FEATURE"
+                )
+            arr = self.feature_arrays[name]
             self._node_cache[key] = arr
             return arr
         kwargs = node.get("kwargs") or {}
@@ -1218,6 +1396,15 @@ class Evaluator:
                 return _rolling_moments(x, w, min_obs, kurt=True)
             if op == "exponential_mean":
                 return _ewm(x, w, min_obs)
+            if op == "rolling_beta":
+                y2 = self._arr(args[1])
+                return _rolling_regression(x, [y2], w, min_obs, beta_only=True)
+            if op == "rolling_residual_std":
+                ctrls = [self._arr(a) for a in args[1:]]
+                return _rolling_regression(
+                    x, ctrls, w, min_obs, ddof=int(kw.get("ddof", 1)),
+                    add_constant=bool(kw.get("add_constant", True)),
+                )
         if op in _CROSS_SECTION_FUNCS:
             x = self._arr(args[0]).copy()
             if op == "rank":
@@ -1275,18 +1462,28 @@ class Evaluator:
         raise ExpressionError(f"function {op!r} not implemented", code="E_UNSUPPORTED_CAPABILITY")
 
 
-def evaluate_dense(ast: dict[str, Any], panel: Any) -> np.ndarray:
-    """Evaluate AST on the full daily panel; returns float64 [n_days, n_syms]."""
+def evaluate_dense(
+    ast: dict[str, Any], panel: Any, *, feature_arrays: dict[str, np.ndarray] | None = None,
+) -> np.ndarray:
+    """Evaluate AST on the full daily panel; returns float64 [n_days, n_syms].
+
+    ``feature_arrays`` supplies already-evaluated arrays for ``feature_ref`` nodes
+    (composed features are evaluated in dependency order and reopened here, so
+    common subexpressions cost nothing extra and stay truncation-safe).
+    """
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        ev = Evaluator(EvalContext(panel))
+        ev = Evaluator(EvalContext(panel), feature_arrays=feature_arrays)
         out = ev.eval(ast)
     return _as_array(out, panel.n_days, panel.n_syms)
 
 
-def evaluate_at_rows(ast: dict[str, Any], panel: Any, rows: np.ndarray | list[int]) -> np.ndarray:
+def evaluate_at_rows(
+    ast: dict[str, Any], panel: Any, rows: np.ndarray | list[int],
+    *, feature_arrays: dict[str, np.ndarray] | None = None,
+) -> np.ndarray:
     """Evaluate AST and sample the requested daily rows (signal dates)."""
-    dense = evaluate_dense(ast, panel)
+    dense = evaluate_dense(ast, panel, feature_arrays=feature_arrays)
     idx = np.asarray(rows, dtype=np.int64)
     return dense[idx]
 
@@ -1299,10 +1496,13 @@ __all__ = [
     "Evaluator",
     "ExpressionError",
     "canonical_expression",
+    "collect_feature_refs",
     "evaluate_at_rows",
     "evaluate_dense",
+    "expand_feature_refs",
     "expression_deps",
     "expression_hash",
+    "feature_dependency_order",
     "normalize_expression",
     "neutralize_arrays",
     "parse_expression",

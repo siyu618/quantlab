@@ -22,8 +22,11 @@ from typing import Any
 import yaml
 
 from quantlab.engine.expressions import (
+    FIELDS,
+    FUNCTIONS,
     ExpressionError,
     expression_deps,
+    expression_hash,
     normalize_expression,
 )
 from quantlab.errors import QuantlabError
@@ -117,6 +120,8 @@ FIELD_CONSUMERS: dict[str, str] = {
     "spec.universe.boards": "filter_market",
     "spec.features.*": "factor expression evaluator (rolling_*/cross-section/arithmetic ops)",
     "spec.transformations[*]": "cross_section operators (neutralize/rank/zscore/...)",
+    "spec.transformations[*].reference_universe": "cross_section effective/base/fixed universe mask",
+    "spec.transformations[*].fixed_universe": "cross_section explicit fixed reference universe filters",
     "spec.signals.*": "signal direction binding (top_n/bottom_n/quantile_select)",
     "spec.portfolio.method": "portfolio selection operator",
     "spec.portfolio.top_n": "top_n / bottom_n",
@@ -350,15 +355,41 @@ def _norm_universe(raw: Any, data: dict[str, Any], errors: list[str]) -> dict[st
 
 
 def _norm_features(raw: Any, errors: list[str]) -> dict[str, dict[str, Any]]:
+    """Normalize feature definitions.
+
+    Features may reference other features defined in the same spec (for example
+    ``return_20: pct_change(close, 20)``, ``reversal_20: negate(return_20)``,
+    ``size: log(market_cap)``, ``residual_reversal: neutralize(reversal_20, size)``).
+    The parser accepts a reference only to a declared feature name; structured
+    form ``{"op": "feature_ref", "name": ...}`` or ``{"feature": ...}`` is also
+    supported. Undefined references and cycles fail explicitly; dependency order
+    and resolved (expanded) AST/provenance are recorded for evaluation reuse and
+    truncation checks. Time semantics: every feature is available at the close
+    of day t; references are same-t (never future) and trailing windows compose.
+    """
+    from quantlab.engine.expressions import (
+        collect_feature_refs,
+        expand_feature_refs,
+        feature_dependency_order,
+    )
+
     path = "spec.features"
     if not isinstance(raw, dict) or not raw:
         _err(errors, path, "must be a non-empty mapping of feature name -> expression")
         return {}
-    out: dict[str, dict[str, Any]] = {}
-    for name, val in raw.items():
+    names: list[str] = []
+    for name in raw:
         if not isinstance(name, str) or not SLUG_RE.match(name):
             _err(errors, f"{path}.{name}", "feature name must be a slug [A-Za-z0-9_.-]")
             continue
+        if name in FIELDS or name in FUNCTIONS:
+            _err(errors, f"{path}.{name}", "feature name collides with a built-in field/function")
+            continue
+        names.append(name)
+    name_set = set(names)
+    parsed: dict[str, tuple[dict[str, Any], dict[str, Any], str | None]] = {}
+    for name in names:
+        val = raw[name]
         meta_desc = None
         if isinstance(val, dict) and "expr" in val:
             extra = set(val) - {"expr", "description", "notes"}
@@ -369,7 +400,7 @@ def _norm_features(raw: Any, errors: list[str]) -> dict[str, dict[str, Any]]:
         else:
             expr_src = val
         try:
-            ast = normalize_expression(expr_src)
+            ast = normalize_expression(expr_src, feature_names=name_set)
         except ExpressionError as exc:
             code = getattr(exc, "code", "E_INVALID_EXPRESSION")
             if code in ("UNSUPPORTED_CAPABILITY", "E_UNSUPPORTED_CAPABILITY"):
@@ -378,22 +409,69 @@ def _norm_features(raw: Any, errors: list[str]) -> dict[str, dict[str, Any]]:
             if code == UNSUPPORTED_CAPABILITY:
                 raise ResearchSpecV2Error(str(exc), code=UNSUPPORTED_CAPABILITY, errors=[f"{path}.{name}: {exc}"]) from exc
             continue
-        deps = expression_deps(ast)
+        parsed[name] = (ast, {"description": meta_desc}, expr_src)
+    # cycle / dependency validation on the parsed DAG
+    asts = {n: v[0] for n, v in parsed.items()}
+    try:
+        order = feature_dependency_order(asts)
+    except ExpressionError as exc:
+        raise ResearchSpecV2Error(str(exc), code=getattr(exc, "code", "E_INVALID_SPEC"), errors=[str(exc)]) from exc
+    out: dict[str, dict[str, Any]] = {}
+    for name in order:
+        if name not in parsed:
+            continue
+        ast = parsed[name][0]
+        meta_desc = parsed[name][1].get("description")
+        try:
+            expanded = expand_feature_refs(ast, asts)
+        except ExpressionError as exc:
+            raise ResearchSpecV2Error(str(exc), code=getattr(exc, "code", "E_INVALID_SPEC"), errors=[str(exc)]) from exc
+        deps = expression_deps(expanded)
         if len(deps["fields"]) == 0 and not deps.get("existing_factors"):
             raise ResearchSpecV2Error(
                 f"{path}.{name}: expression has no market fields (constant feature not allowed)",
                 code="E_INVALID_SPEC", errors=[f"{path}.{name}: expression has no market fields"],
             )
+        direct = collect_feature_refs(ast)
+        transitive: set[str] = set()
+        stack = list(direct)
+        while stack:
+            r = stack.pop()
+            if r in transitive:
+                continue
+            transitive.add(r)
+            stack.extend(collect_feature_refs(asts.get(r, {})))
         out[name] = {
             "name": name,
             "ast": ast,
+            "expanded_ast": expanded,
             "expression": _expr_to_string(ast),
+            "expanded_expression": _expr_to_string(expanded),
             "description": meta_desc,
             "deps": deps,
+            "referenced_features": direct,
+            "transitive_features": sorted(transitive),
+            "expression_hash": expression_hash(expanded),
+            "provenance": {
+                "fields": list(deps["fields"]),
+                "existing_factors": list(deps.get("existing_factors") or []),
+                "features": sorted(transitive),
+                "max_daily_lookback": int(deps.get("max_daily_lookback") or 0),
+                "cross_section": bool(deps.get("cross_section")),
+                "available_at": "close of day t (same-t feature references; trailing-only windows)",
+                "uses_future_data": False,
+            },
+            "time_dependency": {
+                "available_at": "close of day t",
+                "max_daily_lookback": int(deps.get("max_daily_lookback") or 0),
+                "references_same_day_features_only": True,
+                "uses_future_data": False,
+            },
         }
     if not out and not errors:
         _err(errors, path, "must define at least one feature")
-    return out
+    # preserve declared order for readability while dependencies drive evaluation
+    return {k: out[k] for k in names if k in out}
 
 
 def _expr_to_string(node: dict[str, Any]) -> str:
@@ -401,6 +479,8 @@ def _expr_to_string(node: dict[str, Any]) -> str:
     if op == "const":
         return str(node["value"])
     if op == "field":
+        return str(node["name"])
+    if op == "feature_ref":
         return str(node["name"])
     args = [_expr_to_string(a) for a in node.get("args", [])]
     kw = node.get("kwargs") or {}
@@ -432,7 +512,7 @@ def _norm_transformations(raw: Any, features: dict[str, dict[str, Any]], errors:
         if not isinstance(input_name, str) or input_name not in seen_outputs:
             _err(errors, f"{p}.input", f"must reference a defined feature/transformation output (got {input_name!r})")
             continue
-        allowed = {"op", "input", "output", "description"}
+        allowed = {"op", "input", "output", "description", "reference_universe", "fixed_universe"}
         if op in ("neutralize", "residualize"):
             allowed |= {"controls", "include_industry", "rank", "min_names", "scale"}
         elif op == "industry_neutralize":
@@ -499,6 +579,26 @@ def _norm_transformations(raw: Any, features: dict[str, dict[str, Any]], errors:
         if output in seen_outputs:
             _err(errors, f"{p}.output", f"duplicate output name {output!r}")
             continue
+        ref_universe = item.get("reference_universe", "effective")
+        if ref_universe not in ("effective", "base", "fixed"):
+            _err(errors, f"{p}.reference_universe", "must be one of ['effective', 'base', 'fixed']")
+            ref_universe = "effective"
+        fixed_universe = item.get("fixed_universe")
+        if fixed_universe is not None:
+            if not isinstance(fixed_universe, dict):
+                _err(errors, f"{p}.fixed_universe", "must be a mapping of universe filter overrides")
+                fixed_universe = None
+            else:
+                allowed_u = {
+                    "markets", "exclude_st", "st_mode", "exclude_suspended", "exclude_zero_volume",
+                    "min_listing_days", "max_listing_days", "min_price", "min_avg_amount_20",
+                    "min_market_cap", "max_market_cap", "boards", "float_share_delay_days",
+                }
+                bad_u = sorted(set(fixed_universe) - allowed_u)
+                if bad_u:
+                    _err(errors, f"{p}.fixed_universe", f"unknown universe key(s) {bad_u}")
+        if ref_universe == "fixed" and not isinstance(fixed_universe, dict):
+            _err(errors, f"{p}.fixed_universe", "required when reference_universe='fixed'")
         norm: dict[str, Any] = {
             "op": op,
             "input": input_name,
@@ -506,6 +606,8 @@ def _norm_transformations(raw: Any, features: dict[str, dict[str, Any]], errors:
             "controls": controls,
             "include_industry": include_industry,
             "description": item.get("description"),
+            "reference_universe": ref_universe,
+            "fixed_universe": fixed_universe if isinstance(fixed_universe, dict) else None,
         }
         if op in ("neutralize", "residualize", "industry_neutralize", "market_cap_neutralize"):
             norm["rank"] = _get_bool(item, "rank", True, errors, f"{p}.rank")
