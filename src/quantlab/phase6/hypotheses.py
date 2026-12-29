@@ -150,7 +150,143 @@ def validate_hypothesis(h: dict[str, Any]) -> dict[str, Any]:
         errors.append("research_gap_ids must be a non-empty list")
     if h.get("expected_direction") == "NONE":
         warnings.append("expected_direction NONE: confirm two-sided/non-monotonic test is pre-registered")
+    # ---- Phase 7.16 P1 hypothesis direction / path / criterion checks ----
+    dc = direction_consistency_checks(h)
+    errors.extend(dc["errors"])
+    warnings.extend(dc["warnings"])
     return {"valid": not errors, "errors": errors, "warnings": warnings}
+
+
+_PATH_TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*")
+_DIR_SIGN = {
+    "POSITIVE": 1, "higher_is_better": 1, "positive": 1, "asc": 1, "ascending": 1, "long_high": 1, "long_short": 1, "+": 1, "+1": 1, "1": 1,
+    "NEGATIVE": -1, "lower_is_better": -1, "negative": -1, "desc": -1, "descending": -1, "long_low": -1, -1: -1, "-1": -1, "-": -1,
+}
+
+
+def _path_valid(text: str) -> bool:
+    t = str(text or "").strip()
+    if not t or ".." in t or t.lower() in {"tbd", "todo", "?", "..."}:
+        return False
+    for part in re.split(r"\s+(?:and|或|,|;)\s+|,|;", t):
+        p = part.strip()
+        if not p:
+            continue
+        # strip descriptive suffix words after a path
+        toks = p.split()
+        if not toks:
+            continue
+        if not _PATH_TOKEN.fullmatch(toks[0]):
+            return False
+        # dotted path segments must not be empty
+        if ".." in toks[0] or toks[0].startswith(".") or toks[0].endswith("."):
+            return False
+    return True
+
+
+def _metric_class(metric: str) -> str | None:
+    m = str(metric or "").lower()
+    if "rank_ic" in m or "rankic" in m or m.endswith(".ic") or ".ic." in m or "ic_mean" in m:
+        return "rank_ic"
+    if "hac_t" in m or "hac-t" in m or ".t_stat" in m or "t_stat" in m:
+        return "hac_t"
+    if "sharpe" in m:
+        return "sharpe"
+    if "spread" in m or "top_minus_bottom" in m or "long_short" in m or "ls_return" in m:
+        return "long_short"
+    if "annual_return" in m or "annualized_return" in m or "cumulative_return" in m or "return" in m:
+        return "return"
+    return None
+
+
+def direction_consistency_checks(h: dict[str, Any]) -> dict[str, Any]:
+    """Validate expected direction vs primary metric path, factor orientation, RankIC/HAC-t/long-short sign and criteria types."""
+    errors: list[str] = []
+    warnings: list[str] = []
+    direction = str(h.get("expected_direction") or "").upper()
+    expected_sign = 1 if direction == "POSITIVE" else (-1 if direction == "NEGATIVE" else 0)
+    # 1. primary metric path validation
+    pm = h.get("primary_metric")
+    if pm is not None and not _path_valid(str(pm)):
+        errors.append(f"primary_metric path invalid: {pm!r} (must be one or more dotted metric paths, not placeholder/vague text)")
+    # 2. factor orientation consistency
+    for fd in (h.get("factor_definitions") if isinstance(h.get("factor_definitions"), list) else []):
+        if not isinstance(fd, dict):
+            continue
+        for key in ("direction", "orientation", "expected_sign", "sign", "expected_direction"):
+            if key in fd and fd.get(key) is not None:
+                ori = str(fd.get(key)).strip()
+                ori_sign = _DIR_SIGN.get(ori) or _DIR_SIGN.get(ori.upper())
+                if ori_sign is None:
+                    vals = {str(v).lower() for v in _DIR_SIGN if isinstance(v, str)}
+                    if ori.lower() in vals:
+                        ori_sign = _DIR_SIGN[ori.lower()]
+                if ori_sign is not None and expected_sign != 0 and ori_sign != expected_sign:
+                    errors.append(
+                        f"factor orientation conflict: factor {fd.get('name') or fd.get('expr')} declares {key}={ori!r} "
+                        f"but expected_direction={direction}"
+                    )
+    # 3. criteria type validation + RankIC / HAC-t / long-short direction consistency
+    for crit_key in ("acceptance_criteria", "rejection_criteria"):
+        crit = h.get(crit_key)
+        if not isinstance(crit, list):
+            errors.append(f"{crit_key} must be a list")
+            continue
+        for i, c in enumerate(crit):
+            if isinstance(c, str):
+                if not c.strip():
+                    errors.append(f"{crit_key}[{i}] must not be empty string")
+                continue
+            if not isinstance(c, dict):
+                errors.append(f"{crit_key}[{i}] must be an object or string, got {type(c).__name__}")
+                continue
+            metric = c.get("metric")
+            op = c.get("op")
+            val = c.get("value")
+            if not metric or not _path_valid(str(metric)):
+                errors.append(f"{crit_key}[{i}] invalid metric path: {metric!r}")
+            if op not in ("<", "<=", ">", ">=", "==", "!="):
+                errors.append(f"{crit_key}[{i}] invalid op: {op!r}")
+            if isinstance(val, bool) or not isinstance(val, (int, float)):
+                errors.append(f"{crit_key}[{i}] value must be numeric for comparator criteria, got {type(val).__name__}: {val!r}")
+                continue
+            if crit_key != "acceptance_criteria" or expected_sign == 0:
+                continue
+            mclass = _metric_class(str(metric))
+            if mclass is None:
+                continue
+            # Determine the sign the criterion demands of the metric value
+            demands_positive = (op in (">", ">=") and float(val) >= 0) or (op in ("<", "<=") and float(val) < 0)
+            demands_negative = (op in ("<", "<=") and float(val) <= 0) or (op in (">", ">=") and float(val) < 0)
+            # special case op <= negative threshold demands negative; op >= positive demands positive
+            if op in (">", ">=") and float(val) >= 0:
+                demand = 1
+            elif op in ("<", "<=") and float(val) <= 0:
+                demand = -1
+            elif op in ("<", "<=") and float(val) > 0:
+                demand = 0  # e.g. Sharpe <= 0.5 is not a directional sign claim on expected sign
+            elif op in (">", ">=") and float(val) < 0:
+                demand = 0
+            else:
+                demand = 0
+            if demand == 0:
+                continue
+            if mclass in ("rank_ic", "hac_t", "long_short", "sharpe", "return") and demand != expected_sign:
+                label = {"rank_ic": "Rank IC sign", "hac_t": "HAC t-stat direction", "long_short": "long-short direction", "sharpe": "Sharpe direction", "return": "return direction"}[mclass]
+                errors.append(
+                    f"{crit_key}[{i}] {label} conflict: expected_direction={direction} but criterion "
+                    f"{metric} {op} {val} demands {'positive' if demand > 0 else 'negative'} value"
+                )
+            if demands_positive and demands_negative:
+                warnings.append(f"{crit_key}[{i}] criterion sign ambiguous")
+    # 4. long-short direction in predicted_behavior vs expected_direction
+    pb = str(h.get("predicted_behavior") or "").lower()
+    if expected_sign != 0 and ("long-short" in pb or "long_short" in pb or "top minus bottom" in pb or "top-minus-bottom" in pb):
+        if re.search(r"(long-short|long short).{0,20}(negative|loss|below zero|<\s*0)", pb) and expected_sign > 0:
+            errors.append("predicted_behavior long-short direction conflict: mentions negative long-short return but expected_direction=POSITIVE")
+        if re.search(r"(long-short|long short).{0,20}(positive|gain|above zero|>\s*0)", pb) and expected_sign < 0:
+            errors.append("predicted_behavior long-short direction conflict: mentions positive long-short return but expected_direction=NEGATIVE")
+    return {"errors": errors, "warnings": warnings, "expected_sign": expected_sign, "consistent": not errors}
 
 
 def similarity(h1: dict[str, Any], h2: dict[str, Any]) -> dict[str, Any]:

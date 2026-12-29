@@ -1,0 +1,295 @@
+"""Paper signal engine: compute frozen weekly rebalance targets from the warehouse.
+
+Reuses the exact frozen strategy definitions/expressions from the forward
+observation module, but writes to the paper store only (never to
+``forward.sqlite``).  Historical replay signals are labelled HISTORICAL_REPLAY
+and can never be treated as true prospective forward records.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import polars as pl
+
+from quantlab.forward.observation import (
+    STRATEGIES,
+    STRATEGY_BY_ID,
+    UNIVERSE_DEFINITION,
+    _calendar,
+    _factor_matrix,
+    _iso_ts,
+    _next_trading_day,
+    _select_symbols,
+    _target_open_dt,
+)
+from quantlab.paper.data import MarketData
+from quantlab.paper.db import PaperStore
+from quantlab.paper.protocol import save_paper_prediction
+from quantlab.paper.util import cst_dt, iso_ts, sha256_json
+
+TRADABLE_STRATEGY_IDS = [
+    "low_amount_top30", "min_float_market_cap_top30", "low_volatility_top30",
+    "ivol_proxy_top30", "max_lottery_low_top30", "reversal20_negative_control",
+    "random_top30_seed20260101",
+]
+ALL_STRATEGY_IDS = [s["strategy_id"] for s in STRATEGIES]
+
+
+def _resolve_strategy(store: Any, sid: str, version: str) -> dict[str, Any]:
+    import json as _json
+    import sqlite3 as _sqlite3
+
+    fdb = Path(store.settings.artifacts_dir) / "forward" / "forward.sqlite"
+    if fdb.exists():
+        try:
+            con = _sqlite3.connect(f"file:{fdb}?mode=ro", uri=True)
+            try:
+                row = con.execute(
+                    "SELECT payload_json FROM strategies WHERE strategy_id=? AND strategy_version=?", (sid, version)
+                ).fetchone()
+            finally:
+                con.close()
+            if row is not None:
+                return _json.loads(row[0])
+        except Exception:  # noqa: BLE001
+            pass
+    s = dict(STRATEGY_BY_ID[sid])
+    s.setdefault("strategy_content_hash", None)
+    if not s.get("strategy_content_hash"):
+        s["strategy_content_hash"] = "unregistered_" + sha256_json({k: s.get(k) for k in ("strategy_id", "strategy_version", "factor_expression", "builtin_factor", "direction", "top_n", "random_seed")})[:16]
+    return s
+
+
+def compute_signals_for_date(
+    store: Any,
+    data: MarketData,
+    paper_store: PaperStore,
+    *,
+    signal_date: dt.date,
+    mode: str,
+    strategy_ids: list[str] | None = None,
+    protocol: dict[str, Any] | None = None,
+    skip_existing: bool = True,
+) -> dict[str, Any]:
+    from quantlab.engine.executor import OVERLAY_REL
+    from quantlab.experiments.fingerprint import compute_implementation_fingerprint
+    from quantlab.experiments.low_liquidity_research import load_research_panel
+
+    ids = strategy_ids or ALL_STRATEGY_IDS
+    calendar = _calendar(store)
+    target_date = _next_trading_day(calendar, signal_date)
+    target_execution_time = _iso_ts(_target_open_dt(target_date))
+    data_version = store.compute_data_version(record=False)
+    fp = compute_implementation_fingerprint()
+    overlay = None
+    op = Path(store.settings.artifacts_dir) / OVERLAY_REL
+    if op.exists():
+        overlay = pl.read_parquet(op)
+    panel = load_research_panel(
+        store, start_date=signal_date, end_date=signal_date, warmup_calendar_days=400,
+        label_buffer_days=20, float_shares_overlay=overlay,
+    )
+    row = panel.date_row(signal_date)
+    if row is None:
+        return {"status": "INSUFFICIENT_DATA", "reason": f"signal date {signal_date} not in panel/calendar", "written": 0}
+    eligible = panel.eligibility(st_source="legacy", min_listing_days=250, exclude_st=True, require_tradable=True)[row]
+    symbols = list(panel.symbols)
+    records = []
+    written = 0
+    skipped_existing = 0
+    for sid in ids:
+        if sid not in STRATEGY_BY_ID:
+            raise KeyError(f"unknown strategy {sid}")
+        sdef = STRATEGY_BY_ID[sid]
+        version = sdef["strategy_version"]
+        if skip_existing:
+            existing = paper_store.fetchone(
+                "SELECT prediction_id, source FROM paper_predictions WHERE strategy_id=? AND strategy_version=? AND target_execution_date=?",
+                (sid, version, target_date.isoformat()),
+            )
+            if existing is not None:
+                skipped_existing += 1
+                records.append({"strategy_id": sid, "status": "already_exists", "prediction_id": existing["prediction_id"], "source": existing["source"]})
+                continue
+        strat = _resolve_strategy(store, sid, version)
+        values = _factor_matrix(panel, strat)[row]
+        target_symbols, target_weights, target_scores = _select_symbols(strat, values, eligible, symbols, signal_date)
+        expected_cost_rate = 0.0 if strat["kind"] in ("index", "theoretical_ew") else round(0.0003 + 0.0005 + 0.00025 + 0.00001, 6)
+        payload = {
+            "schema": "quantlab.paper_prediction.v1",
+            "mode": mode,
+            "strategy_id": sid,
+            "strategy_version": version,
+            "strategy_content_hash": strat["strategy_content_hash"],
+            "signal_date": signal_date.isoformat(),
+            "data_cutoff": signal_date.isoformat(),
+            "source_data_available_at": _iso_ts(cst_dt(signal_date, dt.time(15, 0))),
+            "target_execution_date": target_date.isoformat(),
+            "target_execution_time": target_execution_time,
+            "target_symbols": target_symbols,
+            "target_weights": target_weights,
+            "target_scores": target_scores,
+            "n_eligible": int(eligible.sum()),
+            "eligible_symbols_sha256": hashlib.sha256(",".join(sorted(symbols[i] for i in np.flatnonzero(eligible))).encode()).hexdigest(),
+            "expected_cost": {"one_way_rate": expected_cost_rate, "estimated_cost_ratio": expected_cost_rate * 2 if expected_cost_rate else 0.0, "note": "approximate; index/theoretical EW gross"},
+            "execution_rules": {
+                "price": "next_open", "entry_time": target_execution_time, "lot_size": 100,
+                "board_lot_rules": True, "t_plus_one": True, "long_only": True,
+                "leverage": "none", "slippage_bps": 5.0,
+            },
+            "source_data_hash": data_version,
+            "source_code_hash": fp.fingerprint,
+            "git_commit": fp.git_commit,
+            "universe_definition": UNIVERSE_DEFINITION,
+            "observation_only": True,
+            "no_broker_no_orders": True,
+            "realized_execution": None,
+            "realized_return": None,
+        }
+        res = save_paper_prediction(
+            paper_store,
+            strategy_id=sid, strategy_version=version, signal_date=signal_date.isoformat(),
+            target_execution_date=target_date.isoformat(), target_execution_time=target_execution_time,
+            payload=payload, data_version=data_version, mode=mode, source="paper_signal_engine",
+            frozen_at=iso_ts(),
+        )
+        if res["status"] == "written":
+            written += 1
+        records.append({"strategy_id": sid, "status": res["status"], "prediction_id": res["prediction_id"], "n_symbols": len(target_symbols), "content_hash": res.get("content_hash")})
+    return {
+        "status": "OK",
+        "signal_date": signal_date.isoformat(),
+        "target_execution_date": target_date.isoformat(),
+        "mode": mode,
+        "written": written,
+        "skipped_existing": skipped_existing,
+        "data_version": data_version,
+        "records": records,
+    }
+
+
+def is_signal_schedule_date(signal_date: dt.date, first_signal_date: dt.date | None, every_n: int, calendar: list[dt.date]) -> bool:
+    if first_signal_date is None or every_n <= 0:
+        return False
+    cal = [d for d in calendar]
+    if signal_date not in cal or first_signal_date not in cal:
+        return False
+    diff = cal.index(signal_date) - cal.index(first_signal_date)
+    return diff >= 0 and diff % every_n == 0
+
+
+def first_signal_date_for_protocol(protocol: dict[str, Any], calendar: list[dt.date]) -> dt.date | None:
+    eff = dt.date.fromisoformat(protocol["effective_from"])
+    prior = [d for d in calendar if d < eff]
+    return prior[-1] if prior else None
+
+
+def compute_signals_many(
+    store: Any,
+    data: MarketData,
+    paper_store: PaperStore,
+    *,
+    signal_dates: list[dt.date],
+    mode: str,
+    strategy_ids: list[str] | None = None,
+    skip_existing: bool = True,
+) -> dict[str, Any]:
+    """Precompute signals for multiple signal dates with one panel load (PIT per row)."""
+    from quantlab.engine.executor import OVERLAY_REL
+    from quantlab.experiments.fingerprint import compute_implementation_fingerprint
+    from quantlab.experiments.low_liquidity_research import load_research_panel
+
+    if not signal_dates:
+        return {"status": "OK", "n_written": 0, "records": []}
+    dates = sorted(set(signal_dates))
+    ids = strategy_ids or ALL_STRATEGY_IDS
+    calendar = _calendar(store)
+    data_version = store.compute_data_version(record=False)
+    fp = compute_implementation_fingerprint()
+    overlay = None
+    op = Path(store.settings.artifacts_dir) / OVERLAY_REL
+    if op.exists():
+        overlay = pl.read_parquet(op)
+    panel = load_research_panel(
+        store, start_date=dates[0], end_date=dates[-1], warmup_calendar_days=400,
+        label_buffer_days=20, float_shares_overlay=overlay,
+    )
+    symbols = list(panel.symbols)
+    rows_by_date = {d: panel.date_row(d) for d in dates}
+    elig_by_date = {
+        d: panel.eligibility(st_source="legacy", min_listing_days=250, exclude_st=True, require_tradable=True)[r]
+        for d, r in rows_by_date.items() if r is not None
+    }
+    written = 0
+    skipped = 0
+    records = []
+    for sid in ids:
+        if sid not in STRATEGY_BY_ID:
+            raise KeyError(f"unknown strategy {sid}")
+        sdef = STRATEGY_BY_ID[sid]
+        version = sdef["strategy_version"]
+        strat = _resolve_strategy(store, sid, version)
+        matrix = _factor_matrix(panel, strat)
+        expected_cost_rate = 0.0 if strat["kind"] in ("index", "theoretical_ew") else round(0.0003 + 0.0005 + 0.00025 + 0.00001, 6)
+        for d in dates:
+            r = rows_by_date.get(d)
+            if r is None:
+                continue
+            target_date = _next_trading_day(calendar, d)
+            if skip_existing:
+                ex = paper_store.fetchone(
+                    "SELECT prediction_id, source FROM paper_predictions WHERE strategy_id=? AND strategy_version=? AND target_execution_date=?",
+                    (sid, version, target_date.isoformat()),
+                )
+                if ex is not None:
+                    skipped += 1
+                    records.append({"strategy_id": sid, "signal_date": d.isoformat(), "status": "already_exists", "prediction_id": ex["prediction_id"]})
+                    continue
+            eligible = elig_by_date[d]
+            values = matrix[r]
+            target_symbols, target_weights, target_scores = _select_symbols(strat, values, eligible, symbols, d)
+            payload = {
+                "schema": "quantlab.paper_prediction.v1",
+                "mode": mode,
+                "strategy_id": sid,
+                "strategy_version": version,
+                "strategy_content_hash": strat["strategy_content_hash"],
+                "signal_date": d.isoformat(),
+                "data_cutoff": d.isoformat(),
+                "source_data_available_at": _iso_ts(cst_dt(d, dt.time(15, 0))),
+                "target_execution_date": target_date.isoformat(),
+                "target_execution_time": _iso_ts(_target_open_dt(target_date)),
+                "target_symbols": target_symbols,
+                "target_weights": target_weights,
+                "target_scores": target_scores,
+                "n_eligible": int(eligible.sum()),
+                "eligible_symbols_sha256": hashlib.sha256(",".join(sorted(symbols[i] for i in np.flatnonzero(eligible))).encode()).hexdigest(),
+                "expected_cost": {"one_way_rate": expected_cost_rate, "estimated_cost_ratio": expected_cost_rate * 2 if expected_cost_rate else 0.0, "note": "approximate; index/theoretical EW gross"},
+                "execution_rules": {
+                    "price": "next_open", "entry_time": _iso_ts(_target_open_dt(target_date)), "lot_size": 100,
+                    "board_lot_rules": True, "t_plus_one": True, "long_only": True,
+                    "leverage": "none", "slippage_bps": 5.0,
+                },
+                "source_data_hash": data_version,
+                "source_code_hash": fp.fingerprint,
+                "git_commit": fp.git_commit,
+                "universe_definition": UNIVERSE_DEFINITION,
+                "observation_only": True,
+                "no_broker_no_orders": True,
+                "realized_execution": None,
+                "realized_return": None,
+            }
+            res = save_paper_prediction(
+                paper_store, strategy_id=sid, strategy_version=version, signal_date=d.isoformat(),
+                target_execution_date=target_date.isoformat(), target_execution_time=_iso_ts(_target_open_dt(target_date)),
+                payload=payload, data_version=data_version, mode=mode, source="paper_signal_engine", frozen_at=iso_ts(),
+            )
+            if res["status"] == "written":
+                written += 1
+            records.append({"strategy_id": sid, "signal_date": d.isoformat(), "status": res["status"], "prediction_id": res["prediction_id"]})
+    return {"status": "OK", "n_written": written, "n_skipped_existing": skipped, "signal_dates": [d.isoformat() for d in dates], "data_version": data_version, "records": records}

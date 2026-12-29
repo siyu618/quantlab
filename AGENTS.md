@@ -708,3 +708,21 @@ Read [docs/RESEARCH_AGENT.md](docs/RESEARCH_AGENT.md), [docs/RESEARCH_SPEC.md](d
   permutation/BH/Holm/DSR/PBO) disclose correlation/assumption limits and return INSUFFICIENT_EVIDENCE when
   assumptions fail. Budget caps are enforced by CLI/queue/autonomous runner.
 * Phase 6 commands/skills listed in CLAUDE.md/README; skills `quant-autonomous-research` + 8 sub-skills.
+
+
+## Phase 7 (paper trading & continuous forward validation)
+
+* Docs: see CLAUDE.md Phase 7 quick reference (`PHASE7_*`, `PAPER_TRADING`, `PORTFOLIO_ACCOUNT`, `ORDER_MANAGEMENT`,
+  `PAPER_BROKER`, `DAILY_PIPELINE`, `DAILY_SCHEDULER`, `FORWARD_PROTOCOL_V3`, `ACCOUNT_RECONCILIATION`, `RISK_MONITOR`,
+  `DAILY_DASHBOARD`, `DISASTER_RECOVERY`, `DAILY_OPERATIONS`, `PHASE6_CORRECTIONS`).
+* Hard rules: production forward records read-only (never delete/overwrite/hash-change/generation-time-change/frozen
+  holdings/promote BACKFILLED; no simulated time; no fabricated fills/returns; no broker/live orders/real money; no
+  timers installed without owner authorization; never commit warehouse/DBs/raw data/credentials/caches). Paper accounts
+  are persistent simulated accounts only; dual-track evaluation separates Track A signal observation from Track B
+  continuous paper accounts; historical replay isolated (`HISTORICAL_REPLAY`, DEMO-tagged dashboard) and never written
+  as forward evidence. Ledger conservation and per-trade fee checks are mandatory; reconciliation failure blocks
+  settlement. `forward generate` defaults to protocol v3 persistence-time proof; evaluation lifecycle auto-retries and
+  only validated `EVALUATED` counts. `daily digest`/`forward digest` answer 14 questions locally and separately.
+* Status as of 2026-12-29: 9 TRUE_PROSPECTIVE (signal 2026-12-29 → target 2026-12-30) unchanged; 0 realized forward
+  returns (PENDING future data); accounts initialized (P001..P007, B001, B002, 1M CNY each); historical replay results
+  in `docs/PHASE7_RESULTS.md`; scheduler dry-run only (no system changes).

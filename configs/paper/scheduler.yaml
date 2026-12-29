@@ -1,0 +1,9 @@
+# Phase 7.9 local scheduler configuration (not installed by default; requires owner authorization)
+label: com.quantlab.paper.daily
+timezone: Asia/Shanghai
+times: ["16:30", "17:00", "17:30", "18:00", "19:00", "20:00"]
+max_retries_per_day: 6
+timeout_minutes: 30
+log_max_bytes: 5242880
+mode: forward
+note: "launchd StartCalendarInterval uses system local timezone; keep macOS timezone Asia/Shanghai (scheduler doctor checks). Data may publish after 17:00 CST; retries are idempotent and resume waiting steps."

@@ -1,20 +1,19 @@
 ---
 name: quant-forward-observation
-description: Phase 6.0 real forward observation. Use to initialize/register frozen observation strategies, generate write-once predictions from latest closed data with real timestamps, evaluate append-only, report and audit. TRUE_PROSPECTIVE requires generated_at before target open and data cutoff == signal date; stale data is INSUFFICIENT_DATA.
+description: Phase 6/7 real forward observation ledger. Use to initialize/register frozen strategies, generate write-once predictions with protocol v3 persistence-time proof, auto-retrying evaluation lifecycle, report, audit and digest. Never mutate existing true forward records.
 ---
 # quant-forward-observation
 
-Commands:
 ```bash
 uv run quantlab forward init --json
 uv run quantlab forward register --json
 uv run quantlab forward status --json
-uv run quantlab forward generate [--strategies id1,id2] --json
-uv run quantlab forward evaluate --json
+uv run quantlab forward generate [--strategies id1,id2] [--protocol v3|v2] --json
+uv run quantlab forward evaluate [--observation-id ID] --json
 uv run quantlab forward report --json
 uv run quantlab forward audit --json
+uv run quantlab forward digest --json
 ```
-9 frozen observation strategies (all observation-only): theoretical EW, CSI500 index, low amount, min float market cap (remediated overlay), low volatility, IVOL proxy, low-MAX, 20d reversal negative control, random Top30 seed 20260101.
-
-Hard rules: `TRUE_PROSPECTIVE` only when `data_available_at <= generated_at < target_execution_time` and `data_cutoff == signal_date < target` next trading day. Predictions write-once by (strategy, version, target); conflicting content raises; evaluations append realized open-to-next-open execution/return separately. Never simulate timestamps, never label historical replay prospective, never overwrite prediction provenance. If data stale: try incremental update preserving versions; record blocker; mark INSUFFICIENT_DATA. Optional launchd/cron examples are documentation only — never install timers without owner approval. No broker/orders.
-
+Protocol v3 publishing: compute → immutable payload (`started_at`, `computed_at`, `payload_created_at`, `persistence_started_at`, `source_data_available_at`, `target_execution_time`) → atomic write + fsync → DB commit (provisional INCONCLUSIVE) → fresh-connection + file hash verify → real-clock `persistence_confirmed_at` → immutable confirmation record. TRUE_PROSPECTIVE only if `source_data_available_at <= computed_at <= persistence_confirmed_at < target_execution_time`; crossing open → BACKFILLED; crash/unconfirmed → INCONCLUSIVE (never backfilled). Legacy v1/v2 preserved with original hashes/classes; never upgraded.
+Evaluation lifecycle: PENDING/WAITING_FOR_ENTRY/WAITING_FOR_EXIT/WAITING_FOR_DATA/PARTIALLY_EVALUATED/EVALUATED/BLOCKED/FAILED; only validated EVALUATED counts; attempts append-only; legacy INSUFFICIENT_DATA re-evaluable; v2 evaluation records unfilled cash/frozen positions/uncertainty range never silently renormalises.
+State as of 2026-12-29: 9 TRUE_PROSPECTIVE records (signal 2026-12-29, target 2026-12-30 09:30 CST), 9 BACKFILLED legacy, 0 completed return evaluations (PENDING future: earliest legal evaluation 2026-12-31 after data update).

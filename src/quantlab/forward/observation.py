@@ -27,6 +27,7 @@ Hard rules:
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -199,8 +200,13 @@ STRATEGIES: list[dict[str, Any]] = [
 ]
 
 STRATEGY_BY_ID = {s["strategy_id"]: s for s in STRATEGIES}
-PROVENANCE_STATES = ("TRUE_PROSPECTIVE", "BACKFILLED", "INVALID")
-LIFECYCLE_STATES = ("PENDING", "EVALUATED", "MISSED", "INSUFFICIENT_DATA")
+PROVENANCE_STATES = ("TRUE_PROSPECTIVE", "BACKFILLED", "INVALID", "INCONCLUSIVE")
+LIFECYCLE_STATES = (
+    "PENDING", "WAITING_FOR_ENTRY", "WAITING_FOR_EXIT", "WAITING_FOR_DATA",
+    "PARTIALLY_EVALUATED", "EVALUATED", "BLOCKED", "FAILED", "MISSED", "INSUFFICIENT_DATA",
+)
+EVAL_TERMINAL_SUCCESS = "EVALUATED"
+EVAL_WAITING_STATES = ("PENDING", "WAITING_FOR_ENTRY", "WAITING_FOR_EXIT", "WAITING_FOR_DATA", "PARTIALLY_EVALUATED")
 
 
 class ForwardImmutabilityError(QuantlabError):
@@ -267,11 +273,56 @@ def _db(store: Any) -> sqlite3.Connection:
             observation_id TEXT,
             detail_json TEXT
         );
+        CREATE TABLE IF NOT EXISTS evaluation_attempts (
+            attempt_id TEXT PRIMARY KEY,
+            observation_id TEXT NOT NULL,
+            attempted_at TEXT NOT NULL,
+            lifecycle_state TEXT NOT NULL,
+            reason TEXT,
+            realized_return REAL,
+            payload_path TEXT NOT NULL,
+            data_signature TEXT,
+            schema_version TEXT,
+            created_at TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_eval_attempts_obs ON evaluation_attempts (observation_id, created_at);
+        CREATE TABLE IF NOT EXISTS evaluation_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            observation_id TEXT NOT NULL,
+            ts TEXT NOT NULL,
+            lifecycle_state TEXT NOT NULL,
+            reason TEXT,
+            detail_json TEXT
+        );
+        CREATE TABLE IF NOT EXISTS publication_confirmations (
+            observation_id TEXT PRIMARY KEY,
+            strategy_id TEXT NOT NULL,
+            target_execution_date TEXT NOT NULL,
+            payload_path TEXT NOT NULL,
+            payload_hash TEXT NOT NULL,
+            persistence_started_at TEXT NOT NULL,
+            persistence_confirmed_at TEXT,
+            confirmed INTEGER NOT NULL DEFAULT 0,
+            provenance TEXT NOT NULL,
+            proof_level TEXT,
+            confirmation_path TEXT,
+            detail_json TEXT
+        );
+        CREATE TABLE IF NOT EXISTS publication_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            observation_id TEXT,
+            ts TEXT NOT NULL,
+            event TEXT NOT NULL,
+            detail_json TEXT
+        );
         """
     )
-    # backward-compatible schema migration for pre-v2 databases (old rows keep NULLs)
+    # backward-compatible schema migration for pre-v2/v3 databases (old rows keep NULLs)
     cols = {r[1] for r in con.execute("PRAGMA table_info(observations)").fetchall()}
     for col in TIMESTAMP_FIELDS:
+        if col not in cols:
+            con.execute(f"ALTER TABLE observations ADD COLUMN {col} TEXT")
+    for col in ("proof_level", "payload_created_at", "persistence_started_at", "persistence_confirmed_at", "source_data_available_at"):
         if col not in cols:
             con.execute(f"ALTER TABLE observations ADD COLUMN {col} TEXT")
     con.commit()
@@ -310,14 +361,26 @@ PREDICTION_HASH_KEYS = (
 )
 
 
+V3_HASH_KEYS = (
+    "protocol_version", "payload_created_at", "persistence_started_at",
+    "source_data_available_at", "proof_level",
+)
+
+
 def immutable_prediction_hash(payload: dict[str, Any]) -> str:
     """Immutable hash covering prediction content.
 
     Legacy v1 payloads (no ``committed_at`` and schema v1) are hashed with the
-    original key set so preserved old records keep auditing cleanly; new v2
-    payloads additionally cover ``started_at``/``computed_at``/``committed_at``.
+    original key set so preserved old records keep auditing cleanly; v2 payloads
+    additionally cover ``started_at``/``computed_at``/``committed_at``; v3 adds
+    persistence-time fields (the confirmation time lives in a separate immutable
+    publication confirmation record and is not part of this pre-confirmation hash).
     """
-    legacy = payload.get("schema") == FORWARD_SCHEMA_V1 and not any(k in payload for k in TIMESTAMP_FIELDS)
+    schema = payload.get("schema")
+    if schema == "quantlab.forward_observation.v3":
+        keys = PREDICTION_HASH_KEYS + TIMESTAMP_FIELDS + V3_HASH_KEYS
+        return _canonical_hash({k: payload.get(k) for k in keys})
+    legacy = schema == FORWARD_SCHEMA_V1 and not any(k in payload for k in TIMESTAMP_FIELDS)
     keys = PREDICTION_HASH_KEYS if legacy else PREDICTION_HASH_KEYS + TIMESTAMP_FIELDS
     return _canonical_hash({k: payload.get(k) for k in keys})
 
@@ -403,8 +466,10 @@ def init_forward(store: Any) -> dict[str, Any]:
         ],
         "strategies": [s["strategy_id"] for s in STRATEGIES],
     }
-    _write_json(root / "manifest.json", manifest)
-    return {"root": str(root), "manifest": str(root / "manifest.json"), "strategies": [s["strategy_id"] for s in STRATEGIES], "db": str(root / "forward.sqlite")}
+    manifest_path = root / "manifest.json"
+    if not manifest_path.exists():
+        _write_json(manifest_path, manifest)
+    return {"root": str(root), "manifest": str(manifest_path), "strategies": [s["strategy_id"] for s in STRATEGIES], "db": str(root / "forward.sqlite")}
 
 
 def register_strategies(store: Any, *, strategy_ids: list[str] | None = None) -> dict[str, Any]:
@@ -616,7 +681,7 @@ def _classify_provenance(
         reasons.append("computed_at before data availability (future data risk)")
     if committed_at < data_available_at:
         reasons.append("committed_at before data availability (future data risk)")
-    if not has_weights and not weights_valid:
+    if not has_weights or not weights_valid:
         reasons.append("empty/invalid weights")
     if reasons:
         return "INVALID", reasons
@@ -723,9 +788,7 @@ def generate_forward(
         values = _factor_matrix(panel, strat)[row]
         target_symbols, target_weights, target_scores = _select_symbols(strat, values, eligible, symbols, sig_date)
         has_weights = bool(target_weights) or strat["kind"] == "index"
-        weights_valid = (not target_weights) or abs(sum(target_weights.values()) - 1.0) <= 1e-6
-        if strat["kind"] == "theoretical_ew" and target_weights:
-            weights_valid = abs(sum(target_weights.values()) - 1.0) <= 1e-6
+        weights_valid = has_weights and ((sum(target_weights.values()) - 1.0) ** 2 <= 1e-12 if target_weights else True)
         # Phase timestamps: computed_at after factor evaluation/selection; committed_at
         # sampled as late as possible, after all payload content is prepared and
         # immediately before classification/hash/write-once commit (never before
@@ -897,7 +960,7 @@ def _price_open(store: Any, symbols: list[str], day: dt.date, *, index_symbol: s
         return {index_symbol: float(v)} if v is not None and np.isfinite(float(v)) and float(v) > 0 else {}
     if not symbols:
         return {}
-    df = store.read_dataset("stock_bars", start=day, end=day)
+    df = store.read_dataset("stock_bars", symbols=symbols, start=day, end=day)
     if df.height == 0:
         return {}
     sub = df.filter((pl.col("date") == day) & pl.col("symbol").is_in(symbols))
@@ -909,113 +972,525 @@ def _price_open(store: Any, symbols: list[str], day: dt.date, *, index_symbol: s
     return out
 
 
+def _latest_index_bar_date(store: Any) -> dt.date | None:
+    bars = store.read_dataset("index_bars")
+    if bars.height == 0:
+        return None
+    m = bars.select(pl.col("date").max()).item()
+    return m if isinstance(m, dt.date) else None
+
+
+def _load_suspension_ranges(store: Any) -> dict[str, list[tuple[dt.date | None, dt.date | None, dt.date | None]]]:
+    try:
+        df = store.read_dataset("suspensions")
+    except Exception:  # noqa: BLE001
+        return {}
+    out: dict[str, list[tuple[dt.date | None, dt.date | None, dt.date | None]]] = {}
+    if df.height == 0 or "symbol" not in df.columns:
+        return out
+    for r in df.to_dicts():
+        def _d(v: Any) -> dt.date | None:
+            if isinstance(v, dt.date):
+                return v
+            if v is None:
+                return None
+            try:
+                return dt.date.fromisoformat(str(v)[:10])
+            except Exception:  # noqa: BLE001
+                return None
+        out.setdefault(str(r["symbol"]), []).append((_d(r.get("suspend_start")), _d(r.get("suspend_end")), _d(r.get("resume_date"))))
+    return out
+
+
+def _is_suspended(ranges: dict[str, Any], symbol: str, day: dt.date) -> bool:
+    for start, end, resume in ranges.get(symbol, []):
+        if start is not None and start <= day:
+            if end is not None and day <= end:
+                return True
+            if end is None and (resume is None or day < resume):
+                return True
+    return False
+
+
+def _load_delist_map(store: Any) -> dict[str, dt.date]:
+    try:
+        df = store.read_dataset("delistings")
+    except Exception:  # noqa: BLE001
+        return {}
+    out: dict[str, dt.date] = {}
+    if df.height == 0 or "symbol" not in df.columns:
+        return out
+    for r in df.to_dicts():
+        d = r.get("delist_date")
+        if isinstance(d, dt.date):
+            out[str(r["symbol"])] = d
+        elif d is not None:
+            with contextlib.suppress(Exception):
+                out[str(r["symbol"])] = dt.date.fromisoformat(str(d)[:10])
+    return out
+
+
+def _quote_status(
+    symbol: str,
+    day: dt.date,
+    bars_map: dict[str, dict[str, Any]],
+    latest_bar: dt.date | None,
+    susp: dict[str, Any],
+    delist: dict[str, dt.date],
+) -> tuple[str, float | None]:
+    """Classify a symbol's open quote on ``day``: OK / SUSPENDED / DELISTED / DATA_MISSING."""
+    bar = bars_map.get(symbol)
+    if bar is not None:
+        v = bar.get("open")
+        if v is not None and np.isfinite(float(v)) and float(v) > 0:
+            return "OK", float(v)
+        return "SUSPENDED", None
+    dd = delist.get(symbol)
+    if dd is not None and day >= dd:
+        return "DELISTED", None
+    if _is_suspended(susp, symbol, day):
+        return "SUSPENDED", None
+    # no row for this symbol: if the warehouse date itself is missing treat as late data;
+    # if the warehouse has reached ``day`` but the symbol has no bar it is a data gap /
+    # unexplained missing quote (distinct from known suspension/delisting).
+    if latest_bar is not None and latest_bar < day:
+        return "DATA_MISSING", None
+    return "DATA_MISSING", None
+
+
+def _last_valid_close(store: Any, symbol: str, on_or_before: dt.date, *, lookback_days: int = 90) -> tuple[float | None, str | None]:
+    start = on_or_before - dt.timedelta(days=lookback_days)
+    df = store.read_dataset("stock_bars", symbols=[symbol], start=start, end=on_or_before)
+    if df.height == 0:
+        return None, None
+    sub = df.sort("date").tail(1).to_dicts()[0]
+    v = sub.get("close")
+    d = sub.get("date")
+    if v is None or not np.isfinite(float(v)) or float(v) <= 0:
+        return None, None
+    return float(v), (d.isoformat() if isinstance(d, dt.date) else str(d)[:10])
+
+
+VALUATION_POLICY_V2 = {
+    "missing_entry": "unfilled_cash_zero_return (weight kept in cash, never silently renormalised)",
+    "missing_exit_suspended_or_delisted": "frozen position marked at last valid close on/before exit date; base return uses frozen mark; uncertainty range low = total loss (-100%), high = frozen mark",
+    "missing_quote_data": "does not finalise: WAITING_FOR_DATA if no symbols complete, PARTIALLY_EVALUATED if some complete (auto-retry when data arrives)",
+    "cost_application": "buy+sell cost applied on entered weight only; cash portion bears no cost",
+    "legacy_convention": "v1 evaluations excluded unpriced symbols and renormalised to priced symbols; retained untouched and labelled legacy",
+}
+
+
+def _attempt_id(oid: str, state: str, data_sig: str, realized: float | None) -> str:
+    return hashlib.sha256(f"{oid}|{state}|{data_sig}|{realized}".encode()).hexdigest()[:16]
+
+
+def _record_eval_attempt(
+    store: Any,
+    con: sqlite3.Connection,
+    *,
+    oid: str,
+    state: str,
+    reason: str | None,
+    payload: dict[str, Any],
+    data_sig: str,
+    realized_return: float | None,
+    attempted_at: str,
+) -> str:
+    """Append one evaluation attempt (append-only payload file + DB row)."""
+    aid = _attempt_id(oid, state, data_sig, realized_return)
+    path = forward_root(store) / "evaluations" / "attempts" / oid / f"{aid}.json"
+    payload = dict(payload)
+    payload.setdefault("attempt_id", aid)
+    payload.setdefault("attempted_at", attempted_at)
+    payload.setdefault("lifecycle_state", state)
+    payload.setdefault("status", state)
+    payload.setdefault("append_only", True)
+    _write_once(path, payload)
+    try:
+        con.execute("BEGIN IMMEDIATE")
+    except sqlite3.OperationalError:
+        con.rollback()
+        con.execute("BEGIN IMMEDIATE")
+    try:
+        if state == "EVALUATED" and con.execute(
+            "SELECT 1 FROM evaluation_attempts WHERE observation_id=? AND lifecycle_state='EVALUATED' LIMIT 1", (oid,)
+        ).fetchone() is not None:
+            con.rollback()
+            return "already_evaluated"
+        if con.execute("SELECT 1 FROM evaluation_attempts WHERE attempt_id=?", (aid,)).fetchone() is not None:
+            con.rollback()
+            return "already_attempt"
+        con.execute(
+            """INSERT INTO evaluation_attempts (attempt_id, observation_id, attempted_at, lifecycle_state,
+               reason, realized_return, payload_path, data_signature, schema_version, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?)""",
+            (aid, oid, attempted_at, state, reason, realized_return, str(path), data_sig, payload.get("schema"), attempted_at),
+        )
+        con.execute("UPDATE observations SET lifecycle_status=? WHERE observation_id=?", (state, oid))
+        con.execute(
+            "INSERT INTO evaluation_events (observation_id, ts, lifecycle_state, reason, detail_json) VALUES (?,?,?,?,?)",
+            (oid, attempted_at, state, reason, json.dumps({"attempt_id": aid, "realized_return": realized_return}, default=str)),
+        )
+        con.execute(
+            "INSERT INTO events (ts, event, observation_id, detail_json) VALUES (?,?,?,?)",
+            (attempted_at, f"evaluation_{state.lower()}", oid, json.dumps({"attempt_id": aid, "state": state, "reason": reason}, default=str)),
+        )
+        con.commit()
+        return "recorded"
+    except Exception:
+        con.rollback()
+        raise
+
+
 def evaluate_forward(store: Any, *, observation_id: str | None = None, now: dt.datetime | None = None) -> dict[str, Any]:
-    """Append-only realized evaluation for matured predictions (open target -> next open)."""
+    """Append-only realized evaluation for matured predictions with an auto-retrying lifecycle.
+
+    Provenance (TRUE_PROSPECTIVE/BACKFILLED/INVALID/INCONCLUSIVE) is immutable and
+    never touched here.  Lifecycle states: PENDING / WAITING_FOR_ENTRY /
+    WAITING_FOR_EXIT / WAITING_FOR_DATA / PARTIALLY_EVALUATED / EVALUATED /
+    BLOCKED / FAILED.  Only a validated EVALUATED attempt is terminal; every
+    waiting state is retried on the next call when data/trading time advances.
+    Legacy INSUFFICIENT_DATA evaluations are preserved untouched and re-evaluable;
+    new attempts are stored append-only in ``evaluation_attempts`` and files under
+    ``evaluations/attempts/<observation_id>/``.
+    """
     init_forward(store)
     con = _db(store)
+    con.isolation_level = None
     if observation_id:
         rows = con.execute("SELECT * FROM observations WHERE observation_id=?", (observation_id,)).fetchall()
     else:
         rows = con.execute("SELECT * FROM observations ORDER BY target_execution_date, strategy_id").fetchall()
     calendar = _calendar(store)
+    susp = _load_suspension_ranges(store)
+    delist = _load_delist_map(store)
+    latest_stock_bar = _latest_bar_date(store)
+    latest_index_bar = _latest_index_bar_date(store)
+    now_utc = (now or utc_now()).astimezone(dt.UTC)
     evaluated = 0
-    pending = 0
-    insufficient = 0
-    details = []
+    waiting = 0
+    failed = 0
+    pending_or_existing = 0
+    details: list[dict[str, Any]] = []
+
+    def _data_sig(extra: str = "") -> str:
+        return f"stock={latest_stock_bar}|index={latest_index_bar}|{extra}"
+
     for row in rows:
         d = dict(row)
         oid = d["observation_id"]
-        ex = con.execute("SELECT * FROM evaluations WHERE observation_id=?", (oid,)).fetchone()
-        if ex is not None:
-            pending += 0
-            details.append({"observation_id": oid, "strategy_id": d["strategy_id"], "status": "already_evaluated", "realized_return": ex["realized_return"]})
+        # validated legacy EVALUATED counts as terminal; legacy INSUFFICIENT_DATA is re-evaluable
+        legacy_eval = con.execute(
+            "SELECT * FROM evaluations WHERE observation_id=? ORDER BY evaluated_at DESC LIMIT 1", (oid,)
+        ).fetchone()
+        if legacy_eval is not None and legacy_eval["status"] == "EVALUATED":
+            pending_or_existing += 1
+            details.append({"observation_id": oid, "strategy_id": d["strategy_id"], "status": "already_evaluated", "lifecycle_state": "EVALUATED", "realized_return": legacy_eval["realized_return"], "source": "legacy_v1"})
             continue
-        payload = json.loads(Path(d["payload_path"]).read_text(encoding="utf-8"))
-        target_day = dt.date.fromisoformat(d["target_execution_date"])
-        next_day = _next_trading_day(calendar, target_day)
-        # data availability check: do we have bars on target and next day?
-        is_index = payload.get("strategy_id") == "csi500_index"
-        idx_sym = "000905" if is_index else None
-        syms = list(payload.get("target_symbols") or [])
-        entry_px = _price_open(store, syms, target_day, index_symbol=idx_sym)
-        exit_px = _price_open(store, syms, next_day, index_symbol=idx_sym)
-        priced = [s for s in syms if s in entry_px and s in exit_px] if syms else []
-        if is_index:
-            priced = [idx_sym] if (idx_sym in entry_px and idx_sym in exit_px) else []
-        gross = None
-        realized_exec = {
-            "entry_date": target_day.isoformat(), "exit_date": next_day.isoformat(),
-            "horizon": "open_to_next_open", "priced_symbols": priced,
-            "n_target": len(syms) if syms else (1 if is_index else 0),
-            "n_priced": len(priced),
-            "missing_symbols": [s for s in syms if s not in entry_px or s not in exit_px],
-            "entry_prices": {s: entry_px.get(s) for s in (priced if syms else ([idx_sym] if is_index else []))},
-            "exit_prices": {s: exit_px.get(s) for s in (priced if syms else ([idx_sym] if is_index else []))},
-            "note": "local simulation from warehouse open prices; no broker fills",
-        }
-        status = "INSUFFICIENT_DATA"
-        reason = None
-        net = None
-        if priced:
-            if is_index:
-                gross = exit_px[idx_sym] / entry_px[idx_sym] - 1.0
-                net = gross
+        latest_attempt = con.execute(
+            "SELECT * FROM evaluation_attempts WHERE observation_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1", (oid,)
+        ).fetchone()
+        if latest_attempt is not None and latest_attempt["lifecycle_state"] == "EVALUATED":
+            pending_or_existing += 1
+            details.append({"observation_id": oid, "strategy_id": d["strategy_id"], "status": "already_evaluated", "lifecycle_state": "EVALUATED", "realized_return": latest_attempt["realized_return"]})
+            continue
+        try:
+            payload = json.loads(Path(d["payload_path"]).read_text(encoding="utf-8"))
+            target_day = dt.date.fromisoformat(d["target_execution_date"])
+            exit_day = _next_trading_day(calendar, target_day)
+            target_open = _parse_dt(d.get("target_execution_time")) or _target_open_dt(target_day)
+            exit_open = _target_open_dt(exit_day)
+            is_index = d["strategy_id"] == "csi500_index"
+            idx_sym = "000905"
+            syms = list(payload.get("target_symbols") or [])
+            weights = payload.get("target_weights") or {}
+            one_way = float(((payload.get("expected_cost") or {}).get("one_way_rate")) or 0.0)
+            attempted_at = _iso_ts(now_utc)
+
+            state, reason, eval_payload, sig, result_return = None, None, None, None, None
+
+            if now_utc < target_open:
+                state = "WAITING_FOR_ENTRY"
+                reason = f"target execution time {_iso_ts(target_open)} is in the future"
+                sig = _data_sig(f"target={target_day}|entry_future")
+                eval_payload = {
+                    "schema": "quantlab.forward_evaluation_attempt.v1", "observation_id": oid,
+                    "strategy_id": d["strategy_id"], "strategy_version": d["strategy_version"],
+                    "target_execution_date": target_day.isoformat(), "exit_date": exit_day.isoformat(),
+                    "lifecycle_state": state, "status": state, "reason": reason,
+                    "market_time": {"target_open": _iso_ts(target_open), "exit_open": _iso_ts(exit_open)},
+                    "realized_return": None, "realized_gross_return": None,
+                }
+                if latest_attempt is not None and latest_attempt["lifecycle_state"] == state and latest_attempt["data_signature"] == sig:
+                    pending_or_existing += 1
+                    details.append({"observation_id": oid, "strategy_id": d["strategy_id"], "status": f"already_{state.lower()}", "lifecycle_state": state, "realized_return": None})
+                    continue
+            elif is_index:
+                if latest_index_bar is None or latest_index_bar < target_day:
+                    state = "WAITING_FOR_DATA"
+                    reason = f"index entry data not available (latest index bar {latest_index_bar} < target {target_day})"
+                else:
+                    entry_df = store.read_dataset("index_bars", start=target_day, end=target_day)
+                    entry_px = None
+                    if entry_df.height:
+                        er = entry_df.filter(pl.col("symbol") == idx_sym)
+                        if er.height and er["open"].to_list()[0] and float(er["open"].to_list()[0]) > 0:
+                            entry_px = float(er["open"].to_list()[0])
+                    if entry_px is None:
+                        state = "WAITING_FOR_DATA"
+                        reason = f"index entry open missing for {idx_sym} on {target_day}"
+                    elif now_utc < exit_open:
+                        state = "WAITING_FOR_EXIT"
+                        reason = f"exit execution time {_iso_ts(exit_open)} is in the future"
+                    else:
+                        if latest_index_bar is None or latest_index_bar < exit_day:
+                            state = "WAITING_FOR_DATA"
+                            reason = f"index exit data not available (latest index bar {latest_index_bar} < exit {exit_day})"
+                        else:
+                            exit_df = store.read_dataset("index_bars", start=exit_day, end=exit_day)
+                            exit_px = None
+                            if exit_df.height:
+                                xr = exit_df.filter(pl.col("symbol") == idx_sym)
+                                if xr.height and xr["open"].to_list()[0] and float(xr["open"].to_list()[0]) > 0:
+                                    exit_px = float(xr["open"].to_list()[0])
+                            if exit_px is None:
+                                state = "WAITING_FOR_DATA"
+                                reason = f"index exit open missing for {idx_sym} on {exit_day}"
+                            else:
+                                gross = exit_px / entry_px - 1.0
+                                state = "EVALUATED"
+                                result_return = gross
+                                eval_payload = {
+                                    "schema": "quantlab.forward_evaluation.v2", "observation_id": oid,
+                                    "strategy_id": d["strategy_id"], "strategy_version": d["strategy_version"],
+                                    "target_execution_date": target_day.isoformat(), "exit_date": exit_day.isoformat(),
+                                    "evaluated_at": attempted_at, "lifecycle_state": "EVALUATED", "status": "EVALUATED",
+                                    "target_weights": {idx_sym: 1.0},
+                                    "actual_fill_weights": {idx_sym: 1.0},
+                                    "unfilled_cash_weight": 0.0,
+                                    "frozen_positions": [],
+                                    "missing_valuations": [],
+                                    "valuation_policy": VALUATION_POLICY_V2,
+                                    "uncertainty_range": {"low": gross, "high": gross, "base": gross, "method": "index_exact_open_to_open"},
+                                    "realized_execution": {
+                                        "entry_date": target_day.isoformat(), "exit_date": exit_day.isoformat(),
+                                        "horizon": "open_to_next_open", "priced_symbols": [idx_sym],
+                                        "n_target": 1, "n_priced": 1, "missing_symbols": [],
+                                        "entry_prices": {idx_sym: entry_px}, "exit_prices": {idx_sym: exit_px},
+                                        "note": "local simulation from warehouse index open prices; no broker fills",
+                                    },
+                                    "realized_gross_return": gross, "realized_return": gross,
+                                    "cost_deducted": 0.0, "insufficient_reason": None,
+                                    "legacy_convention_note": VALUATION_POLICY_V2["legacy_convention"],
+                                    "append_only": True,
+                                }
+                if state != "EVALUATED":
+                    sig = _data_sig(f"target={target_day}|exit={exit_day}|{state}|{reason}")
+                    eval_payload = {
+                        "schema": "quantlab.forward_evaluation_attempt.v1", "observation_id": oid,
+                        "strategy_id": d["strategy_id"], "strategy_version": d["strategy_version"],
+                        "target_execution_date": target_day.isoformat(), "exit_date": exit_day.isoformat(),
+                        "lifecycle_state": state, "status": state, "reason": reason,
+                        "market_time": {"target_open": _iso_ts(target_open), "exit_open": _iso_ts(exit_open)},
+                        "realized_return": None, "realized_gross_return": None,
+                    }
+                    if latest_attempt is not None and latest_attempt["lifecycle_state"] == state and latest_attempt["data_signature"] == sig:
+                        pending_or_existing += 1
+                        details.append({"observation_id": oid, "strategy_id": d["strategy_id"], "status": f"already_{state.lower()}", "lifecycle_state": state, "realized_return": None})
+                        continue
+                else:
+                    sig = _data_sig(f"target={target_day}|exit={exit_day}|evaluated|{result_return:.10f}")
             else:
-                w = payload.get("target_weights") or {}
-                tot_w = sum(float(w.get(s, 0.0)) for s in priced)
-                if tot_w > 0:
-                    gross = sum(float(w.get(s, 0.0)) * (exit_px[s] / entry_px[s] - 1.0) for s in priced) / tot_w
-                    # approximate buy+sell cost on the priced fraction
-                    cost_rate = float(((payload.get("expected_cost") or {}).get("one_way_rate")) or 0.0)
-                    net = gross - 2.0 * cost_rate
-            status = "EVALUATED"
-        else:
-            latest_bar = _latest_bar_date(store)
-            reason = (
-                f"target/next bars unavailable (target {target_day}, next {next_day}, latest warehouse bar {latest_bar}); "
-                "no synthetic prices used"
+                # stock strategy
+                if not syms:
+                    state = "BLOCKED"
+                    reason = "observation has no target symbols/weights; cannot evaluate"
+                elif latest_stock_bar is None or latest_stock_bar < target_day:
+                    state = "WAITING_FOR_DATA"
+                    reason = f"entry data not available (latest stock bar {latest_stock_bar} < target {target_day})"
+                elif now_utc < exit_open:
+                    state = "WAITING_FOR_EXIT"
+                    reason = f"exit execution time {_iso_ts(exit_open)} is in the future"
+                else:
+                    entry_df = store.read_dataset("stock_bars", start=target_day, end=target_day)
+                    entry_bars = {str(r["symbol"]): r for r in entry_df.filter(pl.col("date") == target_day).to_dicts()} if entry_df.height else {}
+                    if latest_stock_bar < exit_day:
+                        state = "WAITING_FOR_DATA"
+                        reason = f"exit data not available (latest stock bar {latest_stock_bar} < exit {exit_day})"
+                    else:
+                        exit_df = store.read_dataset("stock_bars", start=exit_day, end=exit_day)
+                        exit_bars = {str(r["symbol"]): r for r in exit_df.filter(pl.col("date") == exit_day).to_dicts()} if exit_df.height else {}
+                        entry_status = {s: _quote_status(s, target_day, entry_bars, latest_stock_bar, susp, delist) for s in syms}
+                        exit_status = {s: _quote_status(s, exit_day, exit_bars, latest_stock_bar, susp, delist) for s in syms}
+                        data_missing_syms = [s for s in syms if entry_status[s][0] == "DATA_MISSING" or exit_status[s][0] == "DATA_MISSING"]
+                        complete_syms = [s for s in syms if entry_status[s][0] == "OK" and exit_status[s][0] == "OK"]
+                        if data_missing_syms:
+                            if complete_syms or any(entry_status[s][0] == "OK" for s in syms) or any(exit_status[s][0] == "OK" for s in syms):
+                                state = "PARTIALLY_EVALUATED"
+                                reason = f"{len(data_missing_syms)}/{len(syms)} target symbols missing quotes (data missing/late); {len(complete_syms)} complete; auto-retry when data arrives"
+                            else:
+                                state = "WAITING_FOR_DATA"
+                                reason = f"no target symbols have complete entry/exit quotes (missing quotes on {len(data_missing_syms)} symbols)"
+                        else:
+                            state = "EVALUATED"
+                if state == "EVALUATED":
+                    # finalize with explicit v2 valuation policy: no silent dropping
+                    contrib_base = 0.0
+                    contrib_low = 0.0
+                    contrib_high = 0.0
+                    entered_w = 0.0
+                    actual_fill_weights: dict[str, float] = {}
+                    missing_valuations: list[dict[str, Any]] = []
+                    frozen_positions: list[dict[str, Any]] = []
+                    missing_syms: list[str] = []
+                    priced_symbols: list[str] = []
+                    entry_prices: dict[str, float | None] = {}
+                    exit_prices: dict[str, float | None] = {}
+                    for s in syms:
+                        w = float(weights.get(s, 0.0))
+                        es, ep = entry_status[s]
+                        xs, xp = exit_status[s]
+                        entry_prices[s] = ep
+                        exit_prices[s] = xp
+                        if es != "OK" or ep is None:
+                            missing_syms.append(s)
+                            missing_valuations.append({"symbol": s, "stage": "entry", "status": es, "treatment": "unfilled_cash_zero_return", "weight": w})
+                            actual_fill_weights[s] = 0.0
+                            # unfilled weight earns zero return in base/low/high
+                            continue
+                        entered_w += w
+                        actual_fill_weights[s] = w
+                        if xs == "OK" and xp is not None:
+                            r = xp / ep - 1.0
+                            contrib_base += w * r
+                            contrib_low += w * r
+                            contrib_high += w * r
+                            priced_symbols.append(s)
+                        else:
+                            # frozen position: never silently dropped; mark at last valid close
+                            last_close, mark_date = _last_valid_close(store, s, exit_day)
+                            if last_close is None:
+                                last_close = ep
+                                mark_date = target_day.isoformat()
+                            r_mark = last_close / ep - 1.0
+                            contrib_base += w * r_mark
+                            contrib_high += w * r_mark
+                            contrib_low += w * (-1.0)  # worst case: zero recovery
+                            missing_syms.append(s)
+                            missing_valuations.append({"symbol": s, "stage": "exit", "status": xs, "treatment": "frozen_last_close_with_uncertainty", "weight": w, "last_valid_close": last_close, "mark_date": mark_date})
+                            frozen_positions.append({"symbol": s, "weight": w, "entry_price": ep, "last_valid_close": last_close, "mark_date": mark_date, "valuation_policy": "frozen_last_close", "uncertainty_return_range": [-1.0, r_mark]})
+                    cost = 2.0 * one_way * entered_w
+                    net_base = contrib_base - cost
+                    net_low = contrib_low - cost
+                    net_high = contrib_high - cost
+                    gross = contrib_base
+                    result_return = net_base
+                    tf = sum(float(weights.get(s, 0.0)) for s in syms)
+                    miss_ratio = (sum(float(weights.get(s, 0.0)) for s in missing_syms) / tf) if tf > 0 else None
+                    eval_payload = {
+                        "schema": "quantlab.forward_evaluation.v2", "observation_id": oid,
+                        "strategy_id": d["strategy_id"], "strategy_version": d["strategy_version"],
+                        "target_execution_date": target_day.isoformat(), "exit_date": exit_day.isoformat(),
+                        "evaluated_at": attempted_at, "lifecycle_state": "EVALUATED", "status": "EVALUATED",
+                        "target_weights": {s: float(weights.get(s, 0.0)) for s in syms},
+                        "actual_fill_weights": actual_fill_weights,
+                        "unfilled_cash_weight": max(0.0, 1.0 - entered_w),
+                        "frozen_positions": frozen_positions,
+                        "missing_valuations": missing_valuations,
+                        "missing_price_ratio": miss_ratio,
+                        "valuation_policy": VALUATION_POLICY_V2,
+                        "uncertainty_range": {
+                            "low": net_low, "high": net_high, "base": net_base,
+                            "method": "base=frozen last valid close for missing exit; low=total loss for missing exit; missing entry=0 cash return; cost on entered weight only",
+                        },
+                        "realized_execution": {
+                            "entry_date": target_day.isoformat(), "exit_date": exit_day.isoformat(),
+                            "horizon": "open_to_next_open", "priced_symbols": priced_symbols,
+                            "n_target": len(syms), "n_priced": len(priced_symbols),
+                            "missing_symbols": missing_syms,
+                            "entry_prices": {s: entry_prices.get(s) for s in priced_symbols},
+                            "exit_prices": {s: exit_prices.get(s) for s in priced_symbols},
+                            "note": "local simulation from warehouse open prices; no broker fills",
+                        },
+                        "realized_gross_return": gross, "realized_return": net_base,
+                        "cost_deducted": cost, "insufficient_reason": None,
+                        "legacy_convention_note": VALUATION_POLICY_V2["legacy_convention"],
+                        "append_only": True,
+                    }
+                    sig = _data_sig(f"target={target_day}|exit={exit_day}|evaluated|{net_base:.10f}")
+                else:
+                    sig = _data_sig(f"target={target_day}|exit={exit_day}|{state}|{reason}")
+                    eval_payload = {
+                        "schema": "quantlab.forward_evaluation_attempt.v1", "observation_id": oid,
+                        "strategy_id": d["strategy_id"], "strategy_version": d["strategy_version"],
+                        "target_execution_date": target_day.isoformat(), "exit_date": exit_day.isoformat(),
+                        "lifecycle_state": state, "status": state, "reason": reason,
+                        "market_time": {"target_open": _iso_ts(target_open), "exit_open": _iso_ts(exit_open)},
+                        "realized_return": None, "realized_gross_return": None,
+                    }
+                    if latest_attempt is not None and latest_attempt["lifecycle_state"] == state and latest_attempt["data_signature"] == sig:
+                        pending_or_existing += 1
+                        details.append({"observation_id": oid, "strategy_id": d["strategy_id"], "status": f"already_{state.lower()}", "lifecycle_state": state, "realized_return": None})
+                        continue
+
+            rec = _record_eval_attempt(
+                store, con, oid=oid, state=state, reason=reason, payload=eval_payload,
+                data_sig=sig or _data_sig(), realized_return=result_return, attempted_at=attempted_at,
             )
-        eval_payload = {
-            "schema": "quantlab.forward_evaluation.v1",
-            "observation_id": oid,
-            "strategy_id": d["strategy_id"],
-            "strategy_version": d["strategy_version"],
-            "target_execution_date": target_day.isoformat(),
-            "evaluated_at": _iso((now or utc_now()).astimezone(dt.UTC)),
-            "status": status,
-            "realized_execution": realized_exec,
-            "realized_gross_return": gross,
-            "realized_return": net,
-            "cost_deducted": (gross - net) if (gross is not None and net is not None) else None,
-            "insufficient_reason": reason,
-            "append_only": True,
-        }
-        epath = forward_root(store) / "evaluations" / f"{oid}.json"
-        _write_once(epath, eval_payload)
-        eid = hashlib.sha256(f"{oid}|{target_day.isoformat()}".encode()).hexdigest()[:16]
-        con.execute(
-            "INSERT INTO evaluations (evaluation_id, observation_id, evaluated_at, status, realized_return, payload_path) VALUES (?,?,?,?,?,?)",
-            (eid, oid, eval_payload["evaluated_at"], status, net, str(epath)),
-        )
-        con.execute("UPDATE observations SET lifecycle_status=? WHERE observation_id=?", (status if status == "EVALUATED" else "INSUFFICIENT_DATA", oid))
-        con.execute(
-            "INSERT INTO events (ts, event, observation_id, detail_json) VALUES (?,?,?,?)",
-            (now_iso(), "evaluated", oid, json.dumps({"status": status, "realized_return": net}, default=str)),
-        )
-        con.commit()
-        if status == "EVALUATED":
-            evaluated += 1
-        else:
-            insufficient += 1
-        details.append({"observation_id": oid, "strategy_id": d["strategy_id"], "status": status, "realized_return": net, "reason": reason})
+            if rec == "already_evaluated" and state == "EVALUATED":
+                pending_or_existing += 1
+                details.append({"observation_id": oid, "strategy_id": d["strategy_id"], "status": "already_evaluated", "lifecycle_state": "EVALUATED", "realized_return": result_return})
+                continue
+            if rec == "already_attempt" and state != "EVALUATED":
+                pending_or_existing += 1
+                details.append({"observation_id": oid, "strategy_id": d["strategy_id"], "status": f"already_{state.lower()}", "lifecycle_state": state, "realized_return": None})
+                continue
+            if state == "EVALUATED":
+                evaluated += 1
+            else:
+                waiting += 1
+            details.append({
+                "observation_id": oid, "strategy_id": d["strategy_id"],
+                "status": state if state != "EVALUATED" else "EVALUATED",
+                "lifecycle_state": state, "realized_return": result_return, "reason": reason,
+            })
+        except Exception as exc:  # noqa: BLE001 - one bad observation must not abort the batch; failure is retriable
+            failed += 1
+            attempted_at = _iso_ts(now_utc)
+            reason = f"evaluation error: {type(exc).__name__}: {exc}"
+            fail_payload = {
+                "schema": "quantlab.forward_evaluation_attempt.v1", "observation_id": oid,
+                "strategy_id": d["strategy_id"], "strategy_version": d["strategy_version"],
+                "target_execution_date": d["target_execution_date"],
+                "lifecycle_state": "FAILED", "status": "FAILED", "reason": reason,
+                "realized_return": None, "realized_gross_return": None,
+            }
+            with contextlib.suppress(Exception):
+                _record_eval_attempt(
+                    store, con, oid=oid, state="FAILED", reason=reason, payload=fail_payload,
+                    data_sig=_data_sig(f"failed|{type(exc).__name__}"), realized_return=None, attempted_at=attempted_at,
+                )
+            details.append({"observation_id": oid, "strategy_id": d["strategy_id"], "status": "FAILED", "lifecycle_state": "FAILED", "realized_return": None, "reason": reason})
     con.close()
-    return {"n_evaluated": evaluated, "n_insufficient": insufficient, "n_pending_or_existing": pending, "details": details}
+    return {
+        "n_evaluated": evaluated,
+        "n_insufficient": waiting + failed,
+        "n_waiting": waiting,
+        "n_failed": failed,
+        "n_pending_or_existing": pending_or_existing,
+        "details": details,
+    }
 
 
 def _derived_status(provenance: str, lifecycle: str) -> str:
     if provenance == "INVALID":
         return "INVALID"
-    if lifecycle in ("EVALUATED", "MISSED", "INSUFFICIENT_DATA"):
+    if provenance == "INCONCLUSIVE" and lifecycle == "PENDING":
+        return "INCONCLUSIVE"
+    if lifecycle in (
+        "EVALUATED", "MISSED", "INSUFFICIENT_DATA", "WAITING_FOR_ENTRY", "WAITING_FOR_EXIT",
+        "WAITING_FOR_DATA", "PARTIALLY_EVALUATED", "BLOCKED", "FAILED",
+    ):
         return lifecycle
     return "TRUE_PROSPECTIVE" if provenance == "TRUE_PROSPECTIVE" else "BACKFILLED"
 
@@ -1025,8 +1500,23 @@ def forward_status(store: Any) -> dict[str, Any]:
     con = _db(store)
     obs = [dict(r) for r in con.execute("SELECT * FROM observations ORDER BY target_execution_date, strategy_id").fetchall()]
     evals = {r["observation_id"]: dict(r) for r in con.execute("SELECT * FROM evaluations").fetchall()}
+    attempts = [dict(r) for r in con.execute("SELECT * FROM evaluation_attempts ORDER BY created_at, rowid").fetchall()]
+    try:
+        confirmations = {r["observation_id"]: dict(r) for r in con.execute("SELECT * FROM publication_confirmations").fetchall()}
+    except Exception:  # noqa: BLE001
+        confirmations = {}
     strats = [dict(r) for r in con.execute("SELECT strategy_id, strategy_version, content_hash, registered_at FROM strategies ORDER BY strategy_id").fetchall()]
     con.close()
+    eval_by_obs: dict[str, dict[str, Any]] = {}
+    for a in attempts:
+        eval_by_obs[a["observation_id"]] = a  # last wins (ordered)
+    validated_evals: dict[str, float] = {}
+    for oid, ev in evals.items():
+        if ev.get("status") == "EVALUATED" and ev.get("realized_return") is not None:
+            validated_evals[oid] = float(ev["realized_return"])
+    for a in attempts:
+        if a["lifecycle_state"] == "EVALUATED" and a.get("realized_return") is not None:
+            validated_evals[a["observation_id"]] = float(a["realized_return"])
     counts_prov = {k: 0 for k in PROVENANCE_STATES}
     counts_life = {k: 0 for k in LIFECYCLE_STATES}
     by_strategy: dict[str, dict[str, Any]] = {}
@@ -1040,9 +1530,8 @@ def forward_status(store: Any) -> dict[str, Any]:
         s["latest_target_date"] = max(s.get("latest_target_date") or "", o["target_execution_date"])
         s["latest_provenance"] = o["provenance"]
         s["latest_lifecycle"] = life
-        ev = evals.get(o["observation_id"])
-        if ev and ev.get("realized_return") is not None:
-            s["realized_returns"].append(float(ev["realized_return"]))
+        if o["observation_id"] in validated_evals:
+            s["realized_returns"].append(validated_evals[o["observation_id"]])
     for s in by_strategy.values():
         s.pop("truthy_provenance", None)
         rr = s.pop("realized_returns")
@@ -1061,11 +1550,16 @@ def forward_status(store: Any) -> dict[str, Any]:
         "n_true_prospective": counts_prov.get("TRUE_PROSPECTIVE", 0),
         "n_backfilled": counts_prov.get("BACKFILLED", 0),
         "n_invalid": counts_prov.get("INVALID", 0),
+        "n_inconclusive": counts_prov.get("INCONCLUSIVE", 0),
+        "n_evaluated": len(validated_evals),
+        "n_evaluation_attempts": len(attempts),
         "counts_by_provenance": counts_prov,
         "counts_by_lifecycle": counts_life,
+        "latest_evaluations": eval_by_obs,
+        "publication_confirmations": confirmations,
         "by_strategy": by_strategy,
         "strategies": strats,
-        "true_prospective_note": "TRUE_PROSPECTIVE requires real committed_at strictly before target 09:30 CST open (computed_at <= committed_at, both after data availability) and data_cutoff == signal_date == latest closed bar; generated_at alone is insufficient",
+        "true_prospective_note": "TRUE_PROSPECTIVE requires real committed_at strictly before target 09:30 CST open (computed_at <= committed_at, both after data availability) and data_cutoff == signal_date == latest closed bar; v3 requires confirmed persistence before target open; generated_at alone is insufficient",
     }
 
 
@@ -1077,19 +1571,32 @@ def forward_report(store: Any, *, out_dir: Path | str | None = None) -> dict[str
     con = _db(store)
     obs = [dict(r) for r in con.execute("SELECT * FROM observations ORDER BY target_execution_date, strategy_id").fetchall()]
     evals = {r["observation_id"]: dict(r) for r in con.execute("SELECT * FROM evaluations").fetchall()}
+    attempts: dict[str, dict[str, Any]] = {}
+    for r in con.execute("SELECT * FROM evaluation_attempts ORDER BY created_at, rowid").fetchall():
+        attempts[r["observation_id"]] = dict(r)
     con.close()
     rows = []
     for o in obs:
         ev = evals.get(o["observation_id"]) or {}
+        att = attempts.get(o["observation_id"]) or {}
+        realized = att.get("realized_return") if att.get("lifecycle_state") == "EVALUATED" else None
+        eval_status = att.get("lifecycle_state") or ev.get("status")
+        if realized is None and ev.get("status") == "EVALUATED":
+            realized = ev.get("realized_return")
+            eval_status = "EVALUATED"
         rows.append({
             "strategy_id": o["strategy_id"], "observation_id": o["observation_id"],
             "signal_date": o["signal_date"], "target_execution_date": o["target_execution_date"],
             "generated_at": o["generated_at"], "started_at": o.get("started_at"),
             "computed_at": o.get("computed_at"), "committed_at": o.get("committed_at"),
+            "payload_created_at": o.get("payload_created_at"),
+            "persistence_started_at": o.get("persistence_started_at"),
+            "persistence_confirmed_at": o.get("persistence_confirmed_at"),
+            "proof_level": o.get("proof_level"),
             "data_cutoff": o["data_cutoff"],
             "provenance": o["provenance"], "lifecycle_status": o["lifecycle_status"],
             "status": _derived_status(o["provenance"], o["lifecycle_status"]),
-            "realized_return": ev.get("realized_return"), "evaluation_status": ev.get("status"),
+            "realized_return": realized, "evaluation_status": eval_status,
             "source_data_hash": o["source_data_hash"][:16] if o.get("source_data_hash") else None,
         })
     payload = {"schema": "quantlab.forward_report.v1", "status": st, "observations": rows}
@@ -1134,6 +1641,10 @@ def audit_forward(store: Any) -> dict[str, Any]:
     con = _db(store)
     obs = [dict(r) for r in con.execute("SELECT * FROM observations ORDER BY target_execution_date, strategy_id").fetchall()]
     strats = [dict(r) for r in con.execute("SELECT strategy_id, strategy_version, content_hash, payload_json FROM strategies ORDER BY strategy_id").fetchall()]
+    try:
+        confirmations = {r["observation_id"]: dict(r) for r in con.execute("SELECT * FROM publication_confirmations").fetchall()}
+    except Exception:  # noqa: BLE001
+        confirmations = {}
     con.close()
     issues: list[dict[str, Any]] = []
     strategy_issues: list[dict[str, Any]] = []
@@ -1175,8 +1686,80 @@ def audit_forward(store: Any) -> dict[str, Any]:
         computed = _parse_dt(payload.get("computed_at"))
         committed = _parse_dt(payload.get("committed_at"))
         legacy = not any(k in payload for k in TIMESTAMP_FIELDS) and payload.get("schema") == FORWARD_SCHEMA_V1
+        is_v3 = payload.get("schema") == "quantlab.forward_observation.v3"
         if not (gen and avail and open_t):
             issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "unparseable timestamps"})
+            continue
+        if is_v3:
+            sig = dt.date.fromisoformat(payload["signal_date"])
+            cut = dt.date.fromisoformat(payload["data_cutoff"])
+            tgt = dt.date.fromisoformat(payload["target_execution_date"])
+            src_avail = _parse_dt(payload.get("source_data_available_at")) or avail
+            p_created = _parse_dt(payload.get("payload_created_at"))
+            p_started = _parse_dt(payload.get("persistence_started_at"))
+            conf_row = confirmations.get(o["observation_id"])
+            conf_payload = None
+            cpath = None
+            if conf_row is not None:
+                cpath = Path(conf_row["confirmation_path"]) if conf_row.get("confirmation_path") else None
+                if cpath is not None and cpath.exists():
+                    try:
+                        conf_payload = json.loads(cpath.read_text(encoding="utf-8"))
+                    except Exception:  # noqa: BLE001
+                        issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "unparseable publication confirmation file"})
+                elif conf_row.get("confirmed"):
+                    issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "missing publication confirmation file"})
+                if conf_payload is not None:
+                    if conf_payload.get("payload_hash") != o["immutable_prediction_hash"]:
+                        issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "publication confirmation payload_hash mismatch"})
+                    if conf_payload.get("provenance") != o["provenance"]:
+                        issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "publication confirmation provenance differs from observation"})
+            if cut > sig:
+                issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "data_cutoff after signal_date (future data)"})
+            if tgt <= sig:
+                issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "target_date <= signal_date"})
+            confirmed_flag = bool(conf_row and conf_row.get("confirmed"))
+            conf_time = _parse_dt(conf_row["persistence_confirmed_at"]) if conf_row and conf_row.get("persistence_confirmed_at") else _parse_dt(o.get("persistence_confirmed_at"))
+            if not (started and computed and p_created and p_started):
+                issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "missing v3 phase timestamps"})
+            else:
+                if started > computed:
+                    issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "computed_at before started_at"})
+                if computed > p_created:
+                    issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "payload_created_at before computed_at"})
+                if p_created > p_started:
+                    issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "persistence_started_at before payload_created_at"})
+                if computed < src_avail:
+                    issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "computed_at before source_data_available_at"})
+            if not confirmed_flag:
+                if o["provenance"] != "INCONCLUSIVE":
+                    issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "v3 record without publication confirmation must be INCONCLUSIVE"})
+                issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "v3 persistence unconfirmed (INCONCLUSIVE); confirmation must never be backfilled"})
+            else:
+                if conf_time is None or p_started is None or conf_time < p_started:
+                    issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "persistence_confirmed_at before persistence_started_at or missing"})
+                if conf_time is not None and computed is not None and conf_time < computed:
+                    issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "persistence_confirmed_at before computed_at"})
+                if conf_time is not None and conf_time < src_avail:
+                    issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "persistence_confirmed_at before source_data_available_at"})
+                if o["provenance"] == "TRUE_PROSPECTIVE":
+                    ok_true = (
+                        conf_time is not None and p_started is not None and p_created is not None and computed is not None and started is not None
+                        and src_avail <= computed <= conf_time < open_t
+                        and started <= computed <= p_created <= p_started <= conf_time
+                        and cut == sig and tgt > sig
+                    )
+                    if not ok_true:
+                        issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "v3 TRUE_PROSPECTIVE violates persistence_confirmed_at/target/cutoff rules"})
+                elif o["provenance"] == "BACKFILLED" and conf_time is not None and conf_time < open_t:
+                    issues.append({"observation_id": o["observation_id"], "severity": "WARNING", "issue": "v3 confirmed before target open but labelled BACKFILLED"})
+            if payload.get("provenance") not in ("UNCONFIRMED", None):
+                issues.append({"observation_id": o["observation_id"], "severity": "WARNING", "issue": f"v3 immutable payload provenance should be UNCONFIRMED, got {payload.get('provenance')}"})
+            w = payload.get("target_weights") or {}
+            if w:
+                tot = sum(float(v) for v in w.values())
+                if not (0.99 <= tot <= 1.0001) or any(float(v) < 0 for v in w.values()):
+                    issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": f"invalid target weights sum={tot}"})
             continue
         if legacy:
             # preserved pre-v2 records: timestamps not rewritten; classification is historical.
@@ -1249,9 +1832,47 @@ def audit_forward(store: Any) -> dict[str, Any]:
                 for tgt in days:
                     if (s["strategy_id"], s["strategy_version"], tgt.isoformat()) not in by_key:
                         missed.append({"strategy_id": s["strategy_id"], "target_execution_date": tgt.isoformat(), "status": "MISSED"})
-    # evaluation append-only files check
+    # evaluation append-only files check + attempt lifecycle validation
     eval_dir = forward_root(store) / "evaluations"
     eval_files = sorted(eval_dir.glob("*.json")) if eval_dir.exists() else []
+    con_a = _db(store)
+    attempts = [dict(r) for r in con_a.execute("SELECT * FROM evaluation_attempts ORDER BY created_at, rowid").fetchall()]
+    con_a.close()
+    attempts_by_obs: dict[str, list[dict[str, Any]]] = {}
+    for a in attempts:
+        attempts_by_obs.setdefault(a["observation_id"], []).append(a)
+        ap = Path(a["payload_path"])
+        if not ap.exists():
+            issues.append({"observation_id": a["observation_id"], "severity": "FAIL", "issue": f"missing evaluation attempt payload {a['attempt_id']}"})
+        else:
+            try:
+                apay = json.loads(ap.read_text(encoding="utf-8"))
+                if apay.get("lifecycle_state") != a["lifecycle_state"]:
+                    issues.append({"observation_id": a["observation_id"], "severity": "FAIL", "issue": "evaluation attempt payload state differs from DB"})
+            except Exception:  # noqa: BLE001
+                issues.append({"observation_id": a["observation_id"], "severity": "FAIL", "issue": f"unparseable evaluation attempt payload {a['attempt_id']}"})
+        if a["lifecycle_state"] == "EVALUATED" and a.get("realized_return") is None:
+            issues.append({"observation_id": a["observation_id"], "severity": "INVALID", "issue": "EVALUATED attempt without realized_return"})
+    for oid, alist in attempts_by_obs.items():
+        n_eval = sum(1 for a in alist if a["lifecycle_state"] == "EVALUATED")
+        if n_eval > 1:
+            issues.append({"observation_id": oid, "severity": "FAIL", "issue": f"duplicate EVALUATED attempts ({n_eval}); idempotency violated"})
+    con_l = _db(store)
+    legacy_eval_status = {r["observation_id"]: r["status"] for r in con_l.execute("SELECT observation_id, status FROM evaluations").fetchall()}
+    con_l.close()
+    for o in obs:
+        oid = o["observation_id"]
+        if o["lifecycle_status"] == "EVALUATED":
+            has_new = any(a["lifecycle_state"] == "EVALUATED" for a in attempts_by_obs.get(oid, []))
+            if not has_new and legacy_eval_status.get(oid) != "EVALUATED":
+                issues.append({"observation_id": oid, "severity": "INVALID", "issue": "lifecycle EVALUATED without validated evaluation attempt"})
+    # orphan prediction files not referenced in DB
+    pred_dir = forward_root(store) / "predictions"
+    referenced = {str(Path(o["payload_path"]).resolve()) for o in obs}
+    if pred_dir.exists():
+        for pf in sorted(pred_dir.rglob("*.json")):
+            if str(pf.resolve()) not in referenced:
+                issues.append({"severity": "INVALID", "issue": f"orphan prediction payload file not referenced in DB: {pf.name}"})
     return {
         "schema": "quantlab.forward_audit.v1",
         "n_strategies_checked": strategies_checked,

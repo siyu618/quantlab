@@ -1,0 +1,9 @@
+# Disaster Recovery & Recovery Procedures
+
+- Backups: `scripts/phase7_backup_forward.py` creates consistent SQLite online-backup snapshot + byte copies + SHA-256 manifest + audit report under `artifacts/forward/backups/pre_phase7_<UTC>/`; read-only, verifies backup table counts and observation hashes. Run before any upgrade; keep old versions.
+- Forward ledger: predictions are write-once JSON + SQLite rows; `forward audit` verifies hashes, DB/payload equality, v3 confirmation files, orphan files, unconfirmed INCONCLUSIVE records; never rewrite original records/hashes/timestamps. Unconfirmed v3 persistence stays INCONCLUSIVE; never backfill confirmation.
+- Paper DB: SQLite WAL; all mutations transactional with deterministic idempotency keys; daily run IDs deterministic per date/mode; completed steps skipped on rerun; waiting/interrupted runs resume via `daily resume --run-id`. If paper DB is unusable, it is a simulation artifact and can be rebuilt from protocol + frozen predictions for replay (historic performance is not forward evidence).
+- Reconciliation failure: account set `RECONCILIATION_BLOCKED`; restore from state archive (`state_archive/<mode>/<date>/<hash>.json`) or fix state via documented CORRECTION process before unblocking manually; diagnostics retained.
+- Data issues: incremental sync preserves old data versions (`data versions`); `data restore --version <dv>` restores partitions; stale data → pipeline WAITING_FOR_DATA, never fake predictions; gaps recorded in data metadata.
+- Crash/network/SQLite lock: short-lived connections with 30s busy timeout + BEGIN IMMEDIATE; scheduler flock prevents duplicate run; heartbeat/log rotation; catch-up via `daily run --catch-up`; missed signal marked MISSED_SIGNAL/BACKFILLED never false prospective.
+- Scheduler: no system timers installed; `scheduler uninstall --dry-run` prints instructions; doctor checks state.

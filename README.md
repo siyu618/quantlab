@@ -774,3 +774,27 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   `quant-factor-discovery`, `quant-factor-deduplication`, `quant-research-critic`, `quant-alpha-library`,
   `quant-forward-observation`, `quant-research-digest`.
 * All 2016–2025 (and loaded 2026) historical studies are EXPLORATORY; true prospective validation is separate.
+
+
+## Phase 7 (paper trading & continuous forward validation) quick reference
+
+* Docs: `docs/PHASE7_DESIGN.md`, `PHASE7_PROGRESS.md`, `PHASE7_ARCHITECTURE_AUDIT.md`, `PHASE7_RESULTS.md`,
+  `PHASE7_REVIEW.md`, `PHASE6_CORRECTIONS.md`, `PAPER_TRADING.md`, `PORTFOLIO_ACCOUNT.md`, `ORDER_MANAGEMENT.md`,
+  `PAPER_BROKER.md`, `DAILY_PIPELINE.md`, `DAILY_SCHEDULER.md`, `FORWARD_PROTOCOL_V3.md`,
+  `ACCOUNT_RECONCILIATION.md`, `RISK_MONITOR.md`, `DAILY_DASHBOARD.md`, `DISASTER_RECOVERY.md`, `DAILY_OPERATIONS.md`.
+* Code: `src/quantlab/paper/` (`account`, `positions`, `oms`, `broker`, `data`, `pipeline`, `signals`, `protocol`,
+  `track_a`, `risk`, `attribution`, `dashboard`, `scheduler`, `digest`, `replay`, `db`, `models`, `util`),
+  `src/quantlab/forward/protocol_v3.py`, `src/quantlab/phase6/residual_fixes.py`.
+* Commands: `uv run quantlab account init|list|show|positions|ledger|transactions|performance|reconcile`;
+  `orders list|show|rejected`; `trades list|export`; `daily plan|run|status|resume|audit|report|history|digest|replay`;
+  `scheduler status|doctor|install --dry-run|uninstall --dry-run|log|example`; `attribution daily|account|position`;
+  `dashboard paper`; `forward digest`; `forward generate --protocol v3`.
+* Practice/account properties: paper simulation only (no broker/live orders/real money); 7 paper accounts P001..P007
+  (1,000,000 CNY each) + B001 theoretical EW / B002 CSI500 theoretical NAV; Decimal ledger with conservation checks,
+  T+1, board lots, min commission/historical stamp duty/transfer fee, slippage embedded once, dividends/bonus/delisting;
+  reconciliation blocks settlement on conservation errors; no system timers installed without owner authorization.
+* Production 9 TRUE_PROSPECTIVE 2026-12-29 predictions are read-only and imported into paper accounts (protocol frozen
+  2026-12-29 19:47 CST before 2026-12-30 open, continuous eligible); real simulated fills PENDING until 2026-12-30 data,
+  realized forward returns PENDING until 2026-12-31 data; historical replay is always `HISTORICAL_REPLAY`/DEMO.
+* Skills: `quant-daily-run`, `quant-paper-trading`, `quant-forward-observation`, `quant-account-analysis`,
+  `quant-risk-monitor`, `quant-daily-report`, `quant-trading-diagnosis`.

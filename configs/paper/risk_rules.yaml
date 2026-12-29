@@ -1,0 +1,55 @@
+# Phase 7.6 risk alert rules (alerts recorded first; behavior-changing rules require a separate pre-frozen protocol version)
+schema: quantlab.paper_risk_rules.v1
+version: "1.0.0"
+rules:
+  - rule_id: max_single_name_weight
+    metric: max_single_name_weight
+    operator: ">"
+    threshold: 0.25
+    severity: WARN
+  - rule_id: cash_ratio_min
+    metric: cash_ratio
+    operator: "<"
+    threshold: 0.005
+    severity: INFO
+  - rule_id: daily_loss
+    metric: daily_return
+    operator: "<"
+    threshold: -0.05
+    severity: WARN
+  - rule_id: drawdown
+    metric: max_drawdown
+    operator: "<"
+    threshold: -0.15
+    severity: WARN
+  - rule_id: stale_valuation_ratio
+    metric: stale_valuation_ratio
+    operator: ">"
+    threshold: 0.10
+    severity: WARN
+  - rule_id: execution_ratio_low
+    metric: execution_ratio
+    operator: "<"
+    threshold: 0.80
+    severity: INFO
+  - rule_id: suspended_exposure
+    metric: suspended_exposure
+    operator: ">"
+    threshold: 0.20
+    severity: WARN
+  - rule_id: delisting_exposure
+    metric: delisting_exposure
+    operator: ">"
+    threshold: 0.0
+    severity: WARN
+  - rule_id: transaction_cost_ratio
+    metric: transaction_cost_ratio
+    operator: ">"
+    threshold: 0.005
+    severity: INFO
+  - rule_id: gross_exposure_high
+    metric: gross_exposure
+    operator: ">"
+    threshold: 1.0
+    severity: CRITICAL
+behavior_change_policy: "alerts only; any behavior-changing rule must be pre-registered in a frozen protocol version before account start"

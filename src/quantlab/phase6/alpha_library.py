@@ -50,7 +50,7 @@ ALPHA_FIELDS = (
     "IC", "RankIC", "ICIR", "HAC_t", "annual_return", "Sharpe", "drawdown", "turnover", "cost",
     "capacity", "exposure", "correlation", "neutralized_performance", "quality_gate",
     "robustness_result", "trial_count", "statistical_adjustment", "forward_observation",
-    "known_risks", "status",
+    "known_risks", "status", "primary_metric_selection",
 )
 
 
@@ -185,13 +185,113 @@ def alpha_events(store: Any, alpha_id: str) -> list[dict[str, Any]]:
     return [{"event": r["event"], "from_status": r["from_status"], "to_status": r["to_status"], "ts": r["ts"], "detail": common.from_json(r["detail_json"]), "version": r["version"]} for r in rows]
 
 
-def _metrics_from_report(report: dict[str, Any]) -> dict[str, Any]:
-    head = report.get("headline_metrics") or {}
+def _resolve_primary_metric(
+    report: dict[str, Any],
+    *,
+    primary_signal_id: str | None = None,
+    primary_factor_id: str | None = None,
+    primary_metric: str | None = None,
+    primary_horizon: int | str | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Resolve the primary signal/factor/horizon explicitly; never silently pick the first metric.
+
+    Returns (metric_dict, selection_metadata).  A table with a single unambiguous
+    entry is accepted for legacy synthetic reports but recorded as
+    ``single_unambiguous_entry``; a multi-entry table REQUIRES an explicit
+    selector and raises ``ValueError`` otherwise.
+    """
     fa = report.get("factor_analysis") or {}
     ric = fa.get("rank_ic_table") or {}
-    primary = next(iter(ric.values()), {}) if isinstance(ric, dict) else {}
+    meta = report.get("primary_metric_spec") or {}
+    md = report.get("metadata") or {}
+    psid = primary_signal_id or report.get("primary_signal_id") or fa.get("primary_signal_id") or meta.get("primary_signal_id") or md.get("primary_signal_id")
+    pfid = primary_factor_id or report.get("primary_factor_id") or fa.get("primary_factor_id") or meta.get("primary_factor_id") or md.get("primary_factor_id")
+    pmetric = primary_metric or report.get("primary_metric") or fa.get("primary_metric") or meta.get("primary_metric") or md.get("primary_metric")
+    phor = primary_horizon if primary_horizon is not None else (report.get("primary_horizon") or fa.get("primary_horizon") or meta.get("primary_horizon") or md.get("primary_horizon"))
+    if not isinstance(ric, dict) or not ric:
+        return {}, {"status": "NO_RANK_IC_TABLE", "selector": None}
+    key = None
+    reason = None
+    if pfid is not None:
+        if str(pfid) in ric:
+            key, reason = str(pfid), "explicit_primary_factor_id"
+        else:
+            raise ValueError(f"primary_factor_id={pfid!r} not found in rank_ic_table keys {sorted(ric)}")
+    elif psid is not None:
+        if str(psid) in ric:
+            key, reason = str(psid), "explicit_primary_signal_id"
+        else:
+            # signal id may be composite "<signal>::<...>"; try exact prefix match
+            cands = [k for k in ric if str(k) == str(psid) or str(k).startswith(str(psid) + "::") or str(k).split("::")[0] == str(psid)]
+            if len(cands) == 1:
+                key, reason = cands[0], "explicit_primary_signal_id_prefix"
+            else:
+                raise ValueError(f"primary_signal_id={psid!r} not resolvable in rank_ic_table keys {sorted(ric)}")
+    elif pmetric is not None:
+        text = str(pmetric)
+        # accept dotted path factor_analysis.rank_ic_table.<key>...
+        if "rank_ic_table." in text:
+            k = text.split("rank_ic_table.", 1)[1].split(".", 1)[0]
+            if k in ric:
+                key, reason = k, "explicit_primary_metric_path"
+            else:
+                raise ValueError(f"primary_metric path key {k!r} not found in rank_ic_table keys {sorted(ric)}")
+    if key is None and phor is not None:
+        # horizon-keyed table
+        hs = str(phor)
+        cands = [k for k in ric if str(k) in (hs, f"h{hs}", f"{hs}d", f"h{hs}d") or str(k).endswith(f"_{hs}")]
+        if len(cands) == 1:
+            key, reason = cands[0], "explicit_primary_horizon"
+        elif len(ric) == 1:
+            key, reason = next(iter(ric)), "single_unambiguous_entry_with_horizon"
+        else:
+            raise ValueError(f"primary_horizon={phor!r} not uniquely resolvable in rank_ic_table keys {sorted(ric)}")
+    if key is None:
+        if len(ric) == 1:
+            key, reason = next(iter(ric)), "single_unambiguous_entry"
+        else:
+            raise ValueError(
+                "ambiguous rank_ic_table with multiple entries "
+                f"{sorted(ric)}: explicit primary_signal_id / primary_factor_id / primary_metric / primary_horizon required (no default first metric)"
+            )
+    val = ric[key]
+    if not isinstance(val, dict):
+        raise ValueError(f"primary metric entry {key!r} is not a mapping")
+    if phor is not None and any(str(h) in (str(phor), f"{phor}d", f"h{phor}") for h in val if isinstance(val.get(h), dict)):
+        for hk in (str(phor), f"{phor}d", f"h{phor}"):
+            if isinstance(val.get(hk), dict):
+                val = val[hk]
+                reason = (reason or "") + f";horizon={phor}"
+                break
+    sel = {
+        "status": "RESOLVED",
+        "primary_signal_id": psid,
+        "primary_factor_id": pfid or key,
+        "primary_metric": pmetric or f"factor_analysis.rank_ic_table.{key}",
+        "primary_horizon": phor,
+        "selected_key": key,
+        "selection_reason": reason,
+        "required_explicit": True,
+        "no_default_first_metric": True,
+    }
+    return val, sel
+
+
+def _metrics_from_report(
+    report: dict[str, Any],
+    *,
+    primary_signal_id: str | None = None,
+    primary_factor_id: str | None = None,
+    primary_metric: str | None = None,
+    primary_horizon: int | str | None = None,
+) -> dict[str, Any]:
+    head = report.get("headline_metrics") or {}
     mt = (report.get("statistical_significance") or {}).get("multiple_testing") or {}
     qg = report.get("quality_gate") or {}
+    primary, selection = _resolve_primary_metric(
+        report, primary_signal_id=primary_signal_id, primary_factor_id=primary_factor_id,
+        primary_metric=primary_metric, primary_horizon=primary_horizon,
+    )
     return {
         "IC": primary.get("ic_mean", primary.get("mean_ic")) if isinstance(primary, dict) else None,
         "RankIC": primary.get("mean_rank_ic") if isinstance(primary, dict) else None,
@@ -201,6 +301,7 @@ def _metrics_from_report(report: dict[str, Any]) -> dict[str, Any]:
         "Sharpe": head.get("sharpe"),
         "drawdown": head.get("max_drawdown"),
         "cost": head.get("total_costs"),
+        "primary_metric_selection": selection,
         "quality_gate": {"overall_status": qg.get("overall_status"), "failed_checks": qg.get("failed_checks"), "inconclusive_checks": qg.get("inconclusive_checks"), "formal_alpha_allowed": qg.get("formal_alpha_allowed"), "exploratory_allowed": qg.get("exploratory_allowed")},
         "statistical_adjustment": {"multiple_testing": mt},
         "exposure": report.get("style_exposure") or report.get("attribution") or {},
@@ -216,7 +317,12 @@ def _metrics_from_report(report: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def register_from_research(store: Any, research_id: str, *, alpha_id: str | None = None, family: str | None = None, source_papers: list[str] | None = None, hypothesis_id: str | None = None) -> dict[str, Any]:
+def register_from_research(
+    store: Any, research_id: str, *, alpha_id: str | None = None, family: str | None = None,
+    source_papers: list[str] | None = None, hypothesis_id: str | None = None,
+    primary_signal_id: str | None = None, primary_factor_id: str | None = None,
+    primary_metric: str | None = None, primary_horizon: int | str | None = None,
+) -> dict[str, Any]:
     """Create/refresh an Alpha Library record from a completed Spec V2 report (lifecycle <= RESEARCHED)."""
     from quantlab.phase6 import ledger
 
@@ -225,7 +331,10 @@ def register_from_research(store: Any, research_id: str, *, alpha_id: str | None
     if not rp.exists():
         raise KeyError(f"report not found for research_id={research_id}")
     report = json.loads(rp.read_text(encoding="utf-8"))
-    m = _metrics_from_report(report)
+    m = _metrics_from_report(
+        report, primary_signal_id=primary_signal_id, primary_factor_id=primary_factor_id,
+        primary_metric=primary_metric, primary_horizon=primary_horizon,
+    )
     ev = ledger.list_events(store, research_id=research_id, limit=1000)
     trial_count = len([e for e in ev if e["kind"] in ("run", "parameter_tried", "direction_tried")])
     status = "RESEARCHED"
@@ -246,6 +355,7 @@ def register_from_research(store: Any, research_id: str, *, alpha_id: str | None
         "source_research": [research_id],
         "required_data": ["stock_bars", "adj_factors", "stock_dividends", "trade_calendar", "delistings"],
         "required_operators": ["expression", "next_open_execution", "transaction_cost", "rank_ic"],
+        "primary_metric_selection": m.get("primary_metric_selection"),
         "IC": m.get("IC"), "RankIC": m.get("RankIC"), "ICIR": m.get("ICIR"), "HAC_t": m.get("HAC_t"),
         "annual_return": m.get("annual_return"), "Sharpe": m.get("Sharpe"), "drawdown": m.get("drawdown"),
         "turnover": None, "cost": m.get("cost"), "capacity": m.get("capacity"), "exposure": m.get("exposure"),
@@ -392,3 +502,81 @@ def families(store: Any) -> dict[str, list[dict[str, Any]]]:
         fam = str(a.get("family") or "unassigned")
         out.setdefault(fam, []).append({"alpha_id": a["alpha_id"], "version": a["version"], "status": a["status"], "name": a.get("name")})
     return out
+
+
+def migrate_primary_fields(store: Any) -> dict[str, Any]:
+    """Versioned migration: attach explicit primary metric selection without mutating history.
+
+    Existing versions are preserved untouched.  A new version is appended with
+    ``primary_metric_selection`` populated from explicit fields in the payload or
+    from a single unambiguous report entry; ambiguous records are marked
+    ``REQUIRES_EXPLICIT_SELECTION``.  Migration events are recorded.
+    """
+    from quantlab.phase6 import common
+
+    root = Path(store.settings.artifacts_dir) / "research" / "phase4_1"
+    migrated = []
+    requires = []
+    with common.db(store) as con:
+        con.execute(
+            """CREATE TABLE IF NOT EXISTS alpha_migrations (
+               id INTEGER PRIMARY KEY AUTOINCREMENT, alpha_id TEXT, from_version INTEGER, to_version INTEGER,
+               ts TEXT, migration TEXT, detail_json TEXT)"""
+        )
+        rows = con.execute("SELECT * FROM alphas ORDER BY alpha_id, version").fetchall()
+    by_alpha: dict[str, list[dict[str, Any]]] = {}
+    for r in rows:
+        by_alpha.setdefault(r["alpha_id"], []).append(_row(r))
+    for aid, versions in by_alpha.items():
+        latest = versions[-1]
+        if latest.get("primary_metric_selection"):
+            continue
+        sel = {"status": "REQUIRES_EXPLICIT_SELECTION", "reason": "no explicit primary_signal_id/primary_factor_id/primary_metric/primary_horizon recorded in alpha; manual selection required", "migrated": True}
+        report = None
+        src = (latest.get("source_research") or [None])[0]
+        if src:
+            rp = root / str(src) / "report" / "report.json"
+            if rp.exists():
+                try:
+                    report = json.loads(rp.read_text(encoding="utf-8"))
+                except Exception:  # noqa: BLE001
+                    report = None
+        if report is not None:
+            try:
+                _, sel2 = _resolve_primary_metric(
+                    report,
+                    primary_signal_id=latest.get("primary_signal_id"), primary_factor_id=latest.get("primary_factor_id"),
+                    primary_metric=latest.get("primary_metric"), primary_horizon=latest.get("primary_horizon"),
+                )
+                if sel2.get("status") == "RESOLVED":
+                    sel = {**sel2, "migrated": True, "migration_note": "single unambiguous report entry or explicit payload selector"}
+            except ValueError as exc:
+                sel = {"status": "REQUIRES_EXPLICIT_SELECTION", "reason": str(exc), "migrated": True}
+        new_payload = dict(latest)
+        new_payload["primary_metric_selection"] = sel
+        for k in ("version", "status", "content_hash", "created_at", "updated_at", "hypothesis_id"):
+            new_payload.pop(k, None)
+        new_version = int(latest["version"]) + 1
+        try:
+            register_alpha(store, new_payload, alpha_id=aid, version=new_version)
+        except Exception as exc:  # noqa: BLE001
+            requires.append({"alpha_id": aid, "error": f"{type(exc).__name__}: {exc}"})
+            continue
+        with common.db(store) as con:
+            con.execute(
+                "UPDATE alphas SET status=? WHERE alpha_id=? AND version=?",
+                (latest["status"], aid, new_version),
+            )
+            con.execute(
+                "INSERT INTO alpha_migrations (alpha_id, from_version, to_version, ts, migration, detail_json) VALUES (?,?,?,?,?,?)",
+                (aid, latest["version"], new_version, common.now(), "primary_metric_selection_v1", common.to_json(sel)),
+            )
+            con.execute(
+                "INSERT INTO alpha_events (alpha_id, version, ts, event, from_status, to_status, detail_json) VALUES (?,?,?,?,?,?,?)",
+                (aid, new_version, common.now(), "migrated_primary_metric_selection", latest["status"], latest["status"], common.to_json(sel)),
+            )
+        rec = {"alpha_id": aid, "from_version": latest["version"], "to_version": new_version, "selection": sel}
+        migrated.append(rec)
+        if sel.get("status") != "RESOLVED":
+            requires.append(rec)
+    return {"schema": "quantlab.alpha_primary_migration.v1", "migrated": migrated, "requires_explicit_selection": requires, "n_migrated": len(migrated), "n_requires_explicit": len(requires)}

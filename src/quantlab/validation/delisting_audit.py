@@ -216,20 +216,16 @@ def diagnose_delisting_alignment(
             nav = pl.read_parquet(rdir / "nav.parquet")
             final_nav = float(nav["nav"].to_list()[-1]) if nav.height and "nav" in nav.columns else None
             final_nav = float(nav["total_assets"].to_list()[-1]) if nav.height and "total_assets" in nav.columns else final_nav
+            from quantlab.phase6.residual_fixes import delisting_haircut_scenarios
+
+            split = delisting_haircut_scenarios(total_gross, final_nav, initial_capital, float(base_realized) if base_realized is not None else None, haircuts)
             scenarios = {}
-            for h in haircuts:
-                proceeds = total_gross * (1.0 - h)
-                delta = -total_gross * h
-                realized = (float(base_realized) - total_gross * h) if base_realized is not None else None
-                scenarios[f"haircut_{int(round(h * 100))}pct"] = {
-                    "haircut": h,
-                    "settlement_proceeds_cny": proceeds,
-                    "proceeds_delta_vs_baseline_cny": delta,
-                    "estimated_realized_pnl_cny": realized,
-                    "final_nav_delta_cny": delta,
-                    "return_impact_on_initial_capital": delta / initial_capital if initial_capital else None,
-                    "final_nav_adjusted": (final_nav + delta) if final_nav is not None else None,
-                    "note": "post-hoc scenario: settlement proceeds scaled by (1-haircut); delta treated as cash difference from settlement date onward; no reinvestment feedback",
+            for key, sc in split["scenarios"].items():
+                scenarios[key] = {
+                    **sc,
+                    "proceeds_delta_vs_baseline_cny": sc["static_pnl_sensitivity_cny"],
+                    "final_nav_delta_cny": sc["static_pnl_sensitivity_cny"],
+                    "final_nav_adjusted": sc["static_final_nav_linear_cny"],
                 }
             impact.update({
                 "delisted_symbol_trade_rows": int(tr_del.height) if tr_del.height else 0,
@@ -240,6 +236,8 @@ def diagnose_delisting_alignment(
                 "baseline_final_nav": final_nav,
                 "initial_capital": initial_capital,
                 "haircut_scenarios": scenarios,
+                "haircut_methodology_split": split["methodology_split"],
+                "unlevered_nav_floor": 0.0,
             })
         except Exception as exc:  # noqa: BLE001
             impact = {"available": False, "reason": f"{type(exc).__name__}: {exc}"}

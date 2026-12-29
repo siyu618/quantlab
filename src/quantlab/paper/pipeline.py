@@ -1,0 +1,1111 @@
+"""Phase 7.5 resumable 17-step daily trading pipeline (local simulation only).
+
+Modes are strictly isolated:
+
+* ``FORWARD_PAPER`` — uses the production paper DB under ``artifacts/paper/`` and
+  reads frozen predictions (imported real forward signals or paper signals);
+  never rewrites prediction/history content.
+* ``HISTORICAL_REPLAY`` — requires an isolated paper DB path; labelled
+  HISTORICAL_REPLAY everywhere; never writes forward records or the production
+  paper DB.
+
+Every step records inputs/outputs/status/idempotency key/elapsed/error/gate in
+``run_steps``; completed steps are skipped on repeat runs (no duplicate fills,
+fees, settlements, returns or predictions).  Waiting states are auto-retried
+when the same day/run is invoked again after new data arrives.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from quantlab.forward.observation import evaluate_forward
+from quantlab.paper.account import AccountService
+from quantlab.paper.broker import BrokerConfig
+from quantlab.paper.data import MarketData
+from quantlab.paper.db import PaperStore
+from quantlab.paper.oms import OMS
+from quantlab.paper.protocol import default_paper_store, latest_protocol, paper_root
+from quantlab.paper.risk import compute_risk, load_rules
+from quantlab.paper.signals import (
+    ALL_STRATEGY_IDS,
+    TRADABLE_STRATEGY_IDS,
+    compute_signals_for_date,
+    first_signal_date_for_protocol,
+    is_signal_schedule_date,
+)
+from quantlab.paper.track_a import compute_track_a
+from quantlab.paper.util import (
+    D,
+    atomic_write_text,
+    cst_now,
+    dec_str,
+    fnum,
+    iso_ts,
+    sha256_json,
+)
+
+STEP_NAMES = [
+    "Calendar Check", "Data Availability", "Incremental Update", "Data Quality Audit",
+    "Corporate Actions", "Apply Prior Frozen Orders", "Simulate Executions", "Update Positions",
+    "Settle Trades", "Mark to Market", "Account Reconciliation", "Evaluate Matured Forward Predictions",
+    "Compute New Signals", "Freeze Next-Day Predictions", "Risk Analysis", "Daily Report",
+    "Archive State",
+]
+MODE_FORWARD = "FORWARD_PAPER"
+MODE_REPLAY = "HISTORICAL_REPLAY"
+
+
+@dataclass
+class PipelineConfig:
+    broker_model: str = "THEORETICAL_OPEN"
+    cash_settlement_days: int = 0
+    delisted_haircut: float = 0.0
+    max_stale_days_warn: int = 10
+    order_expiry_trading_days: int = 5
+    initial_capital: float = 1_000_000.0
+    auto_update: bool = False  # caller-provided updater used only in FORWARD_PAPER
+    compute_signals: bool = True
+
+
+class DailyPipeline:
+    def __init__(
+        self,
+        store: Any,
+        *,
+        paper_store: PaperStore | None = None,
+        mode: str = MODE_FORWARD,
+        protocol: dict[str, Any] | None = None,
+        config: PipelineConfig | None = None,
+        updater: Any = None,
+        data: MarketData | None = None,
+        forward_db_path: Path | None = None,
+    ):
+        if mode not in (MODE_FORWARD, MODE_REPLAY):
+            raise ValueError(f"invalid pipeline mode {mode!r}")
+        default_path = (paper_root(store) / "paper.sqlite").resolve()
+        self.store = store
+        self.mode = mode
+        if paper_store is None:
+            if mode == MODE_REPLAY:
+                raise ValueError("HISTORICAL_REPLAY requires an isolated paper_store; production DB refused")
+            paper_store = default_paper_store(store)
+        if mode == MODE_REPLAY and paper_store.path.resolve() == default_path:
+            raise ValueError("HISTORICAL_REPLAY must use an isolated paper store, never the production paper DB")
+        self.paper_store = paper_store
+        self.config = config or PipelineConfig()
+        self.protocol = protocol or latest_protocol(paper_store)
+        if self.protocol is None:
+            raise ValueError("no frozen paper protocol found; freeze/register the protocol first")
+        self.data = data or MarketData(store)
+        self.data_version = store.compute_data_version(record=False)
+        self.updater = updater
+        self.forward_db_path = forward_db_path or (Path(store.settings.artifacts_dir) / "forward" / "forward.sqlite")
+        self.svc = AccountService(self.paper_store, data_version=self.data_version, cash_settlement_days=self.config.cash_settlement_days)
+        self.broker_config = BrokerConfig(model=self.config.broker_model, delisted_haircut=self.config.delisted_haircut)
+        self.oms = OMS(self.paper_store, self.svc, self.data, self.broker_config, order_expiry_trading_days=self.config.order_expiry_trading_days)
+        self.first_signal_date = first_signal_date_for_protocol(self.protocol, self.data.calendar())
+
+    # ------------------------------------------------------------------ helpers
+    def _run_id(self, run_date: str) -> str:
+        return f"day_{self.mode.lower()}_{run_date.replace('-', '')}"
+
+    def _config_hash(self) -> str:
+        return sha256_json({
+            "mode": self.mode, "config": self.config.__dict__,
+            "protocol": self.protocol.get("content_hash"),
+        })
+
+    def _dataset_freshness(self) -> dict[str, Any]:
+        if getattr(self, "_freshness_cache", None) is not None:
+            return dict(self._freshness_cache)
+        out: dict[str, Any] = {}
+        latest = self.data.latest_dates()
+        for ds in ("stock_bars", "index_bars", "trade_calendar", "stock_dividends", "adj_factors", "suspensions", "st_status", "delistings"):
+            mtime = None
+            try:
+                files = self.store.dataset_files(ds)
+                if files:
+                    mtime = iso_ts(dt.datetime.fromtimestamp(max(f.stat().st_mtime for f in files), tz=dt.UTC))
+            except Exception:  # noqa: BLE001
+                mtime = None
+            out[ds] = {
+                "latest_date": latest.get(ds),
+                "last_file_mtime_utc": mtime,
+                "status": "PRESENT" if (latest.get(ds) or mtime) else "MISSING",
+            }
+        self._freshness_cache = dict(out)
+        return out
+
+    def _insert_or_get_run(self, run_date: str) -> dict[str, Any]:
+        run_id = self._run_id(run_date)
+        now = iso_ts()
+        with self.paper_store.transaction() as con:
+            row = con.execute("SELECT * FROM daily_runs WHERE run_id=?", (run_id,)).fetchone()
+            if row is None:
+                con.execute(
+                    """INSERT INTO daily_runs (run_id, run_date, mode, status, started_at, config_hash, data_version, meta_json)
+                       VALUES (?,?,?,?,?,?,?,?)""",
+                    (run_id, run_date, self.mode, "RUNNING", now, self._config_hash(), self.data_version, json.dumps({"protocol": self.protocol.get("frozen_protocol_id")})),
+                )
+            for i, name in enumerate(STEP_NAMES, start=1):
+                ex = con.execute("SELECT 1 FROM run_steps WHERE run_id=? AND step_no=?", (run_id, i)).fetchone()
+                if ex is None:
+                    con.execute(
+                        """INSERT INTO run_steps (run_id, step_no, step_name, status, idempotency_key, retry_count, gate_ok)
+                           VALUES (?,?,?,'PENDING',?,0,1)""",
+                        (run_id, i, name, hashlib.sha256(f"{run_id}|{i}|{name}".encode()).hexdigest()[:16]),
+                    )
+        return self.paper_store.fetchone("SELECT * FROM daily_runs WHERE run_id=?", (run_id,))
+
+    def _step_row(self, run_id: str, no: int) -> dict[str, Any]:
+        return self.paper_store.fetchone("SELECT * FROM run_steps WHERE run_id=? AND step_no=?", (run_id, no))
+
+    def _execute_step(self, run_id: str, no: int, fn: Any, rc: dict[str, Any]) -> dict[str, Any]:
+        row = self._step_row(run_id, no)
+        done_states = ("COMPLETED", "COMPLETED_WITH_WARNINGS", "SKIPPED", "SKIPPED_DATA_PRESENT", "NO_TRADING_DAY", "SKIPPED_NOT_REBALANCE_DAY", "COMPLETED_WITH_ERRORS")
+        if row["status"] in done_states:
+            return {"status": "already_completed", "step_no": no, "previous_status": row["status"], "gate": True, "outputs": json.loads(row["outputs_json"] or "{}")}
+        started = time.monotonic()
+        ts = iso_ts()
+        with self.paper_store.transaction() as con:
+            con.execute(
+                "UPDATE run_steps SET status='RUNNING', started_at=?, retry_count=retry_count+1 WHERE run_id=? AND step_no=?",
+                (ts, run_id, no),
+            )
+        try:
+            out = fn(rc) or {}
+            status = out.get("status", "COMPLETED")
+            gate = bool(out.get("gate", True))
+            error_code = out.get("error_code")
+            reason = out.get("reason")
+        except Exception as exc:  # noqa: BLE001
+            out = {"error": f"{type(exc).__name__}: {exc}"}
+            status, gate, error_code, reason = "FAILED", False, type(exc).__name__, str(exc)
+        elapsed = round(time.monotonic() - started, 4)
+        outputs = {k: v for k, v in out.items() if k not in ("status", "gate", "error_code", "reason")}
+        with self.paper_store.transaction() as con:
+            con.execute(
+                """UPDATE run_steps SET status=?, finished_at=?, elapsed_s=?, error_code=?, reason=?, gate_ok=?,
+                   inputs_json=?, outputs_json=? WHERE run_id=? AND step_no=?""",
+                (
+                    status, iso_ts(), elapsed, error_code, reason, 1 if gate else 0,
+                    json.dumps(rc.get("step_inputs", {}).get(no, {}), ensure_ascii=False, sort_keys=True, default=str),
+                    json.dumps(outputs, ensure_ascii=False, sort_keys=True, default=str),
+                    run_id, no,
+                ),
+            )
+        return {"status": status, "gate": gate, "error_code": error_code, "reason": reason, "elapsed_s": elapsed, "outputs": outputs}
+
+    # ------------------------------------------------------------------ public API
+    def plan(self, run_date: str = "auto") -> dict[str, Any]:
+        day = self._resolve_date(run_date)
+        calendar = self.data.calendar()
+        is_td = day in set(calendar)
+        prev_day = self.data.prev_trading_day(day)
+        next_day = self.data.next_trading_day(day)
+        latest = self.data.latest_dates()
+        accounts = self.paper_store.fetchall("SELECT account_id, strategy_id, status, inception_date, last_rebalance_signal_date FROM accounts ORDER BY account_id")
+        due_accounts = []
+        if is_td and prev_day:
+            for a in accounts:
+                if a["status"] in ("ACTIVE", "PENDING_START"):
+                    every_n = int(self.svc.get_account(a["account_id"]).get("rebalance_every_n") or 5)
+                    if is_signal_schedule_date(prev_day, self.first_signal_date, every_n, calendar):
+                        due_accounts.append(a["account_id"])
+        return {
+            "schema": "quantlab.paper_daily_plan.v1",
+            "mode": self.mode,
+            "run_date": day.isoformat(),
+            "is_trading_day": is_td,
+            "previous_trading_day": prev_day.isoformat() if prev_day else None,
+            "next_trading_day": next_day.isoformat() if next_day else None,
+            "timezone": "Asia/Shanghai (CST)",
+            "data_latest": {k: latest.get(k) for k in ("stock_bars", "index_bars", "trade_calendar")},
+            "data_ready_for_date": bool(latest.get("stock_bars") and latest["stock_bars"] >= day.isoformat() and latest.get("index_bars") and latest["index_bars"] >= day.isoformat()),
+            "rebalance_signal_date": prev_day.isoformat() if prev_day and is_signal_schedule_date(prev_day, self.first_signal_date, 5, calendar) else None,
+            "due_accounts": due_accounts,
+            "accounts": accounts,
+            "steps": [{"step_no": i, "step_name": n} for i, n in enumerate(STEP_NAMES, start=1)],
+            "dry_run": True,
+        }
+
+    def _resolve_date(self, run_date: str | dt.date | None) -> dt.date:
+        if run_date is None or str(run_date) == "auto":
+            return cst_now().date()
+        if isinstance(run_date, dt.date):
+            return run_date
+        return dt.date.fromisoformat(str(run_date)[:10])
+
+    def run(
+        self,
+        *,
+        run_date: str | dt.date = "auto",
+        dry_run: bool = False,
+        resume: bool = False,
+        catch_up: bool = False,
+        catch_up_from: str | None = None,
+    ) -> dict[str, Any]:
+        day = self._resolve_date(run_date)
+        if dry_run:
+            return {"status": "DRY_RUN", "plan": self.plan(day.isoformat())}
+        if catch_up:
+            days = self._missed_days(day, catch_up_from)
+            results = []
+            for d in days:
+                results.append(self._run_one(d))
+            if not results:
+                return {"status": "NO_MISSED_DAYS", "run_date": day.isoformat(), "results": []}
+            return {"status": "CATCH_UP_DONE", "dates": [d.isoformat() for d in days], "results": results}
+        return self._run_one(day)
+
+    def _missed_days(self, target_day: dt.date, from_date: str | None) -> list[dt.date]:
+        calendar = self.data.calendar()
+        rows = self.paper_store.fetchall(
+            "SELECT run_date FROM daily_runs WHERE mode=? AND status IN ('COMPLETED','COMPLETED_WITH_WARNINGS') ORDER BY run_date DESC LIMIT 1",
+            (self.mode,),
+        )
+        if from_date:
+            start_after = dt.date.fromisoformat(from_date) - dt.timedelta(days=1)
+        elif rows:
+            start_after = dt.date.fromisoformat(rows[0]["run_date"])
+        else:
+            inc = self.protocol.get("effective_from")
+            start_after = dt.date.fromisoformat(inc) - dt.timedelta(days=1) if inc else target_day - dt.timedelta(days=1)
+        return [d for d in calendar if start_after < d <= target_day]
+
+    def _run_one(self, day: dt.date) -> dict[str, Any]:
+        day_s = day.isoformat()
+        run = self._insert_or_get_run(day_s)
+        run_id = run["run_id"]
+        calendar = self.data.calendar()
+        prev_day = self.data.prev_trading_day(day)
+        next_day = self.data.next_trading_day(day)
+        rc: dict[str, Any] = {
+            "run_id": run_id, "run_date": day, "run_date_s": day_s, "mode": self.mode,
+            "calendar": calendar, "prev_day": prev_day, "next_day": next_day,
+            "processing_time": iso_ts(), "step_inputs": {},
+            "now_cst": cst_now(),
+        }
+        outputs: dict[int, Any] = {}
+        gate_closed = False
+        final_status = "COMPLETED"
+        step_fns = [
+            self._step1_calendar, self._step2_data_availability, self._step3_incremental_update,
+            self._step4_data_quality, self._step5_corporate_actions, self._step6_apply_frozen_orders,
+            self._step7_executions, self._step8_positions, self._step9_settle_trades,
+            self._step10_mark_to_market, self._step11_reconcile, self._step12_eval_forward,
+            self._step13_compute_signals, self._step14_freeze_next_day, self._step15_risk,
+            self._step16_daily_report, self._step17_archive,
+        ]
+        for no, fn in enumerate(step_fns, start=1):
+            if gate_closed:
+                with self.paper_store.transaction() as con:
+                    r = self._step_row(run_id, no)
+                    if r["status"] == "PENDING":
+                        con.execute(
+                            "UPDATE run_steps SET status='SKIPPED_GATE_CLOSED', reason='previous step gate closed' WHERE run_id=? AND step_no=?",
+                            (run_id, no),
+                        )
+                outputs[no] = {"status": "SKIPPED_GATE_CLOSED"}
+                continue
+            res = self._execute_step(run_id, no, fn, rc)
+            outputs[no] = res
+            if res["status"] == "already_completed":
+                res_out = res.get("outputs") or {}
+                if res_out.get("status") == "NO_TRADING_DAY":
+                    final_status = "NO_TRADING_DAY"
+                    gate_closed = True
+                    # steps after calendar check were skipped historically or pending; close gate
+                    continue
+                continue
+            if not res.get("gate", True):
+                gate_closed = True
+                st = res["status"]
+                if st == "NO_TRADING_DAY":
+                    final_status = "NO_TRADING_DAY"
+                elif st.startswith("WAITING") or st == "PARTIALLY_EVALUATED":
+                    final_status = st
+                elif st == "FAILED":
+                    final_status = "FAILED"
+                else:
+                    final_status = st
+        # determine final status from step states
+        steps = self.paper_store.fetchall("SELECT * FROM run_steps WHERE run_id=? ORDER BY step_no", (run_id,))
+        statuses = [s["status"] for s in steps]
+        if any(s == "FAILED" for s in steps) and final_status == "COMPLETED":
+            final_status = "COMPLETED_WITH_ERRORS"
+        if any(s == "COMPLETED_WITH_WARNINGS" for s in statuses) and final_status == "COMPLETED":
+            final_status = "COMPLETED_WITH_WARNINGS"
+        last_wait = [s for s in steps if s["status"] in ("WAITING_FOR_DATA", "WAITING_FOR_ENTRY", "WAITING_FOR_EXIT", "PARTIALLY_EVALUATED")]
+        if final_status not in ("NO_TRADING_DAY", "FAILED") and last_wait:
+            final_status = last_wait[-1]["status"]
+        with self.paper_store.transaction() as con:
+            con.execute(
+                "UPDATE daily_runs SET status=?, finished_at=?, data_version=?, meta_json=? WHERE run_id=?",
+                (
+                    final_status, iso_ts(), self.data_version,
+                    json.dumps({
+                        "n_steps_completed": sum(1 for s in statuses if s in ("COMPLETED", "COMPLETED_WITH_WARNINGS", "SKIPPED", "SKIPPED_DATA_PRESENT", "SKIPPED_NOT_REBALANCE_DAY")),
+                        "data_version": self.data_version, "protocol": self.protocol.get("frozen_protocol_id"),
+                    }, default=str),
+                    run_id,
+                ),
+            )
+        accounts = self.paper_store.fetchall("SELECT account_id, strategy_id, status, total_equity, nav, daily_pnl, available_cash, market_value FROM accounts ORDER BY account_id")
+        return {
+            "schema": "quantlab.paper_daily_run.v1",
+            "run_id": run_id,
+            "run_date": day_s,
+            "mode": self.mode,
+            "status": final_status,
+            "data_version": self.data_version,
+            "processing_time_utc": iso_ts(),
+            "market_time_note": "trading_date is historical market time; processing_time_utc is real processing time" if self.mode == MODE_REPLAY else "real-time local simulation",
+            "steps": [
+                {"step_no": s["step_no"], "step_name": s["step_name"], "status": s["status"], "reason": s["reason"], "elapsed_s": s["elapsed_s"], "retry_count": s["retry_count"], "error_code": s["error_code"], "gate_ok": bool(s["gate_ok"])}
+                for s in steps
+            ],
+            "accounts": accounts,
+        }
+
+    # ------------------------------------------------------------------ steps
+    def _step1_calendar(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day = rc["run_date"]
+        calendar = rc["calendar"]
+        if not calendar:
+            return {"status": "FAILED", "gate": False, "error_code": "NO_CALENDAR", "reason": "trade_calendar is empty"}
+        if day not in set(calendar):
+            return {
+                "status": "NO_TRADING_DAY", "gate": False,
+                "reason": f"{day.isoformat()} is not in trade_calendar (weekend/holiday/missing calendar date)",
+                "trading_date": day.isoformat(), "timezone": "Asia/Shanghai (CST)",
+                "processing_time_utc": rc["processing_time"],
+                "next_trading_day": (rc["next_day"].isoformat() if rc["next_day"] else None),
+            }
+        return {
+            "status": "COMPLETED", "gate": True, "trading_date": day.isoformat(),
+            "previous_trading_day": rc["prev_day"].isoformat() if rc["prev_day"] else None,
+            "next_trading_day": rc["next_day"].isoformat() if rc["next_day"] else None,
+            "timezone": "Asia/Shanghai (CST)", "weekday": day.strftime("%A"),
+            "processing_time_utc": rc["processing_time"],
+        }
+
+    def _step2_data_availability(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day = rc["run_date"]
+        latest = self.data.latest_dates()
+        stock_latest = latest.get("stock_bars")
+        index_latest = latest.get("index_bars")
+        fresh = {
+            "stock_bars": bool(stock_latest and stock_latest >= day.isoformat()),
+            "index_bars": bool(index_latest and index_latest >= day.isoformat()),
+        }
+        freshness = self._dataset_freshness()
+        if not all(fresh.values()):
+            missing = [k for k, v in fresh.items() if not v]
+            return {
+                "status": "WAITING_FOR_DATA", "gate": False,
+                "reason": f"required data not yet available for {day.isoformat()}: {missing}; stock_latest={stock_latest}, index_latest={index_latest}",
+                "latest_dates": latest, "fresh": fresh, "dataset_freshness": freshness,
+                "exchange_close_time_cst": f"{day.isoformat()}T15:00:00+08:00",
+                "availability_note": "exchange close is NOT local publication time; warehouse availability is checked explicitly",
+            }
+        return {
+            "status": "COMPLETED", "gate": True, "latest_dates": latest, "fresh": fresh,
+            "dataset_freshness": freshness,
+            "exchange_close_time_cst": f"{day.isoformat()}T15:00:00+08:00",
+            "availability_note": "bars present in warehouse for run date; actual publication time may be later than 15:00 CST",
+        }
+
+    def _step3_incremental_update(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day = rc["run_date"]
+        latest = self.data.latest_dates()
+        if self.mode == MODE_REPLAY:
+            return {"status": "SKIPPED", "gate": True, "reason": "HISTORICAL_REPLAY uses existing warehouse snapshot; no network update"}
+        if latest.get("stock_bars") and latest["stock_bars"] >= day.isoformat():
+            return {"status": "SKIPPED_DATA_PRESENT", "gate": True, "reason": "required data already present; no update needed"}
+        if not self.config.auto_update or self.updater is None:
+            return {
+                "status": "WAITING_FOR_DATA", "gate": False,
+                "reason": "data missing for run date and auto update disabled; run `quantlab data sync` / `data update` manually or enable auto_update",
+                "latest_dates": latest,
+            }
+        res = self.updater(day)
+        return {"status": "COMPLETED", "gate": True, "update_result": res}
+
+    def _step4_data_quality(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day = rc["run_date"]
+        import polars as pl
+
+        bars = self.data.stock_day(day)
+        issues: list[str] = []
+        n = len(bars)
+        if n == 0:
+            return {"status": "WAITING_FOR_DATA", "gate": False, "reason": f"stock_bars has no rows for {day.isoformat()}"}
+        nonpos = sum(1 for r in bars.values() if not (fnum(r.get("open")) > 0 and fnum(r.get("close")) > 0))
+        if nonpos:
+            issues.append(f"{nonpos} rows with non-positive open/close")
+        zero_vol = sum(1 for r in bars.values() if fnum(r.get("volume")) <= 0)
+        if zero_vol:
+            issues.append(f"{zero_vol} stocks with zero volume (suspended/no-trade)")
+        idx = self.data.index_day(day)
+        for sym in ("000300", "000905", "000852", "932000"):
+            if sym not in idx:
+                issues.append(f"index {sym} bar missing on {day.isoformat()}")
+        if "000905" not in idx:
+            return {"status": "WAITING_FOR_DATA", "gate": False, "reason": f"benchmark index 000905 bar missing for {day.isoformat()}"}
+        # duplicate check via cached frame if loaded
+        dup_count = 0
+        try:
+            full = self.data._bars
+            if full is not None:
+                d = full.filter(pl.col("date") == day)
+                dup_count = int(d.height - d.unique(subset=["symbol", "date"]).height)
+        except Exception:  # noqa: BLE001
+            pass
+        if dup_count:
+            issues.append(f"{dup_count} duplicate (symbol,date) rows")
+        status = "COMPLETED_WITH_WARNINGS" if issues else "COMPLETED"
+        return {"status": status, "gate": True, "n_stock_bars": n, "n_indices": len(idx), "issues": issues, "anomaly_count": len(issues)}
+
+    def _paper_accounts(self) -> list[dict[str, Any]]:
+        return self.paper_store.fetchall("SELECT * FROM accounts WHERE account_type='PAPER' ORDER BY account_id")
+
+    def _benchmark_accounts(self) -> list[dict[str, Any]]:
+        return self.paper_store.fetchall("SELECT * FROM accounts WHERE account_type='BENCHMARK_THEORETICAL' ORDER BY account_id")
+
+    def _step5_corporate_actions(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day = rc["run_date"]
+        results = []
+        dividends = self.data.dividends_on(day)
+        by_sym: dict[str, dict[str, float]] = {}
+        for dv in dividends:
+            s = str(dv.get("symbol"))
+            by_sym[s] = {
+                "cash": fnum(dv.get("cash_dividend_per_share")),
+                "bonus": fnum(dv.get("bonus_shares_per_share")),
+                "transfer": fnum(dv.get("transfer_shares_per_share")),
+            }
+        for acc in self._paper_accounts():
+            aid = acc["account_id"]
+            inc = acc.get("inception_date")
+            if inc and day.isoformat() < inc:
+                continue
+            svc_res = self.svc.start_new_day(aid, day)
+            applied = []
+            for pos in self.svc.positions(aid):
+                sym = pos["symbol"]
+                ce = by_sym.get(sym)
+                if not ce:
+                    continue
+                before_qty = int(pos["total_quantity"])
+                if ce["cash"] > 0:
+                    ev = self.svc.apply_dividend(aid, sym, day, ce["cash"], tax_rate=self.broker_config.dividend_tax_rate)
+                    if ev is not None:
+                        applied.append({"symbol": sym, "type": "cash_dividend", "shares": before_qty, "cash_per_share": ce["cash"], "event_id": ev["event_id"]})
+                if ce["bonus"] + ce["transfer"] > 0:
+                    ev = self.svc.apply_bonus(aid, sym, day, ce["bonus"], ce["transfer"])
+                    if ev is not None:
+                        applied.append({"symbol": sym, "type": "bonus_transfer", "shares_before": before_qty, "added": int(ev["quantity"]), "event_id": ev["event_id"]})
+            results.append({"account_id": aid, "day_start": svc_res.get("status"), "corporate_actions_applied": applied})
+        return {"status": "COMPLETED", "gate": True, "accounts": results}
+
+    def _step6_apply_frozen_orders(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day = rc["run_date"]
+        day_s = day.isoformat()
+        prev_day = rc["prev_day"]
+        results = []
+        anomalies: list[str] = []
+        for acc in self._paper_accounts():
+            aid = acc["account_id"]
+            inc = acc.get("inception_date")
+            if inc and day_s < inc:
+                results.append({"account_id": aid, "status": "before_inception"})
+                continue
+            acc_full = self.svc.get_account(aid)
+            if acc_full["status"] == "RECONCILIATION_BLOCKED":
+                results.append({"account_id": aid, "status": "blocked_reconciliation"})
+                anomalies.append(f"{aid} reconciliation blocked: no new orders")
+                continue
+            if acc_full["status"] == "PENDING_START":
+                self.svc.start_new_day(aid, day)
+                acc_full = self.svc.get_account(aid)
+            strategy_id = acc_full["strategy_id"]
+            N = int(acc_full.get("rebalance_every_n") or 5)
+            due = is_signal_schedule_date(prev_day, self.first_signal_date, N, rc["calendar"]) if prev_day else False
+            pred = self.paper_store.fetchone(
+                """SELECT * FROM paper_predictions WHERE strategy_id=? AND target_execution_date=?
+                   ORDER BY frozen_at DESC LIMIT 1""",
+                (strategy_id, day_s),
+            )
+            if pred is not None:
+                payload = json.loads(pred["payload_json"])
+                targets = {str(k): fnum(v) for k, v in (payload.get("target_weights") or {}).items()}
+                if not targets:
+                    results.append({"account_id": aid, "status": "prediction_has_no_weights", "prediction_id": pred["prediction_id"]})
+                    continue
+                cancelled = self.oms.cancel_open_orders(aid, trading_date=day_s, reason="superseded_by_new_target")
+                symbol_list = sorted(set(targets) | {p["symbol"] for p in self.svc.positions(aid)})
+                ref_bars = self.data.stock_day(dt.date.fromisoformat(pred["signal_date"][:10]), symbol_list)
+                ref_prices = {s: fnum(b.get("close")) for s, b in ref_bars.items() if fnum(b.get("close")) > 0}
+                res = self.oms.apply_targets(
+                    account_id=aid, targets=targets, signal_date=pred["signal_date"], target_date=day_s,
+                    prediction_id=pred["prediction_id"], reference_prices=ref_prices,
+                    source_signal=f"{self.mode}:{pred['source']}",
+                )
+                results.append({
+                    "account_id": aid, "status": res["status"], "prediction_id": pred["prediction_id"],
+                    "source": pred["source"], "n_orders": res["n_orders"], "cancelled_open_orders": len(cancelled),
+                    "target_hash": res.get("target_hash"), "due": due,
+                })
+            elif due:
+                results.append({"account_id": aid, "status": "MISSED_SIGNAL", "due_signal_date": prev_day.isoformat() if prev_day else None})
+                anomalies.append(f"{aid} MISSED_SIGNAL: no frozen prediction for due target {day_s}")
+            else:
+                results.append({"account_id": aid, "status": "carry_no_signal_due", "due": False})
+        status = "COMPLETED_WITH_WARNINGS" if anomalies else "COMPLETED"
+        return {"status": status, "gate": True, "accounts": results, "anomalies": anomalies}
+
+    def _step7_executions(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day = rc["run_date"]
+        day_s = rc["run_date_s"]
+        expired = self.oms.expire_old_orders(trading_date=day)
+        res = self.oms.execute_pending_orders(trading_date=day)
+        summary: dict[str, int] = {}
+        for r in res["results"]:
+            st = str(r.get("status"))
+            summary[st] = summary.get(st, 0) + 1
+        trades = self.paper_store.fetchall("SELECT * FROM trades WHERE trading_date=?", (day_s,))
+        return {
+            "status": "COMPLETED", "gate": True, "n_orders_attempted": res["n_orders"],
+            "status_counts": summary, "expired_orders": expired["expired"], "n_trades": len(trades),
+            "results": res["results"],
+        }
+
+    def _step8_positions(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day = rc["run_date"]
+        results = []
+        for acc in self._paper_accounts():
+            aid = acc["account_id"]
+            positions = self.svc.positions(aid)
+            suspended = 0
+            unvalued = 0
+            for p in positions:
+                sym = p["symbol"]
+                bars = self.data.stock_day(day, [sym])
+                has_bar = sym in bars
+                susp = self.data.suspension_status(sym, day, has_bar=has_bar)
+                delist = self.data.delisting_status(sym, day)
+                with self.paper_store.transaction() as con:
+                    con.execute(
+                        "UPDATE positions SET suspension_status=?, delisting_status=?, updated_at=? WHERE account_id=? AND symbol=?",
+                        (susp, delist, iso_ts(), aid, sym),
+                    )
+                if susp == "SUSPENDED":
+                    suspended += 1
+                if not has_bar:
+                    unvalued += 1
+            results.append({"account_id": aid, "n_positions": len(positions), "suspended_positions": suspended, "positions_without_bar": unvalued})
+        return {"status": "COMPLETED", "gate": True, "accounts": results}
+
+    def _step9_settle_trades(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day_s = rc["run_date_s"]
+        results = []
+        for acc in self._paper_accounts():
+            res = self.svc.settle_cash(acc["account_id"], day_s)
+            results.append({"account_id": acc["account_id"], **res, "cash_settlement_days": self.config.cash_settlement_days})
+        return {
+            "status": "COMPLETED", "gate": True, "accounts": results,
+            "note": "A-share sale proceeds are usable for trading same day (T+0 cash for buying); unsettled_cash/T+1 settlement is supported via cash_settlement_days config (default 0)",
+        }
+
+    def _update_benchmark_nav(self, acc: dict[str, Any], day: dt.date, prev_day: dt.date | None, benchmark_b002_nav: float | None) -> dict[str, Any]:
+        aid = acc["account_id"]
+        sid = acc["strategy_id"]
+        inc = acc.get("inception_date") or self.protocol.get("effective_from")
+        hist = self.paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? ORDER BY trading_date", (aid,))
+        if hist and hist[-1]["trading_date"] == day.isoformat():
+            return {"account_id": aid, "status": "already_marked", "nav": fnum(hist[-1]["nav"])}
+        initial = fnum(acc["initial_capital"], 1.0)
+        if day.isoformat() == inc or not hist:
+            nav = 1.0
+            r_today = 0.0
+            detail = {"first_day": True, "inception_date": inc}
+        else:
+            prev_nav = fnum(hist[-1]["nav"])
+            if sid == "csi500_index":
+                p_c = self.data.index_close("000905", prev_day) if prev_day else None
+                t_c = self.data.index_close("000905", day)
+                r_today = (t_c / p_c - 1.0) if (p_c and t_c and p_c > 0) else 0.0
+                detail = {"index": "000905", "prev_close": p_c, "close": t_c}
+            else:
+                r, n = self.data.ew_market_return(prev_day, day) if prev_day else (None, 0)
+                r_today = r if r is not None else 0.0
+                detail = {"method": "equal_weight_all_stock_bars_close_to_close (theoretical; no costs/lots)", "n_symbols": n, "raw_return": r_today}
+            nav = prev_nav * (1.0 + r_today)
+        equity = initial * nav
+        prev_equity = fnum(hist[-1]["total_equity"]) if hist else initial
+        daily_pnl = equity - prev_equity
+        peak = max([fnum(h["nav"]) for h in hist] + [nav])
+        dd = nav / peak - 1.0 if peak > 0 else 0.0
+        snap = {
+            "account_id": aid, "trading_date": day.isoformat(), "account_type": "BENCHMARK_THEORETICAL",
+            "nav": dec_str(D(nav), D("0.000001")), "total_equity": dec_str(D(equity)),
+            "available_cash": "0.00", "market_value": dec_str(D(equity)), "daily_return": dec_str(D(r_today), D("0.000001")),
+            "note": "independent theoretical NAV; no 1M buying of thousands of stocks; no cash/positions ledger",
+            "detail": detail,
+        }
+        with self.paper_store.transaction() as con:
+            con.execute(
+                """INSERT INTO nav_history (account_id, trading_date, nav, total_equity, available_cash, frozen_cash,
+                   unsettled_cash, market_value, daily_return, daily_pnl, cumulative_return, benchmark_nav, drawdown, snapshot_json, created_at)
+                   VALUES (?,?,?,?, '0.00','0.00','0.00', ?,?,?,?,?,?,?,?)""",
+                (
+                    aid, day.isoformat(), dec_str(D(nav), D("0.000001")), dec_str(D(equity)), dec_str(D(equity)),
+                    dec_str(D(r_today), D("0.000001")), dec_str(D(daily_pnl)), dec_str(D(nav - 1.0), D("0.000001")),
+                    None if benchmark_b002_nav is None else dec_str(D(benchmark_b002_nav), D("0.000001")),
+                    dec_str(D(dd), D("0.000001")), json.dumps(snap, ensure_ascii=False, sort_keys=True, default=str), iso_ts(),
+                ),
+            )
+            con.execute(
+                """UPDATE accounts SET total_equity=?, market_value=?, available_cash='0.00', frozen_cash='0.00',
+                   unsettled_cash='0.00', nav=?, daily_pnl=?, cumulative_pnl=?, unrealized_pnl='0.00', realized_pnl='0.00',
+                   current_trading_date=?, status='ACTIVE', updated_at=? WHERE account_id=?""",
+                (
+                    dec_str(D(equity)), dec_str(D(equity)), dec_str(D(nav), D("0.000001")),
+                    dec_str(D(daily_pnl)), dec_str(D(equity - initial)), day.isoformat(), iso_ts(), aid,
+                ),
+            )
+        return {"account_id": aid, "status": "marked", "nav": nav, "daily_return": r_today, "total_equity": equity, "detail": detail}
+
+    def _step10_mark_to_market(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day = rc["run_date"]
+        day_s = rc["run_date_s"]
+        prev_day = rc["prev_day"]
+        results = []
+        anomalies: list[str] = []
+        # benchmarks first so benchmark_nav is available for paper accounts
+        bench_navs: dict[str, float] = {}
+        for acc in self._benchmark_accounts():
+            res = self._update_benchmark_nav(acc, day, prev_day, bench_navs.get("B002"))
+            results.append(res)
+            bench_navs[acc["account_id"]] = fnum(res.get("nav"))
+        benchmark_nav = bench_navs.get("B002")
+        for acc_row in self._paper_accounts():
+            aid = acc_row["account_id"]
+            acc = self.svc.get_account(aid)
+            if acc["status"] == "PENDING_START" and acc.get("inception_date") and day_s < acc["inception_date"]:
+                results.append({"account_id": aid, "status": "before_inception"})
+                continue
+            delisted_settled = []
+            positions = self.svc.positions(aid)
+            for p in positions:
+                sym = p["symbol"]
+                if self.data.delisting_status(sym, day) == "DELISTED":
+                    last_close, mark_date = self.data.last_valid_close(sym, day)
+                    px = last_close if last_close else fnum(p.get("last_valid_price")) or fnum(p.get("last_price"))
+                    ev = self.svc.settle_delisting(aid, sym, day, px, haircut=self.config.delisted_haircut)
+                    if ev is not None:
+                        delisted_settled.append({"symbol": sym, "proceeds": fnum(ev["amount"]), "haircut": self.config.delisted_haircut, "last_price": px})
+            positions = self.svc.positions(aid)
+            market: dict[str, dict[str, Any]] = {}
+            for p in positions:
+                sym = p["symbol"]
+                bar = self.data.stock_day(day, [sym]).get(sym)
+                susp = self.data.suspension_status(sym, day, has_bar=bar is not None)
+                delist = self.data.delisting_status(sym, day)
+                if bar is not None and fnum(bar.get("close")) > 0:
+                    market[sym] = {
+                        "price": fnum(bar.get("close")), "valuation_status": "LIVE_PRICE",
+                        "stale_days": 0, "price_as_of": day_s, "suspension_status": susp, "delisting_status": delist,
+                    }
+                else:
+                    last_valid = fnum(p.get("last_valid_price")) or fnum(p.get("last_price")) or fnum(p.get("average_cost"))
+                    stale_days = int(p.get("stale_days") or 0) + 1
+                    market[sym] = {
+                        "price": last_valid, "valuation_status": "STALE_PRICE" if last_valid > 0 else "MISSING_PRICE",
+                        "stale_days": stale_days, "price_as_of": p.get("price_as_of") or p.get("last_trade_date") or acc.get("inception_date"),
+                        "suspension_status": susp if susp != "UNKNOWN" else "UNKNOWN", "delisting_status": delist,
+                    }
+                    if stale_days >= self.config.max_stale_days_warn:
+                        anomalies.append(f"{aid} {sym} stale valuation for {stale_days} trading days (price {last_valid}, still held, never dropped)")
+            if not positions:
+                # still record nav_history row for flat days so equity curve and attribution are continuous
+                res = self.svc.mark_to_market(aid, day_s, market, trading_days_since=self.data.trading_days_since, benchmark_nav=benchmark_nav)
+            else:
+                res = self.svc.mark_to_market(aid, day_s, market, trading_days_since=self.data.trading_days_since, benchmark_nav=benchmark_nav)
+            # update target weights from latest prediction for this strategy
+            pred = self.paper_store.fetchone(
+                "SELECT payload_json FROM paper_predictions WHERE strategy_id=? AND target_execution_date<=? ORDER BY target_execution_date DESC LIMIT 1",
+                (acc["strategy_id"], day_s),
+            )
+            if pred is not None:
+                try:
+                    weights = json.loads(pred["payload_json"]).get("target_weights") or {}
+                    with self.paper_store.transaction() as con:
+                        for p in self.svc.positions(aid):
+                            con.execute(
+                                "UPDATE positions SET target_weight=? WHERE account_id=? AND symbol=?",
+                                (dec_str(D(fnum(weights.get(p["symbol"], 0.0))), D("0.000001")), aid, p["symbol"]),
+                            )
+                except Exception:  # noqa: BLE001
+                    pass
+            results.append({
+                "account_id": aid, "status": "marked", "total_equity": fnum(res["total_equity"]),
+                "nav": fnum(res["nav"]), "daily_pnl": fnum(res["daily_pnl"]),
+                "delisted_settled": delisted_settled,
+                "stale_positions": res["snapshot"]["stale_valuation_count"],
+            })
+        status = "COMPLETED_WITH_WARNINGS" if anomalies else "COMPLETED"
+        return {"status": status, "gate": True, "accounts": results, "anomalies": anomalies, "benchmark_navs": bench_navs}
+
+    def _step11_reconcile(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day_s = rc["run_date_s"]
+        results = []
+        blocked = []
+        for acc in self._paper_accounts():
+            aid = acc["account_id"]
+            res = self.svc.reconcile(aid, trading_date=day_s, block_on_failure=True)
+            results.append({"account_id": aid, "type": "PAPER", "ok": res["ok"], "errors": res["errors"], "blocked": res["blocked"], "total_equity": res["total_equity"]})
+            if not res["ok"]:
+                blocked.append(aid)
+        for acc in self._benchmark_accounts():
+            aid = acc["account_id"]
+            a = self.paper_store.fetchone("SELECT * FROM accounts WHERE account_id=?", (aid,))
+            hist = self.paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? ORDER BY trading_date", (aid,))
+            errs = []
+            if hist:
+                nav = fnum(hist[-1]["nav"])
+                eq = fnum(hist[-1]["total_equity"])
+                init = fnum(a["initial_capital"], 1.0)
+                if abs(eq - nav * init) > 0.05:
+                    errs.append(f"benchmark equity {eq} != nav {nav} * initial {init}")
+            if abs(fnum(a["total_equity"]) - fnum(hist[-1]["total_equity"])) > 0.05 if hist else False:
+                errs.append("benchmark account equity differs from latest nav_history")
+            results.append({"account_id": aid, "type": "BENCHMARK_THEORETICAL", "ok": not errs, "errors": errs, "note": "theoretical NAV; no cash/position ledger identity applies"})
+        status = "COMPLETED_WITH_ERRORS" if blocked else "COMPLETED"
+        return {"status": status, "gate": True, "accounts": results, "blocked_accounts": blocked, "all_ok": not blocked}
+
+    def _step12_eval_forward(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day = rc["run_date"]
+        calendar = rc["calendar"]
+        if self.mode == MODE_REPLAY:
+            return {"status": "SKIPPED", "gate": True, "reason": "HISTORICAL_REPLAY never touches production forward ledger"}
+        out: dict[str, Any] = {"matured_observation_ids": [], "evaluated": 0}
+        # read forward observations read-only to find matured ones (exit day <= run_date)
+        if Path(self.forward_db_path).exists():
+            import sqlite3
+
+            con = sqlite3.connect(f"file:{self.forward_db_path}?mode=ro", uri=True)
+            try:
+                obs = [dict(r) for r in con.execute("SELECT observation_id, target_execution_date FROM observations").fetchall()]
+            finally:
+                con.close()
+            matured = []
+            for o in obs:
+                td = dt.date.fromisoformat(o["target_execution_date"][:10])
+                nxt = next((d for d in calendar if d > td), None)
+                if nxt is not None and nxt <= day:
+                    matured.append(o["observation_id"])
+            out["matured_observation_ids"] = matured
+            if matured:
+                ev = evaluate_forward(self.store)
+                out["evaluated"] = ev.get("n_evaluated", 0)
+                out["evaluate_result"] = {k: v for k, v in ev.items() if k != "details"}
+            else:
+                out["reason"] = "no matured forward observations (exit trading day not yet reached)"
+        else:
+            out["reason"] = "forward ledger not present"
+        # Track A signal observation over paper predictions (isolated paper store)
+        try:
+            ta = compute_track_a(self.paper_store, self.data, day, persist=True)
+            out["track_a"] = {"n_predictions": ta["n_predictions"], "n_evaluated": ta["n_evaluated"]}
+        except Exception as exc:  # noqa: BLE001
+            out["track_a_error"] = f"{type(exc).__name__}: {exc}"
+        out["status"] = "COMPLETED" if out.get("matured_observation_ids") or out.get("track_a") else "SKIPPED"
+        out["gate"] = True
+        return out
+
+    def _step13_compute_signals(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day = rc["run_date"]
+        day_s = day.isoformat()
+        next_day = rc["next_day"]
+        if not self.config.compute_signals:
+            return {"status": "SKIPPED", "gate": True, "reason": "signal computation disabled in pipeline config"}
+        if next_day is None:
+            return {"status": "SKIPPED", "gate": True, "reason": "no next trading day in calendar"}
+        N = 5
+        if not is_signal_schedule_date(day, self.first_signal_date, N, rc["calendar"]):
+            return {"status": "SKIPPED_NOT_REBALANCE_DAY", "gate": True, "reason": f"{day_s} is not a scheduled weekly signal date (first signal {self.first_signal_date})"}
+        latest = self.data.latest_dates()
+        if not latest.get("stock_bars") or latest["stock_bars"] < day_s:
+            return {"status": "WAITING_FOR_DATA", "gate": False, "reason": f"warehouse stock bars not complete through {day_s}"}
+        res = compute_signals_for_date(
+            self.store, self.data, self.paper_store, signal_date=day,
+            mode=self.mode, strategy_ids=ALL_STRATEGY_IDS, protocol=self.protocol, skip_existing=True,
+        )
+        if res.get("status") != "OK":
+            return {"status": "INSUFFICIENT_DATA", "gate": False, "reason": res.get("reason"), "result": res}
+        return {"status": "COMPLETED", "gate": True, "result": res}
+
+    def _step14_freeze_next_day(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day = rc["run_date"]
+        next_day = rc["next_day"]
+        if next_day is None:
+            return {"status": "SKIPPED", "gate": True, "reason": "no next trading day"}
+        N = 5
+        if not is_signal_schedule_date(day, self.first_signal_date, N, rc["calendar"]):
+            return {"status": "SKIPPED_NOT_REBALANCE_DAY", "gate": True, "reason": "not a signal date; carry existing holdings, no new predictions"}
+        preds = self.paper_store.fetchall(
+            "SELECT * FROM paper_predictions WHERE target_execution_date=? ORDER BY strategy_id", (next_day.isoformat(),)
+        )
+        by_strategy = {p["strategy_id"]: p for p in preds}
+        missing = [sid for sid in TRADABLE_STRATEGY_IDS if sid not in by_strategy]
+        if missing:
+            return {
+                "status": "COMPLETED_WITH_WARNINGS", "gate": True,
+                "target_execution_date": next_day.isoformat(),
+                "missing_strategy_ids": missing,
+                "reason": f"no frozen prediction for due strategies: {missing} (will be MISSED_SIGNAL on target day)",
+                "frozen": [],
+            }
+        manifest = {
+            "schema": "quantlab.paper_freeze_manifest.v1",
+            "mode": self.mode,
+            "signal_date": day.isoformat(),
+            "target_execution_date": next_day.isoformat(),
+            "target_execution_time": preds[0].get("target_execution_time") if preds else iso_ts(dt.datetime.combine(next_day, dt.time(1, 30), tzinfo=dt.UTC)),
+            "frozen_at": iso_ts(),
+            "predictions": [
+                {"strategy_id": p["strategy_id"], "strategy_version": p["strategy_version"], "prediction_id": p["prediction_id"],
+                 "content_hash": p["content_hash"], "source": p["source"], "data_version": p["data_version"]}
+                for p in preds
+            ],
+            "note": "frozen next-day targets; paper execution only; no broker/real orders",
+        }
+        fdir = self.paper_store.path.parent / "freeze" / self.mode
+        fdir.mkdir(parents=True, exist_ok=True)
+        fpath = fdir / f"{next_day.isoformat()}.json"
+        if fpath.exists():
+            old = json.loads(fpath.read_text(encoding="utf-8"))
+            if [x["prediction_id"] for x in old.get("predictions", [])] != [x["prediction_id"] for x in manifest["predictions"]]:
+                raise RuntimeError(f"frozen manifest conflict for {next_day.isoformat()}")
+            status = "already_identical"
+        else:
+            atomic_write_text(fpath, json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+            status = "written"
+        return {
+            "status": "COMPLETED", "gate": True, "manifest_status": status, "manifest_path": str(fpath),
+            "target_execution_date": next_day.isoformat(), "n_predictions": len(preds),
+            "strategies": [p["strategy_id"] for p in preds], "next_day_prep_complete": True,
+        }
+
+    def _step15_risk(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day_s = rc["run_date_s"]
+        rules = load_rules(self.store)
+        snaps = []
+        all_alerts = []
+        for acc in self.paper_store.fetchall("SELECT account_id FROM accounts ORDER BY account_id"):
+            snap = compute_risk(self.paper_store, self.data, acc["account_id"], day_s, rules=rules, persist=True)
+            snaps.append({"account_id": acc["account_id"], "metrics": snap["metrics"]})
+            all_alerts.extend(snap["alerts"])
+        return {"status": "COMPLETED", "gate": True, "n_accounts": len(snaps), "n_alerts": len(all_alerts), "alerts": all_alerts, "snapshots": snaps}
+
+    def _step16_daily_report(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day_s = rc["run_date_s"]
+        report = build_daily_report(self.paper_store, self.data, day_s, self.mode)
+        out_dir = self.paper_store.path.parent / "reports" / "daily"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        jpath = out_dir / f"{day_s}_{self.mode}.json"
+        mpath = out_dir / f"{day_s}_{self.mode}.md"
+        atomic_write_text(jpath, json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n")
+        atomic_write_text(mpath, daily_report_markdown(report))
+        return {"status": "COMPLETED", "gate": True, "json": str(jpath), "markdown": str(mpath), "n_accounts": len(report.get("accounts", []))}
+
+    def _step17_archive(self, rc: dict[str, Any]) -> dict[str, Any]:
+        day_s = rc["run_date_s"]
+        state = {
+            "schema": "quantlab.paper_state_archive.v1",
+            "mode": self.mode,
+            "run_date": day_s,
+            "archived_at": iso_ts(),
+            "protocol": self.protocol.get("frozen_protocol_id"),
+            "data_version": self.data_version,
+            "accounts": self.paper_store.fetchall("SELECT * FROM accounts ORDER BY account_id"),
+            "positions": self.paper_store.fetchall("SELECT * FROM positions ORDER BY account_id, symbol"),
+            "nav_history": self.paper_store.fetchall("SELECT account_id, trading_date, nav, total_equity, daily_return, daily_pnl FROM nav_history ORDER BY account_id, trading_date"),
+            "counts": {
+                "orders": self.paper_store.scalar("SELECT COUNT(*) FROM orders"),
+                "trades": self.paper_store.scalar("SELECT COUNT(*) FROM trades"),
+                "ledger": self.paper_store.scalar("SELECT COUNT(*) FROM ledger"),
+                "paper_predictions": self.paper_store.scalar("SELECT COUNT(*) FROM paper_predictions"),
+            },
+            "run_steps": self.paper_store.fetchall("SELECT step_no, step_name, status, elapsed_s, gate_ok FROM run_steps WHERE run_id=? ORDER BY step_no", (rc["run_id"],)),
+        }
+        digest = sha256_json(state)
+        adir = self.paper_store.path.parent / "state_archive" / self.mode / day_s
+        adir.mkdir(parents=True, exist_ok=True)
+        apath = adir / f"{digest[:16]}.json"
+        if not apath.exists():
+            atomic_write_text(apath, json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n")
+        archive_id = f"arch_{self.mode}_{day_s}_{digest[:12]}"
+        with self.paper_store.transaction() as con:
+            con.execute(
+                "INSERT OR IGNORE INTO state_archive (archive_id, trading_date, path, sha256, created_at) VALUES (?,?,?,?,?)",
+                (archive_id, day_s, str(apath), digest, iso_ts()),
+            )
+        return {"status": "COMPLETED", "gate": True, "archive_id": archive_id, "path": str(apath), "sha256": digest}
+
+    # ------------------------------------------------------------------ queries
+    def status(self, *, run_id: str | None = None, run_date: str | None = None) -> dict[str, Any]:
+        if run_id:
+            run = self.paper_store.fetchone("SELECT * FROM daily_runs WHERE run_id=?", (run_id,))
+        elif run_date:
+            run = self.paper_store.fetchone("SELECT * FROM daily_runs WHERE run_id=?", (self._run_id(str(run_date)[:10]),))
+        else:
+            rows = self.paper_store.fetchall("SELECT * FROM daily_runs WHERE mode=? ORDER BY run_date DESC LIMIT 1", (self.mode,))
+            run = rows[0] if rows else None
+        if run is None:
+            return {"status": "NOT_FOUND", "mode": self.mode}
+        steps = self.paper_store.fetchall(
+            "SELECT step_no, step_name, status, reason, error_code, elapsed_s, retry_count, gate_ok, started_at, finished_at FROM run_steps WHERE run_id=? ORDER BY step_no",
+            (run["run_id"],),
+        )
+        return {"run": run, "steps": steps}
+
+    def history(self, *, limit: int = 100) -> list[dict[str, Any]]:
+        return self.paper_store.fetchall(
+            "SELECT * FROM daily_runs WHERE mode=? ORDER BY run_date DESC LIMIT ?", (self.mode, limit)
+        )
+
+    def audit(self, *, run_id: str | None = None) -> dict[str, Any]:
+        run = None
+        if run_id:
+            run = self.paper_store.fetchone("SELECT * FROM daily_runs WHERE run_id=?", (run_id,))
+        else:
+            rows = self.paper_store.fetchall("SELECT * FROM daily_runs WHERE mode=? ORDER BY run_date DESC LIMIT 1", (self.mode,))
+            run = rows[0] if rows else None
+        if run is None:
+            return {"status": "NOT_FOUND", "ok": False}
+        day_s = run["run_date"]
+        issues: list[str] = []
+        # duplicate checks
+        dup_trades = self.paper_store.fetchall("SELECT order_id, trading_date, COUNT(*) c FROM trades GROUP BY order_id, trading_date HAVING c>1")
+        if dup_trades:
+            issues.append(f"duplicate trades for orders/dates: {len(dup_trades)}")
+        dup_ledger = self.paper_store.fetchall("SELECT idempotency_key, COUNT(*) c FROM ledger GROUP BY idempotency_key HAVING c>1")
+        if dup_ledger:
+            issues.append(f"duplicate ledger idempotency keys: {len(dup_ledger)}")
+        dup_nav = self.paper_store.fetchall("SELECT account_id, trading_date, COUNT(*) c FROM nav_history GROUP BY 1,2 HAVING c>1")
+        if dup_nav:
+            issues.append(f"duplicate nav rows: {len(dup_nav)}")
+        recs = []
+        for acc in self._paper_accounts():
+            r = self.svc.reconcile(acc["account_id"], trading_date=day_s, block_on_failure=False)
+            recs.append({"account_id": acc["account_id"], "ok": r["ok"], "errors": r["errors"]})
+            if not r["ok"]:
+                issues.extend(f"{acc['account_id']}: {e}" for e in r["errors"])
+        # orders without matching freeze release? cash frozen consistency
+        frozen_sum = sum(fnum(a["frozen_cash"]) for a in self.paper_store.fetchall("SELECT frozen_cash FROM accounts"))
+        meta_frozen = 0.0
+        for o in self.paper_store.fetchall("SELECT meta_json FROM orders WHERE status NOT IN ('FILLED','REJECTED','CANCELLED','EXPIRED')"):
+            meta_frozen += fnum(json.loads(o["meta_json"] or "{}").get("frozen_outstanding"))
+        if abs(frozen_sum - meta_frozen) > 1.0:
+            issues.append(f"frozen cash mismatch accounts={frozen_sum} vs open orders={meta_frozen}")
+        steps = self.paper_store.fetchall("SELECT step_no, step_name, status, reason, gate_ok FROM run_steps WHERE run_id=? ORDER BY step_no", (run["run_id"],))
+        return {
+            "schema": "quantlab.paper_daily_audit.v1",
+            "run_id": run["run_id"], "run_date": day_s, "status": run["status"],
+            "ok": not issues, "issues": issues, "reconciliations": recs, "steps": steps,
+            "note": "audit re-runs reconciliation and duplicate checks without mutating state",
+        }
+
+
+# ---------------------------------------------------------------------- reporting
+def build_daily_report(paper_store: PaperStore, data: MarketData, trading_date: str, mode: str = MODE_FORWARD) -> dict[str, Any]:
+    from quantlab.paper.digest import build_digest
+
+    digest = build_digest(paper_store, data, trading_date, mode=mode)
+    accounts = paper_store.fetchall("SELECT * FROM accounts ORDER BY account_id")
+    acc_rows = []
+    for a in accounts:
+        hist = paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? ORDER BY trading_date", (a["account_id"],))
+        today = hist[-1] if hist and hist[-1]["trading_date"] == trading_date else None
+        acc_rows.append({
+            "account_id": a["account_id"], "strategy_id": a["strategy_id"], "account_type": a["account_type"],
+            "status": a["status"], "initial_capital": fnum(a["initial_capital"]),
+            "total_equity": fnum(a["total_equity"]), "nav": fnum(a["nav"]),
+            "daily_pnl": fnum(a["daily_pnl"]), "daily_return": fnum(today["daily_return"]) if today else None,
+            "cumulative_return": fnum(a["cumulative_pnl"]) / fnum(a["initial_capital"], 1.0),
+            "available_cash": fnum(a["available_cash"]), "market_value": fnum(a["market_value"]),
+            "n_positions": paper_store.scalar("SELECT COUNT(*) FROM positions WHERE account_id=? AND total_quantity>0", (a["account_id"],)),
+            "n_trades_today": paper_store.scalar("SELECT COUNT(*) FROM trades WHERE account_id=? AND trading_date=?", (a["account_id"], trading_date)),
+        })
+    orders = paper_store.fetchall("SELECT * FROM orders WHERE trading_date=? ORDER BY account_id, order_id", (trading_date,))
+    trades = paper_store.fetchall("SELECT * FROM trades WHERE trading_date=? ORDER BY account_id, trade_id", (trading_date,))
+    alerts = paper_store.fetchall("SELECT * FROM risk_alerts WHERE trading_date=? ORDER BY account_id, rule_id", (trading_date,))
+    risk_snaps = {}
+    for r in paper_store.fetchall("SELECT account_id, payload_json FROM risk_snapshots WHERE trading_date=?", (trading_date,)):
+        risk_snaps[r["account_id"]] = json.loads(r["payload_json"]).get("metrics", {})
+    return {
+        "schema": "quantlab.paper_daily_report.v1",
+        "trading_date": trading_date,
+        "mode": mode,
+        "generated_at": iso_ts(),
+        "digest": digest,
+        "accounts": acc_rows,
+        "orders_today": {
+            "n_orders": len(orders),
+            "n_filled": sum(1 for o in orders if o["status"] == "FILLED"),
+            "n_partial": sum(1 for o in orders if o["status"] == "PARTIALLY_FILLED"),
+            "n_rejected": sum(1 for o in orders if o["status"] == "REJECTED"),
+            "n_deferred": sum(1 for o in orders if o["status"] == "DEFERRED"),
+            "reject_reasons": _count_by(orders, "reject_reason"),
+        },
+        "trades_today": {
+            "n_trades": len(trades),
+            "notional": sum(fnum(t["notional"]) for t in trades),
+            "fees": sum(fnum(t["total_cost"]) for t in trades),
+            "slippage": sum(fnum(t["slippage_cost"]) for t in trades),
+        },
+        "alerts": alerts,
+        "risk": risk_snaps,
+        "data_latest": {k: data.latest_dates().get(k) for k in ("stock_bars", "index_bars", "trade_calendar")},
+    }
+
+
+def _count_by(rows: list[dict[str, Any]], key: str) -> dict[str, int]:
+    out: dict[str, int] = {}
+    for r in rows:
+        v = r.get(key)
+        if v:
+            out[str(v)] = out.get(str(v), 0) + 1
+    return out
+
+
+def daily_report_markdown(report: dict[str, Any]) -> str:
+    d = report.get("digest", {})
+    lines = [
+        f"# Daily Paper Trading Report — {report['trading_date']} ({report['mode']})",
+        "",
+        f"- Generated (real clock): {report['generated_at']}",
+        f"- Data latest: {report.get('data_latest')}",
+        f"- Accounts: {len(report.get('accounts', []))} | orders today: {report['orders_today']['n_orders']} | trades today: {report['trades_today']['n_trades']} | risk alerts: {len(report.get('alerts', []))}",
+        "",
+        "## Answers to the 14 daily questions",
+        "",
+    ]
+    for k, v in d.get("answers", {}).items():
+        lines.append(f"- **{k}**: {v}")
+    lines += ["", "## Accounts", "", "| account | strategy | type | equity | nav | daily | cumulative | positions | status |", "|---|---|---|---|---|---|---|---|---|"]
+    for a in report.get("accounts", []):
+        lines.append(
+            f"| {a['account_id']} | {a['strategy_id']} | {a['account_type']} | {a['total_equity']:.2f} | {a['nav']:.6f} | {a['daily_return']} | {a['cumulative_return']:.4%} | {a['n_positions']} | {a['status']} |"
+        )
+    return "\n".join(lines) + "\n"

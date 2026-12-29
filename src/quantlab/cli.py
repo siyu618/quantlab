@@ -7023,6 +7023,7 @@ def forward_generate_cmd(
     ctx: typer.Context,
     strategies: str = typer.Option("", "--strategies", help="Comma-separated strategy ids (default all registered)."),
     signal_date: str | None = typer.Option(None, "--signal-date", help="Signal date YYYY-MM-DD (default latest warehouse bar)."),
+    protocol: str = typer.Option("v3", "--protocol", help="Protocol version: v3 (persistence-time proof, default) or v2 (legacy commit timestamp)."),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
     """Generate immutable next-open observation predictions using real current time."""
@@ -7030,11 +7031,20 @@ def forward_generate_cmd(
 
     ids = [x.strip() for x in strategies.split(",") if x.strip()] or None
     try:
-        res = generate_forward(
-            _state(ctx).store(),
-            strategy_ids=ids,
-            signal_date=parse_date(signal_date) if signal_date else None,
-        )
+        if protocol == "v3":
+            from quantlab.forward.protocol_v3 import generate_forward_v3
+
+            res = generate_forward_v3(
+                _state(ctx).store(),
+                strategy_ids=ids,
+                signal_date=parse_date(signal_date) if signal_date else None,
+            )
+        else:
+            res = generate_forward(
+                _state(ctx).store(),
+                strategy_ids=ids,
+                signal_date=parse_date(signal_date) if signal_date else None,
+            )
     except Exception as exc:  # noqa: BLE001
         _p35_error("forward generate", exc)
         return
@@ -7045,6 +7055,7 @@ def forward_generate_cmd(
             f"forward generate: status={res.get('status')} signal={res.get('signal_date')} target={res.get('target_execution_date')} "
             f"true={res.get('n_true_prospective')} backfilled={res.get('n_backfilled')} insufficient={res.get('n_insufficient_data')} "
             f"created={res.get('created')} identical={res.get('already_identical')}"
+            + (f" inconclusive={res.get('n_inconclusive')}" if "n_inconclusive" in res else "")
         )
         if res.get("blocker"):
             console.print(f"  blocker: {res['blocker']}")
@@ -7692,6 +7703,675 @@ def dashboard_generate_cmd(ctx: typer.Context, output: Path | None = typer.Optio
         _p35_error("dashboard generate", exc)
         return
     _print_json(res) if as_json else console.print(f"dashboard: {res.get('html')} ({res.get('n_sections')} sections)")
+
+
+
+
+# ------------------------------------------------------- Phase 7 paper trading CLI
+def _paper_store(ctx: typer.Context):
+    from quantlab.paper.protocol import default_paper_store
+
+    return default_paper_store(_state(ctx).store())
+
+
+account_app = typer.Typer(help="Phase 7 paper accounts (list/show/positions/ledger/transactions/performance/reconcile/init).", no_args_is_help=True)
+orders_app = typer.Typer(help="Phase 7 OMS orders (list/show/rejected).", no_args_is_help=True)
+trades_app = typer.Typer(help="Phase 7 simulated trades (list/export).", no_args_is_help=True)
+daily_app = typer.Typer(help="Phase 7 resumable daily pipeline (plan/run/status/resume/audit/report/history/digest).", no_args_is_help=True)
+scheduler_app = typer.Typer(help="Phase 7 local scheduler helpers (status/doctor/install/uninstall/log/example); never auto-installs timers.", no_args_is_help=True)
+attribution_app = typer.Typer(help="Phase 7 daily attribution (daily/account/position).", no_args_is_help=True)
+app.add_typer(account_app, name="account")
+app.add_typer(orders_app, name="orders")
+app.add_typer(trades_app, name="trades")
+app.add_typer(daily_app, name="daily")
+app.add_typer(scheduler_app, name="scheduler")
+app.add_typer(attribution_app, name="attribution")
+
+
+@account_app.command("init")
+def account_init_cmd(
+    ctx: typer.Context,
+    freeze: bool = typer.Option(True, "--freeze-protocol/--no-freeze-protocol", help="Freeze the continuous paper protocol (write-once)."),
+    import_forward: bool = typer.Option(True, "--import-forward/--no-import-forward", help="Read-only import of existing real TRUE_PROSPECTIVE forward predictions."),
+    initial_capital: float = typer.Option(1_000_000.0, "--initial-capital"),
+    broker_model: str = typer.Option("THEORETICAL_OPEN", "--broker-model"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Freeze continuous protocol, initialize P001..P007 + B001/B002 accounts, import real forward signals read-only."""
+    from quantlab.paper.protocol import (
+        freeze_protocol,
+        import_forward_predictions_readonly,
+        init_paper_accounts,
+        latest_protocol,
+        precheck_forward_import,
+    )
+    from quantlab.paper.util import cst_now
+
+    store = _state(ctx).store()
+    try:
+        ps = _paper_store(ctx)
+        fdb = Path(store.settings.artifacts_dir) / "forward" / "forward.sqlite"
+        pre = precheck_forward_import(fdb) if fdb.exists() else {"ok": False, "issues": ["forward ledger missing"], "n_true_prospective_checked": 0}
+        protocol = latest_protocol(ps)
+        if protocol is None:
+            if not freeze:
+                raise RuntimeError("no frozen protocol; run with --freeze-protocol")
+            from quantlab.paper.data import MarketData
+
+            data = MarketData(store)
+            cal = data.calendar()
+            today_cst = cst_now().date()
+            next_days = [d for d in cal if d > today_cst]
+            eff = next_days[0] if next_days else today_cst + dt.timedelta(days=1)
+            target_open = dt.datetime.combine(eff, dt.time(9, 30), tzinfo=dt.timezone(dt.timedelta(hours=8))).astimezone(dt.UTC).isoformat().replace("+00:00", "Z")
+            protocol = freeze_protocol(
+                ps, forward_db_path=fdb, initial_capital=initial_capital, broker_model=broker_model,
+                effective_from=eff.isoformat(), target_open_for_first_signal=target_open, calendar=cal,
+            )
+        init = init_paper_accounts(ps, protocol, inception_date=protocol.get("effective_from"))
+        imp = import_forward_predictions_readonly(fdb, ps, protocol) if (import_forward and fdb.exists()) else None
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("account init", exc)
+        return
+    res = {"precheck": pre, "protocol": {k: protocol.get(k) for k in ("frozen_protocol_id", "effective_from", "frozen_at", "pre_open_frozen", "content_hash", "continuous_start_rule")}, "accounts": init, "import": imp}
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"account init: {init['n_accounts']} accounts; protocol={protocol.get('frozen_protocol_id')} effective={protocol.get('effective_from')} pre_open_frozen={protocol.get('pre_open_frozen')}; imported={imp['n_imported'] if imp else 0} real forward signals; precheck_ok={pre.get('ok')}")
+
+
+@account_app.command("list")
+def account_list_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """List paper and benchmark accounts."""
+    from quantlab.paper.account import AccountService
+
+    try:
+        rows = AccountService(_paper_store(ctx)).list_accounts()
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("account list", exc)
+        return
+    if as_json:
+        _print_json(rows)
+    else:
+        console.print(f"accounts: {len(rows)}")
+        for r in rows:
+            console.print(f"  {r['account_id']} {r['strategy_id']} v{r['strategy_version']} type={r['account_type']} status={r['status']} equity={r['total_equity']} nav={r['nav']} inception={r['inception_date']}")
+
+
+@account_app.command("show")
+def account_show_cmd(ctx: typer.Context, account_id: str, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show one account."""
+    from quantlab.paper.account import AccountService
+
+    try:
+        acc = AccountService(_paper_store(ctx)).get_account(account_id)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("account show", exc)
+        return
+    if acc is None:
+        _p35_error("account show", KeyError(f"account {account_id} not found"))
+        return
+    _print_json(acc) if as_json else console.print(acc)
+
+
+@account_app.command("positions")
+def account_positions_cmd(ctx: typer.Context, account_id: str, include_zero: bool = typer.Option(False, "--include-zero"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show positions with valuation/tradability split."""
+    from quantlab.paper.account import AccountService
+
+    try:
+        rows = AccountService(_paper_store(ctx)).positions(account_id, include_zero=include_zero)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("account positions", exc)
+        return
+    if as_json:
+        _print_json(rows)
+    else:
+        table = Table(title=f"Positions {account_id}")
+        for c in ("symbol", "total_quantity", "available_quantity", "today_buy_quantity", "average_cost", "last_price", "market_value", "actual_weight", "unrealized_pnl", "valuation_status", "suspension_status", "delisting_status", "stale_days"):
+            table.add_column(c)
+        for r in rows:
+            table.add_row(*(str(r.get(c)) for c in ("symbol", "total_quantity", "available_quantity", "today_buy_quantity", "average_cost", "last_price", "market_value", "actual_weight", "unrealized_pnl", "valuation_status", "suspension_status", "delisting_status", "stale_days")))
+        console.print(table)
+
+
+@account_app.command("ledger")
+def account_ledger_cmd(ctx: typer.Context, account_id: str, date: str | None = typer.Option(None, "--date"), event_type: str | None = typer.Option(None, "--event-type"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show append-only account ledger events."""
+    from quantlab.paper.account import AccountService
+
+    try:
+        rows = AccountService(_paper_store(ctx)).ledger(account_id, trading_date=date, event_type=event_type)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("account ledger", exc)
+        return
+    if as_json:
+        _print_json(rows)
+    else:
+        table = Table(title=f"Ledger {account_id} ({len(rows)} events)")
+        for c in ("event_id", "trading_date", "event_type", "symbol", "quantity", "amount", "fee", "cash_before", "cash_after", "position_before", "position_after"):
+            table.add_column(c)
+        for r in rows:
+            table.add_row(*(str(r.get(c)) for c in ("event_id", "trading_date", "event_type", "symbol", "quantity", "amount", "fee", "cash_before", "cash_after", "position_before", "position_after")))
+        console.print(table)
+
+
+@account_app.command("transactions")
+def account_transactions_cmd(ctx: typer.Context, account_id: str, date: str | None = typer.Option(None, "--date"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show simulated trades for an account."""
+    from quantlab.paper.account import AccountService
+
+    try:
+        rows = AccountService(_paper_store(ctx)).transactions(account_id, trading_date=date)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("account transactions", exc)
+        return
+    _print_json(rows) if as_json else console.print(f"transactions: {len(rows)}")
+
+
+@account_app.command("performance")
+def account_performance_cmd(ctx: typer.Context, account_id: str, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show account performance metrics and NAV history."""
+    from quantlab.paper.account import AccountService
+
+    try:
+        res = AccountService(_paper_store(ctx)).performance(account_id)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("account performance", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print({k: v for k, v in res.items() if k != "nav_history"})
+
+
+@account_app.command("reconcile")
+def account_reconcile_cmd(ctx: typer.Context, account_id: str, date: str | None = typer.Option(None, "--date"), block: bool = typer.Option(False, "--block", help="Block account settlement on failure."), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Reconcile cash/positions/ledger/fees conservation."""
+    from quantlab.paper.account import AccountService
+
+    try:
+        res = AccountService(_paper_store(ctx)).reconcile(account_id, trading_date=date, block_on_failure=block)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("account reconcile", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"reconcile {account_id}: ok={res['ok']} errors={len(res['errors'])} blocked={res['blocked']}")
+        for e in res["errors"]:
+            console.print(f"  - {e}")
+
+
+def _oms(ctx: typer.Context):
+    from quantlab.paper.account import AccountService
+    from quantlab.paper.broker import BrokerConfig
+    from quantlab.paper.data import MarketData
+    from quantlab.paper.oms import OMS
+
+    store = _state(ctx).store()
+    ps = _paper_store(ctx)
+    return OMS(ps, AccountService(ps), MarketData(store), BrokerConfig())
+
+
+@orders_app.command("list")
+def orders_list_cmd(ctx: typer.Context, account: str | None = typer.Option(None, "--account"), status: str | None = typer.Option(None, "--status"), date: str | None = typer.Option(None, "--date"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List orders."""
+    try:
+        rows = _oms(ctx).list_orders(account_id=account, status=status, trading_date=date)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("orders list", exc)
+        return
+    if as_json:
+        _print_json(rows)
+    else:
+        table = Table(title=f"Orders ({len(rows)})")
+        for c in ("order_id", "account_id", "trading_date", "symbol", "side", "requested_quantity", "filled_quantity", "remaining_quantity", "status", "reject_reason", "cost"):
+            table.add_column(c)
+        for r in rows:
+            table.add_row(*(str(r.get(c)) for c in ("order_id", "account_id", "trading_date", "symbol", "side", "requested_quantity", "filled_quantity", "remaining_quantity", "status", "reject_reason", "cost")))
+        console.print(table)
+
+
+@orders_app.command("show")
+def orders_show_cmd(ctx: typer.Context, order_id: str, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show order detail with events and trades."""
+    try:
+        res = _oms(ctx).order_detail(order_id)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("orders show", exc)
+        return
+    _print_json(res) if as_json else console.print(res)
+
+
+@orders_app.command("rejected")
+def orders_rejected_cmd(ctx: typer.Context, account: str | None = typer.Option(None, "--account"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List rejected orders."""
+    try:
+        rows = _oms(ctx).rejected_orders(account_id=account)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("orders rejected", exc)
+        return
+    if as_json:
+        _print_json(rows)
+    else:
+        console.print(f"rejected orders: {len(rows)}")
+        for r in rows:
+            console.print(f"  {r['order_id']} {r['account_id']} {r['trading_date']} {r['side']} {r['symbol']} qty={r['requested_quantity']} reason={r['reject_reason']}")
+
+
+@trades_app.command("list")
+def trades_list_cmd(ctx: typer.Context, account: str | None = typer.Option(None, "--account"), date: str | None = typer.Option(None, "--date"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List simulated trades."""
+    try:
+        rows = _oms(ctx).list_trades(account_id=account, trading_date=date)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("trades list", exc)
+        return
+    _print_json(rows) if as_json else console.print(f"trades: {len(rows)}")
+
+
+@trades_app.command("export")
+def trades_export_cmd(ctx: typer.Context, account: str | None = typer.Option(None, "--account"), date: str | None = typer.Option(None, "--date"), output: Path | None = typer.Option(None, "--output"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Export simulated trades to CSV."""
+    import csv as _csv
+
+    try:
+        rows = _oms(ctx).list_trades(account_id=account, trading_date=date)
+        out = output or (Path(_state(ctx).store().settings.artifacts_dir) / "paper" / "reports" / f"trades_{date or 'all'}.csv")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        cols = list(rows[0].keys()) if rows else ["trade_id", "order_id", "account_id", "symbol", "side", "quantity", "price", "notional", "commission", "stamp_duty", "transfer_fee", "slippage_cost", "total_cost", "trading_date", "executed_at", "broker_model"]
+        with out.open("w", newline="", encoding="utf-8") as fh:
+            w = _csv.DictWriter(fh, fieldnames=cols)
+            w.writeheader()
+            for r in rows:
+                w.writerow({k: r.get(k) for k in cols})
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("trades export", exc)
+        return
+    res = {"output": str(out), "n_trades": len(rows)}
+    _print_json(res) if as_json else console.print(f"trades exported: {len(rows)} -> {out}")
+
+
+def _daily_pipeline(ctx: typer.Context, mode: str, broker_model: str = "THEORETICAL_OPEN", isolated_db: str | None = None, compute_signals: bool = True):
+    from quantlab.paper.db import PaperStore
+    from quantlab.paper.pipeline import MODE_FORWARD, MODE_REPLAY, DailyPipeline, PipelineConfig
+    from quantlab.paper.protocol import default_paper_store
+
+    store = _state(ctx).store()
+    m = MODE_FORWARD if mode == "forward" else MODE_REPLAY
+    if m == MODE_REPLAY:
+        if not isolated_db:
+            raise ValueError("replay mode requires --isolated-db PATH (never uses production paper DB)")
+        ps = PaperStore(isolated_db)
+    else:
+        ps = default_paper_store(store)
+    return DailyPipeline(store, paper_store=ps, mode=m, config=PipelineConfig(broker_model=broker_model, compute_signals=compute_signals))
+
+
+@daily_app.command("plan")
+def daily_plan_cmd(ctx: typer.Context, date: str = typer.Option("auto", "--date"), mode: str = typer.Option("forward", "--mode"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Dry-run plan for a date (trading day, data readiness, due accounts, steps)."""
+    try:
+        res = _daily_pipeline(ctx, mode).plan(date)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("daily plan", exc)
+        return
+    _print_json(res) if as_json else console.print(f"daily plan {res['run_date']}: trading_day={res['is_trading_day']} data_ready={res['data_ready_for_date']} due_accounts={res['due_accounts']} latest={res['data_latest']}")
+
+
+@daily_app.command("run")
+def daily_run_cmd(
+    ctx: typer.Context,
+    date: str = typer.Option("auto", "--date"),
+    mode: str = typer.Option("forward", "--mode"),
+    dry_run: bool = typer.Option(False, "--dry-run"),
+    catch_up: bool = typer.Option(False, "--catch-up"),
+    catch_up_from: str | None = typer.Option(None, "--catch-up-from"),
+    broker_model: str = typer.Option("THEORETICAL_OPEN", "--broker-model"),
+    isolated_db: str | None = typer.Option(None, "--isolated-db"),
+    no_signals: bool = typer.Option(False, "--no-signals"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run (or resume) the 17-step daily trading pipeline."""
+    try:
+        pipe = _daily_pipeline(ctx, mode, broker_model=broker_model, isolated_db=isolated_db, compute_signals=not no_signals)
+        res = pipe.run(run_date=date, dry_run=dry_run, catch_up=catch_up, catch_up_from=catch_up_from)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("daily run", exc)
+        return
+    if as_json:
+        _print_json(res)
+    elif dry_run:
+        console.print(f"daily run DRY-RUN: {res['plan']}")
+    elif "results" in res:
+        console.print(f"daily catch-up: {res['status']} dates={res.get('dates')}")
+    else:
+        console.print(f"daily run {res['run_id']}: status={res['status']} mode={res['mode']} data_version={res.get('data_version')}")
+        for s in res.get("steps", []):
+            console.print(f"  {s['step_no']:>2} {s['step_name']:<32} {s['status']:<24} {s.get('reason') or ''}")
+
+
+@daily_app.command("status")
+def daily_status_cmd(ctx: typer.Context, run_id: str | None = typer.Option(None, "--run-id"), date: str | None = typer.Option(None, "--date"), mode: str = typer.Option("forward", "--mode"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show daily run status and step states."""
+    try:
+        res = _daily_pipeline(ctx, mode).status(run_id=run_id, run_date=date)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("daily status", exc)
+        return
+    _print_json(res) if as_json else console.print(res)
+
+
+@daily_app.command("resume")
+def daily_resume_cmd(ctx: typer.Context, run_id: str | None = typer.Option(None, "--run-id"), mode: str = typer.Option("forward", "--mode"), isolated_db: str | None = typer.Option(None, "--isolated-db"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Resume a waiting/interrupted daily run (re-executes only non-completed steps)."""
+    from quantlab.paper.db import PaperStore
+    from quantlab.paper.protocol import default_paper_store
+
+    try:
+        store = _state(ctx).store()
+        ps = PaperStore(isolated_db) if isolated_db else default_paper_store(store)
+        run = ps.fetchone("SELECT * FROM daily_runs WHERE run_id=?", (run_id,)) if run_id else None
+        if run is None:
+            raise KeyError(f"run {run_id} not found")
+        pipe = _daily_pipeline(ctx, mode, isolated_db=isolated_db)
+        res = pipe.run(run_date=run["run_date"])
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("daily resume", exc)
+        return
+    _print_json(res) if as_json else console.print(f"daily resume {res['run_id']}: status={res['status']}")
+
+
+@daily_app.command("audit")
+def daily_audit_cmd(ctx: typer.Context, run_id: str | None = typer.Option(None, "--run-id"), mode: str = typer.Option("forward", "--mode"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Audit duplicate fills/fees, reconciliation and frozen cash for a run."""
+    try:
+        res = _daily_pipeline(ctx, mode).audit(run_id=run_id)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("daily audit", exc)
+        return
+    _print_json(res) if as_json else console.print(f"daily audit: ok={res['ok']} issues={len(res['issues'])}")
+
+
+@daily_app.command("report")
+def daily_report_cmd(ctx: typer.Context, date: str = typer.Option("latest", "--date"), mode: str = typer.Option("forward", "--mode"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Write daily report (JSON/Markdown) and digest for a date (or latest marked day)."""
+    from quantlab.paper.data import MarketData
+    from quantlab.paper.digest import build_digest, digest_markdown
+    from quantlab.paper.pipeline import build_daily_report, daily_report_markdown
+    from quantlab.paper.protocol import default_paper_store
+    from quantlab.paper.util import cst_now
+
+    try:
+        store = _state(ctx).store()
+        ps = default_paper_store(store)
+        data = MarketData(store)
+        if date == "latest":
+            rows = ps.fetchall("SELECT MAX(trading_date) AS d FROM nav_history")
+            d = rows[0]["d"] if rows and rows[0]["d"] else cst_now().date().isoformat()
+        else:
+            d = dt.date.fromisoformat(date).isoformat()
+        report = build_daily_report(ps, data, d, "FORWARD_PAPER" if mode == "forward" else "HISTORICAL_REPLAY")
+        out_dir = Path(store.settings.artifacts_dir) / "paper" / "reports" / "daily"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        jpath = out_dir / f"{d}_{mode}.json"
+        mpath = out_dir / f"{d}_{mode}.md"
+        jpath.write_text(json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True, default=str), encoding="utf-8")
+        mpath.write_text(daily_report_markdown(report), encoding="utf-8")
+        dig = build_digest(ps, data, d, mode="FORWARD_PAPER" if mode == "forward" else "HISTORICAL_REPLAY")
+        dpath = out_dir / f"digest_{d}_{mode}.md"
+        dpath.write_text(digest_markdown(dig), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("daily report", exc)
+        return
+    res = {"json": str(jpath), "markdown": str(mpath), "digest_markdown": str(dpath), "trading_date": d, "digest": dig}
+    _print_json(res) if as_json else console.print(f"daily report {d}: {mpath}")
+
+
+@daily_app.command("history")
+def daily_history_cmd(ctx: typer.Context, limit: int = typer.Option(100, "--limit"), mode: str = typer.Option("forward", "--mode"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show daily run history."""
+    try:
+        rows = _daily_pipeline(ctx, mode).history(limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("daily history", exc)
+        return
+    _print_json(rows) if as_json else console.print(f"daily runs: {len(rows)}")
+
+
+@daily_app.command("digest")
+def daily_digest_cmd(ctx: typer.Context, date: str = typer.Option("auto", "--date"), mode: str = typer.Option("forward", "--mode"), output: Path | None = typer.Option(None, "--output"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Generate the 14-question daily digest (Markdown + JSON) from local paper artifacts."""
+    from quantlab.paper.data import MarketData
+    from quantlab.paper.digest import build_digest, digest_markdown
+    from quantlab.paper.protocol import default_paper_store
+    from quantlab.paper.util import cst_now
+
+    try:
+        store = _state(ctx).store()
+        ps = default_paper_store(store)
+        data = MarketData(store)
+        if date == "auto":
+            today = cst_now().date()
+            d = data.prev_trading_day(today) if today not in set(data.calendar()) else today
+            d_s = (d or today).isoformat()
+        else:
+            d_s = dt.date.fromisoformat(date).isoformat()
+        dig = build_digest(ps, data, d_s, mode="FORWARD_PAPER" if mode == "forward" else "HISTORICAL_REPLAY")
+        out_dir = Path(output) if output else Path(store.settings.artifacts_dir) / "paper" / "reports" / "digest"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        jp = out_dir / f"daily_digest_{d_s}.json"
+        mp = out_dir / f"daily_digest_{d_s}.md"
+        jp.write_text(json.dumps(dig, ensure_ascii=False, indent=2, sort_keys=True, default=str), encoding="utf-8")
+        mp.write_text(digest_markdown(dig), encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("daily digest", exc)
+        return
+    res = {"json": str(jp), "markdown": str(mp), "digest": dig}
+    _print_json(res) if as_json else console.print(f"daily digest {d_s}: {mp}")
+
+
+@forward_app.command("digest")
+def forward_digest_cmd(ctx: typer.Context, output: Path | None = typer.Option(None, "--output"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Read-only forward ledger digest (14 questions; local Markdown + JSON)."""
+    from quantlab.paper.digest import digest_markdown, forward_digest
+
+    try:
+        store = _state(ctx).store()
+        fdb = Path(store.settings.artifacts_dir) / "forward" / "forward.sqlite"
+        dig = forward_digest(fdb)
+        out_dir = Path(output) if output else Path(store.settings.artifacts_dir) / "paper" / "reports" / "digest"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        jp = out_dir / "forward_digest.json"
+        mp = out_dir / "forward_digest.md"
+        jp.write_text(json.dumps(dig, ensure_ascii=False, indent=2, sort_keys=True, default=str), encoding="utf-8")
+        mp.write_text(digest_markdown(dig) if dig.get("answers") else "# Forward Digest\n\nNo forward ledger found.\n", encoding="utf-8")
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("forward digest", exc)
+        return
+    res = {"json": str(jp), "markdown": str(mp), "digest": dig}
+    _print_json(res) if as_json else console.print(f"forward digest: {mp}")
+
+
+@scheduler_app.command("status")
+def scheduler_status_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show scheduler config, lock, heartbeat, launchd plist status and recent runs."""
+    from quantlab.paper.scheduler import scheduler_status
+
+    try:
+        res = scheduler_status(_state(ctx).store(), _paper_store(ctx))
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("scheduler status", exc)
+        return
+    _print_json(res) if as_json else console.print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
+
+
+@scheduler_app.command("doctor")
+def scheduler_doctor_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Run unattended-readiness checks (timezone, locks, data freshness, dirs, DB, disk)."""
+    from quantlab.paper.scheduler import scheduler_doctor
+
+    try:
+        res = scheduler_doctor(_state(ctx).store(), _paper_store(ctx))
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("scheduler doctor", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"scheduler doctor: ok={res['ok']} failed={res['n_failed']}/{res['n_checks']}")
+        for c in res["checks"]:
+            console.print(f"  [{'OK' if c['ok'] else c['severity']}] {c['check']} {c['detail']}")
+
+
+@scheduler_app.command("install")
+def scheduler_install_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True, "--dry-run/--apply"), label: str | None = typer.Option(None, "--label"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show launchd plist (default dry-run; never installs without explicit authorization)."""
+    from quantlab.paper.scheduler import install_scheduler
+
+    try:
+        res = install_scheduler(_state(ctx).store(), dry_run=dry_run, apply=not dry_run, label=label)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("scheduler install", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(res.get("plist_xml") or json.dumps(res, ensure_ascii=False, indent=2, default=str))
+
+
+@scheduler_app.command("uninstall")
+def scheduler_uninstall_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True, "--dry-run/--apply"), label: str | None = typer.Option(None, "--label"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Uninstall launchd plist (default dry-run; requires explicit authorization)."""
+    from quantlab.paper.scheduler import uninstall_scheduler
+
+    try:
+        res = uninstall_scheduler(_state(ctx).store(), dry_run=dry_run, apply=not dry_run, label=label)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("scheduler uninstall", exc)
+        return
+    _print_json(res) if as_json else console.print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
+
+
+@scheduler_app.command("log")
+def scheduler_log_cmd(ctx: typer.Context, lines: int = typer.Option(100, "--lines"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Query scheduler log tail."""
+    from quantlab.paper.scheduler import read_log_tail
+
+    res = {"lines": read_log_tail(_state(ctx).store(), lines=lines)}
+    _print_json(res) if as_json else console.print("\n".join(res["lines"]) or "(no scheduler log yet)")
+
+
+@scheduler_app.command("example")
+def scheduler_example_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Print manual cron example (owner-installed only)."""
+    from quantlab.paper.scheduler import install_cron_example, launchd_plist, plist_xml
+
+    store = _state(ctx).store()
+    res = {"cron_example": install_cron_example(), "launchd_plist_xml": plist_xml(launchd_plist(store))}
+    _print_json(res) if as_json else console.print(res["cron_example"] + "\n" + res["launchd_plist_xml"])
+
+
+@attribution_app.command("daily")
+def attribution_daily_cmd(ctx: typer.Context, account: str = typer.Option(..., "--account"), date: str | None = typer.Option(None, "--date"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Compute/store daily attribution for one account."""
+    from quantlab.paper.attribution import compute_attribution
+    from quantlab.paper.data import MarketData
+    from quantlab.paper.util import cst_now
+
+    try:
+        store = _state(ctx).store()
+        ps = _paper_store(ctx)
+        data = MarketData(store)
+        d = date or (ps.scalar("SELECT MAX(trading_date) FROM nav_history WHERE account_id=?", (account,)) or cst_now().date().isoformat())
+        res = compute_attribution(ps, data, account, d, persist=True)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("attribution daily", exc)
+        return
+    _print_json(res) if as_json else console.print({k: v for k, v in res.items() if k in ("account_id", "trading_date", "actual_daily_pnl", "components", "reconciliation", "top_contributors", "top_detractors", "anomalies")})
+
+
+@attribution_app.command("account")
+def attribution_account_cmd(ctx: typer.Context, account: str = typer.Option(..., "--account"), date: str | None = typer.Option(None, "--date"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show stored daily attribution history for an account."""
+    from quantlab.paper.attribution import attribution_for_account
+
+    try:
+        rows = attribution_for_account(_paper_store(ctx), account, date)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("attribution account", exc)
+        return
+    _print_json(rows) if as_json else console.print(f"attribution rows: {len(rows)}")
+
+
+@attribution_app.command("position")
+def attribution_position_cmd(ctx: typer.Context, account: str = typer.Option(..., "--account"), symbol: str = typer.Option(..., "--symbol"), date: str | None = typer.Option(None, "--date"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show attribution contributions for one symbol."""
+    from quantlab.paper.attribution import attribution_for_position
+
+    try:
+        rows = attribution_for_position(_paper_store(ctx), account, symbol, date)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("attribution position", exc)
+        return
+    _print_json(rows) if as_json else console.print(rows)
+
+
+@dashboard_app.command("paper")
+def dashboard_paper_cmd(
+    ctx: typer.Context,
+    mode: str = typer.Option("forward", "--mode"),
+    replay_label: str | None = typer.Option(None, "--replay-label"),
+    output: Path | None = typer.Option(None, "--output"),
+    as_of: str | None = typer.Option(None, "--as-of"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate the Phase 7 offline paper dashboard (formal forward data or DEMO-tagged replay)."""
+    from quantlab.paper.dashboard import generate_dashboard
+    from quantlab.paper.db import PaperStore
+    from quantlab.paper.protocol import default_paper_store
+
+    try:
+        store = _state(ctx).store()
+        if mode == "replay":
+            if not replay_label:
+                raise ValueError("--replay-label required for replay dashboard")
+            ps = PaperStore(Path(store.settings.artifacts_dir) / "paper" / "replay" / replay_label / "paper.sqlite")
+            res = generate_dashboard(ps, store, mode="HISTORICAL_REPLAY", output_path=output, as_of=as_of)
+        else:
+            ps = default_paper_store(store)
+            res = generate_dashboard(ps, store, mode="FORWARD_PAPER", output_path=output, as_of=as_of)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("dashboard paper", exc)
+        return
+    _print_json(res) if as_json else console.print(f"paper dashboard: {res['html']} ({res['n_accounts']} accounts, real_data={res['has_real_trading_data']})")
+
+
+@daily_app.command("replay")
+def daily_replay_cmd(
+    ctx: typer.Context,
+    start: str = typer.Option(..., "--start"),
+    end: str = typer.Option(..., "--end"),
+    label: str = typer.Option("replay", "--label"),
+    broker_model: str = typer.Option("THEORETICAL_OPEN", "--broker-model"),
+    no_signals: bool = typer.Option(False, "--no-signals"),
+    compare: bool = typer.Option(False, "--compare"),
+    strategy: str = typer.Option("low_amount_top30", "--strategy"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run isolated HISTORICAL_REPLAY (never touches forward ledger/production paper DB)."""
+    from quantlab.paper.replay import compare_replay_with_engine, run_replay
+
+    try:
+        store = _state(ctx).store()
+        res = run_replay(store, start=start, end=end, label=label, broker_model=broker_model, compute_signals=not no_signals)
+        cmp_res = compare_replay_with_engine(store, res, strategy_id=strategy) if compare else None
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("daily replay", exc)
+        return
+    out = {"summary": {k: v for k, v in res.items() if k != "days"}, "comparison": cmp_res.get("summary") if cmp_res else None}
+    _print_json(out) if as_json else console.print(f"replay {label}: {res['n_trading_days']} days {res['start']}..{res['end']} statuses={res['day_status_counts']}")
 
 
 __all__ = ["app"]

@@ -361,3 +361,24 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
 * Skills: `quant-autonomous-research` (unified) + `quant-gap-mining`, `quant-hypothesis-generation`,
   `quant-factor-discovery`, `quant-factor-deduplication`, `quant-research-critic`, `quant-alpha-library`,
   `quant-forward-observation`, `quant-research-digest`.
+
+
+## Phase 7 (paper trading & replication) quick reference
+
+* Docs: `docs/PHASE7_DESIGN.md`, `PHASE7_PROGRESS.md`, `PHASE7_ARCHITECTURE_AUDIT.md`, `PHASE7_RESULTS.md`,
+  `PHASE7_REVIEW.md`, `PHASE6_CORRECTIONS.md`, `PAPER_TRADING.md`, `PORTFOLIO_ACCOUNT.md`, `ORDER_MANAGEMENT.md`,
+  `PAPER_BROKER.md`, `DAILY_PIPELINE.md`, `DAILY_SCHEDULER.md`, `FORWARD_PROTOCOL_V3.md`,
+  `ACCOUNT_RECONCILIATION.md`, `RISK_MONITOR.md`, `DAILY_DASHBOARD.md`, `DISASTER_RECOVERY.md`, `DAILY_OPERATIONS.md`.
+* Code: `src/quantlab/paper/` (`account`, `positions`, `oms`, `broker`, `data`, `pipeline`, `signals`, `protocol`,
+  `track_a`, `risk`, `attribution`, `dashboard`, `scheduler`, `digest`, `replay`, `db`, `models`, `util`),
+  `src/quantlab/forward/protocol_v3.py`, `src/quantlab/phase6/residual_fixes.py`.
+* Commands: `uv run quantlab account init|list|show|positions|ledger|transactions|performance|reconcile`;
+  `orders list|show|rejected`; `trades list|export`; `daily plan|run|status|resume|audit|report|history|digest|replay`;
+  `scheduler status|doctor|install --dry-run|uninstall --dry-run|log|example`; `attribution daily|account|position`;
+  `dashboard paper`; `forward digest`; `forward generate --protocol v3`.
+* Existing 9 real 2026-12-29 TRUE_PROSPECTIVE predictions read-only imported into paper accounts; protocol frozen
+  2026-12-29 19:47 CST before 2026-12-30 open (continuous eligible). No broker/live orders/real money; no timers
+  installed. Real simulated fills and realized forward returns PENDING future data; historical replay/DEMO clearly
+  labelled and never counted as forward evidence.
+* Skills: `quant-daily-run`, `quant-paper-trading`, `quant-forward-observation`, `quant-account-analysis`,
+  `quant-risk-monitor`, `quant-daily-report`, `quant-trading-diagnosis`.
