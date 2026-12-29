@@ -8061,20 +8061,14 @@ def trades_export_cmd(ctx: typer.Context, account: str | None = typer.Option(Non
     _print_json(res) if as_json else console.print(f"trades exported: {len(rows)} -> {out}")
 
 
-def _daily_pipeline(ctx: typer.Context, mode: str, broker_model: str = "THEORETICAL_OPEN", isolated_db: str | None = None, compute_signals: bool = True):
-    from quantlab.paper.db import PaperStore
-    from quantlab.paper.pipeline import MODE_FORWARD, MODE_REPLAY, DailyPipeline, PipelineConfig
-    from quantlab.paper.protocol import default_paper_store
+def _daily_pipeline(ctx: typer.Context, mode: str, broker_model: str = "THEORETICAL_OPEN", isolated_db: str | None = None, compute_signals: bool = True, auto_update: bool = False):
+    from quantlab.operations.automation import build_pipeline
 
     store = _state(ctx).store()
-    m = MODE_FORWARD if mode == "forward" else MODE_REPLAY
-    if m == MODE_REPLAY:
-        if not isolated_db:
-            raise ValueError("replay mode requires --isolated-db PATH (never uses production paper DB)")
-        ps = PaperStore(isolated_db)
-    else:
-        ps = default_paper_store(store)
-    return DailyPipeline(store, paper_store=ps, mode=m, config=PipelineConfig(broker_model=broker_model, compute_signals=compute_signals))
+    return build_pipeline(
+        store, mode=mode, broker_model=broker_model, isolated_db=isolated_db,
+        auto_update=auto_update, compute_signals=compute_signals,
+    )
 
 
 @daily_app.command("plan")
@@ -8099,44 +8093,45 @@ def daily_run_cmd(
     broker_model: str = typer.Option("THEORETICAL_OPEN", "--broker-model"),
     isolated_db: str | None = typer.Option(None, "--isolated-db"),
     no_signals: bool = typer.Option(False, "--no-signals"),
+    no_update: bool = typer.Option(False, "--no-update", help="Disable automatic incremental data update (wait for existing warehouse data)."),
+    auto_update: bool = typer.Option(True, "--auto-update/--no-auto-update", help="Enable incremental stock/index/reference update when data is missing."),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Run (or resume) the 17-step daily trading pipeline (single-instance lock + heartbeat + log)."""
-    from quantlab.paper.scheduler import SingleInstanceLock, append_log, lock_path, write_heartbeat
+    """Run the full daily chain: market-time/trading-day check -> incremental data update -> readiness -> fills/settlement/reconciliation -> forward evaluation/signals/orders -> risk -> report -> dashboard -> audit.
+
+    Supports --date auto, --dry-run, --no-update, resume of unfinished runs and missed-day catch-up.
+    """
+    from quantlab.operations.automation import run_daily_automation, run_with_lock
 
     store = _state(ctx).store()
-    lock = None
-    if not dry_run:
-        lock = SingleInstanceLock(lock_path(store))
-        if not lock.acquire():
-            res = {"status": "DUPLICATE_SKIPPED", "reason": "another daily run holds the single-instance lock", "lock": str(lock_path(store))}
-            _print_json(res) if as_json else console.print(f"daily run SKIPPED: {res['reason']}")
-            return
-        write_heartbeat(store, run_id="pending", status="running", detail={"trigger": "cli_daily_run", "run_date": str(date), "mode": mode})
-        append_log(store, f"daily run start date={date} mode={mode}")
+    do_update = bool(auto_update and not no_update and mode == "forward")
+
+    def _run() -> dict[str, Any]:
+        return run_daily_automation(
+            store, run_date=date, mode=mode, dry_run=dry_run, catch_up=catch_up,
+            catch_up_from=catch_up_from, auto_catch_up=(str(date) == "auto"),
+            auto_update=do_update, broker_model=broker_model, isolated_db=isolated_db,
+            compute_signals=not no_signals, post_run=True,
+        )
+
     try:
-        pipe = _daily_pipeline(ctx, mode, broker_model=broker_model, isolated_db=isolated_db, compute_signals=not no_signals)
-        res = pipe.run(run_date=date, dry_run=dry_run, catch_up=catch_up, catch_up_from=catch_up_from)
-        if not dry_run:
-            write_heartbeat(store, run_id=res.get("run_id"), status=str(res.get("status")), detail={"trigger": "cli_daily_run", "run_date": str(date), "mode": mode})
-            append_log(store, f"daily run end run_id={res.get('run_id')} status={res.get('status')}")
+        if dry_run:
+            res = _run()
+        else:
+            res = run_with_lock(store, _run, trigger="cli_daily_run", detail={"run_date": str(date), "mode": mode, "auto_update": do_update})
     except Exception as exc:  # noqa: BLE001
-        if not dry_run:
-            write_heartbeat(store, run_id="error", status="failed", detail={"error": f"{type(exc).__name__}: {exc}", "run_date": str(date), "mode": mode})
-            append_log(store, f"daily run FAILED date={date} mode={mode} error={type(exc).__name__}: {exc}")
         _p35_error("daily run", exc)
         return
-    finally:
-        if lock is not None:
-            lock.release()
     if as_json:
         _print_json(res)
     elif dry_run:
         console.print(f"daily run DRY-RUN: {res['plan']}")
+    elif res.get("status") == "DUPLICATE_SKIPPED":
+        console.print(f"daily run SKIPPED: {res.get('reason')}")
     elif "results" in res:
-        console.print(f"daily catch-up: {res['status']} dates={res.get('dates')}")
+        console.print(f"daily catch-up: {res['status']} dates={res.get('dates')} remaining={res.get('remaining_days')}")
     else:
-        console.print(f"daily run {res['run_id']}: status={res['status']} mode={res['mode']} data_version={res.get('data_version')}")
+        console.print(f"daily run {res.get('run_id')}: status={res.get('status')} mode={res.get('mode')} data_version={res.get('data_version')}")
         for s in res.get("steps", []):
             console.print(f"  {s['step_no']:>2} {s['step_name']:<32} {s['status']:<24} {s.get('reason') or ''}")
 
@@ -8155,31 +8150,49 @@ def daily_status_cmd(ctx: typer.Context, run_id: str | None = typer.Option(None,
 @daily_app.command("resume")
 def daily_resume_cmd(ctx: typer.Context, run_id: str | None = typer.Option(None, "--run-id"), mode: str = typer.Option("forward", "--mode"), isolated_db: str | None = typer.Option(None, "--isolated-db"), as_json: bool = typer.Option(False, "--json")) -> None:
     """Resume a waiting/interrupted daily run (re-executes only non-completed steps)."""
+    from quantlab.operations.automation import run_daily_automation, run_with_lock
     from quantlab.paper.db import PaperStore
     from quantlab.paper.protocol import default_paper_store
-    from quantlab.paper.scheduler import SingleInstanceLock, append_log, lock_path, write_heartbeat
 
     store = _state(ctx).store()
-    lock = SingleInstanceLock(lock_path(store))
-    if not lock.acquire():
-        _print_json({"status": "DUPLICATE_SKIPPED", "reason": "another daily run holds the single-instance lock"}) if as_json else console.print("daily resume SKIPPED: another daily run holds the lock")
-        return
     try:
         ps = PaperStore(isolated_db) if isolated_db else default_paper_store(store)
         run = ps.fetchone("SELECT * FROM daily_runs WHERE run_id=?", (run_id,)) if run_id else None
+        if run is None and run_id is None:
+            rows = ps.fetchall("SELECT * FROM daily_runs WHERE status NOT IN ('COMPLETED','COMPLETED_WITH_WARNINGS','NO_TRADING_DAY') ORDER BY run_date DESC LIMIT 1")
+            run = rows[0] if rows else None
         if run is None:
             raise KeyError(f"run {run_id} not found")
-        write_heartbeat(store, run_id=str(run_id), status="running", detail={"trigger": "cli_daily_resume", "run_date": run["run_date"]})
-        pipe = _daily_pipeline(ctx, mode, isolated_db=isolated_db)
-        res = pipe.run(run_date=run["run_date"])
-        write_heartbeat(store, run_id=res.get("run_id"), status=str(res.get("status")), detail={"trigger": "cli_daily_resume"})
-        append_log(store, f"daily resume end run_id={res.get('run_id')} status={res.get('status')}")
+        res = run_with_lock(
+            store,
+            lambda: run_daily_automation(
+                store, run_date=run["run_date"], mode=mode, isolated_db=isolated_db,
+                auto_update=(mode == "forward"), post_run=True,
+            ),
+            trigger="cli_daily_resume", detail={"run_id": run["run_id"], "run_date": run["run_date"]},
+        )
     except Exception as exc:  # noqa: BLE001
         _p35_error("daily resume", exc)
         return
-    finally:
-        lock.release()
-    _print_json(res) if as_json else console.print(f"daily resume {res['run_id']}: status={res['status']}")
+    _print_json(res) if as_json else console.print(f"daily resume {res.get('run_id')}: status={res.get('status')}")
+
+
+@daily_app.command("doctor")
+def daily_doctor_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Pre-flight diagnostics: calendar, readiness, market time, paper DB, forward ledger, backups, scheduler."""
+    from quantlab.operations.automation import daily_doctor
+
+    try:
+        res = daily_doctor(_state(ctx).store())
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("daily doctor", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"daily doctor: ok={res['ok']} expected={res['expected_trading_date']} checks={res['n_checks']} failed={res['n_failed']}")
+        for c in res["checks"]:
+            console.print(f"  [{'OK' if c['ok'] else c['severity']}] {c['check']}: {str(c['detail'])[:160]}")
 
 
 @daily_app.command("audit")

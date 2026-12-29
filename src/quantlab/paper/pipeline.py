@@ -26,6 +26,12 @@ from pathlib import Path
 from typing import Any
 
 from quantlab.forward.observation import evaluate_forward
+from quantlab.operations.logs import bind_log_dir, get_logger, log_dir_for, set_current_trace
+from quantlab.operations.readiness import (
+    REQUIRED_INDEX_SYMBOLS,
+    assess_readiness,
+    run_incremental_update,
+)
 from quantlab.paper.account import AccountService
 from quantlab.paper.attribution import compute_attribution
 from quantlab.paper.broker import BrokerConfig
@@ -61,6 +67,7 @@ STEP_NAMES = [
 ]
 MODE_FORWARD = "FORWARD_PAPER"
 MODE_REPLAY = "HISTORICAL_REPLAY"
+MARKET_CLOSE_CHECK = dt.time(15, 5)
 
 
 @dataclass
@@ -73,6 +80,13 @@ class PipelineConfig:
     initial_capital: float = 1_000_000.0
     auto_update: bool = False  # caller-provided updater used only in FORWARD_PAPER
     compute_signals: bool = True
+    required_index_symbols: tuple[str, ...] = REQUIRED_INDEX_SYMBOLS
+    allow_before_close: bool = False
+    now_fn: Any = None
+    update_max_attempts: int = 3
+    update_base_delay_s: float = 1.0
+    update_max_delay_s: float = 30.0
+    update_sleep_fn: Any = None
 
 
 class DailyPipeline:
@@ -112,16 +126,67 @@ class DailyPipeline:
         self.broker_config = BrokerConfig(model=self.config.broker_model, delisted_haircut=self.config.delisted_haircut)
         self.oms = OMS(self.paper_store, self.svc, self.data, self.broker_config, order_expiry_trading_days=self.config.order_expiry_trading_days)
         self.first_signal_date = first_signal_date_for_protocol(self.protocol, self.data.calendar())
+        self.log = get_logger("daily_pipeline")
 
     # ------------------------------------------------------------------ helpers
     def _run_id(self, run_date: str) -> str:
         return f"day_{self.mode.lower()}_{run_date.replace('-', '')}"
 
     def _config_hash(self) -> str:
+        cfg = {k: v for k, v in self.config.__dict__.items() if not callable(v) and not isinstance(v, (list, dict))}
         return sha256_json({
-            "mode": self.mode, "config": self.config.__dict__,
+            "mode": self.mode, "config": cfg,
             "protocol": self.protocol.get("content_hash"),
         })
+
+    def _now_cst(self) -> dt.datetime:
+        if callable(self.config.now_fn):
+            val = self.config.now_fn()
+            if isinstance(val, dt.datetime):
+                return val.astimezone(dt.timezone(dt.timedelta(hours=8))) if val.tzinfo else val.replace(tzinfo=dt.timezone(dt.timedelta(hours=8)))
+        return cst_now()
+
+    def _market_time_check(self, day: dt.date) -> dict[str, Any]:
+        now_cst = self._now_cst()
+        is_today = day == now_cst.date()
+        after_close = now_cst.time() >= MARKET_CLOSE_CHECK
+        return {
+            "now_cst": now_cst.isoformat(),
+            "run_date": day.isoformat(),
+            "is_today_cst": is_today,
+            "market_close_cst": f"{day.isoformat()}T15:00:00+08:00",
+            "after_data_check_time_cst": after_close,
+            "before_close_blocked": bool(is_today and not after_close and not self.config.allow_before_close and self.mode == MODE_FORWARD),
+            "note": "exchange closes at 15:00 CST; data publication usually occurs later in the evening",
+        }
+
+    def _open_run_records(self, day: dt.date, calendar: list[dt.date]) -> dict[str, Any]:
+        rows = self.paper_store.fetchall("SELECT run_id, run_date, status FROM daily_runs WHERE mode=? ORDER BY run_date", (self.mode,))
+        completed = {"COMPLETED", "COMPLETED_WITH_WARNINGS", "NO_TRADING_DAY"}
+        unfinished = [r for r in rows if r["status"] not in completed and str(r["run_date"]) <= day.isoformat()]
+        last_ok = None
+        for r in rows:
+            if r["status"] in completed and r["run_date"] <= day.isoformat():
+                last_ok = dt.date.fromisoformat(str(r["run_date"])[:10])
+        if last_ok is not None:
+            start_after = last_ok
+        else:
+            eff = self.protocol.get("effective_from")
+            base = dt.date.fromisoformat(str(eff)[:10]) if eff else day
+            start_after = base - dt.timedelta(days=1)
+        missed = [d.isoformat() for d in calendar if start_after < d < day]
+        return {"unfinished_runs": unfinished, "last_completed_run_date": last_ok.isoformat() if last_ok else None, "missing_trading_days": missed}
+
+    def _readiness(self, day: dt.date) -> dict[str, Any]:
+        return assess_readiness(
+            self.store, day, now=self._now_cst(), required_index_symbols=tuple(self.config.required_index_symbols),
+            data_version=self.data_version,
+        )
+
+    def _core_ready(self, readiness: dict[str, Any]) -> bool:
+        ds = readiness.get("datasets", {})
+        return all(ds.get(k, {}).get("readiness_status") == "READY" for k in ("stock_bars", "index_bars", "trade_calendar"))
+
 
     def _dataset_freshness(self) -> dict[str, Any]:
         if getattr(self, "_freshness_cache", None) is not None:
@@ -220,6 +285,9 @@ class DailyPipeline:
                     every_n = int(self.svc.get_account(a["account_id"]).get("rebalance_every_n") or 5)
                     if is_signal_schedule_date(prev_day, self.first_signal_date, every_n, calendar):
                         due_accounts.append(a["account_id"])
+        readiness = self._readiness(day)
+        run_records = self._open_run_records(day, calendar)
+        mkt = self._market_time_check(day)
         return {
             "schema": "quantlab.paper_daily_plan.v1",
             "mode": self.mode,
@@ -229,7 +297,13 @@ class DailyPipeline:
             "next_trading_day": next_day.isoformat() if next_day else None,
             "timezone": "Asia/Shanghai (CST)",
             "data_latest": {k: latest.get(k) for k in ("stock_bars", "index_bars", "trade_calendar")},
-            "data_ready_for_date": bool(latest.get("stock_bars") and latest["stock_bars"] >= day.isoformat() and latest.get("index_bars") and latest["index_bars"] >= day.isoformat()),
+            "data_ready_for_date": self._core_ready(readiness),
+            "readiness": readiness,
+            "market_time_check": mkt,
+            "missing_trading_days": run_records["missing_trading_days"],
+            "unfinished_runs": run_records["unfinished_runs"],
+            "last_completed_run_date": run_records["last_completed_run_date"],
+            "auto_update": bool(self.config.auto_update and self.updater is not None),
             "rebalance_signal_date": prev_day.isoformat() if prev_day and is_signal_schedule_date(prev_day, self.first_signal_date, 5, calendar) else None,
             "due_accounts": due_accounts,
             "accounts": accounts,
@@ -288,12 +362,16 @@ class DailyPipeline:
         calendar = self.data.calendar()
         prev_day = self.data.prev_trading_day(day)
         next_day = self.data.next_trading_day(day)
+        trace_id = f"tr_{run_id}"
+        set_current_trace(trace_id)
+        bind_log_dir(log_dir_for(self.store))
         rc: dict[str, Any] = {
             "run_id": run_id, "run_date": day, "run_date_s": day_s, "mode": self.mode,
             "calendar": calendar, "prev_day": prev_day, "next_day": next_day,
             "processing_time": iso_ts(), "step_inputs": {},
-            "now_cst": cst_now(),
+            "now_cst": self._now_cst(), "trace_id": trace_id,
         }
+        self.log.info("run_started", trace_id=trace_id, run_id=run_id, run_date=day_s, mode=self.mode, stage="daily_run")
         outputs: dict[int, Any] = {}
         gate_closed = False
         final_status = "COMPLETED"
@@ -318,6 +396,13 @@ class DailyPipeline:
                 continue
             res = self._execute_step(run_id, no, fn, rc)
             outputs[no] = res
+            if res.get("status") != "already_completed":
+                self.log.info(
+                    "step_finished", trace_id=trace_id, run_id=run_id, run_date=day_s,
+                    step_no=no, step_name=STEP_NAMES[no - 1], status=res.get("status"),
+                    gate=res.get("gate"), error_code=res.get("error_code"), reason=res.get("reason"),
+                    elapsed_s=res.get("elapsed_s"), stage=(res.get("outputs") or {}).get("stage") or "daily_run",
+                )
             if res["status"] == "already_completed":
                 res_out = res.get("outputs") or {}
                 if res_out.get("status") == "NO_TRADING_DAY":
@@ -344,7 +429,7 @@ class DailyPipeline:
             final_status = "COMPLETED_WITH_ERRORS"
         if any(s == "COMPLETED_WITH_WARNINGS" for s in statuses) and final_status == "COMPLETED":
             final_status = "COMPLETED_WITH_WARNINGS"
-        last_wait = [s for s in steps if s["status"] in ("WAITING_FOR_DATA", "WAITING_FOR_ENTRY", "WAITING_FOR_EXIT", "PARTIALLY_EVALUATED")]
+        last_wait = [s for s in steps if s["status"] in ("WAITING_FOR_DATA", "WAITING_FOR_MARKET_CLOSE", "WAITING_FOR_ENTRY", "WAITING_FOR_EXIT", "PARTIALLY_EVALUATED")]
         if final_status not in ("NO_TRADING_DAY", "FAILED") and last_wait:
             final_status = last_wait[-1]["status"]
         with self.paper_store.transaction() as con:
@@ -360,9 +445,12 @@ class DailyPipeline:
                 ),
             )
         accounts = self.paper_store.fetchall("SELECT account_id, strategy_id, status, total_equity, nav, daily_pnl, available_cash, market_value FROM accounts ORDER BY account_id")
+        self.log.info("run_finished", trace_id=trace_id, run_id=run_id, run_date=day_s, status=final_status, stage="daily_run")
+        set_current_trace(None)
         return {
             "schema": "quantlab.paper_daily_run.v1",
             "run_id": run_id,
+            "trace_id": trace_id,
             "run_date": day_s,
             "mode": self.mode,
             "status": final_status,
@@ -380,6 +468,9 @@ class DailyPipeline:
     def _step1_calendar(self, rc: dict[str, Any]) -> dict[str, Any]:
         day = rc["run_date"]
         calendar = rc["calendar"]
+        now_cst = self._now_cst()
+        rc["now_cst"] = now_cst
+        rc["trace_id"] = rc.get("trace_id") or f"tr_{rc['run_id']}"
         if not calendar:
             return {"status": "FAILED", "gate": False, "error_code": "NO_CALENDAR", "reason": "trade_calendar is empty"}
         if day not in set(calendar):
@@ -389,14 +480,29 @@ class DailyPipeline:
                 "trading_date": day.isoformat(), "timezone": "Asia/Shanghai (CST)",
                 "processing_time_utc": rc["processing_time"],
                 "next_trading_day": (rc["next_day"].isoformat() if rc["next_day"] else None),
+                "market_time_check": self._market_time_check(day),
             }
-        return {
-            "status": "COMPLETED", "gate": True, "trading_date": day.isoformat(),
+        mkt = self._market_time_check(day)
+        records = self._open_run_records(day, calendar)
+        base = {
+            "trading_date": day.isoformat(),
             "previous_trading_day": rc["prev_day"].isoformat() if rc["prev_day"] else None,
             "next_trading_day": rc["next_day"].isoformat() if rc["next_day"] else None,
             "timezone": "Asia/Shanghai (CST)", "weekday": day.strftime("%A"),
             "processing_time_utc": rc["processing_time"],
+            "market_time_check": mkt,
+            "missing_trading_days": records["missing_trading_days"],
+            "unfinished_runs": records["unfinished_runs"],
+            "last_completed_run_date": records["last_completed_run_date"],
+            "stage": "daily_run",
         }
+        if mkt["before_close_blocked"]:
+            return {
+                "status": "WAITING_FOR_MARKET_CLOSE", "gate": False,
+                "reason": f"current CST time {now_cst.isoformat()} is before the 15:05 CST market-close data check; re-run after market close",
+                "retryable": True, **base,
+            }
+        return {"status": "COMPLETED", "gate": True, **base}
 
     def _step2_data_availability(self, rc: dict[str, Any]) -> dict[str, Any]:
         day = rc["run_date"]
@@ -408,37 +514,96 @@ class DailyPipeline:
             "index_bars": bool(index_latest and index_latest >= day.isoformat()),
         }
         freshness = self._dataset_freshness()
-        if not all(fresh.values()):
-            missing = [k for k, v in fresh.items() if not v]
+        readiness = self._readiness(day)
+        ready = all(fresh.values()) and self._core_ready(readiness)
+        common = {
+            "latest_dates": latest, "fresh": fresh, "dataset_freshness": freshness,
+            "readiness": readiness,
+            "exchange_close_time_cst": f"{day.isoformat()}T15:00:00+08:00",
+            "availability_note": "exchange close is NOT local publication time; warehouse readiness is checked per dataset",
+            "stage": "data_update",
+        }
+        if ready:
+            return {"status": "COMPLETED", "gate": True, **common}
+        missing = [k for k, v in fresh.items() if not v]
+        ds_status = {k: v.get("readiness_status") for k, v in readiness.get("datasets", {}).items()}
+        if self.mode == MODE_FORWARD and self.config.auto_update and self.updater is not None:
             return {
-                "status": "WAITING_FOR_DATA", "gate": False,
-                "reason": f"required data not yet available for {day.isoformat()}: {missing}; stock_latest={stock_latest}, index_latest={index_latest}",
-                "latest_dates": latest, "fresh": fresh, "dataset_freshness": freshness,
-                "exchange_close_time_cst": f"{day.isoformat()}T15:00:00+08:00",
-                "availability_note": "exchange close is NOT local publication time; warehouse availability is checked explicitly",
+                "status": "NEEDS_UPDATE", "gate": True, "retryable": True,
+                "reason": f"data not yet ready for {day.isoformat()}: stale={missing} readiness={ds_status}; auto update will run",
+                **common,
             }
         return {
-            "status": "COMPLETED", "gate": True, "latest_dates": latest, "fresh": fresh,
-            "dataset_freshness": freshness,
-            "exchange_close_time_cst": f"{day.isoformat()}T15:00:00+08:00",
-            "availability_note": "bars present in warehouse for run date; actual publication time may be later than 15:00 CST",
+            "status": "WAITING_FOR_DATA", "gate": False, "retryable": True,
+            "reason": f"required data not yet available for {day.isoformat()}: {missing}; stock_latest={stock_latest}, index_latest={index_latest}; readiness={ds_status}",
+            **common,
         }
 
     def _step3_incremental_update(self, rc: dict[str, Any]) -> dict[str, Any]:
         day = rc["run_date"]
-        latest = self.data.latest_dates()
+        day_s = day.isoformat()
         if self.mode == MODE_REPLAY:
             return {"status": "SKIPPED", "gate": True, "reason": "HISTORICAL_REPLAY uses existing warehouse snapshot; no network update"}
-        if latest.get("stock_bars") and latest["stock_bars"] >= day.isoformat():
-            return {"status": "SKIPPED_DATA_PRESENT", "gate": True, "reason": "required data already present; no update needed"}
+        readiness = self._readiness(day)
+        if self._core_ready(readiness):
+            return {"status": "SKIPPED_DATA_PRESENT", "gate": True, "reason": "required datasets ready; no update needed", "readiness": readiness, "stage": "data_update"}
         if not self.config.auto_update or self.updater is None:
             return {
-                "status": "WAITING_FOR_DATA", "gate": False,
-                "reason": "data missing for run date and auto update disabled; run `quantlab data sync` / `data update` manually or enable auto_update",
-                "latest_dates": latest,
+                "status": "WAITING_FOR_DATA", "gate": False, "retryable": True,
+                "reason": "data missing for run date and auto update disabled; run `quantlab data update` manually or enable auto-update",
+                "readiness": readiness, "stage": "data_update",
             }
-        res = self.updater(day)
-        return {"status": "COMPLETED", "gate": True, "update_result": res}
+        ds = readiness["datasets"]
+        needed: list[str] = []
+        if ds["stock_bars"]["readiness_status"] != "READY":
+            needed.append("stock_bars")
+        if ds["index_bars"]["readiness_status"] != "READY":
+            needed.append("index_bars")
+        if ds["trade_calendar"]["readiness_status"] != "READY":
+            needed.append("reference")
+        if ds.get("corporate_actions", {}).get("readiness_status") not in (None, "READY"):
+            needed.append("corporate_actions")
+        if not needed:
+            needed = ["stock_bars", "index_bars"]
+        updater = self.updater
+
+        def _up(d: dt.date, dataset: str) -> Any:
+            return _invoke_updater(updater, d, dataset)
+
+        update_result = run_incremental_update(
+            self.store, day, _up, datasets=tuple(needed), max_attempts=self.config.update_max_attempts,
+            base_delay_s=self.config.update_base_delay_s, max_delay_s=self.config.update_max_delay_s,
+            sleep_fn=self.config.update_sleep_fn,
+        )
+        # refresh in-memory data and data version after incremental writes
+        self.data.reset_caches()
+        self._freshness_cache = None
+        self.data_version = self.store.compute_data_version(record=False)
+        self.svc.data_version = self.data_version
+        readiness_after = self._readiness(day)
+        if self._core_ready(readiness_after):
+            return {
+                "status": "COMPLETED", "gate": True, "updated_datasets": needed,
+                "update_result": update_result, "readiness": readiness_after,
+                "data_version": self.data_version, "stage": "data_update",
+            }
+        non_retryable = any(
+            a.get("retryable") is False and a.get("status") == "failed"
+            for dsv in update_result.get("datasets", {}).values() for a in dsv.get("attempts", [])
+        )
+        after_status = {k: v.get("readiness_status") for k, v in readiness_after.get("datasets", {}).items()}
+        if non_retryable and not update_result.get("all_ok"):
+            return {
+                "status": "FAILED", "gate": False, "retryable": False, "error_code": "NON_RETRYABLE_UPDATE_ERROR",
+                "reason": "incremental update failed with a non-retryable error",
+                "update_result": update_result, "readiness": readiness_after, "stage": "data_update",
+            }
+        return {
+            "status": "WAITING_FOR_DATA", "gate": False, "retryable": True,
+            "reason": f"incremental update progressed but data still not ready for {day_s}: {after_status}; progress saved, retry resumes remaining datasets",
+            "updated_datasets": needed, "update_result": update_result,
+            "readiness": readiness_after, "data_version": self.data_version, "stage": "data_update",
+        }
 
     def _step4_data_quality(self, rc: dict[str, Any]) -> dict[str, Any]:
         day = rc["run_date"]
@@ -1089,6 +1254,17 @@ class DailyPipeline:
             "note": "audit re-runs reconciliation and duplicate checks without mutating state",
         }
 
+
+def _invoke_updater(updater: Any, day: dt.date, dataset: str) -> Any:
+    import inspect
+
+    try:
+        params = [p for p in inspect.signature(updater).parameters.values() if p.kind in (p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD)]
+        if len(params) >= 2:
+            return updater(day, dataset)
+    except (TypeError, ValueError):
+        pass
+    return updater(day)
 
 # ---------------------------------------------------------------------- reporting
 def build_daily_report(paper_store: PaperStore, data: MarketData, trading_date: str, mode: str = MODE_FORWARD) -> dict[str, Any]:

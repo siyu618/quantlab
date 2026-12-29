@@ -43,11 +43,18 @@ def test_readiness_per_dataset_not_max_date(tmp_path: Path) -> None:
     assert s["readiness_status"] == "READY"
     assert s["received_symbols"] == s["expected_symbols"] == 5
     assert s["invalid_rows"] == 0 and s["duplicate_rows"] == 0
-    # synthetic warehouse only has 000905 -> missing required indices is PARTIAL even though MAX date is current
     idx = rep["datasets"]["index_bars"]
-    assert idx["readiness_status"] == "PARTIAL"
-    assert set(idx["missing_symbols"]) == {"000300", "000852", "932000"}
-    assert rep["overall_status"] == "PARTIAL"
+    assert idx["readiness_status"] == "READY"
+    assert idx["missing_symbols"] == []
+    assert rep["overall_status"] == "READY"
+    # removing 3 required indices -> PARTIAL even though MAX(index_bars.date) is current and 000905 is present
+    for sym in ("000300", "000852", "932000"):
+        ip = store.standard_path("index_bars", partition_key_for("index_bars", symbol=sym))
+        write_parquet_atomic(pl.read_parquet(ip).head(0), ip)
+    rep_partial = assess_readiness(store, day, now=_now_after_cutoff(day))
+    assert rep_partial["datasets"]["index_bars"]["readiness_status"] == "PARTIAL"
+    assert set(rep_partial["datasets"]["index_bars"]["missing_symbols"]) == {"000300", "000852", "932000"}
+    assert rep_partial["overall_status"] == "PARTIAL"
     for key in ("expected_trading_date", "dataset_name", "latest_date", "expected_symbols", "received_symbols",
                 "missing_symbols", "suspended_symbols", "newly_listed_symbols", "delisted_symbols",
                 "invalid_rows", "duplicate_rows", "coverage_ratio", "provider", "ingested_at",

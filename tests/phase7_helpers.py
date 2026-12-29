@@ -61,6 +61,17 @@ class LongPortfolioSyntheticProvider(PortfolioSyntheticProvider):
         self.st_end = self.dates[100]
         self.susp_date = self.dates[30]
         self.index_symbol = "000905"
+        self.index_symbols = ["000300", "000905", "000852", "932000"]
+
+    def get_index_bars(self, symbol: str, start_date: dt.date, end_date: dt.date):
+        if symbol in self.index_symbols:
+            saved = self.index_symbol
+            self.index_symbol = symbol
+            try:
+                return super().get_index_bars(symbol, start_date, end_date)
+            finally:
+                self.index_symbol = saved
+        return super().get_index_bars(symbol, start_date, end_date)
 
 
 def seed_long_store(tmp_path: Path, n_days: int = 330) -> tuple[DataStore, LongPortfolioSyntheticProvider]:
@@ -69,7 +80,7 @@ def seed_long_store(tmp_path: Path, n_days: int = 330) -> tuple[DataStore, LongP
     prov = LongPortfolioSyntheticProvider(n_days)
     opts = SyncOptions(
         datasets=["stock_bars", "index_bars", "trade_calendar", "stock_dividends", "adj_factors", "st_status", "suspensions", "delistings", "limit_status", "stock_list"],
-        stock_symbols=prov.symbols, index_symbols=["000905"], start=prov.start, end=prov.end_date,
+        stock_symbols=prov.symbols, index_symbols=prov.index_symbols, start=prov.start, end=prov.end_date,
     )
     run_sync(store, prov, opts, today_fn=lambda: prov.today)
     return store, prov

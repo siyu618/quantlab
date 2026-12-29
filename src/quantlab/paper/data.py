@@ -353,6 +353,21 @@ class MarketData:
             return fnum(df["float_shares"].to_list()[0])
         return None
 
+    def reset_caches(self) -> None:
+        """Clear in-memory caches after an incremental warehouse update."""
+        self._calendar = None
+        self._delistings = None
+        self._cache = {}
+        self._frames = {}
+        self._bars = None
+        self._index_bars = None
+        self._ew_cache = {}
+        self._prior_cache = {}
+        self._latest_cache = None
+        self._industry_maps = None
+        self._day_cache = {}
+        self._index_day_cache = {}
+
     def latest_dates(self) -> dict[str, Any]:
         if self._latest_cache is not None:
             return dict(self._latest_cache)
