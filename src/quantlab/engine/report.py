@@ -208,7 +208,13 @@ def build_payload(
     conclusion = _conclusion_text(spec, headline, acceptance, rank_ic_table, qg, validation)
     baseline_name = headline.get("experiment", "baseline")
     data_quality = results.get("data_audit") or {}
-    universe_info = results.get("universe") or {}
+    universe_info = dict(results.get("universe") or {})
+    if results.get("universe_variants"):
+        universe_info["variant_universes"] = results.get("universe_variants")
+    if results.get("experiment_universes"):
+        universe_info["experiment_universes"] = results.get("experiment_universes")
+    universe_info.setdefault("reference_universe", "base_spec_universe")
+    universe_info.setdefault("universe_signature", (results.get("universe") or {}).get("universe_signature"))
     matched_summary: dict[str, Any] = {}
     for node_id, content in (results.get("matched_random") or {}).items():
         if not isinstance(content, dict):
@@ -285,7 +291,9 @@ def build_payload(
             "periods": exp_plan.get("periods"),
             "stats": exp_plan.get("stats"),
             "experiments": [
-                {"experiment_id": e["experiment_id"], "name": e["name"], "source": e["source"], "parameter": e.get("parameter"), "value": e.get("value"), "period": e["period"]}
+                {"experiment_id": e["experiment_id"], "name": e["name"], "source": e["source"], "parameter": e.get("parameter"), "value": e.get("value"), "period": e["period"],
+                 "universe_signature": (results.get("experiment_universes") or {}).get(e["experiment_id"], {}).get("universe_signature"),
+                 "reference_universe": (results.get("experiment_universes") or {}).get(e["experiment_id"], {}).get("reference_universe")}
                 for e in exp_plan.get("experiments", [])
             ],
             "unrun": exp_plan.get("unrun", []),

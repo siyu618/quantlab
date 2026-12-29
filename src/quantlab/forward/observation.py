@@ -1,0 +1,1077 @@
+"""Phase 6.0 real forward observation ledger (local simulation only; no broker, no orders).
+
+Separates prediction *authenticity* (immutable, derived from real timestamps) from
+*evaluation lifecycle* (append-only):
+
+* provenance / authenticity: ``TRUE_PROSPECTIVE`` | ``BACKFILLED`` | ``INVALID``
+* lifecycle: ``PENDING`` | ``EVALUATED`` | ``MISSED`` | ``INSUFFICIENT_DATA``
+* ``status`` is derived for convenience (INVALID > MISSED/INSUFFICIENT_DATA > EVALUATED >
+  TRUE_PROSPECTIVE/BACKFILLED) and never overwrites provenance or timestamps.
+
+Hard rules:
+* ``TRUE_PROSPECTIVE`` requires ``data_available_at <= generated_at < target_execution_time``,
+  ``data_cutoff == signal_date < target_execution_date`` and target = next trading day.
+* Write-once payload keyed by ``(strategy_id, strategy_version, target_execution_date)``;
+  identical regeneration is a no-op, differing content raises ``ForwardImmutabilityError``.
+* Evaluations are separate append-only files; realized execution / return never mutate
+  the prediction.
+* No simulated timestamps; stale data is reported as INSUFFICIENT_DATA with the real blocker.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import json
+import sqlite3
+from pathlib import Path
+from typing import Any
+
+import numpy as np
+import polars as pl
+
+from quantlab.errors import QuantlabError
+from quantlab.experiments.fingerprint import compute_implementation_fingerprint
+from quantlab.timeutil import now_iso, utc_now
+
+FORWARD_SCHEMA = "quantlab.forward_observation.v1"
+DB_REL = "forward"
+
+CST = dt.timezone(dt.timedelta(hours=8))
+MARKET_OPEN = dt.time(9, 30)
+MARKET_CLOSE = dt.time(15, 0)
+CLOSE_READY = dt.time(15, 5)
+
+UNIVERSE_DEFINITION = {
+    "markets": ["SH", "SZ"],
+    "exclude_st": True,
+    "st_mode": "research",
+    "exclude_suspended": True,
+    "exclude_zero_volume": True,
+    "min_listing_days": 250,
+    "st_note": "legacy SZSE ST coverage only; SH/BJ unknown kept in research mode",
+    "float_shares_overlay": "research/phase3_5/remediation/float_shares_remediated.parquet (estimated for delisted SH/SZ; never official)",
+}
+
+COST_MODEL = {
+    "commission_rate": 0.0003,
+    "min_commission_cny": 5.0,
+    "stamp_duty": "historical_sell_side",
+    "transfer_fee": "historical",
+    "slippage_bps": 5.0,
+    "note": "approximate equal-weight net return sensitivity; no broker/real orders",
+}
+
+EVALUATION_PROTOCOL = {
+    "entry": "target_execution_date open (next trading day open after signal close)",
+    "exit": "next trading day open (open-to-next-open evaluation horizon)",
+    "weighting": "equal_weight among priced target symbols",
+    "cost_application": "one-way buy + sell cost approximation on gross return",
+    "unpriced_policy": "missing entry/exit bar excluded and counted; all missing -> INSUFFICIENT_DATA",
+    "never_backfill_as_prospective": True,
+}
+
+STRATEGIES: list[dict[str, Any]] = [
+    {
+        "strategy_id": "theoretical_ew_market",
+        "strategy_version": "1.0.0",
+        "title": "Theoretical all-market equal-weight benchmark",
+        "kind": "theoretical_ew",
+        "factor_expression": "equal_weight(eligible_universe)",
+        "factor_version": "universe-v1",
+        "direction": "all",
+        "top_n": 0,
+        "selection": "all PIT-eligible stocks equal weight (theoretical, gross of costs; observation benchmark)",
+        "observation_only": True,
+    },
+    {
+        "strategy_id": "csi500_index",
+        "strategy_version": "1.0.0",
+        "title": "CSI 500 price index observation",
+        "kind": "index",
+        "index_symbol": "000905",
+        "factor_expression": "index_return(000905)",
+        "factor_version": "index-v1",
+        "direction": "n/a",
+        "top_n": 0,
+        "selection": "index level observation (not a tradable stock portfolio)",
+        "observation_only": True,
+    },
+    {
+        "strategy_id": "low_amount_top30",
+        "strategy_version": "1.0.0",
+        "title": "Low 20d average turnover amount Top30",
+        "kind": "factor_expression",
+        "factor_expression": "rolling_mean(amount, 20)",
+        "factor_version": "expression-v1",
+        "builtin_factor": "amount_mean_20",
+        "direction": "ascending",
+        "top_n": 30,
+        "selection": "lowest 20d mean amount, weekly signal, equal weight",
+        "observation_only": True,
+    },
+    {
+        "strategy_id": "min_float_market_cap_top30",
+        "strategy_version": "1.0.0",
+        "title": "Minimum float market cap Top30 (remediated float overlay)",
+        "kind": "factor_expression",
+        "factor_expression": "float_market_cap",
+        "factor_version": "expression-v1",
+        "builtin_factor": "float_market_cap",
+        "direction": "ascending",
+        "top_n": 30,
+        "selection": "smallest PIT float market cap using repaired/estimated delisted overlay; weekly, equal weight",
+        "observation_only": True,
+    },
+    {
+        "strategy_id": "low_volatility_top30",
+        "strategy_version": "1.0.0",
+        "title": "Low 20d realized volatility Top30",
+        "kind": "factor_expression",
+        "factor_expression": "rolling_std(daily_return, 20)",
+        "factor_version": "expression-v1",
+        "builtin_factor": "volatility_20",
+        "direction": "ascending",
+        "top_n": 30,
+        "selection": "lowest 20d realized volatility, weekly, equal weight",
+        "observation_only": True,
+    },
+    {
+        "strategy_id": "ivol_proxy_top30",
+        "strategy_version": "1.0.0",
+        "title": "Idiosyncratic volatility proxy Top30",
+        "kind": "factor_expression",
+        "factor_expression": "rolling_residual_std(daily_return, market_return, window=21)",
+        "factor_version": "expression-v1",
+        "direction": "ascending",
+        "top_n": 30,
+        "selection": "lowest 21d residual std vs equal-weight local market proxy, weekly, equal weight",
+        "observation_only": True,
+    },
+    {
+        "strategy_id": "max_lottery_low_top30",
+        "strategy_version": "1.0.0",
+        "title": "MAX lottery factor (low-MAX) Top30",
+        "kind": "factor_expression",
+        "factor_expression": "rolling_max(daily_return, 21)",
+        "factor_version": "expression-v1",
+        "direction": "ascending",
+        "top_n": 30,
+        "selection": "lowest 21d maximum daily return (avoid lottery-like stocks), weekly, equal weight",
+        "observation_only": True,
+    },
+    {
+        "strategy_id": "reversal20_negative_control",
+        "strategy_version": "1.0.0",
+        "title": "Traditional 20d reversal (negative control)",
+        "kind": "factor_expression",
+        "factor_expression": "negate(pct_change(close, 20))",
+        "factor_version": "expression-v1",
+        "builtin_factor": "reversal_20",
+        "direction": "descending",
+        "top_n": 30,
+        "selection": "largest 20d past decline (past losers), weekly, equal weight — pre-registered negative control",
+        "observation_only": True,
+    },
+    {
+        "strategy_id": "random_top30_seed20260101",
+        "strategy_version": "1.0.0",
+        "title": "Random Top30 (pre-registered seed 20260101)",
+        "kind": "random",
+        "factor_expression": "seeded_uniform(seed=20260101, key=signal_date)",
+        "factor_version": "random-v1",
+        "random_seed": 20260101,
+        "direction": "random",
+        "top_n": 30,
+        "selection": "uniform random 30 from PIT-eligible universe seeded by pre-registered seed 20260101",
+        "observation_only": True,
+    },
+]
+
+STRATEGY_BY_ID = {s["strategy_id"]: s for s in STRATEGIES}
+PROVENANCE_STATES = ("TRUE_PROSPECTIVE", "BACKFILLED", "INVALID")
+LIFECYCLE_STATES = ("PENDING", "EVALUATED", "MISSED", "INSUFFICIENT_DATA")
+
+
+class ForwardImmutabilityError(QuantlabError):
+    def __init__(self, message: str):
+        super().__init__(message)
+        self.code = "E_FORWARD_IMMUTABLE"
+
+
+def forward_root(store: Any) -> Path:
+    root = Path(store.settings.artifacts_dir) / DB_REL
+    root.mkdir(parents=True, exist_ok=True)
+    return root
+
+
+def _db(store: Any) -> sqlite3.Connection:
+    con = sqlite3.connect(str(forward_root(store) / "forward.sqlite"), timeout=30.0)
+    con.row_factory = sqlite3.Row
+    con.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS strategies (
+            strategy_id TEXT NOT NULL,
+            strategy_version TEXT NOT NULL,
+            content_hash TEXT NOT NULL,
+            payload_json TEXT NOT NULL,
+            registered_at TEXT NOT NULL,
+            PRIMARY KEY (strategy_id, strategy_version)
+        );
+        CREATE TABLE IF NOT EXISTS observations (
+            observation_id TEXT PRIMARY KEY,
+            strategy_id TEXT NOT NULL,
+            strategy_version TEXT NOT NULL,
+            signal_date TEXT NOT NULL,
+            target_execution_date TEXT NOT NULL,
+            generated_at TEXT NOT NULL,
+            data_available_at TEXT NOT NULL,
+            data_cutoff TEXT NOT NULL,
+            target_execution_time TEXT NOT NULL,
+            provenance TEXT NOT NULL,
+            lifecycle_status TEXT NOT NULL,
+            immutable_prediction_hash TEXT NOT NULL,
+            source_data_hash TEXT NOT NULL,
+            source_code_hash TEXT NOT NULL,
+            payload_path TEXT NOT NULL,
+            insufficient_reason TEXT,
+            created_at TEXT NOT NULL,
+            UNIQUE (strategy_id, strategy_version, target_execution_date)
+        );
+        CREATE TABLE IF NOT EXISTS evaluations (
+            evaluation_id TEXT PRIMARY KEY,
+            observation_id TEXT NOT NULL,
+            evaluated_at TEXT NOT NULL,
+            status TEXT NOT NULL,
+            realized_return REAL,
+            payload_path TEXT NOT NULL,
+            UNIQUE (observation_id)
+        );
+        CREATE TABLE IF NOT EXISTS events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            ts TEXT NOT NULL,
+            event TEXT NOT NULL,
+            observation_id TEXT,
+            detail_json TEXT
+        );
+        """
+    )
+    return con
+
+
+def _write_json(path: Path, payload: Any) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, default=str), encoding="utf-8")
+    tmp.replace(path)
+
+
+def _write_once(path: Path, payload: dict[str, Any]) -> str:
+    if path.exists():
+        old = json.loads(path.read_text(encoding="utf-8"))
+        if json.dumps(old, ensure_ascii=False, sort_keys=True, default=str) == json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str):
+            return "already_identical"
+        raise ForwardImmutabilityError(f"refusing to overwrite immutable forward file {path}: content differs")
+    _write_json(path, payload)
+    return "written"
+
+
+def _canonical_hash(payload: Any) -> str:
+    blob = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(blob.encode("utf-8")).hexdigest()
+
+
+PREDICTION_HASH_KEYS = (
+    "schema", "observation_id", "strategy_id", "strategy_version", "signal_date",
+    "target_execution_date", "data_available_at", "data_cutoff", "target_execution_time",
+    "target_symbols", "target_weights", "target_scores", "expected_cost",
+    "execution_rules", "source_data_hash", "source_code_hash",
+    "strategy_content_hash", "universe_definition", "evaluation_protocol",
+    "generated_at", "provenance",
+)
+
+
+def immutable_prediction_hash(payload: dict[str, Any]) -> str:
+    return _canonical_hash({k: payload.get(k) for k in PREDICTION_HASH_KEYS})
+
+
+def _parse_dt(value: str | dt.datetime | None) -> dt.datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, dt.datetime):
+        return value if value.tzinfo else value.replace(tzinfo=dt.UTC)
+    try:
+        t = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        return t if t.tzinfo else t.replace(tzinfo=dt.UTC)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _cst(day: dt.date, t: dt.time) -> dt.datetime:
+    return dt.datetime.combine(day, t, tzinfo=CST)
+
+
+def _iso(t: dt.datetime) -> str:
+    return t.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _calendar(store: Any) -> list[dt.date]:
+    cal = store.read_dataset("trade_calendar")
+    if cal.height == 0:
+        return []
+    return sorted(d for d in cal["trade_date"].to_list() if isinstance(d, dt.date))
+
+
+def _next_trading_day(calendar: list[dt.date], day: dt.date) -> dt.date:
+    for d in calendar:
+        if d > day:
+            return d
+    nxt = day + dt.timedelta(days=1)
+    while nxt.weekday() >= 5:
+        nxt += dt.timedelta(days=1)
+    return nxt
+
+
+def expected_latest_closed_day(store: Any, now: dt.datetime | None = None) -> dt.date | None:
+    cal = _calendar(store)
+    if not cal:
+        return None
+    now = now or utc_now()
+    now_cst = now.astimezone(CST)
+    today = now_cst.date()
+    cands = [d for d in cal if d < today]
+    if today in set(cal) and now_cst.time() >= CLOSE_READY:
+        cands.append(today)
+    return max(cands) if cands else None
+
+
+def _latest_bar_date(store: Any) -> dt.date | None:
+    bars = store.read_dataset("stock_bars")
+    if bars.height == 0:
+        return None
+    m = bars.select(pl.col("date").max()).item()
+    return m if isinstance(m, dt.date) else None
+
+
+def init_forward(store: Any) -> dict[str, Any]:
+    root = forward_root(store)
+    for sub in ("strategies", "predictions", "evaluations", "reports"):
+        (root / sub).mkdir(parents=True, exist_ok=True)
+    con = _db(store)
+    con.close()
+    manifest = {
+        "schema": "quantlab.forward_manifest.v1",
+        "created_at": now_iso(),
+        "mode": "local_simulation_only_no_broker_no_orders_no_external_scheduler",
+        "hard_rules": [
+            "TRUE_PROSPECTIVE requires data_available_at <= generated_at < target_execution_time and data_cutoff == signal_date < target date (next trading day).",
+            "Predictions are write-once; different content raises, identical regeneration is a no-op.",
+            "Realized execution and return are appended in separate evaluation files; provenance/timestamps never overwritten.",
+            "No simulated timestamps, no historical replay labelled prospective, no broker/live orders.",
+        ],
+        "strategies": [s["strategy_id"] for s in STRATEGIES],
+    }
+    _write_json(root / "manifest.json", manifest)
+    return {"root": str(root), "manifest": str(root / "manifest.json"), "strategies": [s["strategy_id"] for s in STRATEGIES], "db": str(root / "forward.sqlite")}
+
+
+def register_strategies(store: Any, *, strategy_ids: list[str] | None = None) -> dict[str, Any]:
+    """Freeze strategy definitions (immutable per strategy_id + version)."""
+    init_forward(store)
+    root = forward_root(store)
+    con = _db(store)
+    fp = compute_implementation_fingerprint()
+    data_version = store.compute_data_version(record=False)
+    results = []
+    for s in STRATEGIES:
+        if strategy_ids and s["strategy_id"] not in strategy_ids:
+            continue
+        payload = {
+            "schema": "quantlab.forward_strategy.v1",
+            "strategy_id": s["strategy_id"],
+            "strategy_version": s["strategy_version"],
+            "title": s["title"],
+            "kind": s["kind"],
+            "factor_expression": s["factor_expression"],
+            "factor_version": s["factor_version"],
+            "builtin_factor": s.get("builtin_factor"),
+            "random_seed": s.get("random_seed"),
+            "direction": s["direction"],
+            "top_n": s["top_n"],
+            "selection": s["selection"],
+            "observation_only": True,
+            "model_version": "phase6-forward-v1",
+            "universe_definition": UNIVERSE_DEFINITION,
+            "cost_model": COST_MODEL,
+            "evaluation_protocol": EVALUATION_PROTOCOL,
+            "data_cutoff": "latest closed trading day in warehouse at generation time",
+            "observation_start": "first target executed after registration (real generation timestamp only)",
+            "code_fingerprint": fp.fingerprint,
+            "git_commit": fp.git_commit,
+            "data_version_at_registration": data_version,
+            "source_code_hash": fp.fingerprint,
+            "registered_at": now_iso(),
+        }
+        chash = _canonical_hash({k: v for k, v in payload.items() if k != "registered_at"})
+        payload["strategy_content_hash"] = chash
+        path = root / "strategies" / f"{s['strategy_id']}__v{s['strategy_version']}.json"
+        existing = con.execute(
+            "SELECT content_hash, payload_json FROM strategies WHERE strategy_id=? AND strategy_version=?",
+            (s["strategy_id"], s["strategy_version"]),
+        ).fetchone()
+        if existing is not None:
+            if existing["content_hash"] != chash:
+                con.close()
+                raise ForwardImmutabilityError(
+                    f"strategy {s['strategy_id']} v{s['strategy_version']} already registered with different content; bump strategy_version"
+                )
+            results.append({"strategy_id": s["strategy_id"], "version": s["strategy_version"], "status": "already_identical", "content_hash": chash})
+            continue
+        if path.exists():
+            old = json.loads(path.read_text(encoding="utf-8"))
+            if old.get("strategy_content_hash") != chash:
+                con.close()
+                raise ForwardImmutabilityError(f"strategy file {path} exists with different content")
+        _write_once(path, payload)
+        con.execute(
+            "INSERT INTO strategies (strategy_id, strategy_version, content_hash, payload_json, registered_at) VALUES (?,?,?,?,?)",
+            (s["strategy_id"], s["strategy_version"], chash, json.dumps(payload, sort_keys=True, default=str), payload["registered_at"]),
+        )
+        results.append({"strategy_id": s["strategy_id"], "version": s["strategy_version"], "status": "registered", "content_hash": chash})
+    con.commit()
+    con.close()
+    return {"root": str(root), "n_registered": len(results), "strategies": results}
+
+
+def _load_strategy(store: Any, strategy_id: str, version: str) -> dict[str, Any]:
+    con = _db(store)
+    row = con.execute(
+        "SELECT payload_json FROM strategies WHERE strategy_id=? AND strategy_version=?", (strategy_id, version)
+    ).fetchone()
+    con.close()
+    if row is None:
+        raise QuantlabError(f"forward strategy {strategy_id} v{version} not registered; run forward register")
+    return json.loads(row["payload_json"])
+
+
+def _factor_matrix(panel: Any, strategy: dict[str, Any]) -> np.ndarray:
+    """Evaluate the frozen factor expression on the loaded panel (last row used)."""
+    from quantlab.engine.expressions import evaluate_dense, parse_expression
+
+    kind = strategy["kind"]
+    if kind == "theoretical_ew":
+        return np.ones((panel.n_days, panel.n_syms), dtype=np.float64)
+    if kind == "index":
+        return np.ones((panel.n_days, panel.n_syms), dtype=np.float64)
+    if kind == "random":
+        # random selection handled separately; return dummy finite values
+        return np.ones((panel.n_days, panel.n_syms), dtype=np.float64)
+    if kind == "factor_expression":
+        bf = strategy.get("builtin_factor")
+        if bf and strategy.get("factor_expression") in ("float_market_cap", "amount_mean_20", "volatility_20", "reversal_20"):
+            from quantlab.engine.expressions import EvalContext
+
+            ctx = EvalContext(panel)
+            return np.asarray(ctx.existing_factor(bf), dtype=np.float64)
+        ast = parse_expression(str(strategy["factor_expression"]))
+        return np.asarray(evaluate_dense(ast, panel), dtype=np.float64)
+    raise QuantlabError(f"unknown forward strategy kind {kind!r}")
+
+
+def _select_symbols(
+    strategy: dict[str, Any], values: np.ndarray, eligible: np.ndarray, symbols: list[str], signal_date: dt.date
+) -> tuple[list[str], dict[str, float], dict[str, float]]:
+    idx = np.flatnonzero(eligible)
+    kind = strategy["kind"]
+    n = int(strategy.get("top_n") or 0)
+    if kind in ("theoretical_ew",):
+        chosen = idx
+        w = 1.0 / max(len(chosen), 1)
+        return [symbols[i] for i in chosen], {symbols[i]: w for i in chosen}, {symbols[i]: float(values[i]) for i in chosen}
+    if kind == "index":
+        return [], {}, {}
+    if kind == "random":
+        seed = int(strategy.get("random_seed", 20260101))
+        ss = np.random.SeedSequence([seed & 0xFFFFFFFF, int(signal_date.toordinal())])
+        rng = np.random.Generator(np.random.PCG64(ss))
+        perm = rng.permutation(len(idx))
+        chosen = idx[perm[: min(n, len(idx))]]
+        w = 1.0 / max(len(chosen), 1)
+        return [symbols[i] for i in chosen], {symbols[i]: w for i in chosen}, {symbols[i]: float(perm[j]) for j, i in enumerate(chosen)}
+    # factor selection
+    vals = values[idx]
+    ok = np.isfinite(vals) & (vals != 0 if strategy.get("direction") != "all" else True)
+    # for factor expressions, zero values may be legitimate (e.g. zero vol) -> only require finite
+    ok = np.isfinite(vals)
+    cand_idx = idx[ok]
+    if cand_idx.size == 0:
+        return [], {}, {}
+    desc = str(strategy.get("direction", "ascending")).lower() == "descending"
+    # deterministic tie-break by symbol lexicographic (sort by symbol first)
+    sym_order = sorted(range(len(cand_idx)), key=lambda j: symbols[int(cand_idx[j])])
+    cand_sorted = np.array([cand_idx[j] for j in sym_order], dtype=np.int64)
+    vals_sorted = values[cand_sorted]
+    order = np.argsort(-vals_sorted if desc else vals_sorted, kind="mergesort")
+    chosen = cand_sorted[order[: min(n, len(order))]] if n > 0 else cand_sorted
+    w = 1.0 / max(len(chosen), 1)
+    return [symbols[i] for i in chosen], {symbols[i]: w for i in chosen}, {symbols[i]: float(values[i]) for i in chosen}
+
+
+def _classify_provenance(
+    generated_at: dt.datetime,
+    data_available_at: dt.datetime,
+    target_execution_time: dt.datetime,
+    signal_date: dt.date,
+    data_cutoff: dt.date,
+    target_date: dt.date,
+    next_trading_day: dt.date,
+    has_weights: bool,
+    weights_valid: bool,
+) -> tuple[str, list[str]]:
+    reasons: list[str] = []
+    if signal_date != data_cutoff:
+        reasons.append("signal_date != data_cutoff")
+    if data_cutoff > signal_date:
+        reasons.append("data_cutoff after signal date")
+    if target_date != next_trading_day or target_date <= signal_date:
+        reasons.append("target date is not the next legal trading day after signal date")
+    if generated_at < data_available_at:
+        reasons.append("generated_at before data availability (future data risk)")
+    if not has_weights and not weights_valid:
+        reasons.append("empty/invalid weights")
+    if reasons:
+        return "INVALID", reasons
+    if generated_at < target_execution_time and signal_date <= data_cutoff:
+        return "TRUE_PROSPECTIVE", []
+    return "BACKFILLED", ["generated_at after target_execution_time (post-target backfill, never prospective)"]
+
+
+def _target_open_dt(day: dt.date) -> dt.datetime:
+    return _cst(day, MARKET_OPEN)
+
+
+def _data_available_dt(cutoff: dt.date) -> dt.datetime:
+    return _cst(cutoff, MARKET_CLOSE)
+
+
+def generate_forward(
+    store: Any,
+    *,
+    strategy_ids: list[str] | None = None,
+    signal_date: dt.date | str | None = None,
+    now: dt.datetime | None = None,
+    mode: str = "latest",
+) -> dict[str, Any]:
+    """Generate immutable next-open observation predictions from the latest closed data.
+
+    ``signal_date`` defaults to the latest stock bar date.  Provenance is derived
+    from the real ``now`` timestamp (never simulated in CLI); a prediction generated
+    after the target open is stored honestly as BACKFILLED.  Stale warehouse data
+    is reported as INSUFFICIENT_DATA (never fabricated as current).
+    """
+    from quantlab.engine.executor import OVERLAY_REL
+    from quantlab.experiments.low_liquidity_research import load_research_panel
+
+    init_forward(store)
+    con = _db(store)
+    n_strat = con.execute("SELECT COUNT(*) FROM strategies").fetchone()[0]
+    if n_strat == 0:
+        con.close()
+        raise QuantlabError("no forward strategies registered; run `quantlab forward register` first")
+
+    generated_at = (now or utc_now()).astimezone(dt.UTC)
+    calendar = _calendar(store)
+    latest_bar = _latest_bar_date(store)
+    if latest_bar is None:
+        return {"status": "INSUFFICIENT_DATA", "blocker": "warehouse has no stock bars", "created": 0}
+    sig_date = dt.date.fromisoformat(str(signal_date)) if signal_date else latest_bar
+    target_date = _next_trading_day(calendar, sig_date)
+    data_available_at = _data_available_dt(sig_date)
+    target_execution_time = _target_open_dt(target_date)
+    expected_latest = expected_latest_closed_day(store, generated_at)
+    stale = expected_latest is not None and sig_date < expected_latest
+
+    fp = compute_implementation_fingerprint()
+    data_version = store.compute_data_version(record=False)
+
+    # load panel once around signal_date
+    overlay = None
+    op = Path(store.settings.artifacts_dir) / OVERLAY_REL
+    if op.exists():
+        overlay = pl.read_parquet(op)
+    panel = load_research_panel(
+        store,
+        start_date=sig_date,
+        end_date=sig_date,
+        warmup_calendar_days=400,
+        label_buffer_days=20,
+        float_shares_overlay=overlay,
+    )
+    row = panel.date_row(sig_date)
+    if row is None:
+        return {"status": "INSUFFICIENT_DATA", "blocker": f"signal date {sig_date} not in calendar", "created": 0}
+    eligible = panel.eligibility(st_source="legacy", min_listing_days=250, exclude_st=True, require_tradable=True)[row]
+    symbols = list(panel.symbols)
+    ids = strategy_ids or [s["strategy_id"] for s in STRATEGIES]
+    out_records = []
+    n_true = n_back = n_invalid = n_insufficient = n_identical = 0
+    for sid in ids:
+        if sid not in STRATEGY_BY_ID:
+            raise QuantlabError(f"unknown forward strategy {sid!r}")
+        sdef = STRATEGY_BY_ID[sid]
+        version = sdef["strategy_version"]
+        strat = _load_strategy(store, sid, version)
+        values = _factor_matrix(panel, strat)[row]
+        target_symbols, target_weights, target_scores = _select_symbols(strat, values, eligible, symbols, sig_date)
+        has_weights = bool(target_weights) or strat["kind"] == "index"
+        weights_valid = (not target_weights) or abs(sum(target_weights.values()) - 1.0) <= 1e-6
+        if strat["kind"] == "theoretical_ew" and target_weights:
+            weights_valid = abs(sum(target_weights.values()) - 1.0) <= 1e-6
+        prov, reasons = _classify_provenance(
+            generated_at, data_available_at, target_execution_time, sig_date, sig_date, target_date,
+            _next_trading_day(calendar, sig_date), has_weights, weights_valid,
+        )
+        # explicit insufficient-data lifecycle for stale warehouse data (kept separate from provenance)
+        insufficient_reason = None
+        lifecycle = "PENDING"
+        if stale:
+            lifecycle = "INSUFFICIENT_DATA"
+            insufficient_reason = (
+                f"warehouse latest bar {sig_date} is older than latest closed trading day {expected_latest}; "
+                "attempted incremental data update is tracked in docs/PHASE6_PROGRESS.md; no fake prospective record"
+            )
+        if not has_weights:
+            lifecycle = "INSUFFICIENT_DATA"
+            insufficient_reason = "no target symbols/weights available at signal date"
+        obs_id = hashlib.sha256(f"{sid}|{version}|{target_date.isoformat()}".encode()).hexdigest()[:16]
+        expected_cost_rate = 0.0 if strat["kind"] in ("index", "theoretical_ew") else round(0.0003 + 0.0005 + 0.00025 + 0.00001, 6)
+        payload = {
+            "schema": FORWARD_SCHEMA,
+            "observation_id": obs_id,
+            "strategy_id": sid,
+            "strategy_version": version,
+            "strategy_content_hash": strat["strategy_content_hash"],
+            "generated_at": _iso(generated_at),
+            "data_available_at": _iso(data_available_at),
+            "data_cutoff": sig_date.isoformat(),
+            "signal_date": sig_date.isoformat(),
+            "target_execution_date": target_date.isoformat(),
+            "target_execution_time": _iso(target_execution_time),
+            "target_symbols": target_symbols,
+            "target_weights": target_weights,
+            "target_scores": target_scores,
+            "n_eligible": int(eligible.sum()),
+            "eligible_symbols_sha256": hashlib.sha256(",".join(sorted(symbols[i] for i in np.flatnonzero(eligible))).encode()).hexdigest(),
+            "expected_cost": {"one_way_rate": expected_cost_rate, "model": COST_MODEL, "estimated_cost_ratio": expected_cost_rate * 2 if expected_cost_rate else 0.0, "note": "approximate; index/theoretical EW gross"},
+            "execution_rules": {
+                "price": "next_open", "entry_time": _iso(target_execution_time),
+                "lot_size": 100, "board_lot_rules": True, "t_plus_one": True,
+                "long_only": True, "leverage": "none", "slippage_bps": 5.0,
+            },
+            "source_data_hash": data_version,
+            "source_code_hash": fp.fingerprint,
+            "git_commit": fp.git_commit,
+            "provenance": prov,
+            "provenance_reasons": reasons,
+            "lifecycle_status": lifecycle,
+            "insufficient_reason": insufficient_reason,
+            "universe_definition": UNIVERSE_DEFINITION,
+            "evaluation_protocol": EVALUATION_PROTOCOL,
+            "observation_only": True,
+            "no_broker_no_orders": True,
+            "realized_execution": None,
+            "realized_return": None,
+        }
+        payload["immutable_prediction_hash"] = immutable_prediction_hash(payload)
+        # write-once: check existing key
+        path = forward_root(store) / "predictions" / sid / f"{obs_id}.json"
+        existing = con.execute(
+            "SELECT immutable_prediction_hash, payload_path FROM observations WHERE strategy_id=? AND strategy_version=? AND target_execution_date=?",
+            (sid, version, target_date.isoformat()),
+        ).fetchone()
+        if existing is not None:
+            if existing["immutable_prediction_hash"] != payload["immutable_prediction_hash"]:
+                con.close()
+                raise ForwardImmutabilityError(
+                    f"conflicting forward prediction for {sid} v{version} target {target_date}: "
+                    f"existing hash {existing['immutable_prediction_hash']} != new {payload['immutable_prediction_hash']}"
+                )
+            n_identical += 1
+            out_records.append({"strategy_id": sid, "observation_id": obs_id, "status": "already_identical", "provenance": prov, "lifecycle_status": lifecycle})
+            continue
+        _write_once(path, payload)
+        con.execute(
+            """INSERT INTO observations (observation_id, strategy_id, strategy_version, signal_date,
+               target_execution_date, generated_at, data_available_at, data_cutoff, target_execution_time,
+               provenance, lifecycle_status, immutable_prediction_hash, source_data_hash, source_code_hash,
+               payload_path, insufficient_reason, created_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+            (
+                obs_id, sid, version, sig_date.isoformat(), target_date.isoformat(), payload["generated_at"],
+                payload["data_available_at"], payload["data_cutoff"], payload["target_execution_time"],
+                prov, lifecycle, payload["immutable_prediction_hash"], data_version, fp.fingerprint,
+                str(path), insufficient_reason, now_iso(),
+            ),
+        )
+        con.execute(
+            "INSERT INTO events (ts, event, observation_id, detail_json) VALUES (?,?,?,?)",
+            (now_iso(), "prediction_written", obs_id, json.dumps({"provenance": prov, "lifecycle": lifecycle}, default=str)),
+        )
+        con.commit()
+        if prov == "TRUE_PROSPECTIVE":
+            n_true += 1
+        elif prov == "BACKFILLED":
+            n_back += 1
+        else:
+            n_invalid += 1
+        if lifecycle == "INSUFFICIENT_DATA":
+            n_insufficient += 1
+        out_records.append({"strategy_id": sid, "observation_id": obs_id, "status": "written", "provenance": prov, "lifecycle_status": lifecycle})
+    con.close()
+    summary_status = "INSUFFICIENT_DATA" if stale else ("OK" if n_invalid == 0 else "PARTIAL_INVALID")
+    result = {
+        "status": summary_status,
+        "signal_date": sig_date.isoformat(),
+        "target_execution_date": target_date.isoformat(),
+        "target_execution_time": _iso(target_execution_time),
+        "generated_at": _iso(generated_at),
+        "data_cutoff": sig_date.isoformat(),
+        "data_available_at": _iso(data_available_at),
+        "expected_latest_closed_trading_day": expected_latest.isoformat() if expected_latest else None,
+        "stale_data": stale,
+        "blocker": (
+            f"warehouse latest bar {sig_date} < expected latest closed trading day {expected_latest}; update data before true prospective generation"
+            if stale else None
+        ),
+        "created": len(out_records) - n_identical,
+        "already_identical": n_identical,
+        "n_true_prospective": n_true,
+        "n_backfilled": n_back,
+        "n_invalid": n_invalid,
+        "n_insufficient_data": n_insufficient,
+        "true_prospective_requires": f"generated_at < {_iso(target_execution_time)} and data_cutoff == signal_date == latest closed bar",
+        "records": out_records,
+    }
+    _write_json(forward_root(store) / "reports" / f"generate_{sig_date.isoformat()}.json", result)
+    return result
+
+
+def _price_open(store: Any, symbols: list[str], day: dt.date, *, index_symbol: str | None = None) -> dict[str, float]:
+    if index_symbol:
+        df = store.read_dataset("index_bars", start=day, end=day)
+        if df.height == 0:
+            return {}
+        d = df.filter((pl.col("symbol") == index_symbol) & (pl.col("date") == day))
+        if d.height == 0:
+            return {}
+        v = d["open"].to_list()[0]
+        return {index_symbol: float(v)} if v is not None and np.isfinite(float(v)) and float(v) > 0 else {}
+    if not symbols:
+        return {}
+    df = store.read_dataset("stock_bars", start=day, end=day)
+    if df.height == 0:
+        return {}
+    sub = df.filter((pl.col("date") == day) & pl.col("symbol").is_in(symbols))
+    out: dict[str, float] = {}
+    for r in sub.select("symbol", "open").to_dicts():
+        v = r.get("open")
+        if v is not None and np.isfinite(float(v)) and float(v) > 0:
+            out[str(r["symbol"])] = float(v)
+    return out
+
+
+def evaluate_forward(store: Any, *, observation_id: str | None = None, now: dt.datetime | None = None) -> dict[str, Any]:
+    """Append-only realized evaluation for matured predictions (open target -> next open)."""
+    init_forward(store)
+    con = _db(store)
+    if observation_id:
+        rows = con.execute("SELECT * FROM observations WHERE observation_id=?", (observation_id,)).fetchall()
+    else:
+        rows = con.execute("SELECT * FROM observations ORDER BY target_execution_date, strategy_id").fetchall()
+    calendar = _calendar(store)
+    evaluated = 0
+    pending = 0
+    insufficient = 0
+    details = []
+    for row in rows:
+        d = dict(row)
+        oid = d["observation_id"]
+        ex = con.execute("SELECT * FROM evaluations WHERE observation_id=?", (oid,)).fetchone()
+        if ex is not None:
+            pending += 0
+            details.append({"observation_id": oid, "strategy_id": d["strategy_id"], "status": "already_evaluated", "realized_return": ex["realized_return"]})
+            continue
+        payload = json.loads(Path(d["payload_path"]).read_text(encoding="utf-8"))
+        target_day = dt.date.fromisoformat(d["target_execution_date"])
+        next_day = _next_trading_day(calendar, target_day)
+        # data availability check: do we have bars on target and next day?
+        is_index = payload.get("strategy_id") == "csi500_index"
+        idx_sym = "000905" if is_index else None
+        syms = list(payload.get("target_symbols") or [])
+        entry_px = _price_open(store, syms, target_day, index_symbol=idx_sym)
+        exit_px = _price_open(store, syms, next_day, index_symbol=idx_sym)
+        priced = [s for s in syms if s in entry_px and s in exit_px] if syms else []
+        if is_index:
+            priced = [idx_sym] if (idx_sym in entry_px and idx_sym in exit_px) else []
+        gross = None
+        realized_exec = {
+            "entry_date": target_day.isoformat(), "exit_date": next_day.isoformat(),
+            "horizon": "open_to_next_open", "priced_symbols": priced,
+            "n_target": len(syms) if syms else (1 if is_index else 0),
+            "n_priced": len(priced),
+            "missing_symbols": [s for s in syms if s not in entry_px or s not in exit_px],
+            "entry_prices": {s: entry_px.get(s) for s in (priced if syms else ([idx_sym] if is_index else []))},
+            "exit_prices": {s: exit_px.get(s) for s in (priced if syms else ([idx_sym] if is_index else []))},
+            "note": "local simulation from warehouse open prices; no broker fills",
+        }
+        status = "INSUFFICIENT_DATA"
+        reason = None
+        net = None
+        if priced:
+            if is_index:
+                gross = exit_px[idx_sym] / entry_px[idx_sym] - 1.0
+                net = gross
+            else:
+                w = payload.get("target_weights") or {}
+                tot_w = sum(float(w.get(s, 0.0)) for s in priced)
+                if tot_w > 0:
+                    gross = sum(float(w.get(s, 0.0)) * (exit_px[s] / entry_px[s] - 1.0) for s in priced) / tot_w
+                    # approximate buy+sell cost on the priced fraction
+                    cost_rate = float(((payload.get("expected_cost") or {}).get("one_way_rate")) or 0.0)
+                    net = gross - 2.0 * cost_rate
+            status = "EVALUATED"
+        else:
+            latest_bar = _latest_bar_date(store)
+            reason = (
+                f"target/next bars unavailable (target {target_day}, next {next_day}, latest warehouse bar {latest_bar}); "
+                "no synthetic prices used"
+            )
+        eval_payload = {
+            "schema": "quantlab.forward_evaluation.v1",
+            "observation_id": oid,
+            "strategy_id": d["strategy_id"],
+            "strategy_version": d["strategy_version"],
+            "target_execution_date": target_day.isoformat(),
+            "evaluated_at": _iso((now or utc_now()).astimezone(dt.UTC)),
+            "status": status,
+            "realized_execution": realized_exec,
+            "realized_gross_return": gross,
+            "realized_return": net,
+            "cost_deducted": (gross - net) if (gross is not None and net is not None) else None,
+            "insufficient_reason": reason,
+            "append_only": True,
+        }
+        epath = forward_root(store) / "evaluations" / f"{oid}.json"
+        _write_once(epath, eval_payload)
+        eid = hashlib.sha256(f"{oid}|{target_day.isoformat()}".encode()).hexdigest()[:16]
+        con.execute(
+            "INSERT INTO evaluations (evaluation_id, observation_id, evaluated_at, status, realized_return, payload_path) VALUES (?,?,?,?,?,?)",
+            (eid, oid, eval_payload["evaluated_at"], status, net, str(epath)),
+        )
+        con.execute("UPDATE observations SET lifecycle_status=? WHERE observation_id=?", (status if status == "EVALUATED" else "INSUFFICIENT_DATA", oid))
+        con.execute(
+            "INSERT INTO events (ts, event, observation_id, detail_json) VALUES (?,?,?,?)",
+            (now_iso(), "evaluated", oid, json.dumps({"status": status, "realized_return": net}, default=str)),
+        )
+        con.commit()
+        if status == "EVALUATED":
+            evaluated += 1
+        else:
+            insufficient += 1
+        details.append({"observation_id": oid, "strategy_id": d["strategy_id"], "status": status, "realized_return": net, "reason": reason})
+    con.close()
+    return {"n_evaluated": evaluated, "n_insufficient": insufficient, "n_pending_or_existing": pending, "details": details}
+
+
+def _derived_status(provenance: str, lifecycle: str) -> str:
+    if provenance == "INVALID":
+        return "INVALID"
+    if lifecycle in ("EVALUATED", "MISSED", "INSUFFICIENT_DATA"):
+        return lifecycle
+    return "TRUE_PROSPECTIVE" if provenance == "TRUE_PROSPECTIVE" else "BACKFILLED"
+
+
+def forward_status(store: Any) -> dict[str, Any]:
+    init_forward(store)
+    con = _db(store)
+    obs = [dict(r) for r in con.execute("SELECT * FROM observations ORDER BY target_execution_date, strategy_id").fetchall()]
+    evals = {r["observation_id"]: dict(r) for r in con.execute("SELECT * FROM evaluations").fetchall()}
+    strats = [dict(r) for r in con.execute("SELECT strategy_id, strategy_version, content_hash, registered_at FROM strategies ORDER BY strategy_id").fetchall()]
+    con.close()
+    counts_prov = {k: 0 for k in PROVENANCE_STATES}
+    counts_life = {k: 0 for k in LIFECYCLE_STATES}
+    by_strategy: dict[str, dict[str, Any]] = {}
+    for o in obs:
+        counts_prov[o["provenance"]] = counts_prov.get(o["provenance"], 0) + 1
+        life = o["lifecycle_status"]
+        counts_life[life] = counts_life.get(life, 0) + 1
+        s = by_strategy.setdefault(o["strategy_id"], {"n_observations": 0, "truthy_provenance": counts_prov, "realized_returns": []})
+        s["n_observations"] += 1
+        s["latest_signal_date"] = max(s.get("latest_signal_date") or "", o["signal_date"])
+        s["latest_target_date"] = max(s.get("latest_target_date") or "", o["target_execution_date"])
+        s["latest_provenance"] = o["provenance"]
+        s["latest_lifecycle"] = life
+        ev = evals.get(o["observation_id"])
+        if ev and ev.get("realized_return") is not None:
+            s["realized_returns"].append(float(ev["realized_return"]))
+    for s in by_strategy.values():
+        s.pop("truthy_provenance", None)
+        rr = s.pop("realized_returns")
+        s["n_evaluated"] = len(rr)
+        s["mean_realized_return"] = float(np.mean(rr)) if rr else None
+        s["cumulative_realized_return"] = float(np.prod([1.0 + x for x in rr]) - 1.0) if rr else None
+    latest_bar = _latest_bar_date(store)
+    expected_latest = expected_latest_closed_day(store)
+    return {
+        "schema": "quantlab.forward_status.v1",
+        "warehouse_latest_bar": latest_bar.isoformat() if latest_bar else None,
+        "expected_latest_closed_trading_day": expected_latest.isoformat() if expected_latest else None,
+        "data_fresh": bool(latest_bar and expected_latest and latest_bar >= expected_latest),
+        "n_strategies_registered": len(strats),
+        "n_observations": len(obs),
+        "n_true_prospective": counts_prov.get("TRUE_PROSPECTIVE", 0),
+        "n_backfilled": counts_prov.get("BACKFILLED", 0),
+        "n_invalid": counts_prov.get("INVALID", 0),
+        "counts_by_provenance": counts_prov,
+        "counts_by_lifecycle": counts_life,
+        "by_strategy": by_strategy,
+        "strategies": strats,
+        "true_prospective_note": "TRUE_PROSPECTIVE requires real generated_at < target 09:30 CST open and data_cutoff == signal_date == latest closed bar",
+    }
+
+
+def forward_report(store: Any, *, out_dir: Path | str | None = None) -> dict[str, Any]:
+    st = forward_status(store)
+    root = forward_root(store)
+    out = Path(out_dir) if out_dir else root / "reports"
+    out.mkdir(parents=True, exist_ok=True)
+    con = _db(store)
+    obs = [dict(r) for r in con.execute("SELECT * FROM observations ORDER BY target_execution_date, strategy_id").fetchall()]
+    evals = {r["observation_id"]: dict(r) for r in con.execute("SELECT * FROM evaluations").fetchall()}
+    con.close()
+    rows = []
+    for o in obs:
+        ev = evals.get(o["observation_id"]) or {}
+        rows.append({
+            "strategy_id": o["strategy_id"], "observation_id": o["observation_id"],
+            "signal_date": o["signal_date"], "target_execution_date": o["target_execution_date"],
+            "generated_at": o["generated_at"], "data_cutoff": o["data_cutoff"],
+            "provenance": o["provenance"], "lifecycle_status": o["lifecycle_status"],
+            "status": _derived_status(o["provenance"], o["lifecycle_status"]),
+            "realized_return": ev.get("realized_return"), "evaluation_status": ev.get("status"),
+            "source_data_hash": o["source_data_hash"][:16] if o.get("source_data_hash") else None,
+        })
+    payload = {"schema": "quantlab.forward_report.v1", "status": st, "observations": rows}
+    _write_json(out / "forward_report.json", payload)
+    md_lines = [
+        "# Forward Observation Report",
+        "",
+        f"- Warehouse latest bar: {st['warehouse_latest_bar']}",
+        f"- Expected latest closed trading day: {st['expected_latest_closed_trading_day']}",
+        f"- Data fresh: {st['data_fresh']}",
+        f"- Strategies registered: {st['n_strategies_registered']}",
+        f"- Observations: {st['n_observations']} (TRUE_PROSPECTIVE={st['n_true_prospective']}, BACKFILLED={st['n_backfilled']}, INVALID={st['n_invalid']})",
+        f"- Lifecycle counts: {st['counts_by_lifecycle']}",
+        "",
+        "| strategy | signal | target | generated_at | provenance | lifecycle | status | realized_return |",
+        "|---|---|---|---|---|---|---|---|",
+    ]
+    for r in rows:
+        md_lines.append(
+            f"| {r['strategy_id']} | {r['signal_date']} | {r['target_execution_date']} | {r['generated_at']} | {r['provenance']} | {r['lifecycle_status']} | {r['status']} | {r['realized_return']} |"
+        )
+    (out / "forward_report.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
+    html_rows = "".join(
+        f"<tr><td>{r['strategy_id']}</td><td>{r['signal_date']}</td><td>{r['target_execution_date']}</td><td>{r['generated_at']}</td><td>{r['provenance']}</td><td>{r['lifecycle_status']}</td><td>{r['status']}</td><td>{r['realized_return']}</td></tr>"
+        for r in rows
+    )
+    html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Forward Observation Report</title>
+<style>body{{font-family:-apple-system,Helvetica,Arial,sans-serif;margin:24px}}table{{border-collapse:collapse;font-size:12px}}td,th{{border:1px solid #ccc;padding:4px 6px}}</style></head><body>
+<h1>Forward Observation Report</h1>
+<p>Warehouse latest bar: {st['warehouse_latest_bar']} | expected latest closed: {st['expected_latest_closed_trading_day']} | data fresh: {st['data_fresh']}</p>
+<p>Strategies: {st['n_strategies_registered']} | observations: {st['n_observations']} | TRUE_PROSPECTIVE: {st['n_true_prospective']} | BACKFILLED: {st['n_backfilled']} | INVALID: {st['n_invalid']}</p>
+<table><thead><tr><th>strategy</th><th>signal</th><th>target</th><th>generated_at</th><th>provenance</th><th>lifecycle</th><th>status</th><th>realized_return</th></tr></thead><tbody>{html_rows}</tbody></table>
+<p>Local simulation only; no broker, no real orders. Historical/backfilled records are never true prospective evidence.</p></body></html>"""
+    (out / "forward_report.html").write_text(html, encoding="utf-8")
+    return {"json": str(out / "forward_report.json"), "markdown": str(out / "forward_report.md"), "html": str(out / "forward_report.html"), "n_observations": len(rows), "status": st}
+
+
+def audit_forward(store: Any) -> dict[str, Any]:
+    """Verify immutability hashes, timestamp rules, duplicates and missed scheduled targets."""
+    init_forward(store)
+    con = _db(store)
+    obs = [dict(r) for r in con.execute("SELECT * FROM observations ORDER BY target_execution_date, strategy_id").fetchall()]
+    con.close()
+    issues: list[dict[str, Any]] = []
+    checked = 0
+    for o in obs:
+        checked += 1
+        p = Path(o["payload_path"])
+        if not p.exists():
+            issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "missing prediction payload file"})
+            continue
+        payload = json.loads(p.read_text(encoding="utf-8"))
+        h = immutable_prediction_hash(payload)
+        if h != o["immutable_prediction_hash"] or h != payload.get("immutable_prediction_hash"):
+            issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "immutable_prediction_hash mismatch (payload modified?)"})
+        gen = _parse_dt(payload.get("generated_at"))
+        avail = _parse_dt(payload.get("data_available_at"))
+        open_t = _parse_dt(payload.get("target_execution_time"))
+        if not (gen and avail and open_t):
+            issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "unparseable timestamps"})
+            continue
+        sig = dt.date.fromisoformat(payload["signal_date"])
+        cut = dt.date.fromisoformat(payload["data_cutoff"])
+        tgt = dt.date.fromisoformat(payload["target_execution_date"])
+        if cut > sig:
+            issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "data_cutoff after signal_date (future data)"})
+        if tgt <= sig:
+            issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "target_date <= signal_date"})
+        if gen < avail:
+            issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "generated_at before data_available_at"})
+        is_true = gen < open_t and cut == sig and sig <= cut and gen >= avail and tgt > sig
+        if payload.get("provenance") == "TRUE_PROSPECTIVE" and not is_true:
+            issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "TRUE_PROSPECTIVE label violates timestamp/cutoff rules"})
+        if payload.get("provenance") != "TRUE_PROSPECTIVE" and is_true:
+            issues.append({"observation_id": o["observation_id"], "severity": "WARNING", "issue": "timestamp rules indicate true prospective but label is not TRUE_PROSPECTIVE"})
+        w = payload.get("target_weights") or {}
+        if w:
+            tot = sum(float(v) for v in w.values())
+            if not (0.99 <= tot <= 1.0001) or any(float(v) < 0 for v in w.values()):
+                issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": f"invalid target weights sum={tot}"})
+    # duplicate key check
+    dup = sqlite3.connect(str(forward_root(store) / "forward.sqlite"))
+    dup_rows = dup.execute(
+        "SELECT strategy_id, strategy_version, target_execution_date, COUNT(*) c FROM observations GROUP BY 1,2,3 HAVING c>1"
+    ).fetchall()
+    dup.close()
+    for r in dup_rows:
+        issues.append({"severity": "FAIL", "issue": f"duplicate observation key {tuple(r[:3])}"})
+    # missed scheduled targets: for each registered strategy, check historical target dates since first observation
+    # where no prediction was generated before target open (only report truthfully for dates with data available).
+    missed = []
+    if obs:
+        calendar = _calendar(store)
+        earliest = min(dt.date.fromisoformat(o["signal_date"]) for o in obs)
+        latest_bar = _latest_bar_date(store)
+        if latest_bar:
+            days = [d for d in calendar if earliest < d <= latest_bar][-30:]
+            by_key = {(o["strategy_id"], o["strategy_version"], o["target_execution_date"]) for o in obs}
+            for s in STRATEGIES:
+                for tgt in days:
+                    if (s["strategy_id"], s["strategy_version"], tgt.isoformat()) not in by_key:
+                        missed.append({"strategy_id": s["strategy_id"], "target_execution_date": tgt.isoformat(), "status": "MISSED"})
+    # evaluation append-only files check
+    eval_dir = forward_root(store) / "evaluations"
+    eval_files = sorted(eval_dir.glob("*.json")) if eval_dir.exists() else []
+    return {
+        "schema": "quantlab.forward_audit.v1",
+        "n_observations_checked": checked,
+        "n_issues": len(issues),
+        "issues": issues,
+        "n_missed_recent": len(missed),
+        "missed_recent": missed,
+        "n_evaluation_files": len(eval_files),
+        "audit_ok": not any(i["severity"] in ("FAIL", "INVALID") for i in issues),
+        "note": "audit verifies immutable hashes, real timestamp/cutoff ordering, weights, duplicate keys and missed recent targets; it never alters records",
+    }

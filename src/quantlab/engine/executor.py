@@ -298,6 +298,130 @@ class ResearchExecutor:
         blob = json.dumps(universe, sort_keys=True, separators=(",", ":"), default=str)
         return hashlib.sha256(blob.encode("utf-8")).hexdigest()[:16]
 
+    def _universe_diagnostics(self, universe: dict[str, Any], *, reference_label: str = "base_spec_universe") -> dict[str, Any]:
+        """Full effective-universe metadata recorded by every module/report.
+
+        ``universe_size_per_date`` lists eligible names per trading date in the data window;
+        ``eligible_symbols_hash`` hashes the sorted date:symbol eligible pairs;
+        ``exclusion_reasons`` reports independent stock-day counts (filters may overlap);
+        ``reference_universe`` states whether this is the base spec or an experiment effective universe.
+        """
+        panel = self.ensure_panel()
+        sig = self._universe_signature(universe)
+        cache_key = (sig, reference_label)
+        if not hasattr(self, "_universe_diag_cache"):
+            self._universe_diag_cache = {}
+        if cache_key in self._universe_diag_cache:
+            return self._universe_diag_cache[cache_key]
+        mask = self._universe_mask(universe)
+        start = parse_date(self.sp["data"]["start"])
+        end = parse_date(self.sp["data"]["end"])
+        in_win = np.array([start <= d <= end for d in panel.calendar], dtype=bool)
+        rows = np.flatnonzero(in_win)
+        size_by_date = {panel.calendar[int(r)].isoformat(): int(mask[int(r)].sum()) for r in rows}
+        import hashlib as _hl
+        h = _hl.sha256()
+        for r in rows:
+            elig_cols = np.flatnonzero(mask[int(r)])
+            syms = sorted(panel.symbols[int(c)] for c in elig_cols)
+            h.update(f"{panel.calendar[int(r)].isoformat()}:{','.join(syms)}\n".encode())
+        eligible_hash = h.hexdigest()
+        # independent exclusion-reason counts over in-window stock-days
+        n_days_w = int(len(rows))
+        n_syms = int(panel.n_syms)
+        total = n_days_w * n_syms
+        sub = rows
+        markets = set(universe.get("markets") or ["SH", "SZ"])
+        ex_ok = np.array([str(e).upper() in markets for e in panel.exchange], dtype=bool)
+        boards = universe.get("boards") or []
+        b_ok = None
+        if boards:
+            bset = set(str(b).lower() for b in boards)
+            b_ok = np.array([str(b).lower() in bset for b in panel.board], dtype=bool)
+        # base without ST/age/tradable filters (listed & not delisted still required by engine)
+        base_listed = panel.eligibility(st_source="legacy", min_listing_days=0, exclude_st=False, require_tradable=False)
+        no_st = panel.eligibility(st_source="legacy", min_listing_days=0, exclude_st=bool(universe.get("exclude_st", True)), require_tradable=False)
+        with_tradable = panel.eligibility(
+            st_source="legacy", min_listing_days=0, exclude_st=bool(universe.get("exclude_st", True)),
+            require_tradable=bool(universe.get("exclude_suspended", True)),
+        )
+        with_age = panel.eligibility(
+            st_source="legacy", min_listing_days=int(universe.get("min_listing_days", 250)),
+            exclude_st=bool(universe.get("exclude_st", True)),
+            require_tradable=bool(universe.get("exclude_suspended", True)),
+        )
+        excl: dict[str, Any] = {}
+        mb_ok = ex_ok if b_ok is None else (ex_ok & b_ok)
+        excl["market_or_board_excluded_stock_days"] = int((~mb_ok).sum()) * int(len(sub))
+        excl["st_excluded_stock_days"] = int((base_listed[sub] & ~no_st[sub]).sum())
+        if bool(universe.get("exclude_suspended", True)):
+            excl["suspended_or_zero_volume_excluded_stock_days"] = int((no_st[sub] & ~with_tradable[sub]).sum())
+        excl["not_listed_or_delisted_or_no_valid_bar_stock_days"] = int(total - int(with_age[sub].sum()) - int(excl["st_excluded_stock_days"]) - int(excl.get("suspended_or_zero_volume_excluded_stock_days", 0)))
+        excl["listing_age_excluded_stock_days"] = int((with_tradable[sub] & ~with_age[sub]).sum())
+        # later filters measured directly
+        later = with_age.copy()
+        if float(universe.get("min_price", 0.0)) > 0:
+            ok = np.isfinite(panel.close) & (panel.close >= float(universe["min_price"]))
+            excl["below_min_price_stock_days"] = int((later[sub] & ~ok[sub]).sum())
+            later &= ok
+        if float(universe.get("min_avg_amount_20", 0.0)) > 0:
+            amt = self._dense_avg_amount20()
+            ok = np.isfinite(amt) & (amt >= float(universe["min_avg_amount_20"]))
+            excl["below_min_avg_amount_20_stock_days"] = int((later[sub] & ~ok[sub]).sum())
+            later &= ok
+        if float(universe.get("min_market_cap", 0.0)) > 0 or float(universe.get("max_market_cap", 0.0)) > 0:
+            cap = self._dense_market_cap()
+            ok = np.isfinite(cap)
+            if float(universe.get("min_market_cap", 0.0)) > 0:
+                ok &= cap >= float(universe["min_market_cap"])
+            if float(universe.get("max_market_cap", 0.0)) > 0:
+                ok &= cap <= float(universe["max_market_cap"])
+            excl["outside_market_cap_bounds_stock_days"] = int((later[sub] & ~ok[sub]).sum())
+        excl["eligible_stock_days"] = int(mask[sub].sum())
+        excl["total_stock_days_in_window"] = int(total)
+        meta = {
+            "universe_signature": sig,
+            "reference_universe": reference_label,
+            "universe_filters": {k: universe.get(k) for k in (
+                "markets", "exclude_st", "st_mode", "exclude_suspended", "exclude_zero_volume",
+                "min_listing_days", "max_listing_days", "min_price", "min_avg_amount_20",
+                "min_market_cap", "max_market_cap", "boards",
+            )},
+            "universe_size_per_date": size_by_date,
+            "universe_size_summary": {
+                "min": int(min(size_by_date.values())) if size_by_date else None,
+                "max": int(max(size_by_date.values())) if size_by_date else None,
+                "mean": float(np.mean(list(size_by_date.values()))) if size_by_date else None,
+                "n_dates": len(size_by_date),
+            },
+            "eligible_symbols_hash": eligible_hash,
+            "exclusion_reasons": excl,
+            "exclusion_reasons_note": "independent stock-day counts; filter reasons can overlap; not mutually exclusive",
+            "external_fixed_reference_declared": False,
+        }
+        self._universe_diag_cache[cache_key] = meta
+        return meta
+
+    def _effective_universe_map(self) -> dict[str, dict[str, Any]]:
+        """Map universe_signature -> {universe, reference_label, variants}."""
+        base_u = self.sp["universe"]
+        base_sig = self._universe_signature(base_u)
+        out: dict[str, dict[str, Any]] = {
+            base_sig: {"signature": base_sig, "universe": base_u, "reference_label": "base_spec_universe", "variants": [], "is_base": True}
+        }
+        for exp in self.expansion.get("experiments", []):
+            eff = self._experiment_effective_spec(exp)
+            u = eff["spec"]["universe"]
+            sig = self._universe_signature(u)
+            if sig not in out:
+                out[sig] = {"signature": sig, "universe": u, "reference_label": "experiment_effective_universe", "variants": [], "is_base": sig == base_sig}
+            out[sig]["variants"].append(exp["name"])
+        return out
+
+    def _universes_hash(self, umap: dict[str, dict[str, Any]] | None = None) -> str:
+        um = umap if umap is not None else self._effective_universe_map()
+        return hashlib.sha256(",".join(sorted(um)).encode("utf-8")).hexdigest()[:12]
+
     def _dense_avg_amount20(self) -> np.ndarray:
         if self._avg_amount20_dense is not None:
             return self._avg_amount20_dense
@@ -532,8 +656,15 @@ class ResearchExecutor:
                 "min_eligible_names": int(mask[rows].sum(axis=1).min()),
                 "max_eligible_names": int(mask[rows].sum(axis=1).max()),
             }
+        umeta = self._universe_diagnostics(un, reference_label="base_spec_universe")
         payload = {
             "filters": {k: un[k] for k in ("markets", "exclude_st", "st_mode", "exclude_suspended", "exclude_zero_volume", "min_listing_days", "max_listing_days", "min_price", "min_avg_amount_20", "min_market_cap", "max_market_cap", "boards")},
+            "universe_signature": umeta["universe_signature"],
+            "reference_universe": umeta["reference_universe"],
+            "universe_size_per_date": umeta["universe_size_per_date"],
+            "universe_size_summary": umeta["universe_size_summary"],
+            "eligible_symbols_hash": umeta["eligible_symbols_hash"],
+            "exclusion_reasons": umeta["exclusion_reasons"],
             "n_days_in_window": int(in_window.sum()),
             "mean_eligible_names_in_window": float(np.mean(mask[in_window].sum(axis=1))) if in_window.any() else None,
             "yearly": yearly,
@@ -1079,6 +1210,17 @@ class ResearchExecutor:
                     "portfolio_config": cfg.to_dict(),
                     "transform_reference": self._last_experiment_transform_info,
                 })
+                rec["universe"] = self._universe_diagnostics(
+                    eff["spec"]["universe"],
+                    reference_label="base_spec_universe" if self._universe_signature(eff["spec"]["universe"]) == self._base_universe_sig else "experiment_effective_universe",
+                )
+                rec["universe_signature"] = rec["universe"]["universe_signature"]
+                rec["reference_universe"] = rec["universe"]["reference_universe"]
+                self.results.setdefault("experiment_universes", {})[eid] = {
+                    "experiment_name": exp["name"], "period": period["name"],
+                    "universe_signature": rec["universe"]["universe_signature"],
+                    "reference_universe": rec["universe"]["reference_universe"],
+                }
                 rec["status"] = "ok"
             except Exception as exc:  # noqa: BLE001
                 rec = {
@@ -1106,9 +1248,16 @@ class ResearchExecutor:
 
     def ensure_benchmarks(self) -> None:
         t0 = time.perf_counter()
+        umap_b = self._effective_universe_map()
+        uh_b = self._universes_hash(umap_b)
+        multi_u_b = len(umap_b) > 1
+
+        def _bkey(node: dict[str, Any]) -> str:
+            return f"{node['cache_key']}:universes:{uh_b}" if multi_u_b else node["cache_key"]
+
         need_panel = False
         for node in [n for n in self.plan["nodes"] if n["node_id"].startswith("benchmark.")]:
-            if self._cache_lookup(node["cache_key"]) is None:
+            if self._cache_lookup(_bkey(node)) is None:
                 need_panel = True
                 break
         if need_panel:
@@ -1117,7 +1266,8 @@ class ResearchExecutor:
             node_id = node["node_id"]
             params = node["effective_params"]
             bname = params.get("name")
-            hit = self._cache_lookup(node["cache_key"])
+            bkey = _bkey(node)
+            hit = self._cache_lookup(bkey)
             if hit is not None:
                 aid, content = hit
                 self._artifacts_by_node[node_id] = aid
@@ -1131,7 +1281,7 @@ class ResearchExecutor:
                 self.ensure_features()
                 self.ensure_transforms()
                 result = self._compute_matched_benchmark(params)
-                aid = self._store_node_json(node_id, result, metadata={"benchmark": bname, "mode": bname})
+                aid = self._store_node_json(node_id, result, key=(bkey if multi_u_b else None), metadata={"benchmark": bname, "mode": bname})
                 self._artifacts_by_node[node_id] = aid
                 self._attach_matched_result(node_id, result)
                 self._computed_nodes += 1
@@ -1139,28 +1289,47 @@ class ResearchExecutor:
             periods = self._resolve_bench_periods()
             result: dict[str, Any] = {"name": bname, "periods": {}}
             if bname == "theoretical_equal_weight":
-                un = self.sp["universe"]
-                for per in periods:
-                    theo = independent_theoretical_ew(
-                        self.store, parse_date(per["start"]), parse_date(per["end"]),
-                        markets=tuple(un["markets"]),
-                        rebalance=str(self.sp["portfolio"]["rebalance"]),
-                        rebalance_every_n=int(self.sp["portfolio"].get("rebalance_every_n", 5)),
-                        min_listing_days=int(un["min_listing_days"]),
-                        max_listing_days=int(un.get("max_listing_days", 0)),
-                        min_price=float(un.get("min_price", 0.0)),
-                        min_avg_amount_20=float(un.get("min_avg_amount_20", 0.0)),
-                        boards=tuple(un.get("boards") or ()),
-                        exclude_suspended=bool(un.get("exclude_suspended", True)),
-                        exclude_zero_volume=bool(un.get("exclude_zero_volume", True)),
-                        exclude_st=bool(un.get("exclude_st", True)),
-                        st_mode=str(un.get("st_mode", "research")),
-                    )
-                    result["periods"][per["name"]] = {
-                        "return_type": "total_return_portfolio", "method": theo.get("method"),
-                        "metrics": theo.get("metrics"), "dates": [str(d) for d in theo.get("dates", [])],
-                        "nav": [float(v) for v in theo.get("nav", [])],
-                    }
+                umap = self._effective_universe_map()
+                multi_u = len(umap) > 1
+                result["reference_universe"] = "base_spec_universe"
+                result["by_universe"] = {}
+                for usig, uinfo in umap.items():
+                    un = uinfo["universe"]
+                    un_meta = self._universe_diagnostics(un, reference_label=uinfo["reference_label"])
+                    periods_u: dict[str, Any] = {}
+                    for per in periods:
+                        theo = independent_theoretical_ew(
+                            self.store, parse_date(per["start"]), parse_date(per["end"]),
+                            markets=tuple(un["markets"]),
+                            rebalance=str(self.sp["portfolio"]["rebalance"]),
+                            rebalance_every_n=int(self.sp["portfolio"].get("rebalance_every_n", 5)),
+                            min_listing_days=int(un["min_listing_days"]),
+                            max_listing_days=int(un.get("max_listing_days", 0)),
+                            min_price=float(un.get("min_price", 0.0)),
+                            min_avg_amount_20=float(un.get("min_avg_amount_20", 0.0)),
+                            boards=tuple(un.get("boards") or ()),
+                            exclude_suspended=bool(un.get("exclude_suspended", True)),
+                            exclude_zero_volume=bool(un.get("exclude_zero_volume", True)),
+                            exclude_st=bool(un.get("exclude_st", True)),
+                            st_mode=str(un.get("st_mode", "research")),
+                        )
+                        periods_u[per["name"]] = {
+                            "return_type": "total_return_portfolio", "method": theo.get("method"),
+                            "metrics": theo.get("metrics"), "dates": [str(d) for d in theo.get("dates", [])],
+                            "nav": [float(v) for v in theo.get("nav", [])],
+                            "universe": {
+                                "universe_signature": un_meta["universe_signature"],
+                                "reference_universe": un_meta["reference_universe"],
+                                "universe_size_summary": un_meta["universe_size_summary"],
+                                "eligible_symbols_hash": un_meta["eligible_symbols_hash"],
+                                "exclusion_reasons": un_meta["exclusion_reasons"],
+                            },
+                        }
+                    if uinfo["is_base"]:
+                        result["periods"] = periods_u
+                        result["universe"] = un_meta
+                    if multi_u or not uinfo["is_base"]:
+                        result["by_universe"][usig] = {"universe": un_meta, "variants": uinfo["variants"], "periods": periods_u, "reference_universe": un_meta["reference_universe"]}
             elif bname in sv2.BENCHMARK_INDEX_SYMBOLS:
                 sym = sv2.BENCHMARK_INDEX_SYMBOLS[bname]
                 for per in periods:
@@ -1191,7 +1360,7 @@ class ResearchExecutor:
                     cfg = self._engine_config_for_benchmark(self.plan["spec"], per, strategy="equal_weight", top_n=0, seed=0)
                     rec = self._run_single_backtest(cfg, override_panel=None, run_id=f"benchmark_tradable_ew_{per['name']}", extra={"benchmark": bname, "period": per})
                     result["periods"][per["name"]] = {"return_type": "tradable_portfolio", "metrics": rec.get("metrics"), "active_plus": rec.get("active_plus"), "dates": rec.get("nav_dates"), "nav": rec.get("nav_values"), "avg_cash_weight": rec.get("avg_cash_weight"), "config_hash": rec.get("config_hash")}
-            aid = self._store_node_json(node_id, result, metadata={"benchmark": bname})
+            aid = self._store_node_json(node_id, result, key=(bkey if multi_u_b else None), metadata={"benchmark": bname})
             self._artifacts_by_node[node_id] = aid
             self._attach_benchmark_result(bname, node_id, result)
             self._computed_nodes += 1
@@ -1234,7 +1403,7 @@ class ResearchExecutor:
     def _attach_matched_result(self, node_id: str, content: Any) -> None:
         self.results.setdefault("matched_random", {})[node_id] = content
 
-    def _match_matrices(self, eff_spec: dict[str, Any], match_vars_names: list[str], rows: list[int]) -> tuple[dict[str, np.ndarray], np.ndarray | None]:
+    def _match_matrices(self, eff_spec: dict[str, Any], match_vars_names: list[str], rows: list[int], *, universe: dict[str, Any] | None = None) -> tuple[dict[str, np.ndarray], np.ndarray | None]:
         panel = self.ensure_panel()
         ctx = self.eval_ctx()
         from quantlab.engine.expressions import FIELDS
@@ -1250,6 +1419,15 @@ class ResearchExecutor:
                 continue
             if name in self._feature_arrays:
                 out[name] = self._feature_arrays[name][np.asarray(rows, dtype=np.int64)].astype(np.float64)
+                continue
+            if name in self._transform_by_output:
+                self._ensure_grid()
+                idx = [self._grid_index[int(r)] for r in rows]
+                if universe is not None:
+                    arr, _, _ = self._get_transform_grid(name, universe)
+                    out[name] = arr[idx].astype(np.float64)
+                else:
+                    out[name] = self._transform_arrays[name][idx].astype(np.float64)
                 continue
             if name in self._transform_arrays:
                 self._ensure_grid()
@@ -1280,61 +1458,94 @@ class ResearchExecutor:
         sampling = str(params.get("sampling", "random_eligible"))
         n_candidates = int(params.get("n_candidates", 0))
         report_name = f"{mode}_seed{seed}" if mode == "randomized_matched_sampling" else mode
+        umap = self._effective_universe_map()
+        multi_u = len(umap) > 1
         out: dict[str, Any] = {
             "name": mode, "report_name": report_name, "mode": mode,
             "seed": seed if mode == "randomized_matched_sampling" else None,
             "seed_recorded": seed, "sampling": sampling if mode == "randomized_matched_sampling" else None,
             "match_variables": match_vars_names, "target_feature": target_feature,
             "max_distance": max_dist, "top_n": top_n, "periods": {},
+            "reference_universe": "base_spec_universe",
+            "by_universe": {},
         }
-        un = self.sp["universe"]
         direction = (self.spec["spec"]["signals"].get("primary") or {})["direction"]
-        for per in self._resolve_bench_periods():
-            freq = self.sp["portfolio"]["rebalance"]
-            schedule = an.signal_schedule(panel, parse_date(per["start"]), parse_date(per["end"]), frequency=freq, every_n=int(self.sp["portfolio"].get("rebalance_every_n", 5)))
-            rows = [int(s["signal_row"]) for s in schedule]
-            dates = [panel.calendar[r].isoformat() for r in rows]
-            target = self._signal_matrix_at_rows(target_feature, rows) if rows else np.zeros((0, panel.n_syms), dtype=np.float64)
-            elig_full = self._universe_mask(un)
-            elig = elig_full[np.asarray(rows, dtype=np.int64)] if rows else np.zeros((0, panel.n_syms), dtype=bool)
-            mvs, ind = self._match_matrices(self.plan["spec"], match_vars_names, rows) if rows else ({}, None)
-            res = mr.run_matched_random(target, mvs, elig, dates, mode=mode, top_n=top_n, direction=direction, industry=ind, max_distance=max_dist, seed=seed, sampling=sampling, n_candidates=n_candidates, symbols=list(panel.symbols))
-            det = mr.run_matched_random(target, mvs, elig, dates, mode="deterministic_nearest_match", top_n=top_n, direction=direction, industry=ind, max_distance=max_dist, seed=seed, symbols=list(panel.symbols)) if dates else None
-            if det is not None:
-                res["overlap_vs_deterministic_nearest"] = mr.jaccard_overlap(res["selections"], det["selections"])
-            rows_override = mr.selections_to_override_panel(res["selections"])
-            if rows_override:
-                ov_frame = pl.DataFrame(rows_override).with_columns(pl.col("date").cast(pl.Date), pl.col("symbol").cast(pl.String), pl.col("factor_value").cast(pl.Float64)).sort(["date", "symbol"])
-            else:
-                ov_frame = pl.DataFrame(schema={"date": pl.Date, "symbol": pl.String, "factor_value": pl.Float64})
-            from dataclasses import replace
+        for usig, uinfo in umap.items():
+            un = uinfo["universe"]
+            un_meta = self._universe_diagnostics(un, reference_label=uinfo["reference_label"])
+            eff_spec = self.plan["spec"]
+            if not uinfo["is_base"]:
+                eff_spec = copy.deepcopy(self.plan["spec"])
+                eff_spec["spec"]["universe"] = un
+            periods_out: dict[str, Any] = {}
+            for per in self._resolve_bench_periods():
+                freq = self.sp["portfolio"]["rebalance"]
+                schedule = an.signal_schedule(panel, parse_date(per["start"]), parse_date(per["end"]), frequency=freq, every_n=int(self.sp["portfolio"].get("rebalance_every_n", 5)))
+                rows = [int(s["signal_row"]) for s in schedule]
+                dates = [panel.calendar[r].isoformat() for r in rows]
+                target = self._signal_matrix_at_rows(target_feature, rows, universe=un) if rows else np.zeros((0, panel.n_syms), dtype=np.float64)
+                elig_full = self._universe_mask(un)
+                elig = elig_full[np.asarray(rows, dtype=np.int64)] if rows else np.zeros((0, panel.n_syms), dtype=bool)
+                mvs, ind = self._match_matrices(eff_spec, match_vars_names, rows, universe=un) if rows else ({}, None)
+                res = mr.run_matched_random(target, mvs, elig, dates, mode=mode, top_n=top_n, direction=direction, industry=ind, max_distance=max_dist, seed=seed, sampling=sampling, n_candidates=n_candidates, symbols=list(panel.symbols))
+                det = mr.run_matched_random(target, mvs, elig, dates, mode="deterministic_nearest_match", top_n=top_n, direction=direction, industry=ind, max_distance=max_dist, seed=seed, symbols=list(panel.symbols)) if dates else None
+                if det is not None:
+                    res["overlap_vs_deterministic_nearest"] = mr.jaccard_overlap(res["selections"], det["selections"])
+                rows_override = mr.selections_to_override_panel(res["selections"])
+                if rows_override:
+                    ov_frame = pl.DataFrame(rows_override).with_columns(pl.col("date").cast(pl.Date), pl.col("symbol").cast(pl.String), pl.col("factor_value").cast(pl.Float64)).sort(["date", "symbol"])
+                else:
+                    ov_frame = pl.DataFrame(schema={"date": pl.Date, "symbol": pl.String, "factor_value": pl.Float64})
+                from dataclasses import replace
 
-            cfg = replace(build_portfolio_config(self.plan["spec"], per), strategy="single_factor_bottom", factor="amount_mean_20", top_n=top_n, top_percentile=0.0, random_seed=seed)
-            rec = self._run_single_backtest(cfg, override_panel=ov_frame, run_id=f"benchmark_{mode}_{seed}_{per['name']}", extra={"benchmark": mode, "period": per["name"], "seed": seed})
-            out["periods"][per["name"]] = {
-                "diagnostics": res["diagnostics"],
-                "selections_sha256": hashlib.sha256(json.dumps(res["selections"], sort_keys=True).encode()).hexdigest()[:16],
-                "overlap_vs_deterministic_nearest": res.get("overlap_vs_deterministic_nearest"),
-                "metrics": rec.get("metrics"), "active_plus": rec.get("active_plus"),
-                "dates": rec.get("nav_dates"), "nav": rec.get("nav_values"),
-                "avg_cash_weight": rec.get("avg_cash_weight"), "config_hash": rec.get("config_hash"),
-            }
+                cfg = replace(build_portfolio_config(eff_spec, per), strategy="single_factor_bottom", factor="amount_mean_20", top_n=top_n, top_percentile=0.0, random_seed=seed)
+                rec = self._run_single_backtest(cfg, override_panel=ov_frame, run_id=f"benchmark_{mode}_{seed}_{per['name']}_{usig}" if multi_u else f"benchmark_{mode}_{seed}_{per['name']}", extra={"benchmark": mode, "period": per["name"], "seed": seed, "universe_signature": usig})
+                periods_out[per["name"]] = {
+                    "diagnostics": res["diagnostics"],
+                    "selections_sha256": hashlib.sha256(json.dumps(res["selections"], sort_keys=True).encode()).hexdigest()[:16],
+                    "overlap_vs_deterministic_nearest": res.get("overlap_vs_deterministic_nearest"),
+                    "metrics": rec.get("metrics"), "active_plus": rec.get("active_plus"),
+                    "dates": rec.get("nav_dates"), "nav": rec.get("nav_values"),
+                    "avg_cash_weight": rec.get("avg_cash_weight"), "config_hash": rec.get("config_hash"),
+                    "universe": {
+                        "universe_signature": un_meta["universe_signature"],
+                        "reference_universe": un_meta["reference_universe"],
+                        "universe_size_summary": un_meta["universe_size_summary"],
+                        "eligible_symbols_hash": un_meta["eligible_symbols_hash"],
+                        "exclusion_reasons": un_meta["exclusion_reasons"],
+                    },
+                }
+            if uinfo["is_base"]:
+                out["periods"] = periods_out
+                out["universe"] = un_meta
+            else:
+                out["by_universe"][usig] = {
+                    "universe": un_meta,
+                    "variants": uinfo["variants"],
+                    "periods": periods_out,
+                    "reference_universe": un_meta["reference_universe"],
+                }
         return out
 
     # --------------------------------------------------------- analytics
     def _periods_with_calendar(self) -> list[dict[str, Any]]:
         return self._resolve_bench_periods()
 
-    def _feature_weekly(self, feature: str, rows: list[int]) -> np.ndarray:
-        return self._signal_matrix_at_rows(feature, rows)
+    def _feature_weekly(self, feature: str, rows: list[int], *, universe: dict[str, Any] | None = None) -> np.ndarray:
+        return self._signal_matrix_at_rows(feature, rows, universe=universe)
 
     def ensure_analytics(self) -> None:
         t0 = time.perf_counter()
+        umap = self._effective_universe_map()
+        uh = self._universes_hash(umap)
+        multi_u = len(umap) > 1
+        def _rkey(node: dict[str, Any]) -> str:
+            return f"{node['cache_key']}:universes:{uh}" if multi_u else node["cache_key"]
         ic_nodes = [n for n in self.plan["nodes"] if n["node_id"].startswith("analytics.ic.")]
         q_nodes = [n for n in self.plan["nodes"] if n["node_id"].startswith("analytics.quantile.")]
         need_panel = False
         for node in ic_nodes + q_nodes:
-            if self._cache_lookup(node["cache_key"]) is None:
+            if self._cache_lookup(_rkey(node)) is None:
                 need_panel = True
                 break
         if need_panel or self.force:
@@ -1346,46 +1557,80 @@ class ResearchExecutor:
         if panel is not None:
             periods = self._periods_with_calendar()
             horizon = int(self.sp["data"]["label_horizon"])
+            self.results.setdefault("analytics", {}).setdefault("by_universe", {})
+            for sig_u, uinfo in umap.items():
+                self.results["analytics"]["by_universe"].setdefault(sig_u, {"universe": self._universe_diagnostics(uinfo["universe"], reference_label=uinfo["reference_label"]),
+                    "ic": {}, "quantiles": {}, "exposure": {}, "attribution": {}})
             for node in ic_nodes + q_nodes:
                 node_id = node["node_id"]
-                hit = self._cache_lookup(node["cache_key"])
+                key = _rkey(node)
+                hit = self._cache_lookup(key)
                 feat = node["effective_params"].get("feature") or node_id.split(".", 2)[-1]
                 kind = "ic" if node_id.startswith("analytics.ic.") else "quantiles"
                 if hit is not None:
                     aid, content = hit
                     self._artifacts_by_node[node_id] = aid
                     self.results["analytics"][kind][feat] = content.get("periods", {})
+                    for usig, ublk in (content.get("by_universe") or {}).items():
+                        self.results["analytics"]["by_universe"].setdefault(usig, {"universe": ublk.get("universe"), "ic": {}, "quantiles": {}, "exposure": {}, "attribution": {}})
+                        self.results["analytics"]["by_universe"][usig].setdefault(kind, {})[feat] = ublk.get(kind, {}).get("periods", {})
                     self._cached_nodes += 1
                     continue
                 per_out: dict[str, Any] = {}
                 series_out: dict[str, Any] = {}
-                elig_full = self._universe_mask(self.sp["universe"])
-                for per in periods:
-                    schedule = an.signal_schedule(panel, parse_date(per["start"]), parse_date(per["end"]), frequency="weekly", every_n=5)
-                    rows = [int(s["signal_row"]) for s in schedule]
-                    dates = [panel.calendar[r].isoformat() for r in rows]
-                    if not rows:
-                        per_out[per["name"]] = {"note": "no signal dates"}
-                        continue
-                    fmat = self._feature_weekly(feat, rows)
-                    fwd = an.label_vector(panel, horizon, rows)
-                    elig = elig_full[np.asarray(rows, dtype=np.int64)]
-                    lmask = an.label_valid_mask(panel, rows, horizon, parse_date(per["end"]))
-                    if kind == "ic":
-                        res, series = an.rank_ic_analysis(fmat, fwd, elig, lmask, dates, min_names=30, hac_lag=4)
-                        per_out[per["name"]] = res
-                        series_out[per["name"]] = series
-                    else:
-                        per_out[per["name"]] = an.quantiles(fmat, fwd, elig, lmask, n_groups=10, min_names=50)
-                content = {"feature": feat, "periods": per_out, "series": series_out}
-                aid = self._store_node_json(node_id, content, metadata={"feature": feat})
+                by_universe: dict[str, Any] = {}
+                for usig, uinfo in umap.items():
+                    un = uinfo["universe"]
+                    un_meta = self._universe_diagnostics(un, reference_label=uinfo["reference_label"])
+                    u_per_out: dict[str, Any] = {}
+                    u_series_out: dict[str, Any] = {}
+                    elig_full = self._universe_mask(un)
+                    for per in periods:
+                        schedule = an.signal_schedule(panel, parse_date(per["start"]), parse_date(per["end"]), frequency="weekly", every_n=5)
+                        rows = [int(s["signal_row"]) for s in schedule]
+                        dates = [panel.calendar[r].isoformat() for r in rows]
+                        if not rows:
+                            u_per_out[per["name"]] = {"note": "no signal dates"}
+                            continue
+                        fmat = self._feature_weekly(feat, rows, universe=un)
+                        fwd = an.label_vector(panel, horizon, rows)
+                        elig = elig_full[np.asarray(rows, dtype=np.int64)]
+                        lmask = an.label_valid_mask(panel, rows, horizon, parse_date(per["end"]))
+                        if kind == "ic":
+                            res, series = an.rank_ic_analysis(fmat, fwd, elig, lmask, dates, min_names=30, hac_lag=4)
+                            u_per_out[per["name"]] = res
+                            u_series_out[per["name"]] = series
+                        else:
+                            u_per_out[per["name"]] = an.quantiles(fmat, fwd, elig, lmask, n_groups=10, min_names=50)
+                    u_per_out["universe_meta"] = {
+                        "universe_signature": un_meta["universe_signature"],
+                        "reference_universe": un_meta["reference_universe"],
+                        "universe_size_summary": un_meta["universe_size_summary"],
+                        "eligible_symbols_hash": un_meta["eligible_symbols_hash"],
+                        "exclusion_reasons": un_meta["exclusion_reasons"],
+                    }
+                    if usig == self._base_universe_sig:
+                        per_out = u_per_out
+                        series_out = u_series_out
+                    if multi_u or usig != self._base_universe_sig:
+                        by_universe[usig] = {
+                            "universe": un_meta,
+                            "kind": kind,
+                            kind: {"periods": u_per_out, "series": u_series_out if kind == "ic" else {}},
+                        }
+                    self.results["analytics"]["by_universe"][usig].setdefault(kind, {})[feat] = u_per_out
+                content = {"feature": feat, "periods": per_out, "series": series_out, "universes_hash": uh}
+                if by_universe:
+                    content["by_universe"] = by_universe
+                aid = self._store_node_json(node_id, content, key=(key if multi_u else None), metadata={"feature": feat, "universes_hash": uh})
                 self._artifacts_by_node[node_id] = aid
                 self.results["analytics"][kind][feat] = per_out
                 self._computed_nodes += 1
         else:
             for node in ic_nodes + q_nodes:
                 node_id = node["node_id"]
-                aid = self._artifacts_by_node.get(node_id) or self.lineage.lookup_node(node["cache_key"])
+                key = _rkey(node)
+                aid = self._artifacts_by_node.get(node_id) or self.lineage.lookup_node(key)
                 feat = node["effective_params"].get("feature") or node_id.split(".", 2)[-1]
                 kind = "ic" if node_id.startswith("analytics.ic.") else "quantiles"
                 if aid:
@@ -1393,15 +1638,20 @@ class ResearchExecutor:
                     content = self.lineage.get_content(aid)
                     self.results["analytics"][kind][feat] = content.get("periods", {})
         for node in [n for n in self.plan["nodes"] if n["node_id"] == "analytics.attribution"]:
-            hit = self._cache_lookup(node["cache_key"])
+            key = _rkey(node)
+            hit = self._cache_lookup(key)
             if hit is not None:
                 aid, content = hit
                 self._artifacts_by_node[node["node_id"]] = aid
                 self.results["analytics"]["attribution"] = content.get("attribution", {})
                 self.results["analytics"]["exposure"] = content.get("exposure", {})
+                for usig, ublk in (content.get("by_universe") or {}).items():
+                    self.results["analytics"]["by_universe"].setdefault(usig, {"universe": ublk.get("universe"), "ic": {}, "quantiles": {}, "exposure": {}, "attribution": {}})
+                    self.results["analytics"]["by_universe"][usig]["attribution"] = ublk.get("attribution", {})
+                    self.results["analytics"]["by_universe"][usig]["exposure"] = ublk.get("exposure", {})
                 self._cached_nodes += 1
                 continue
-            self._compute_attribution(node["node_id"])
+            self._compute_attribution(node["node_id"], universes=umap, runtime_key=(key if multi_u else None), uh=uh)
             self._computed_nodes += 1
         for node in [n for n in self.plan["nodes"] if n["node_id"] == "analytics.capacity"]:
             hit = self._cache_lookup(node["cache_key"])
@@ -1434,6 +1684,8 @@ class ResearchExecutor:
             labels: list[str] = []
             for feat, periods_map in sorted(self.results["analytics"]["ic"].items()):
                 for pname, res in sorted(periods_map.items()):
+                    if pname == "universe_meta":
+                        continue
                     p = ((res or {}).get("rank_ic") or {}).get("hac_p_approx")
                     pvals.append(p)
                     labels.append(f"rank_ic:{feat}:{pname}")
@@ -1456,7 +1708,7 @@ class ResearchExecutor:
             self.results["analytics"]["permutation_test"] = self._permutation_analytics()
         self._timings["analytics"] = round(time.perf_counter() - t0, 3)
 
-    def _style_mats_at_rows(self, rows: list[int], controls: list[str]) -> dict[str, np.ndarray]:
+    def _style_mats_at_rows(self, rows: list[int], controls: list[str], *, universe: dict[str, Any] | None = None) -> dict[str, np.ndarray]:
         ctx = self.eval_ctx()
         from quantlab.engine.expressions import FIELDS
         from quantlab.factors.registry import normalize_factor
@@ -1465,6 +1717,15 @@ class ResearchExecutor:
         for name in controls:
             if name in self._feature_arrays:
                 out[name] = self._feature_arrays[name][np.asarray(rows, dtype=np.int64)].astype(np.float64)
+            elif name in self._transform_by_output:
+                self._ensure_grid()
+                if universe is not None:
+                    arr, _, _ = self._get_transform_grid(name, universe)
+                    idx = [self._grid_index[int(r)] for r in rows]
+                    out[name] = arr[idx].astype(np.float64)
+                else:
+                    idx = [self._grid_index[int(r)] for r in rows]
+                    out[name] = self._transform_arrays[name][idx].astype(np.float64)
             elif name in self._transform_arrays:
                 self._ensure_grid()
                 idx = [self._grid_index[int(r)] for r in rows]
@@ -1479,7 +1740,7 @@ class ResearchExecutor:
                     continue
         return out
 
-    def _compute_attribution(self, node_id: str) -> str:
+    def _compute_attribution(self, node_id: str, *, universes: dict[str, dict[str, Any]] | None = None, runtime_key: str | None = None, uh: str | None = None) -> str:
         panel = self.ensure_panel()
         self.ensure_features()
         self.ensure_transforms()
@@ -1489,40 +1750,64 @@ class ResearchExecutor:
         direction = primary["direction"]
         horizon = int(self.sp["data"]["label_horizon"])
         style_controls = list(att_cfg.get("style_controls") or ["log_market_cap", "volatility_20", "momentum_20", "reversal_20"])
-        att_all: dict[str, Any] = {}
-        expo_all: dict[str, Any] = {}
-        un = self.sp["universe"]
-        for per in self._periods_with_calendar():
-            schedule = an.signal_schedule(panel, parse_date(per["start"]), parse_date(per["end"]), frequency="weekly", every_n=5)
-            rows = [int(s["signal_row"]) for s in schedule]
-            if not rows:
-                continue
-            fmat = self._signal_matrix_at_rows(feat, rows)
-            elig = self._universe_mask(un)[np.asarray(rows, dtype=np.int64)]
-            fwd = an.label_vector(panel, horizon, rows)
-            lmask = an.label_valid_mask(panel, rows, horizon, parse_date(per["end"]))
-            mats = self._style_mats_at_rows(rows, style_controls)
-            if att_cfg.get("industry", True):
-                lvl1_full, lvl1_labels = _industry_level1(panel)
-                ind_codes = lvl1_full[np.asarray(rows, dtype=np.int64)]
-            else:
-                ind_codes, lvl1_labels = None, []
-            n_ind = int(ind_codes.max()) if ind_codes is not None and ind_codes.size else 0
-            expo_all.setdefault(feat, {})[per["name"]] = an.exposure_analysis(
-                rows, fmat, elig, style_mats=mats, industry_codes=ind_codes,
-                industry_labels=lvl1_labels, top_n=int(self.sp["portfolio"]["top_n"]),
-                direction=direction, dates=[panel.calendar[r].isoformat() for r in rows],
-            )
-            if att_cfg.get("enabled", True):
-                att_all.setdefault(feat, {})[per["name"]] = an.style_attribution(
-                    fmat, elig, fwd, style_mats=mats, industry_codes=ind_codes, n_industries=n_ind,
-                    top_n=int(self.sp["portfolio"]["top_n"]), direction=direction,
-                ) if lmask.any() else {"note": "no label-valid dates"}
-        content = {"attribution": att_all, "exposure": expo_all}
-        aid = self._store_node_json(node_id, content)
+        umap = universes if universes is not None else self._effective_universe_map()
+        multi_u = len(umap) > 1
+        base_att: dict[str, Any] = {}
+        base_expo: dict[str, Any] = {}
+        by_universe: dict[str, Any] = {}
+        for usig, uinfo in umap.items():
+            un = uinfo["universe"]
+            un_meta = self._universe_diagnostics(un, reference_label=uinfo["reference_label"])
+            att_all: dict[str, Any] = {}
+            expo_all: dict[str, Any] = {}
+            for per in self._periods_with_calendar():
+                schedule = an.signal_schedule(panel, parse_date(per["start"]), parse_date(per["end"]), frequency="weekly", every_n=5)
+                rows = [int(s["signal_row"]) for s in schedule]
+                if not rows:
+                    continue
+                fmat = self._signal_matrix_at_rows(feat, rows, universe=un)
+                elig = self._universe_mask(un)[np.asarray(rows, dtype=np.int64)]
+                fwd = an.label_vector(panel, horizon, rows)
+                lmask = an.label_valid_mask(panel, rows, horizon, parse_date(per["end"]))
+                mats = self._style_mats_at_rows(rows, style_controls, universe=un)
+                if att_cfg.get("industry", True):
+                    lvl1_full, lvl1_labels = _industry_level1(panel)
+                    ind_codes = lvl1_full[np.asarray(rows, dtype=np.int64)]
+                else:
+                    ind_codes, lvl1_labels = None, []
+                n_ind = int(ind_codes.max()) if ind_codes is not None and ind_codes.size else 0
+                expo_all.setdefault(feat, {})[per["name"]] = an.exposure_analysis(
+                    rows, fmat, elig, style_mats=mats, industry_codes=ind_codes,
+                    industry_labels=lvl1_labels, top_n=int(self.sp["portfolio"]["top_n"]),
+                    direction=direction, dates=[panel.calendar[r].isoformat() for r in rows],
+                )
+                if att_cfg.get("enabled", True):
+                    att_all.setdefault(feat, {})[per["name"]] = an.style_attribution(
+                        fmat, elig, fwd, style_mats=mats, industry_codes=ind_codes, n_industries=n_ind,
+                        top_n=int(self.sp["portfolio"]["top_n"]), direction=direction,
+                    ) if lmask.any() else {"note": "no label-valid dates"}
+            expo_all.setdefault(feat, {})["universe_meta"] = {
+                "universe_signature": un_meta["universe_signature"],
+                "reference_universe": un_meta["reference_universe"],
+                "universe_size_summary": un_meta["universe_size_summary"],
+                "eligible_symbols_hash": un_meta["eligible_symbols_hash"],
+                "exclusion_reasons": un_meta["exclusion_reasons"],
+            }
+            if usig == self._base_universe_sig:
+                base_att = att_all
+                base_expo = expo_all
+            if multi_u or usig != self._base_universe_sig:
+                by_universe[usig] = {"universe": un_meta, "attribution": att_all, "exposure": expo_all}
+            self.results["analytics"].setdefault("by_universe", {}).setdefault(usig, {"universe": un_meta, "ic": {}, "quantiles": {}, "exposure": {}, "attribution": {}})
+            self.results["analytics"]["by_universe"][usig]["attribution"] = att_all
+            self.results["analytics"]["by_universe"][usig]["exposure"] = expo_all
+        content: dict[str, Any] = {"attribution": base_att, "exposure": base_expo, "universes_hash": uh or self._universes_hash(umap)}
+        if by_universe:
+            content["by_universe"] = by_universe
+        aid = self._store_node_json(node_id, content, key=runtime_key)
         self._artifacts_by_node[node_id] = aid
-        self.results["analytics"]["attribution"] = att_all
-        self.results["analytics"]["exposure"] = expo_all
+        self.results["analytics"]["attribution"] = base_att
+        self.results["analytics"]["exposure"] = base_expo
         return aid
 
     def _bootstrap_analytics(self) -> dict[str, Any]:
@@ -2158,6 +2443,12 @@ class ResearchExecutor:
 
     # --------------------------------------------------------- report / memory
     def ensure_report(self) -> None:
+        if self._panel is not None:
+            self.results["universe_variants"] = {
+                sig: self._universe_diagnostics(uinfo["universe"], reference_label=uinfo["reference_label"])
+                for sig, uinfo in self._effective_universe_map().items() if not uinfo["is_base"]
+            }
+            self.results["experiment_universes"] = self.results.get("experiment_universes") or {}
         for node in [n for n in self.plan["nodes"] if n["node_id"] == "report"]:
             hit = self._cache_lookup(node["cache_key"])
             if hit is not None:
@@ -2310,9 +2601,18 @@ class ResearchExecutor:
                 "overall_status": (self.results.get("quality_gate") or {}).get("overall_status"),
                 "formal_alpha_allowed": (self.results.get("quality_gate") or {}).get("formal_alpha_allowed"),
                 "exploratory_allowed": (self.results.get("quality_gate") or {}).get("exploratory_allowed"),
+                "critical_failures": (self.results.get("quality_gate") or {}).get("critical_failures"),
+                "noncritical_failures": (self.results.get("quality_gate") or {}).get("noncritical_failures"),
+                "inconclusive_checks": (self.results.get("quality_gate") or {}).get("inconclusive_checks"),
+                "warnings": (self.results.get("quality_gate") or {}).get("warnings"),
                 "failed_checks": (self.results.get("quality_gate") or {}).get("failed_checks"),
                 "warning_checks": (self.results.get("quality_gate") or {}).get("warning_checks"),
             },
+            "universe_variants": {
+                sig: self._universe_diagnostics(uinfo["universe"], reference_label=uinfo["reference_label"])
+                for sig, uinfo in self._effective_universe_map().items() if not uinfo["is_base"]
+            } if self._panel is not None else {},
+            "experiment_universes": self.results.get("experiment_universes") or {},
             "acceptance": self.results.get("acceptance"),
             "results_summary": self._results_summary(),
         })
@@ -2337,6 +2637,11 @@ class ResearchExecutor:
                     "period": per["name"], "status": rec.get("status"),
                     "metrics": rec.get("metrics"), "active_plus": rec.get("active_plus"),
                     "yearly_returns": rec.get("yearly_returns"), "config_hash": rec.get("config_hash"),
+                    "universe_signature": (rec.get("universe") or {}).get("universe_signature"),
+                    "reference_universe": (rec.get("universe") or {}).get("reference_universe"),
+                    "universe_size_summary": (rec.get("universe") or {}).get("universe_size_summary"),
+                    "eligible_symbols_hash": (rec.get("universe") or {}).get("eligible_symbols_hash"),
+                    "exclusion_reasons": (rec.get("universe") or {}).get("exclusion_reasons"),
                     "error": rec.get("error"), "artifact_id": rec.get("artifact_id"),
                 })
         return {"research_id": self.research_id, "plan_hash": self.plan["plan_hash"], "experiments": rows}

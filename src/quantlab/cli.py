@@ -4358,7 +4358,7 @@ def audit_all_cmd(
 
 
 @alpha_app.command("list")
-def alpha_list_cmd(as_json: bool = typer.Option(False, "--json")) -> None:
+def alpha_list_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
     """List available alpha combiners and ML algorithms."""
     from quantlab.alpha.combination import COMBINER_REGISTRY
     from quantlab.alpha.ml import MLAlphaModel
@@ -4368,6 +4368,12 @@ def alpha_list_cmd(as_json: bool = typer.Option(False, "--json")) -> None:
         "ml_algorithms": sorted(MLAlphaModel.DEFAULT_PARAMS),
         "factor_selection": "roll_forward_training_only",
     }
+    try:
+        from quantlab.phase6.alpha_library import list_alphas
+
+        payload["alphas"] = [{"alpha_id": a["alpha_id"], "version": a["version"], "name": a.get("name"), "status": a["status"], "family": a.get("family")} for a in list_alphas(_state(ctx).store())]
+    except Exception:  # noqa: BLE001
+        payload["alphas"] = []
     _print_json(payload) if as_json else console.print(json.dumps(payload, ensure_ascii=False))
 
 
@@ -4444,8 +4450,15 @@ def alpha_predict_cmd(
 def alpha_compare_cmd(
     ctx: typer.Context,
     as_json: bool = typer.Option(False, "--json"),
+    alphas: str = typer.Option("", "--alphas", help="Comma-separated Alpha Library ids to compare (legacy model compare when empty)."),
 ) -> None:
-    """Compare Group C/D alpha model results from artifacts."""
+    """Compare Alpha Library records (or legacy Group C/D model results when --alphas empty)."""
+    if alphas.strip():
+        from quantlab.phase6.alpha_library import compare_alphas
+
+        res = compare_alphas(_state(ctx).store(), [x.strip() for x in alphas.split(",") if x.strip()])
+        _print_json(res) if as_json else console.print(json.dumps(res, ensure_ascii=False)[:2000])
+        return
     rows = []
     mat = _state(ctx).settings.artifacts_dir / "experiments" / "phase3_5" / "matrix"
     for grp in ("group_c.json", "group_d.json"):
@@ -6944,6 +6957,741 @@ def knowledge_stats_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, 
 
     st = KnowledgeBase(_state(ctx).store()).stats()
     env.emit(env.ok(f"KB: {st['n_entities']} entities, {st['n_relations']} relations", metrics=st, **st), as_json=as_json)
+
+
+# ------------------------------------------------------- Phase 6 forward
+forward_app = typer.Typer(
+    help="Phase 6.0 real forward observation (init/register/status/generate/evaluate/report/audit).",
+    no_args_is_help=True,
+)
+app.add_typer(forward_app, name="forward")
+
+
+@forward_app.command("init")
+def forward_init_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Initialize the forward observation ledger directories and manifest."""
+    from quantlab.forward import init_forward
+
+    try:
+        res = init_forward(_state(ctx).store())
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("forward init", exc)
+        return
+    _print_json(res) if as_json else console.print(f"forward initialized: {res['root']} ({len(res['strategies'])} strategies)")
+
+
+@forward_app.command("register")
+def forward_register_cmd(
+    ctx: typer.Context,
+    strategies: str = typer.Option("", "--strategies", help="Comma-separated strategy ids (default all 9)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Freeze/register forward observation strategy configs (immutable per version)."""
+    from quantlab.forward import register_strategies
+
+    ids = [x.strip() for x in strategies.split(",") if x.strip()] or None
+    try:
+        res = register_strategies(_state(ctx).store(), strategy_ids=ids)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("forward register", exc)
+        return
+    _print_json(res) if as_json else console.print(f"forward register: {res['n_registered']} strategies at {res['root']}")
+
+
+@forward_app.command("status")
+def forward_status_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show forward prediction provenance/lifecycle counts and realized returns."""
+    from quantlab.forward import forward_status
+
+    try:
+        res = forward_status(_state(ctx).store())
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("forward status", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(
+            f"forward status: strategies={res['n_strategies_registered']} observations={res['n_observations']} "
+            f"TRUE_PROSPECTIVE={res['n_true_prospective']} BACKFILLED={res['n_backfilled']} INVALID={res['n_invalid']} "
+            f"warehouse_latest={res['warehouse_latest_bar']} expected_latest={res['expected_latest_closed_trading_day']} fresh={res['data_fresh']}"
+        )
+
+
+@forward_app.command("generate")
+def forward_generate_cmd(
+    ctx: typer.Context,
+    strategies: str = typer.Option("", "--strategies", help="Comma-separated strategy ids (default all registered)."),
+    signal_date: str | None = typer.Option(None, "--signal-date", help="Signal date YYYY-MM-DD (default latest warehouse bar)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Generate immutable next-open observation predictions using real current time."""
+    from quantlab.forward import generate_forward
+
+    ids = [x.strip() for x in strategies.split(",") if x.strip()] or None
+    try:
+        res = generate_forward(
+            _state(ctx).store(),
+            strategy_ids=ids,
+            signal_date=parse_date(signal_date) if signal_date else None,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("forward generate", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(
+            f"forward generate: status={res.get('status')} signal={res.get('signal_date')} target={res.get('target_execution_date')} "
+            f"true={res.get('n_true_prospective')} backfilled={res.get('n_backfilled')} insufficient={res.get('n_insufficient_data')} "
+            f"created={res.get('created')} identical={res.get('already_identical')}"
+        )
+        if res.get("blocker"):
+            console.print(f"  blocker: {res['blocker']}")
+
+
+@forward_app.command("evaluate")
+def forward_evaluate_cmd(
+    ctx: typer.Context,
+    observation_id: str | None = typer.Option(None, "--observation-id"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Append realized open-to-next-open evaluations for matured predictions."""
+    from quantlab.forward import evaluate_forward
+
+    try:
+        res = evaluate_forward(_state(ctx).store(), observation_id=observation_id)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("forward evaluate", exc)
+        return
+    _print_json(res) if as_json else console.print(f"forward evaluate: evaluated={res['n_evaluated']} insufficient={res['n_insufficient']}")
+
+
+@forward_app.command("report")
+def forward_report_cmd(
+    ctx: typer.Context,
+    output: Path | None = typer.Option(None, "--output"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Write JSON/Markdown/HTML forward observation report."""
+    from quantlab.forward import forward_report
+
+    try:
+        res = forward_report(_state(ctx).store(), out_dir=output)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("forward report", exc)
+        return
+    if as_json:
+        _print_json({k: v for k, v in res.items() if k != "status"})
+    else:
+        console.print(f"forward report: {res['n_observations']} observations -> {res['markdown']} / {res['html']}")
+
+
+@forward_app.command("audit")
+def forward_audit_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Verify prediction immutability, timestamps, cutoffs, weights, duplicates and missed targets."""
+    from quantlab.forward import audit_forward
+
+    try:
+        res = audit_forward(_state(ctx).store())
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("forward audit", exc)
+        return
+    _print_json(res) if as_json else console.print(f"forward audit: ok={res['audit_ok']} issues={res['n_issues']} missed_recent={res['n_missed_recent']}")
+
+
+# ------------------------------------------------------- Phase 6 CLI (gaps/hypotheses/factory/scheduler/critic/alpha/digest)
+gap_app = typer.Typer(help="Phase 6.2 research gap miner (discover/list/show/search/prioritize/resolve).", no_args_is_help=True)
+hypothesis_app = typer.Typer(help="Phase 6.3 research hypothesis protocol (propose/validate/list/show/compare/register/reject).", no_args_is_help=True)
+queue_app = typer.Typer(help="Phase 6.5 lightweight research queue (list/submit/status/run/pause/resume/cancel/history).", no_args_is_help=True)
+autonomous_app = typer.Typer(help="Phase 6.5 finite autonomous research runner (plan/run/status/report).", no_args_is_help=True)
+critic_app = typer.Typer(help="Phase 6.6 research critic (pre/post checklists, negative controls).", no_args_is_help=True)
+ledger_app = typer.Typer(help="Phase 6.7 trial ledger & statistical corrections.", no_args_is_help=True)
+app.add_typer(gap_app, name="gap")
+app.add_typer(hypothesis_app, name="hypothesis")
+app.add_typer(queue_app, name="queue")
+app.add_typer(autonomous_app, name="autonomous")
+app.add_typer(critic_app, name="critic")
+app.add_typer(ledger_app, name="ledger")
+
+
+@ledger_app.command("summary")
+def ledger_summary_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show trial ledger counts, families, observed intervals and budget usage."""
+    from quantlab.phase6 import ledger
+
+    res = ledger.summary(_state(ctx).store())
+    _print_json(res) if as_json else console.print(f"trial ledger: events={res['n_events']} families={len(res['families'])} budgets={len(res['budgets'])}")
+
+
+@ledger_app.command("budget")
+def ledger_budget_cmd(
+    ctx: typer.Context,
+    scope: str = typer.Option("autonomous_round", "--scope"),
+    scope_id: str = typer.Option("current", "--scope-id"),
+    max_hypotheses: int | None = typer.Option(None, "--max-hypotheses"),
+    max_experiments: int | None = typer.Option(None, "--max-experiments"),
+    max_configs: int | None = typer.Option(None, "--max-configs"),
+    approved_by: str | None = typer.Option(None, "--approved-by"),
+    note: str = typer.Option("", "--note"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Set/expand a research budget (expansion requires --approved-by)."""
+    from quantlab.phase6 import ledger
+
+    if max_hypotheses is None and max_experiments is None and max_configs is None:
+        res = ledger.budget_status(_state(ctx).store())
+    else:
+        res = ledger.set_budget(_state(ctx).store(), scope, scope_id, max_hypotheses=max_hypotheses, max_experiments=max_experiments, max_configs=max_configs, approved_by=approved_by, note=note)
+    _print_json(res) if as_json else console.print(json.dumps(res, ensure_ascii=False, default=str)[:2000])
+
+
+@gap_app.command("discover")
+def gap_discover_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Run deterministic evidence-backed gap discovery across memory/KB/registries/QG."""
+    from quantlab.phase6.gaps import discover_gaps
+
+    try:
+        res = discover_gaps(_state(ctx).store())
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("gap discover", exc)
+        return
+    if as_json:
+        _print_json({k: v for k, v in res.items() if k != "gaps"})
+    else:
+        console.print(f"gap discover: total={res['total_gaps']} new={res['new_gaps_created']} by_type={res['by_type']}")
+
+
+@gap_app.command("list")
+def gap_list_cmd(ctx: typer.Context, status: str | None = typer.Option(None, "--status"), gap_type: str | None = typer.Option(None, "--type"), min_priority: float | None = typer.Option(None, "--min-priority"), limit: int = typer.Option(200, "--limit"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List research gaps ordered by priority."""
+    from quantlab.phase6.gaps import list_gaps
+
+    res = list_gaps(_state(ctx).store(), status=status, gap_type=gap_type, min_priority=min_priority, limit=limit)
+    if as_json:
+        _print_json({"n": len(res), "gaps": res})
+    else:
+        for g in res:
+            console.print(f"{g['priority']:.3f} {g['gap_type']:<24} {g['gap_id']} {g['title'][:100]}")
+
+
+@gap_app.command("show")
+def gap_show_cmd(ctx: typer.Context, gap_id: str = typer.Option(..., "--gap-id", "--id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show one research gap with evidence references."""
+    from quantlab.phase6.gaps import get_gap
+
+    res = get_gap(_state(ctx).store(), gap_id)
+    if res is None:
+        _p35_error("gap show", KeyError(f"gap not found: {gap_id}"))
+        return
+    _print_json(res) if as_json else console.print(f"{res['gap_id']} [{res['gap_type']}] {res['title']}\n{res['description']}")
+
+
+@gap_app.command("search")
+def gap_search_cmd(ctx: typer.Context, query: str = typer.Option(..., "--query", "-q"), limit: int = typer.Option(100, "--limit"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Search research gaps by text/type/factor."""
+    from quantlab.phase6.gaps import search_gaps
+
+    res = search_gaps(_state(ctx).store(), query, limit=limit)
+    _print_json({"n": len(res), "gaps": res}) if as_json else console.print(f"{len(res)} gap(s) matched {query!r}")
+
+
+@gap_app.command("prioritize")
+def gap_prioritize_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Recompute evidence/cost-based gap priorities (not based on backtest returns)."""
+    from quantlab.phase6.gaps import prioritize_gaps
+
+    res = prioritize_gaps(_state(ctx).store())
+    _print_json(res) if as_json else console.print(f"prioritized {res['n_gaps']} gaps")
+
+
+@gap_app.command("resolve")
+def gap_resolve_cmd(ctx: typer.Context, gap_id: str = typer.Option(..., "--gap-id", "--id"), status: str = typer.Option("RESOLVED", "--status"), resolution: str = typer.Option("", "--resolution"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Update gap status/resolution (OPEN/INVESTIGATING/RESOLVED/DUPLICATE/ARCHIVED/REJECTED)."""
+    from quantlab.phase6.gaps import resolve_gap
+
+    try:
+        res = resolve_gap(_state(ctx).store(), gap_id, status=status, resolution=resolution)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("gap resolve", exc)
+        return
+    _print_json(res) if as_json else console.print(f"gap {gap_id} -> {res.get('status')}")
+
+
+@hypothesis_app.command("propose")
+def hypothesis_propose_cmd(ctx: typer.Context, file: Path = typer.Option(..., "--file", "-f", help="JSON/YAML hypothesis payload."), hypothesis_id: str | None = typer.Option(None, "--id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Create a DRAFT hypothesis from a structured JSON/YAML payload (full schema)."""
+    import yaml as _yaml
+
+    from quantlab.phase6.hypotheses import propose_hypothesis
+
+    try:
+        text = file.read_text(encoding="utf-8")
+        payload = json.loads(text) if file.suffix.lower() == ".json" else _yaml.safe_load(text)
+        res = propose_hypothesis(_state(ctx).store(), payload, hypothesis_id=hypothesis_id)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("hypothesis propose", exc)
+        return
+    _print_json(res) if as_json else console.print(f"hypothesis {res['hypothesis_id']} v{res['version']} status={res['status']}")
+
+
+@hypothesis_app.command("validate")
+def hypothesis_validate_cmd(ctx: typer.Context, hypothesis_id: str = typer.Option(..., "--id", "--hypothesis-id"), version: int | None = typer.Option(None, "--version"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Validate schema/falsifiability + duplicate similarity."""
+    from quantlab.phase6.hypotheses import validate_hypothesis_by_id
+
+    try:
+        res = validate_hypothesis_by_id(_state(ctx).store(), hypothesis_id, version=version)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("hypothesis validate", exc)
+        return
+    _print_json(res) if as_json else console.print(f"hypothesis {hypothesis_id}: valid={res['valid']} extended={res['valid_extended']} duplicate={res['duplicate_check']['is_duplicate']}")
+
+
+@hypothesis_app.command("list")
+def hypothesis_list_cmd(ctx: typer.Context, status: str | None = typer.Option(None, "--status"), source: str | None = typer.Option(None, "--source"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List hypotheses."""
+    from quantlab.phase6.hypotheses import list_hypotheses
+
+    res = list_hypotheses(_state(ctx).store(), status=status, source=source)
+    if as_json:
+        _print_json({"n": len(res), "hypotheses": [{"hypothesis_id": h["hypothesis_id"], "version": h["version"], "status": h["status"], "source": h.get("source"), "title": h.get("title")} for h in res]})
+    else:
+        for h in res:
+            console.print(f"{h['hypothesis_id']} v{h['version']} [{h['status']}] {h.get('title')}")
+
+
+@hypothesis_app.command("show")
+def hypothesis_show_cmd(ctx: typer.Context, hypothesis_id: str = typer.Option(..., "--id", "--hypothesis-id"), version: int | None = typer.Option(None, "--version"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show one hypothesis and lifecycle events."""
+    from quantlab.phase6.hypotheses import get_hypothesis, list_hypothesis_events
+
+    h = get_hypothesis(_state(ctx).store(), hypothesis_id, version=version)
+    if h is None:
+        _p35_error("hypothesis show", KeyError(f"hypothesis not found: {hypothesis_id}"))
+        return
+    payload = {"hypothesis": h, "events": list_hypothesis_events(_state(ctx).store(), hypothesis_id)}
+    _print_json(payload) if as_json else console.print(f"{hypothesis_id} v{h['version']} [{h['status']}]\n{json.dumps(h, ensure_ascii=False, indent=2, default=str)[:3000]}")
+
+
+@hypothesis_app.command("compare")
+def hypothesis_compare_cmd(ctx: typer.Context, id_a: str = typer.Option(..., "--id-a"), id_b: str = typer.Option(..., "--id-b"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Compare two hypotheses (similarity + differing fields)."""
+    from quantlab.phase6.hypotheses import compare_hypotheses
+
+    try:
+        res = compare_hypotheses(_state(ctx).store(), id_a, id_b)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("hypothesis compare", exc)
+        return
+    _print_json(res) if as_json else console.print(f"similarity={res['similarity']['similarity']} differing_fields={list(res['differing_fields'])}")
+
+
+@hypothesis_app.command("register")
+def hypothesis_register_cmd(ctx: typer.Context, hypothesis_id: str = typer.Option(..., "--id", "--hypothesis-id"), allow_duplicate: bool = typer.Option(False, "--allow-duplicate"), no_critic: bool = typer.Option(False, "--no-critic-requirement", help="Not recommended; only for synthetic tests."), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Pre-register a validated/criticized hypothesis (immutable thereafter)."""
+    from quantlab.phase6.hypotheses import register_hypothesis
+
+    try:
+        res = register_hypothesis(_state(ctx).store(), hypothesis_id, allow_duplicate=allow_duplicate, require_critic=not no_critic)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("hypothesis register", exc)
+        return
+    _print_json(res) if as_json else console.print(f"hypothesis {hypothesis_id} -> {res['status']} v{res['version']}")
+
+
+@hypothesis_app.command("reject")
+def hypothesis_reject_cmd(ctx: typer.Context, hypothesis_id: str = typer.Option(..., "--id", "--hypothesis-id"), reason: str = typer.Option(..., "--reason"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Reject a hypothesis with an explicit reason."""
+    from quantlab.phase6.hypotheses import reject_hypothesis
+
+    try:
+        res = reject_hypothesis(_state(ctx).store(), hypothesis_id, reason=reason)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("hypothesis reject", exc)
+        return
+    _print_json(res) if as_json else console.print(f"hypothesis {hypothesis_id} -> {res['status']}")
+
+
+@queue_app.command("list")
+def queue_list_cmd(ctx: typer.Context, status: str | None = typer.Option(None, "--status"), kind: str | None = typer.Option(None, "--kind"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List queue jobs by priority."""
+    from quantlab.phase6.scheduler import list_jobs
+
+    res = list_jobs(_state(ctx).store(), status=status, kind=kind)
+    _print_json({"n": len(res), "jobs": res}) if as_json else [console.print(f"{j['priority']:.3f} {j['status']:<16} {j['job_id']} {j['kind']:<14} {j['title'][:70]}") for j in res]
+
+
+@queue_app.command("submit")
+def queue_submit_cmd(
+    ctx: typer.Context,
+    kind: str = typer.Option("research_spec", "--kind", help="research_spec|agent_step|gap_discovery|analysis|noop"),
+    title: str = typer.Option(..., "--title"),
+    payload_file: Path | None = typer.Option(None, "--payload-file"),
+    research_id: str | None = typer.Option(None, "--research-id"),
+    hypothesis_id: str | None = typer.Option(None, "--hypothesis-id"),
+    dedupe_key: str | None = typer.Option(None, "--dedupe-key"),
+    priority_components_file: Path | None = typer.Option(None, "--priority-components-file"),
+    max_experiments: int | None = typer.Option(None, "--max-experiments"),
+    dependencies: str = typer.Option("", "--dependencies", help="Comma job ids/dedupe keys."),
+    retry_limit: int = typer.Option(0, "--retry-limit"),
+    timeout_seconds: float | None = typer.Option(None, "--timeout-seconds"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Submit an idempotent DAG queue job."""
+    from quantlab.phase6 import scheduler
+
+    try:
+        payload = json.loads(payload_file.read_text(encoding="utf-8")) if payload_file else {}
+        if research_id:
+            payload["research_id"] = research_id
+        pc = json.loads(priority_components_file.read_text(encoding="utf-8")) if priority_components_file else None
+        deps = [x.strip() for x in dependencies.split(",") if x.strip()]
+        res = scheduler.submit_job(_state(ctx).store(), kind, title, payload, dedupe_key=dedupe_key, priority_components=pc, max_experiments=max_experiments, dependencies=deps, retry_limit=retry_limit, timeout_seconds=timeout_seconds, hypothesis_id=hypothesis_id)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("queue submit", exc)
+        return
+    _print_json(res) if as_json else console.print(f"queue job {res['job_id']} status={res['status']} priority={res['priority']}")
+
+
+@queue_app.command("status")
+def queue_status_cmd(ctx: typer.Context, job_id: str = typer.Option(..., "--job-id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show one queue job."""
+    from quantlab.phase6 import scheduler
+
+    res = scheduler.get_job(_state(ctx).store(), job_id)
+    if res is None:
+        _p35_error("queue status", KeyError(f"job not found: {job_id}"))
+        return
+    _print_json(res) if as_json else console.print(f"{res['job_id']} [{res['status']}] {res['title']} attempts={res.get('attempts')} error={res.get('error')}")
+
+
+@queue_app.command("run")
+def queue_run_cmd(ctx: typer.Context, max_jobs: int | None = typer.Option(None, "--max-jobs"), max_experiments: int | None = typer.Option(None, "--max-experiments"), max_runtime_minutes: float | None = typer.Option(None, "--max-runtime-minutes"), max_memory_gb: float = typer.Option(24.0, "--max-memory-gb"), max_workers: int = typer.Option(1, "--max-workers"), dry_run: bool = typer.Option(False, "--dry-run"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Run the queue with finite, enforced budgets."""
+    from quantlab.phase6 import scheduler
+
+    try:
+        res = scheduler.run_queue(_state(ctx).store(), max_jobs=max_jobs, max_experiments=max_experiments, max_runtime_minutes=max_runtime_minutes, max_memory_gb=max_memory_gb, max_workers=max_workers, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("queue run", exc)
+        return
+    _print_json(res) if as_json else console.print(f"queue run: {res['status']} processed={res['n_processed']} experiments={res.get('experiments_used')} stopped={res.get('stopped_reason')}")
+
+
+@queue_app.command("pause")
+def queue_pause_cmd(ctx: typer.Context, job_id: str = typer.Option(..., "--job-id"), reason: str = typer.Option("", "--reason"), as_json: bool = typer.Option(False, "--json")) -> None:
+    from quantlab.phase6 import scheduler
+
+    try:
+        res = scheduler.pause_job(_state(ctx).store(), job_id, reason=reason)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("queue pause", exc)
+        return
+    _print_json(res) if as_json else console.print(f"job {job_id} -> {res['status']}")
+
+
+@queue_app.command("resume")
+def queue_resume_cmd(ctx: typer.Context, job_id: str = typer.Option(..., "--job-id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    from quantlab.phase6 import scheduler
+
+    try:
+        res = scheduler.resume_job(_state(ctx).store(), job_id)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("queue resume", exc)
+        return
+    _print_json(res) if as_json else console.print(f"job {job_id} -> {res['status']}")
+
+
+@queue_app.command("cancel")
+def queue_cancel_cmd(ctx: typer.Context, job_id: str = typer.Option(..., "--job-id"), reason: str = typer.Option("", "--reason"), as_json: bool = typer.Option(False, "--json")) -> None:
+    from quantlab.phase6 import scheduler
+
+    try:
+        res = scheduler.cancel_job(_state(ctx).store(), job_id, reason=reason)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("queue cancel", exc)
+        return
+    _print_json(res) if as_json else console.print(f"job {job_id} -> {res['status']}")
+
+
+@queue_app.command("history")
+def queue_history_cmd(ctx: typer.Context, limit: int = typer.Option(200, "--limit"), as_json: bool = typer.Option(False, "--json")) -> None:
+    from quantlab.phase6 import scheduler
+
+    res = scheduler.history(_state(ctx).store(), limit=limit)
+    _print_json({"n": len(res), "jobs": res}) if as_json else console.print(f"{len(res)} job history entries")
+
+
+@autonomous_app.command("plan")
+def autonomous_plan_cmd(ctx: typer.Context, max_hypotheses: int = typer.Option(5, "--max-hypotheses"), max_experiments: int = typer.Option(60, "--max-experiments"), max_runtime_minutes: float = typer.Option(120.0, "--max-runtime-minutes"), max_memory_gb: float = typer.Option(24.0, "--max-memory-gb"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Build a finite autonomous work package (WAITING_FOR_AGENT when external reasoning is required)."""
+    from quantlab.phase6 import scheduler
+
+    try:
+        res = scheduler.autonomous_plan(_state(ctx).store(), max_hypotheses=max_hypotheses, max_experiments=max_experiments, max_runtime_minutes=max_runtime_minutes, max_memory_gb=max_memory_gb)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("autonomous plan", exc)
+        return
+    _print_json(res) if as_json else console.print(f"autonomous plan: status={res['status']} gaps={len(res['selected_gaps'])} hypotheses={len(res['existing_hypotheses'])}")
+
+
+@autonomous_app.command("run")
+def autonomous_run_cmd(ctx: typer.Context, max_hypotheses: int = typer.Option(5, "--max-hypotheses"), max_experiments: int = typer.Option(60, "--max-experiments"), max_runtime_minutes: float = typer.Option(120.0, "--max-runtime-minutes"), max_memory_gb: float = typer.Option(24.0, "--max-memory-gb"), dry_run: bool = typer.Option(False, "--dry-run"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Run one bounded finite autonomous loop (never infinite; flags are enforced)."""
+    from quantlab.phase6 import scheduler
+
+    try:
+        res = scheduler.autonomous_run(_state(ctx).store(), max_hypotheses=max_hypotheses, max_experiments=max_experiments, max_runtime_minutes=max_runtime_minutes, max_memory_gb=max_memory_gb, dry_run=dry_run)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("autonomous run", exc)
+        return
+    _print_json(res) if as_json else console.print(f"autonomous run: {res.get('status')} processed={res.get('n_processed', 0)} reason={res.get('reason') or res.get('stopped_reason')}")
+
+
+@autonomous_app.command("status")
+def autonomous_status_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    from quantlab.phase6 import scheduler
+
+    res = scheduler.autonomous_status(_state(ctx).store())
+    _print_json(res) if as_json else console.print(f"autonomous status: {res['status']} jobs={res['jobs_total']} hypotheses={res['hypotheses_total']} token_budget={res['token_budget']}")
+
+
+@autonomous_app.command("report")
+def autonomous_report_cmd(ctx: typer.Context, output: Path | None = typer.Option(None, "--output"), as_json: bool = typer.Option(False, "--json")) -> None:
+    from quantlab.phase6 import scheduler
+
+    try:
+        res = scheduler.autonomous_report(_state(ctx).store(), out_dir=output)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("autonomous report", exc)
+        return
+    _print_json(res) if as_json else console.print(f"autonomous report: {res}")
+
+
+@critic_app.command("pre")
+def critic_pre_cmd(ctx: typer.Context, hypothesis_id: str = typer.Option(..., "--hypothesis-id", "--id"), independent_context: bool = typer.Option(False, "--independent-context"), reviewer: str = typer.Option("phase6_critic", "--reviewer"), context_file: Path | None = typer.Option(None, "--context-file"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Run pre-research critic checklist for a hypothesis."""
+    from quantlab.phase6.critic import pre_critic
+
+    try:
+        ctx_data = json.loads(context_file.read_text(encoding="utf-8")) if context_file else {}
+        res = pre_critic(_state(ctx).store(), hypothesis_id, reviewer=reviewer, independent_context=independent_context, context=ctx_data)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("critic pre", exc)
+        return
+    _print_json(res) if as_json else console.print(f"pre-critic {hypothesis_id}: {res['overall']} fails={res['n_fail']}")
+
+
+@critic_app.command("post")
+def critic_post_cmd(ctx: typer.Context, research_id: str = typer.Option(..., "--research-id", "--id"), hypothesis_id: str | None = typer.Option(None, "--hypothesis-id"), independent_context: bool = typer.Option(False, "--independent-context"), reviewer: str = typer.Option("phase6_post_critic", "--reviewer"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Run post-research critic checklist + negative controls on a completed study report."""
+    from quantlab.phase6.critic import post_critic
+
+    try:
+        res = post_critic(_state(ctx).store(), research_id, hypothesis_id=hypothesis_id, reviewer=reviewer, independent_context=independent_context)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("critic post", exc)
+        return
+    _print_json(res) if as_json else console.print(f"post-critic {research_id}: {res['overall']} fails={res['n_fail']} controls_pass={res['negative_controls']['n_pass']} controls_unavailable={res['negative_controls']['n_unavailable']}")
+
+
+@critic_app.command("list")
+def critic_list_cmd(ctx: typer.Context, stage: str | None = typer.Option(None, "--stage"), target_id: str | None = typer.Option(None, "--target-id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    from quantlab.phase6.critic import list_reviews
+
+    res = list_reviews(_state(ctx).store(), stage=stage, target_id=target_id)
+    _print_json({"n": len(res), "reviews": [{"review_id": r["review_id"], "stage": r["stage"], "target": r.get("hypothesis_id") or r.get("research_id"), "verdict": r["verdict"], "overall": r.get("overall")} for r in res]}) if as_json else console.print(f"{len(res)} critic review(s)")
+
+
+# factor factory / dedup commands (extend existing factor factory app)
+@factor_app.command("generate")
+def factor_generate_cmd(ctx: typer.Context, base: str = typer.Option("negate(pct_change(close, 20))", "--base", help="Base expression (safe parser)."), modes: str = typer.Option("base,transform,cross_section_standardize,interaction,residual,style_neutralize,nonlinear,combination", "--modes"), recipes_file: Path | None = typer.Option(None, "--recipes-file"), hypothesis_id: str | None = typer.Option(None, "--hypothesis-id"), rationale: str = typer.Option("", "--rationale"), expected_direction: str = typer.Option("two_sided", "--expected-direction"), max_depth: int = typer.Option(6, "--max-depth"), max_nodes: int = typer.Option(25, "--max-nodes"), max_windows: int = typer.Option(3, "--max-windows"), max_variants: int = typer.Option(12, "--max-variants"), max_candidates: int = typer.Option(30, "--max-candidates"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Generate bounded safe-expression factor candidates (no arbitrary Python / no brute force)."""
+    from quantlab.phase6.factor_factory import generate_candidates
+
+    try:
+        recipes = json.loads(recipes_file.read_text(encoding="utf-8")) if recipes_file else None
+        res = generate_candidates(_state(ctx).store(), bases=[base] if base else None, modes=[x.strip() for x in modes.split(",") if x.strip()], recipes=recipes, budget={"max_depth": max_depth, "max_nodes": max_nodes, "max_windows": max_windows, "max_variants": max_variants, "max_candidates": max_candidates}, hypothesis_id=hypothesis_id, economic_rationale=rationale, expected_direction=expected_direction)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("factor generate", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"factor generate: candidates={res['n_candidates']} skipped={res['n_skipped']} budget={res['budget']}")
+
+
+@factor_app.command("validate")
+def factor_validate_cmd(ctx: typer.Context, expression: str = typer.Option(..., "--expression", "--expr"), max_depth: int = typer.Option(6, "--max-depth"), max_nodes: int = typer.Option(25, "--max-nodes"), max_windows: int = typer.Option(3, "--max-windows"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Validate a safe expression against parser rules and complexity budget."""
+    from quantlab.phase6.factor_factory import validate_factor_expression
+
+    res = validate_factor_expression(expression, budget={"max_depth": max_depth, "max_nodes": max_nodes, "max_windows": max_windows})
+    _print_json(res) if as_json else console.print(f"factor validate: valid={res['valid']} errors={res.get('errors')}")
+
+
+@factor_app.command("canonicalize")
+def factor_canonicalize_cmd(ctx: typer.Context, expression: str = typer.Option(..., "--expression", "--expr"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Canonicalize a factor expression (algebraic normalization + AST hash)."""
+    from quantlab.phase6.factor_factory import canonicalize_expression_api
+
+    try:
+        res = canonicalize_expression_api(expression)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("factor canonicalize", exc)
+        return
+    _print_json(res) if as_json else console.print(f"canonical: {res['canonical_expression']} ast_hash={res['ast_hash']}")
+
+
+@factor_app.command("similarity")
+def factor_similarity_cmd(ctx: typer.Context, factor_a: str = typer.Option(..., "--a"), factor_b: str = typer.Option(..., "--b"), start: str = typer.Option("2016-01-01", "--start"), end: str = typer.Option("2025-12-31", "--end"), horizon: int = typer.Option(5, "--horizon"), top_n: int = typer.Option(30, "--top-n"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Structural + statistical factor similarity on a common universe/time window."""
+    from quantlab.phase6.dedup import statistical_similarity
+
+    try:
+        res = statistical_similarity(_state(ctx).store(), factor_a, factor_b, start=start, end=end, horizon=horizon, top_n=top_n)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("factor similarity", exc)
+        return
+    _print_json(res) if as_json else console.print(f"factor similarity: relation={res.get('structural', {}).get('relation')} classification={res.get('classification')}")
+
+
+@factor_app.command("lineage")
+def factor_lineage_cmd(ctx: typer.Context, factor: str = typer.Option(..., "--factor", "--id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show factor candidate lineage (expression -> AST -> hypothesis/papers)."""
+    from quantlab.phase6.factor_factory import factor_lineage
+
+    res = factor_lineage(_state(ctx).store(), factor)
+    _print_json(res) if as_json else console.print(f"factor lineage: found={res.get('found')} chain={res.get('chain')}")
+
+
+@factor_app.command("candidates")
+def factor_candidates_cmd(ctx: typer.Context, mode: str | None = typer.Option(None, "--mode"), hypothesis_id: str | None = typer.Option(None, "--hypothesis-id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List generated factor candidates."""
+    from quantlab.phase6.factor_factory import list_candidates
+
+    res = list_candidates(_state(ctx).store(), mode=mode, source_hypothesis=hypothesis_id)
+    _print_json({"n": len(res), "candidates": res}) if as_json else [console.print(f"{c.get('candidate_id')} {c.get('mode'):<24} {c.get('factor_id')} {c.get('canonical_expression','')[:80]}") for c in res]
+
+
+@alpha_app.command("show")
+def alpha_library_show_cmd(ctx: typer.Context, alpha_id: str = typer.Option(..., "--id", "--alpha-id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show an Alpha Library record with dimensions and lifecycle events."""
+    from quantlab.phase6.alpha_library import alpha_dimensions, alpha_events, get_alpha
+
+    a = get_alpha(_state(ctx).store(), alpha_id)
+    if a is None:
+        _p35_error("alpha show", KeyError(f"alpha not found: {alpha_id}"))
+        return
+    payload = {"alpha": a, "dimensions": alpha_dimensions(a), "events": alpha_events(_state(ctx).store(), alpha_id)}
+    _print_json(payload) if as_json else console.print(f"{alpha_id} v{a['version']} [{a['status']}] {a.get('name')}")
+
+
+@alpha_app.command("family")
+def alpha_library_family_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    from quantlab.phase6.alpha_library import families
+
+    res = families(_state(ctx).store())
+    _print_json(res) if as_json else [console.print(f"{k}: {len(v)} alpha(s)") for k, v in res.items()]
+
+
+@alpha_app.command("lineage")
+def alpha_library_lineage_cmd(ctx: typer.Context, alpha_id: str = typer.Option(..., "--id", "--alpha-id"), as_json: bool = typer.Option(False, "--json")) -> None:
+    from quantlab.phase6.alpha_library import alpha_lineage
+
+    try:
+        res = alpha_lineage(_state(ctx).store(), alpha_id)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("alpha lineage", exc)
+        return
+    _print_json(res) if as_json else console.print(f"alpha lineage: {res['lineage_chain']}")
+
+
+@alpha_app.command("candidates")
+def alpha_library_candidates_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    from quantlab.phase6.alpha_library import candidates
+
+    res = candidates(_state(ctx).store())
+    _print_json({"n": len(res), "alphas": res}) if as_json else console.print(f"{len(res)} alpha candidate(s)")
+
+
+@alpha_app.command("rejected")
+def alpha_library_rejected_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    from quantlab.phase6.alpha_library import rejected
+
+    res = rejected(_state(ctx).store())
+    _print_json({"n": len(res), "alphas": res}) if as_json else console.print(f"{len(res)} rejected alpha(s)")
+
+
+@alpha_app.command("leaderboard")
+def alpha_library_leaderboard_cmd(ctx: typer.Context, dimension: str = typer.Option("predictive", "--dimension"), include_rejected: bool = typer.Option(True, "--include-rejected/--no-rejected"), limit: int = typer.Option(100, "--limit"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Multi-dimensional Alpha Library leaderboard (predictive/independence/tradability/stability/data quality/forward evidence)."""
+    from quantlab.phase6.alpha_library import leaderboard
+
+    try:
+        res = leaderboard(_state(ctx).store(), dimension=dimension, include_rejected=include_rejected, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("alpha leaderboard", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        for r in res["rows"][:30]:
+            console.print(f"{r['alpha_id']} [{r['status']}] {r['dimension_scores']}")
+
+
+@alpha_app.command("register")
+def alpha_library_register_cmd(ctx: typer.Context, research_id: str | None = typer.Option(None, "--research-id"), alpha_id: str | None = typer.Option(None, "--id", "--alpha-id"), family: str | None = typer.Option(None, "--family"), hypothesis_id: str | None = typer.Option(None, "--hypothesis-id"), payload_file: Path | None = typer.Option(None, "--payload-file"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Register an alpha from a completed research report or structured payload (never auto FORWARD_VALIDATED)."""
+    from quantlab.phase6.alpha_library import register_alpha, register_from_research
+
+    try:
+        store = _state(ctx).store()
+        if research_id:
+            res = register_from_research(store, research_id, alpha_id=alpha_id, family=family, hypothesis_id=hypothesis_id)
+        elif payload_file:
+            res = register_alpha(store, json.loads(payload_file.read_text(encoding="utf-8")), alpha_id=alpha_id)
+        else:
+            raise ValueError("provide --research-id or --payload-file")
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("alpha register", exc)
+        return
+    _print_json(res) if as_json else console.print(f"alpha {res['alpha_id']} v{res['version']} [{res['status']}]")
+
+
+# digest + dashboard on research app (Phase 6)
+@research_app.command("digest")
+def research_digest_cmd(ctx: typer.Context, output: Path | None = typer.Option(None, "--output"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Generate research digest (Markdown/HTML/JSON) answering 10 digest questions."""
+    from quantlab.phase6.reporting import research_digest
+
+    try:
+        res = research_digest(_state(ctx).store(), out_dir=output)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("research digest", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"research digest: {res.get('markdown')} / {res.get('html')} / {res.get('json')}")
+
+
+dashboard_app = typer.Typer(help="Phase 6 offline research dashboard (20 sections).", no_args_is_help=True)
+app.add_typer(dashboard_app, name="dashboard")
+
+
+@dashboard_app.command("generate")
+def dashboard_generate_cmd(ctx: typer.Context, output: Path | None = typer.Option(None, "--output"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Generate the offline 20-section HTML research dashboard + JSON."""
+    from quantlab.phase6.reporting import build_dashboard
+
+    try:
+        res = build_dashboard(_state(ctx).store(), out_dir=output)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("dashboard generate", exc)
+        return
+    _print_json(res) if as_json else console.print(f"dashboard: {res.get('html')} ({res.get('n_sections')} sections)")
 
 
 __all__ = ["app"]

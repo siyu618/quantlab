@@ -330,21 +330,34 @@ def run_quality_gate(store: Any, spec: dict[str, Any], context: dict[str, Any] |
         and not any(r["critical"] and r["status"] != "PASS" for r in results)
     )
     exploratory_allowed = not critical_fail
+    noncritical_fail = [r for r in failed if not r["critical"]]
     return {
         "schema": "phase4_quality_gate_v1",
         "overall_status": overall,
         "formal_alpha_allowed": formal_alpha_allowed,
         "exploratory_allowed": exploratory_allowed,
         "critical_failures": [r["check_id"] for r in critical_fail],
+        "noncritical_failures": [r["check_id"] for r in noncritical_fail],
         "failed_checks": [r["check_id"] for r in failed],
         "warning_checks": [r["check_id"] for r in warnings],
+        "warnings": [r["check_id"] for r in warnings],
         "inconclusive_checks": [r["check_id"] for r in inconclusive],
         "n_checks": len(results),
+        "summary": {
+            "critical_failures": [r["check_id"] for r in critical_fail],
+            "noncritical_failures": [r["check_id"] for r in noncritical_fail],
+            "inconclusive_checks": [r["check_id"] for r in inconclusive],
+            "warnings": [r["check_id"] for r in warnings],
+            "formal_alpha_allowed": formal_alpha_allowed,
+            "exploratory_allowed": exploratory_allowed,
+            "overall_status": overall,
+        },
         "status_counts": {s: sum(1 for r in results if r["status"] == s) for s in STATUSES},
         "checks": results,
         "rule": (
             "Critical FAIL prohibits formal Alpha conclusions; WARNING allows exploratory reporting with disclosure; "
             "formal_alpha_allowed requires overall PASS (all critical checks PASS) plus prospective validation; "
-            "unavailable evidence = INCONCLUSIVE, never PASS."
+            "unavailable evidence = INCONCLUSIVE, never PASS. Underlying failures/inconclusive/warnings are always "
+            "exposed separately as critical_failures/noncritical_failures/inconclusive_checks/warnings."
         ),
     }
