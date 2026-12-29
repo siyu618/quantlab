@@ -11,9 +11,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from quantlab.config import Settings
-from quantlab.paper.replay import compare_replay_with_engine, run_replay
-from quantlab.storage.store import DataStore
+from quantlab.config import Settings  # noqa: E402
+from quantlab.paper.replay import compare_replay_with_engine, resume_replay, run_replay  # noqa: E402
+from quantlab.storage.store import DataStore  # noqa: E402
 
 
 def main() -> int:
@@ -25,6 +25,7 @@ def main() -> int:
     ap.add_argument("--strategy", default="low_amount_top30")
     ap.add_argument("--broker-model", default="THEORETICAL_OPEN")
     ap.add_argument("--compute-signals", action="store_true", default=True)
+    ap.add_argument("--resume", action="store_true")
     args = ap.parse_args()
     store = DataStore(Settings())
     cal = sorted(d for d in store.read_dataset("trade_calendar")["trade_date"].to_list() if isinstance(d, dt.date))
@@ -34,8 +35,12 @@ def main() -> int:
         raise SystemExit(f"not enough trading days: {len(days)}")
     start = days[-args.days]
     t0 = time.time()
-    print(f"[{args.label}] replay {start}..{end} ({args.days} trading days) broker={args.broker_model}", flush=True)
-    summary = run_replay(store, start=start, end=end, label=args.label, broker_model=args.broker_model, compute_signals=args.compute_signals)
+    if args.resume:
+        print(f"[{args.label}] resuming interrupted replay to {end}", flush=True)
+        summary = resume_replay(store, label=args.label, end=end)
+    else:
+        print(f"[{args.label}] replay {start}..{end} ({args.days} trading days) broker={args.broker_model}", flush=True)
+        summary = run_replay(store, start=start, end=end, label=args.label, broker_model=args.broker_model, compute_signals=args.compute_signals)
     print(f"[{args.label}] done in {time.time()-t0:.1f}s statuses={summary['day_status_counts']} orders={summary['ordering_counts']}", flush=True)
     out = {"label": args.label, "start": summary["start"], "end": summary["end"], "n_trading_days": summary["n_trading_days"],
            "day_status_counts": summary["day_status_counts"], "ordering_counts": summary["ordering_counts"],

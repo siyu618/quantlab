@@ -71,6 +71,18 @@ def evaluate_prediction_track_a(
     is_index = sdef.get("kind") == "index"
     signal_date = dt.date.fromisoformat(pred["signal_date"][:10])
     target_date = dt.date.fromisoformat(pred["target_execution_date"][:10])
+    if target_date > as_of_date:
+        return {
+            "schema": "quantlab.paper_track_a_eval.v1", "prediction_id": pred.get("prediction_id"),
+            "strategy_id": sid, "strategy_version": pred.get("strategy_version"),
+            "signal_date": signal_date.isoformat(), "target_execution_date": target_date.isoformat(),
+            "as_of_date": as_of_date.isoformat(), "evaluated_at": iso_ts(), "mode": pred.get("mode"),
+            "source": pred.get("source"), "track": "A_SIGNAL_OBSERVATION",
+            "status": "PENDING", "reason": "target execution date is after as_of_date; no market data read",
+            "next_open_return": None, "forward_returns": {}, "rank_ic_5d": None, "rank_ic_5d_n": 0,
+            "direction": {"expected_ic_sign": None, "ic_sign_matches_expected": None},
+            "quantile_returns_5d": None, "missing_price_ratio": None, "valid_sample_count": 0,
+        }
     future_days = [d for d in calendar if d > signal_date]
     horizon_days = {h: (future_days[h - 1] if len(future_days) >= h else None) for h in (1, 5, 10, 20)}
     weights = payload.get("target_weights") or {}

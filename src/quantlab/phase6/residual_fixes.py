@@ -132,19 +132,26 @@ def audit_illiquidity_plan_hash(
     recompiled_classification = classify_plan_diff(recompiled_diff) if recompiled_diff else {}
     # Only hash-relevant subset of the recompute diff
     hash_relevant_recompiled = [d for d in recompiled_diff if any(seg in d["path"] for seg in ("/nodes", "/parameter_bindings", "/experiment_plan", "/order", "/spec_hash", "/data_version", "/plan_version", "/api_version"))]
+    hashes_match = bool(registered_hash and executed_hash and registered_hash == executed_hash)
+    spec_match = bool(registered_spec_hash and executed_spec_hash and registered_spec_hash == executed_spec_hash)
+    dv_match = bool(registered_data_version and executed_data_version and registered_data_version == executed_data_version)
+    all_recompiled_derived = bool(hash_relevant_recompiled) and all(
+        any(tok in d["path"] for tok in ("inputs/", "cache_key", "fingerprint", "outputs_")) for d in hash_relevant_recompiled
+    )
+    unexplained = not hashes_match
     report = {
         "schema": "quantlab.phase6_plan_hash_audit.v1",
         "research_id": research_id,
         "generated_at": dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z"),
         "registered_plan_hash": registered_hash,
         "executed_plan_hash": executed_hash,
-        "hashes_match": bool(registered_hash and executed_hash and registered_hash == executed_hash),
+        "hashes_match": hashes_match,
         "registered_spec_hash": registered_spec_hash,
         "executed_spec_hash": executed_spec_hash,
-        "spec_hash_match": bool(registered_spec_hash and executed_spec_hash and registered_spec_hash == executed_spec_hash),
+        "spec_hash_match": spec_match,
         "registered_data_version": registered_data_version,
         "executed_data_version": executed_data_version,
-        "data_version_match": bool(registered_data_version and executed_data_version and registered_data_version == executed_data_version),
+        "data_version_match": dv_match,
         "registered_spec_json_equals_executed_plan_spec": spec_equal,
         "registered_plan_json_available": False,
         "registered_plan_json_note": "engine.sqlite stores only the registered plan_hash/spec_json; the registered plan payload JSON was not persisted, so a direct registered-vs-executed field diff cannot be produced",
@@ -158,24 +165,37 @@ def audit_illiquidity_plan_hash(
             "hash_relevant_diff": hash_relevant_recompiled[:100],
         },
         "classification": {
-            "data_version_changed": not (registered_data_version and executed_data_version and registered_data_version == executed_data_version),
+            "data_version_changed": not dv_match,
             "config_or_default_changed": not spec_equal,
             "spec_or_logic_changed_in_spec": not spec_equal,
-            "compiler_or_derived_hash_changed": bool(hash_relevant_recompiled and all(
-                any(tok in d["path"] for tok in ("inputs/", "cache_key", "fingerprint", "outputs_")) for d in hash_relevant_recompiled
-            )),
-            "non_computational_metadata_only": False,
-            "unexplained_mismatch": True,
+            "compiler_or_derived_hash_changed": all_recompiled_derived,
+            "non_computational_metadata_only": bool(hashes_match and not spec_equal),
+            "unexplained_mismatch": unexplained,
         },
         "classification_summary": (
-            "registered and executed plans share identical spec_hash and data_version; the executed plan's own spec_json is identical to the registered spec. "
-            "Recompiling the same spec with the current compiler produces a third plan hash differing only in compiler-derived component fingerprints and derived node input/cache hashes. "
-            "The registered plan payload JSON was not persisted, so a byte-level field diff between the registered (30be93ce7625a88b) and executed (8af036df8986da9e) plans cannot be produced; "
-            "the mismatch is most consistent with a compiler-version/derived-hash change during Phase 6, but because it is not fully provable from artifacts it is classified unexplained."
+            "registered and executed plan hashes match."
+            if hashes_match
+            else (
+                ("registered and executed plans share identical spec_hash and data_version; " if (spec_match and dv_match) else
+                 f"spec_hash_match={spec_match}, data_version_match={dv_match}; ")
+                + "the executed plan's spec_json matches the registered spec. "
+                + (f"Recompiling the same spec with the current compiler produces a differing plan hash with {len(hash_relevant_recompiled)} hash-relevant diff fields "
+                   f"(derived-bucket counts={recompiled_classification.get('compiler_or_derived_hash', 0)}). " if recompiled else "")
+                + f"The registered plan payload JSON was not persisted, so a byte-level field diff between registered ({registered_hash}) and executed ({executed_hash}) cannot be produced; "
+                + ("the mismatch is most consistent with a compiler-version/derived-hash change but is not fully provable from artifacts, so it is classified unexplained."
+                   if all_recompiled_derived else "the mismatch is classified unexplained.")
+            )
         ),
-        "formal_conclusion_blocked": True,
-        "formal_conclusion_statement": "Under the preregistered protocol, an unexplained plan-hash mismatch blocks formal conclusions for this study. Results remain EXPLORATORY only until the registered plan payload is archived and the diff is resolved.",
-        "recommended_action": "Archive the exact compiled plan JSON at registration time (and compiler version/hash) and re-register a new protocol version before any formal claim; do not retroactively rewrite the executed artifact.",
+        "formal_conclusion_blocked": bool(unexplained),
+        "formal_conclusion_statement": (
+            "Plan hashes match; formal provenance traceability check passes."
+            if not unexplained
+            else "Under the preregistered protocol, an unexplained plan-hash mismatch blocks formal conclusions for this study. Results remain EXPLORATORY only until the registered plan payload is archived and the diff is resolved."
+        ),
+        "recommended_action": (
+            "No action required." if not unexplained
+            else "Archive the exact compiled plan JSON at registration time (and compiler version/hash) and re-register a new protocol version before any formal claim; do not retroactively rewrite the executed artifact."
+        ),
     }
     out_dir = artifacts_dir / "research" / "phase6" / "audit"
     out_dir.mkdir(parents=True, exist_ok=True)

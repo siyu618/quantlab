@@ -34,7 +34,13 @@ from quantlab.paper.util import D, fnum, iso_ts, parse_day, sha256_json, write_j
 
 
 def replay_dir(store: Any, label: str) -> Path:
-    d = Path(store.settings.artifacts_dir) / "paper" / "replay" / label
+    lab = str(label or "").strip()
+    if not lab or lab in (".", "..") or any(ch in lab for ch in ("/", "\\", "..")) or not all(ch.isalnum() or ch in "_-." for ch in lab):
+        raise ValueError(f"invalid replay label {label!r}: only alphanumerics, underscore, hyphen and dot (no path separators) are allowed")
+    base = (Path(store.settings.artifacts_dir) / "paper" / "replay").resolve()
+    d = (base / lab).resolve()
+    if base not in d.parents:
+        raise ValueError(f"replay label {label!r} escapes replay directory")
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -338,3 +344,76 @@ def compare_replay_with_engine(
 
 
 __all__ = ["run_replay", "compare_replay_with_engine", "replay_dir", "paper_root", "D"]
+
+
+def resume_replay(store: Any, *, label: str, end: str | dt.date = "2026-12-29", broker_model: str | None = None) -> dict[str, Any]:
+    """Resume an interrupted isolated replay: skip completed days, keep frozen signals/protocol."""
+    from quantlab.paper.protocol import latest_protocol
+
+    rdir = replay_dir(store, label)
+    db_path = rdir / "paper.sqlite"
+    paper_store = PaperStore(db_path)
+    protocol = latest_protocol(paper_store)
+    if protocol is None:
+        raise KeyError(f"no frozen protocol in replay {label}")
+    data = MarketData(store)
+    calendar = data.calendar()
+    start_d = dt.date.fromisoformat(protocol["effective_from"])
+    end_d = parse_day(end)
+    days = [d for d in calendar if start_d <= d <= end_d]
+    data.prepare_range(start_d - dt.timedelta(days=90), end_d + dt.timedelta(days=5))
+    bm = broker_model or protocol.get("broker_model", "THEORETICAL_OPEN")
+    pipeline = DailyPipeline(
+        store, paper_store=paper_store, mode=MODE_REPLAY, protocol=protocol,
+        config=PipelineConfig(broker_model=bm, compute_signals=False), data=data,
+    )
+    results = []
+    n_skipped = 0
+    for i, d in enumerate(days):
+        run_id = pipeline._run_id(d.isoformat())
+        row = paper_store.fetchone("SELECT status FROM daily_runs WHERE run_id=?", (run_id,))
+        if row is not None and row["status"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS"):
+            n_skipped += 1
+            results.append({"run_date": d.isoformat(), "run_id": run_id, "status": row["status"]})
+            continue
+        res = pipeline.run(run_date=d)
+        results.append({"run_date": d.isoformat(), "run_id": res["run_id"], "status": res["status"]})
+        if (i + 1) % 10 == 0 or res["status"] not in ("COMPLETED", "COMPLETED_WITH_WARNINGS"):
+            print(f"[resume {label}] {i+1}/{len(days)} {d.isoformat()} {res['status']}", flush=True)
+    svc = AccountService(paper_store)
+    perf = {}
+    for acc in paper_store.fetchall("SELECT account_id, account_type FROM accounts ORDER BY account_id"):
+        aid = acc["account_id"]
+        p = svc.performance(aid)
+        perf[aid] = {k: v for k, v in p.items() if k != "nav_history"}
+        p2 = paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? ORDER BY trading_date", (aid,))
+        perf[aid]["nav_points"] = len(p2)
+        perf[aid]["first_date"] = p2[0]["trading_date"] if p2 else None
+        perf[aid]["last_date"] = p2[-1]["trading_date"] if p2 else None
+        perf[aid]["reconciliation"] = "THEORETICAL_NAV_NO_CASH_LEDGER" if acc["account_type"] == "BENCHMARK_THEORETICAL" else svc.reconcile(aid, block_on_failure=False)["ok"]
+    status_counts: dict[str, int] = {}
+    for r in results:
+        status_counts[r["status"]] = status_counts.get(r["status"], 0) + 1
+    summary = {
+        "schema": "quantlab.paper_replay.v1", "mode": MODE_REPLAY, "label": label,
+        "start": days[0].isoformat(), "end": days[-1].isoformat(), "n_trading_days": len(days),
+        "data_version": store.compute_data_version(record=False), "broker_model": bm,
+        "initial_capital": protocol.get("initial_capital_cny", 1_000_000.0),
+        "protocol_frozen_protocol_id": protocol.get("frozen_protocol_id"),
+        "protocol_classification": "B_HISTORICAL_SIMULATED_FILLS (never TRUE_PROSPECTIVE; never written to forward ledger)",
+        "day_status_counts": status_counts, "n_skipped_completed": n_skipped,
+        "days": results, "performance": perf, "db_path": str(db_path),
+        "ordering_counts": {
+            "orders": paper_store.scalar("SELECT COUNT(*) FROM orders"),
+            "trades": paper_store.scalar("SELECT COUNT(*) FROM trades"),
+            "rejected_orders": paper_store.scalar("SELECT COUNT(*) FROM orders WHERE status='REJECTED'"),
+            "deferred_orders": paper_store.scalar("SELECT COUNT(*) FROM orders WHERE status='DEFERRED'"),
+            "ledger_events": paper_store.scalar("SELECT COUNT(*) FROM ledger"),
+        },
+        "generated_at": iso_ts(),
+        "note": "HISTORICAL_REPLAY: isolated DB; real historical data; not forward evidence; no broker/real orders",
+    }
+    summary["summary_hash"] = sha256_json({k: v for k, v in summary.items() if k != "generated_at"})
+    write_json(rdir / "replay_summary.json", summary)
+    write_json(rdir / "replay_days.json", {"days": results, "status_counts": status_counts})
+    return summary

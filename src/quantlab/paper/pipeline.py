@@ -27,6 +27,7 @@ from typing import Any
 
 from quantlab.forward.observation import evaluate_forward
 from quantlab.paper.account import AccountService
+from quantlab.paper.attribution import compute_attribution
 from quantlab.paper.broker import BrokerConfig
 from quantlab.paper.data import MarketData
 from quantlab.paper.db import PaperStore
@@ -169,7 +170,7 @@ class DailyPipeline:
 
     def _execute_step(self, run_id: str, no: int, fn: Any, rc: dict[str, Any]) -> dict[str, Any]:
         row = self._step_row(run_id, no)
-        done_states = ("COMPLETED", "COMPLETED_WITH_WARNINGS", "SKIPPED", "SKIPPED_DATA_PRESENT", "NO_TRADING_DAY", "SKIPPED_NOT_REBALANCE_DAY", "COMPLETED_WITH_ERRORS")
+        done_states = ("COMPLETED", "COMPLETED_WITH_WARNINGS", "SKIPPED", "SKIPPED_DATA_PRESENT", "NO_TRADING_DAY", "SKIPPED_NOT_REBALANCE_DAY")
         if row["status"] in done_states:
             return {"status": "already_completed", "step_no": no, "previous_status": row["status"], "gate": True, "outputs": json.loads(row["outputs_json"] or "{}")}
         started = time.monotonic()
@@ -497,7 +498,13 @@ class DailyPipeline:
             inc = acc.get("inception_date")
             if inc and day.isoformat() < inc:
                 continue
+            acc_full = self.svc.get_account(aid)
+            if acc_full["status"] == "RECONCILIATION_BLOCKED":
+                results.append({"account_id": aid, "status": "blocked_reconciliation", "corporate_actions_applied": []})
+                continue
             svc_res = self.svc.start_new_day(aid, day)
+            # settle prior T+1 cash before order generation/execution (default days=0 = same-day trading cash)
+            settled = self.svc.settle_cash(aid, day.isoformat())
             applied = []
             for pos in self.svc.positions(aid):
                 sym = pos["symbol"]
@@ -513,7 +520,7 @@ class DailyPipeline:
                     ev = self.svc.apply_bonus(aid, sym, day, ce["bonus"], ce["transfer"])
                     if ev is not None:
                         applied.append({"symbol": sym, "type": "bonus_transfer", "shares_before": before_qty, "added": int(ev["quantity"]), "event_id": ev["event_id"]})
-            results.append({"account_id": aid, "day_start": svc_res.get("status"), "corporate_actions_applied": applied})
+            results.append({"account_id": aid, "day_start": svc_res.get("status"), "cash_settled": settled, "corporate_actions_applied": applied})
         return {"status": "COMPLETED", "gate": True, "accounts": results}
 
     def _step6_apply_frozen_orders(self, rc: dict[str, Any]) -> dict[str, Any]:
@@ -537,20 +544,59 @@ class DailyPipeline:
                 self.svc.start_new_day(aid, day)
                 acc_full = self.svc.get_account(aid)
             strategy_id = acc_full["strategy_id"]
+            strategy_version = acc_full["strategy_version"]
             N = int(acc_full.get("rebalance_every_n") or 5)
             due = is_signal_schedule_date(prev_day, self.first_signal_date, N, rc["calendar"]) if prev_day else False
-            pred = self.paper_store.fetchone(
-                """SELECT * FROM paper_predictions WHERE strategy_id=? AND target_execution_date=?
-                   ORDER BY frozen_at DESC LIMIT 1""",
-                (strategy_id, day_s),
-            )
+            if self.mode == MODE_FORWARD:
+                pred = self.paper_store.fetchone(
+                    """SELECT * FROM paper_predictions WHERE strategy_id=? AND strategy_version=?
+                       AND target_execution_date=? AND mode IN ('FORWARD_PAPER','FORWARD_PAPER_IMPORTED_READONLY')
+                       ORDER BY frozen_at DESC LIMIT 1""",
+                    (strategy_id, strategy_version, day_s),
+                )
+            else:
+                pred = self.paper_store.fetchone(
+                    """SELECT * FROM paper_predictions WHERE strategy_id=? AND strategy_version=?
+                       AND target_execution_date=? AND mode=? ORDER BY frozen_at DESC LIMIT 1""",
+                    (strategy_id, strategy_version, day_s, self.mode),
+                )
             if pred is not None:
                 payload = json.loads(pred["payload_json"])
+                # Authenticity/continuous-eligibility gate for FORWARD_PAPER (replay is labelled HISTORICAL_REPLAY)
+                if self.mode == MODE_FORWARD:
+                    if pred["source"] == "forward_ledger" and pred.get("source_observation_id"):
+                        link = self.paper_store.fetchone(
+                            "SELECT continuous_eligible, classification FROM protocol_links WHERE observation_id=?",
+                            (pred["source_observation_id"],),
+                        )
+                        if link is None or not int(link["continuous_eligible"]):
+                            results.append({"account_id": aid, "status": "NOT_CONTINUOUS_ELIGIBLE_A_ONLY", "prediction_id": pred["prediction_id"]})
+                            continue
+                    frozen_dt = None
+                    try:
+                        frozen_dt = dt.datetime.fromisoformat(str(pred["frozen_at"]).replace("Z", "+00:00"))
+                    except Exception:  # noqa: BLE001
+                        frozen_dt = None
+                    open_dt = None
+                    try:
+                        open_dt = dt.datetime.fromisoformat(str(pred["target_execution_time"]).replace("Z", "+00:00"))
+                    except Exception:  # noqa: BLE001
+                        open_dt = None
+                    if frozen_dt is None or open_dt is None or frozen_dt.astimezone(dt.UTC) >= open_dt.astimezone(dt.UTC):
+                        results.append({
+                            "account_id": aid, "status": "LATE_PREDICTION_NOT_TRADED",
+                            "prediction_id": pred["prediction_id"], "source": pred["source"],
+                            "reason": "prediction frozen_at is not strictly before target open; late/backfilled prediction is not traded in continuous account",
+                        })
+                        anomalies.append(f"{aid} LATE_PREDICTION_NOT_TRADED: prediction {pred['prediction_id']} frozen_at={pred['frozen_at']} >= target open")
+                        continue
                 targets = {str(k): fnum(v) for k, v in (payload.get("target_weights") or {}).items()}
                 if not targets:
                     results.append({"account_id": aid, "status": "prediction_has_no_weights", "prediction_id": pred["prediction_id"]})
                     continue
-                cancelled = self.oms.cancel_open_orders(aid, trading_date=day_s, reason="superseded_by_new_target")
+                cancelled = self.oms.cancel_open_orders(
+                    aid, trading_date=day_s, reason="superseded_by_new_target", keep_prediction_id=pred["prediction_id"]
+                )
                 symbol_list = sorted(set(targets) | {p["symbol"] for p in self.svc.positions(aid)})
                 ref_bars = self.data.stock_day(dt.date.fromisoformat(pred["signal_date"][:10]), symbol_list)
                 ref_prices = {s: fnum(b.get("close")) for s, b in ref_bars.items() if fnum(b.get("close")) > 0}
@@ -618,6 +664,10 @@ class DailyPipeline:
         day_s = rc["run_date_s"]
         results = []
         for acc in self._paper_accounts():
+            a = self.svc.get_account(acc["account_id"])
+            if a["status"] == "RECONCILIATION_BLOCKED":
+                results.append({"account_id": acc["account_id"], "released_amount": "0.00", "n_settlements": 0, "blocked": True})
+                continue
             res = self.svc.settle_cash(acc["account_id"], day_s)
             results.append({"account_id": acc["account_id"], **res, "cash_settlement_days": self.config.cash_settlement_days})
         return {
@@ -629,6 +679,8 @@ class DailyPipeline:
         aid = acc["account_id"]
         sid = acc["strategy_id"]
         inc = acc.get("inception_date") or self.protocol.get("effective_from")
+        if inc and day.isoformat() < str(inc):
+            return {"account_id": aid, "status": "before_inception", "inception_date": inc}
         hist = self.paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? ORDER BY trading_date", (aid,))
         if hist and hist[-1]["trading_date"] == day.isoformat():
             return {"account_id": aid, "status": "already_marked", "nav": fnum(hist[-1]["nav"])}
@@ -703,13 +755,16 @@ class DailyPipeline:
             if acc["status"] == "PENDING_START" and acc.get("inception_date") and day_s < acc["inception_date"]:
                 results.append({"account_id": aid, "status": "before_inception"})
                 continue
+            if acc["status"] == "RECONCILIATION_BLOCKED":
+                results.append({"account_id": aid, "status": "blocked_reconciliation"})
+                continue
             delisted_settled = []
             positions = self.svc.positions(aid)
             for p in positions:
                 sym = p["symbol"]
                 if self.data.delisting_status(sym, day) == "DELISTED":
                     last_close, mark_date = self.data.last_valid_close(sym, day)
-                    px = last_close if last_close else fnum(p.get("last_valid_price")) or fnum(p.get("last_price"))
+                    px = last_close if last_close else (fnum(p.get("last_valid_price")) or fnum(p.get("last_price")))
                     ev = self.svc.settle_delisting(aid, sym, day, px, haircut=self.config.delisted_haircut)
                     if ev is not None:
                         delisted_settled.append({"symbol": sym, "proceeds": fnum(ev["amount"]), "haircut": self.config.delisted_haircut, "last_price": px})
@@ -726,7 +781,7 @@ class DailyPipeline:
                         "stale_days": 0, "price_as_of": day_s, "suspension_status": susp, "delisting_status": delist,
                     }
                 else:
-                    last_valid = fnum(p.get("last_valid_price")) or fnum(p.get("last_price")) or fnum(p.get("average_cost"))
+                    last_valid = fnum(p.get("last_valid_price")) or fnum(p.get("last_price"))
                     stale_days = int(p.get("stale_days") or 0) + 1
                     market[sym] = {
                         "price": last_valid, "valuation_status": "STALE_PRICE" if last_valid > 0 else "MISSING_PRICE",
@@ -803,6 +858,7 @@ class DailyPipeline:
             import sqlite3
 
             con = sqlite3.connect(f"file:{self.forward_db_path}?mode=ro", uri=True)
+            con.row_factory = sqlite3.Row
             try:
                 obs = [dict(r) for r in con.execute("SELECT observation_id, target_execution_date FROM observations").fetchall()]
             finally:
@@ -919,6 +975,13 @@ class DailyPipeline:
 
     def _step16_daily_report(self, rc: dict[str, Any]) -> dict[str, Any]:
         day_s = rc["run_date_s"]
+        attribution_summary = []
+        for acc in self.paper_store.fetchall("SELECT account_id, account_type FROM accounts ORDER BY account_id"):
+            try:
+                a = compute_attribution(self.paper_store, self.data, acc["account_id"], day_s, persist=True)
+                attribution_summary.append({"account_id": acc["account_id"], "status": a.get("status", "OK"), "reconciled": a.get("reconciliation", {}).get("matches_actual_daily_pnl")})
+            except Exception as exc:  # noqa: BLE001
+                attribution_summary.append({"account_id": acc["account_id"], "error": f"{type(exc).__name__}: {exc}"})
         report = build_daily_report(self.paper_store, self.data, day_s, self.mode)
         out_dir = self.paper_store.path.parent / "reports" / "daily"
         out_dir.mkdir(parents=True, exist_ok=True)
@@ -926,7 +989,7 @@ class DailyPipeline:
         mpath = out_dir / f"{day_s}_{self.mode}.md"
         atomic_write_text(jpath, json.dumps(report, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n")
         atomic_write_text(mpath, daily_report_markdown(report))
-        return {"status": "COMPLETED", "gate": True, "json": str(jpath), "markdown": str(mpath), "n_accounts": len(report.get("accounts", []))}
+        return {"status": "COMPLETED", "gate": True, "json": str(jpath), "markdown": str(mpath), "n_accounts": len(report.get("accounts", [])), "attribution": attribution_summary}
 
     def _step17_archive(self, rc: dict[str, Any]) -> dict[str, Any]:
         day_s = rc["run_date_s"]

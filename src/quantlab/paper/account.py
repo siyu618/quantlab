@@ -476,7 +476,8 @@ class AccountService:
                     idempotency_key=f"{idem}|SLIPPAGE", apply_position_delta=False,
                     detail={"embedded_in_fill_price": True, "slippage_cost": dec_str(slip), "impact_cost": dec_str(impact)},
                 )
-                net_proceeds = notional - fees - impact
+                # impact cost is embedded in the fill price (like slippage); do not deduct again in cash flow
+                net_proceeds = notional - fees
                 sold_basis = basis_before if qty >= qty_before else basis_before * D(qty) / D(qty_before)
                 remaining_basis = max(D(0), basis_before - sold_basis)
                 realized = net_proceeds - sold_basis
@@ -515,6 +516,9 @@ class AccountService:
             return None
         ed = ex_date.isoformat() if isinstance(ex_date, dt.date) else str(ex_date)
         with self.store.transaction() as con:
+            acc_chk = self._acc(con, account_id)
+            if acc_chk["status"] == str(AccountStatus.RECONCILIATION_BLOCKED):
+                raise RuntimeError(f"account {account_id} is reconciliation-blocked; corporate action refused")
             prow = con.execute("SELECT * FROM positions WHERE account_id=? AND symbol=?", (account_id, symbol)).fetchone()
             if prow is None or int(prow["total_quantity"]) <= 0:
                 return None
@@ -550,6 +554,9 @@ class AccountService:
             return None
         ed = ex_date.isoformat() if isinstance(ex_date, dt.date) else str(ex_date)
         with self.store.transaction() as con:
+            acc_chk = self._acc(con, account_id)
+            if acc_chk["status"] == str(AccountStatus.RECONCILIATION_BLOCKED):
+                raise RuntimeError(f"account {account_id} is reconciliation-blocked; corporate action refused")
             prow = con.execute("SELECT * FROM positions WHERE account_id=? AND symbol=?", (account_id, symbol)).fetchone()
             if prow is None or int(prow["total_quantity"]) <= 0:
                 return None
@@ -577,6 +584,9 @@ class AccountService:
         if lp <= 0:
             hc = D(1) if haircut == 0 else hc
         with self.store.transaction() as con:
+            acc_chk = self._acc(con, account_id)
+            if acc_chk["status"] == str(AccountStatus.RECONCILIATION_BLOCKED):
+                raise RuntimeError(f"account {account_id} is reconciliation-blocked; delisting settlement refused")
             prow = con.execute("SELECT * FROM positions WHERE account_id=? AND symbol=?", (account_id, symbol)).fetchone()
             if prow is None or int(prow["total_quantity"]) <= 0:
                 return None
@@ -640,6 +650,9 @@ class AccountService:
         released_total = D(0)
         n = 0
         with self.store.transaction() as con:
+            acc_chk = self._acc(con, account_id)
+            if acc_chk["status"] == str(AccountStatus.RECONCILIATION_BLOCKED):
+                return {"released_amount": "0.00", "n_settlements": 0, "blocked": True}
             rows = con.execute(
                 "SELECT * FROM cash_settlements WHERE account_id=? AND released=0 AND settle_date<=? ORDER BY settle_date",
                 (account_id, td),
@@ -697,6 +710,9 @@ class AccountService:
         try:
             con.execute("BEGIN IMMEDIATE")
             acc = self._acc(con, account_id)
+            if acc["status"] == str(AccountStatus.RECONCILIATION_BLOCKED):
+                con.rollback()
+                raise RuntimeError(f"account {account_id} is reconciliation-blocked; marking refused until resolved")
             mres = mark_positions(con, account_id, td, market, trading_days_since=trading_days_since, now=ts)
             positions = load_positions(con, account_id)
             mv = D(mres["market_value"])
@@ -792,6 +808,20 @@ class AccountService:
             raise
         finally:
             con.close()
+
+    def unblock_account(self, account_id: str, *, note: str = "manual unblock after reconciliation") -> dict[str, Any]:
+        """Clear RECONCILIATION_BLOCKED only when reconciliation currently passes (audited correction)."""
+        rec = self.reconcile(account_id, block_on_failure=False)
+        if not rec["ok"]:
+            return {"account_id": account_id, "status": "REFUSED_STILL_INCONSISTENT", "errors": rec["errors"]}
+        with self.store.transaction() as con:
+            con.execute("UPDATE accounts SET status=?, updated_at=? WHERE account_id=?", (str(AccountStatus.ACTIVE), iso_ts(), account_id))
+            self._post_event(
+                con, account_id, LedgerEventType.CORRECTION, trading_date=iso_ts()[:10], amount=0,
+                source_event="reconciliation_unblock", idempotency_key=f"UNBLOCK|{account_id}|{iso_ts()}",
+                apply_position_delta=False, detail={"note": note},
+            )
+        return {"account_id": account_id, "status": "ACTIVE", "note": note}
 
     # ------------------------------------------------------------------ reconciliation
     def reconcile(self, account_id: str, *, trading_date: str | None = None, block_on_failure: bool = False) -> dict[str, Any]:

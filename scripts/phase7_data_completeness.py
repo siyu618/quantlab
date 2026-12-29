@@ -9,9 +9,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from quantlab.config import Settings
-from quantlab.paper.util import iso_ts
-from quantlab.storage.store import DataStore
+from quantlab.config import Settings  # noqa: E402
+from quantlab.paper.util import iso_ts  # noqa: E402
+from quantlab.storage.store import DataStore  # noqa: E402
 
 
 def main() -> int:

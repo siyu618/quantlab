@@ -7885,6 +7885,19 @@ def account_performance_cmd(ctx: typer.Context, account_id: str, as_json: bool =
         console.print({k: v for k, v in res.items() if k != "nav_history"})
 
 
+@account_app.command("unblock")
+def account_unblock_cmd(ctx: typer.Context, account_id: str, note: str = typer.Option("manual unblock after reconciliation", "--note"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Clear RECONCILIATION_BLOCKED only when reconciliation currently passes (audited correction)."""
+    from quantlab.paper.account import AccountService
+
+    try:
+        res = AccountService(_paper_store(ctx)).unblock_account(account_id, note=note)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("account unblock", exc)
+        return
+    _print_json(res) if as_json else console.print(f"account unblock {account_id}: {res['status']}")
+
+
 @account_app.command("reconcile")
 def account_reconcile_cmd(ctx: typer.Context, account_id: str, date: str | None = typer.Option(None, "--date"), block: bool = typer.Option(False, "--block", help="Block account settlement on failure."), as_json: bool = typer.Option(False, "--json")) -> None:
     """Reconcile cash/positions/ledger/fees conservation."""
@@ -8033,13 +8046,34 @@ def daily_run_cmd(
     no_signals: bool = typer.Option(False, "--no-signals"),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Run (or resume) the 17-step daily trading pipeline."""
+    """Run (or resume) the 17-step daily trading pipeline (single-instance lock + heartbeat + log)."""
+    from quantlab.paper.scheduler import SingleInstanceLock, append_log, lock_path, write_heartbeat
+
+    store = _state(ctx).store()
+    lock = None
+    if not dry_run:
+        lock = SingleInstanceLock(lock_path(store))
+        if not lock.acquire():
+            res = {"status": "DUPLICATE_SKIPPED", "reason": "another daily run holds the single-instance lock", "lock": str(lock_path(store))}
+            _print_json(res) if as_json else console.print(f"daily run SKIPPED: {res['reason']}")
+            return
+        write_heartbeat(store, run_id="pending", status="running", detail={"trigger": "cli_daily_run", "run_date": str(date), "mode": mode})
+        append_log(store, f"daily run start date={date} mode={mode}")
     try:
         pipe = _daily_pipeline(ctx, mode, broker_model=broker_model, isolated_db=isolated_db, compute_signals=not no_signals)
         res = pipe.run(run_date=date, dry_run=dry_run, catch_up=catch_up, catch_up_from=catch_up_from)
+        if not dry_run:
+            write_heartbeat(store, run_id=res.get("run_id"), status=str(res.get("status")), detail={"trigger": "cli_daily_run", "run_date": str(date), "mode": mode})
+            append_log(store, f"daily run end run_id={res.get('run_id')} status={res.get('status')}")
     except Exception as exc:  # noqa: BLE001
+        if not dry_run:
+            write_heartbeat(store, run_id="error", status="failed", detail={"error": f"{type(exc).__name__}: {exc}", "run_date": str(date), "mode": mode})
+            append_log(store, f"daily run FAILED date={date} mode={mode} error={type(exc).__name__}: {exc}")
         _p35_error("daily run", exc)
         return
+    finally:
+        if lock is not None:
+            lock.release()
     if as_json:
         _print_json(res)
     elif dry_run:
@@ -8068,18 +8102,28 @@ def daily_resume_cmd(ctx: typer.Context, run_id: str | None = typer.Option(None,
     """Resume a waiting/interrupted daily run (re-executes only non-completed steps)."""
     from quantlab.paper.db import PaperStore
     from quantlab.paper.protocol import default_paper_store
+    from quantlab.paper.scheduler import SingleInstanceLock, append_log, lock_path, write_heartbeat
 
+    store = _state(ctx).store()
+    lock = SingleInstanceLock(lock_path(store))
+    if not lock.acquire():
+        _print_json({"status": "DUPLICATE_SKIPPED", "reason": "another daily run holds the single-instance lock"}) if as_json else console.print("daily resume SKIPPED: another daily run holds the lock")
+        return
     try:
-        store = _state(ctx).store()
         ps = PaperStore(isolated_db) if isolated_db else default_paper_store(store)
         run = ps.fetchone("SELECT * FROM daily_runs WHERE run_id=?", (run_id,)) if run_id else None
         if run is None:
             raise KeyError(f"run {run_id} not found")
+        write_heartbeat(store, run_id=str(run_id), status="running", detail={"trigger": "cli_daily_resume", "run_date": run["run_date"]})
         pipe = _daily_pipeline(ctx, mode, isolated_db=isolated_db)
         res = pipe.run(run_date=run["run_date"])
+        write_heartbeat(store, run_id=res.get("run_id"), status=str(res.get("status")), detail={"trigger": "cli_daily_resume"})
+        append_log(store, f"daily resume end run_id={res.get('run_id')} status={res.get('status')}")
     except Exception as exc:  # noqa: BLE001
         _p35_error("daily resume", exc)
         return
+    finally:
+        lock.release()
     _print_json(res) if as_json else console.print(f"daily resume {res['run_id']}: status={res['status']}")
 
 

@@ -18,11 +18,11 @@ Legend: engineering acceptance does not wait for future live data. Real forward 
 - [x] Step 11 — Risk monitor (`risk.py`, `configs/paper/risk_rules.yaml`) + alerts.
 - [x] Step 12 — Daily attribution (`attribution.py`) exact reconciliation with residual; non-overlapping informational views.
 - [x] Step 13 — Scheduler & recovery helpers (`scheduler.py`, `configs/paper/scheduler.yaml`); no system timers installed.
-- [x] Step 14 — Historical replay harness (`replay.py`) + real 60-day/250-day replays (see PHASE7_RESULTS.md).
-- [x] Step 15 — Offline dashboard (`dashboard.py`), formal empty/real and DEMO replay rendering; screenshots.
-- [x] Step 16 — Phase 6 residual fixes (`src/quantlab/phase6/residual_fixes.py`, alpha primary selection migration, plan hash audit, hypothesis direction checks, budget stats, delisting haircut split).
-- [ ] Step 17 — independent review (in progress; see PHASE7_REVIEW.md).
-- [ ] Step 18 — final full tests + delivery docs.
+- [x] Step 14 — Historical replay harness (`replay.py`) + real 60-day replay complete (60 trading days, 7 paper accounts, engine comparison; see PHASE7_RESULTS.md); real 250-day replay resumed after interruption (completed days skipped; RUNNING day recovered via same idempotent run/step resume).
+- [x] Step 15 — Offline dashboard (`dashboard.py`), formal empty/real and DEMO replay rendering; browser screenshots at 1440/1920/1280 widths under `artifacts/paper/reports/screenshots/`.
+- [x] Step 16 — Phase 6 residual fixes (`src/quantlab/phase6/residual_fixes.py`, alpha primary selection migration on real phase6 DB preserving history, plan hash audit `artifacts/research/phase6/audit/plan_hash_phase6_auto_illiquidity_regime.json`, hypothesis conflict audit, budget stats, delisting haircut static/cash-constrained split + full rerun p31 50%/100%).
+- [x] Step 17 — independent review completed (15 findings: 3 HIGH + 9 MEDIUM/LOW fixed with regression tests; remaining limitations documented; see PHASE7_REVIEW.md).
+- [x] Step 18 — final full tests (**471 passed, 1 skipped in 111.20s**), ruff clean, delivery docs complete, artifacts verified, branch committed/pushed.
 
 ## Commands / entry points
 See `docs/DAILY_OPERATIONS.md`, `docs/PAPER_TRADING.md`; CLI groups `account`, `orders`, `trades`, `daily`, `scheduler`, `attribution`, `dashboard paper`, `forward digest`.

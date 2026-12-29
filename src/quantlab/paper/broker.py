@@ -221,11 +221,12 @@ class PaperBroker:
                 return _report("DEFERRED", RejectionReason.SUSPENDED, detail={"suspension_status": susp})
             return _report("DEFERRED", RejectionReason.MISSING_BAR, detail={"data_gap": "no bar for target date", "suspension_status": susp})
         open_px = fnum(bar.get("open"))
-        vol = fnum(bar.get("volume"))
-        if open_px <= 0 or vol <= 0:
+        # Only the target-day OPEN is known at 09:30; full-day volume/high/low/close are NOT used
+        # for the fill decision. Zero-volume diagnostics belong to the data-quality step.
+        if open_px <= 0:
             reason = RejectionReason.SUSPENDED if susp == "SUSPENDED" else RejectionReason.INVALID_PRICE
             status = "DEFERRED" if susp == "SUSPENDED" else "REJECTED"
-            return _report(status, reason, detail={"open": open_px, "volume": vol, "suspension_status": susp})
+            return _report(status, reason, detail={"open": open_px, "suspension_status": susp})
 
         stats = self.data.prior_stats([symbol], trading_date).get(symbol, {})
         prev_close = fnum(stats.get("prev_close"))

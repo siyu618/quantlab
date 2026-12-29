@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import hashlib
 import json
@@ -237,6 +238,16 @@ class OMS:
             raise KeyError(order_id)
         if order["status"] in TERMINAL_STATUSES:
             return {"order_id": order_id, "status": "already_terminal", "order": order}
+        if td < str(order["trading_date"]):
+            return {"order_id": order_id, "status": "not_due_yet", "order": order, "reason": f"order trading_date {order['trading_date']} > {td}"}
+        # Crash-recovery guard: if trades already exist for this order+date, repair order state from
+        # them and do NOT submit a second fill (idempotent settlement).
+        existing_trades = self.store.fetchall(
+            "SELECT * FROM trades WHERE order_id=? AND trading_date=? ORDER BY trade_id", (order_id, td)
+        )
+        if existing_trades:
+            repaired = self._repair_order_from_trades(order_id, td, existing_trades)
+            return {"order_id": order_id, "status": "already_attempted_today_repaired", "order": repaired, "repaired": True}
         if order["status"] == str(OrderStatus.CREATED):
             # validate & submit lazily
             with self.store.transaction() as con:
@@ -253,20 +264,11 @@ class OMS:
         pos = positions.get(order["symbol"])
         meta = json.loads(order["meta_json"] or "{}")
         frozen_out = fnum(meta.get("frozen_outstanding"))
-        # avoid retrying same order twice on the same trading date
-        last_trade_date = self.store.scalar(
-            "SELECT MAX(trading_date) FROM trades WHERE order_id=?", (order_id,)
-        )
-        if order["status"] == str(OrderStatus.PARTIALLY_FILLED) and last_trade_date == td:
+        # attempt-once-per-trading-date guard stored in trading-date semantics (not UTC event dates)
+        if meta.get("last_attempt_date") == td and order["status"] in (str(OrderStatus.DEFERRED), str(OrderStatus.PARTIALLY_FILLED)):
             return {"order_id": order_id, "status": "already_attempted_today", "order": order}
-        if order["status"] == str(OrderStatus.DEFERRED):
-            ev = self.store.scalar(
-                "SELECT COUNT(*) FROM order_events WHERE order_id=? AND event_type='DEFERRED' AND substr(ts,1,10)=?",
-                (order_id, td),
-            )
-            if int(ev or 0) > 0:
-                return {"order_id": order_id, "status": "already_attempted_today", "order": order}
         fill_seq = int(self.store.scalar("SELECT COUNT(*) FROM trades WHERE order_id=?", (order_id,)) or 0) + 1
+        meta["last_attempt_date"] = td
         report, trade = self.broker.execute_order(
             order, trading_date=day,
             available_cash=fnum(acc["available_cash"]),
@@ -340,6 +342,47 @@ class OMS:
         out = self.store.fetchone("SELECT * FROM orders WHERE order_id=?", (order_id,))
         return {"order_id": order_id, "status": report.status, "order": out, "reject_reason": report.reject_reason, "detail": report.detail}
 
+    def _repair_order_from_trades(self, order_id: str, td: str, trades: list[dict[str, Any]]) -> dict[str, Any]:
+        order = self.store.fetchone("SELECT * FROM orders WHERE order_id=?", (order_id,))
+        if order is None or order["status"] in TERMINAL_STATUSES:
+            return order or {}
+        filled = sum(int(t["quantity"]) for t in trades)
+        remaining = max(0, int(order["requested_quantity"]) - int(order["filled_quantity"]) - filled)
+        total_filled = int(order["filled_quantity"]) + filled
+        prev_avg = fnum(order["average_fill_price"])
+        prev_filled = int(order["filled_quantity"])
+        avg = ((prev_avg * prev_filled + sum(fnum(t["price"]) * int(t["quantity"]) for t in trades)) / total_filled) if total_filled > 0 else 0.0
+        cost = fnum(order["cost"]) + sum(fnum(t["total_cost"]) for t in trades)
+        meta = json.loads(order["meta_json"] or "{}")
+        status = str(OrderStatus.FILLED) if remaining <= 0 else str(OrderStatus.PARTIALLY_FILLED)
+        # Recompute outstanding frozen cash from ledger release events for this order so a crash
+        # after release can never release the same frozen cash twice.
+        freeze_total = fnum(meta.get("freeze_total"))
+        released = 0.0
+        for ev in self.store.fetchall(
+            "SELECT detail_json FROM ledger WHERE account_id=? AND order_id=? AND event_type='CASH_RELEASE'",
+            (order["account_id"], order_id),
+        ):
+            try:
+                released += fnum(json.loads(ev["detail_json"] or "{}").get("released_amount"))
+            except Exception:  # noqa: BLE001
+                continue
+        outstanding = max(0.0, round(freeze_total - released, 2))
+        if remaining <= 0 and outstanding > 0:
+            with contextlib.suppress(Exception):
+                self.service.release_cash(order["account_id"], outstanding, trading_date=td, key=f"RELFINAL|{order_id}", order_id=order_id)
+            outstanding = 0.0
+        meta["frozen_outstanding"] = outstanding
+        meta["last_attempt_date"] = td
+        with self.store.transaction() as con:
+            self._update_order(
+                con, order_id, filled_quantity=total_filled, remaining_quantity=remaining,
+                average_fill_price=format(D(avg).quantize(D("0.0001")), "f") if total_filled > 0 else order["average_fill_price"],
+                status=status, cost=dec_str(cost), meta_json=json.dumps(meta, sort_keys=True),
+            )
+            self._add_event(con, order_id, "REPAIRED_FROM_TRADES", {"trading_date": td, "repaired_fills": filled, "status": status})
+        return self.store.fetchone("SELECT * FROM orders WHERE order_id=?", (order_id,))
+
     def _reject_and_release(self, order: dict[str, Any], td: str, reason: str, detail: dict[str, Any]) -> tuple[dict[str, Any], None]:
         meta = json.loads(order["meta_json"] or "{}")
         rem = fnum(meta.get("frozen_outstanding"))
@@ -353,8 +396,8 @@ class OMS:
 
     def execute_pending_orders(self, *, trading_date: dt.date | str, account_id: str | None = None) -> dict[str, Any]:
         td = trading_date.isoformat() if isinstance(trading_date, dt.date) else str(trading_date)
-        sql = "SELECT * FROM orders WHERE status IN ('CREATED','VALIDATED','SUBMITTED','PARTIALLY_FILLED','DEFERRED')"
-        params: list[Any] = []
+        sql = "SELECT * FROM orders WHERE status IN ('CREATED','VALIDATED','SUBMITTED','PARTIALLY_FILLED','DEFERRED') AND trading_date<=?"
+        params: list[Any] = [td]
         if account_id:
             sql += " AND account_id=?"
             params.append(account_id)
@@ -388,11 +431,13 @@ class OMS:
                 expired.append(o["order_id"])
         return {"expired": expired, "n_expired": len(expired)}
 
-    def cancel_open_orders(self, account_id: str, *, trading_date: str, reason: str = "superseded_by_new_target") -> list[str]:
+    def cancel_open_orders(self, account_id: str, *, trading_date: str, reason: str = "superseded_by_new_target", keep_prediction_id: str | None = None) -> list[str]:
         orders = self.store.fetchall(
             "SELECT * FROM orders WHERE account_id=? AND status IN ('CREATED','VALIDATED','SUBMITTED','PARTIALLY_FILLED','DEFERRED')",
             (account_id,),
         )
+        if keep_prediction_id is not None:
+            orders = [o for o in orders if o.get("prediction_id") != keep_prediction_id]
         cancelled = []
         for o in orders:
             meta = json.loads(o["meta_json"] or "{}")

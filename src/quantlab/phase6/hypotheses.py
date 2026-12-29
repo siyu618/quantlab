@@ -168,19 +168,22 @@ def _path_valid(text: str) -> bool:
     t = str(text or "").strip()
     if not t or ".." in t or t.lower() in {"tbd", "todo", "?", "..."}:
         return False
+    allowed_suffix = {"across", "horizon", "horizons", "full", "period", "and", "or", "primary", "metric", "metrics", "ic", "rank_ic", "hac_t", "sharpe", "return"}
     for part in re.split(r"\s+(?:and|或|,|;)\s+|,|;", t):
         p = part.strip()
         if not p:
             continue
-        # strip descriptive suffix words after a path
         toks = p.split()
         if not toks:
             continue
         if not _PATH_TOKEN.fullmatch(toks[0]):
             return False
-        # dotted path segments must not be empty
         if ".." in toks[0] or toks[0].startswith(".") or toks[0].endswith("."):
             return False
+        # reject free-form prose beyond a metric path: extra tokens only allowed as known descriptors
+        for tok in toks[1:]:
+            if tok.lower() not in allowed_suffix:
+                return False
     return True
 
 
@@ -210,7 +213,17 @@ def direction_consistency_checks(h: dict[str, Any]) -> dict[str, Any]:
     if pm is not None and not _path_valid(str(pm)):
         errors.append(f"primary_metric path invalid: {pm!r} (must be one or more dotted metric paths, not placeholder/vague text)")
     # 2. factor orientation consistency
-    for fd in (h.get("factor_definitions") if isinstance(h.get("factor_definitions"), list) else []):
+    fd_raw = h.get("factor_definitions")
+    fd_items: list[Any] = []
+    if isinstance(fd_raw, dict):
+        for k, v in fd_raw.items():
+            if isinstance(v, dict):
+                fd_items.append({"name": k, **v})
+            else:
+                fd_items.append({"name": k})
+    elif isinstance(fd_raw, list):
+        fd_items = [x for x in fd_raw if isinstance(x, dict)]
+    for fd in fd_items:
         if not isinstance(fd, dict):
             continue
         for key in ("direction", "orientation", "expected_sign", "sign", "expected_direction"):

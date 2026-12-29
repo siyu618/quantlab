@@ -210,8 +210,13 @@ def read_forward_observations(forward_db_path: Path) -> list[dict[str, Any]]:
         return []
     con = sqlite3.connect(f"file:{forward_db_path}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
+    confirmations: dict[str, dict[str, Any]] = {}
     try:
         obs = [dict(r) for r in con.execute("SELECT * FROM observations ORDER BY signal_date, strategy_id").fetchall()]
+        with contextlib.suppress(sqlite3.OperationalError):
+            for r in con.execute("SELECT * FROM publication_confirmations").fetchall():
+                d = dict(r)
+                confirmations[d["observation_id"]] = d
     except sqlite3.OperationalError:
         obs = []
     finally:
@@ -221,7 +226,7 @@ def read_forward_observations(forward_db_path: Path) -> list[dict[str, Any]]:
         payload = {}
         with contextlib.suppress(Exception):
             payload = json.loads(Path(o["payload_path"]).read_text(encoding="utf-8"))
-        out.append({"row": o, "payload": payload})
+        out.append({"row": o, "payload": payload, "confirmation": confirmations.get(o["observation_id"])})
     return out
 
 
@@ -257,8 +262,13 @@ def precheck_forward_import(forward_db_path: Path, *, expected_target_date: str 
                 issues.append(f"{o['observation_id']}: negative weights")
         if sdef and sdef.get("kind") != "index" and not w:
             issues.append(f"{o['observation_id']}: empty weights for stock strategy")
-        if not p.get("committed_at") and not p.get("persistence_confirmed_at"):
+        conf = it.get("confirmation") or {}
+        confirmed_ts = (p.get("committed_at") or p.get("persistence_confirmed_at") or o.get("persistence_confirmed_at")
+                        or o.get("committed_at") or (conf.get("persistence_confirmed_at") if conf else None))
+        if not confirmed_ts:
             issues.append(f"{o['observation_id']}: missing commit/confirmation timestamp")
+        if o.get("provenance") == "TRUE_PROSPECTIVE" and p.get("schema") == "quantlab.forward_observation.v3" and not (conf.get("confirmed") and conf.get("provenance") == "TRUE_PROSPECTIVE"):
+            issues.append(f"{o['observation_id']}: v3 TRUE_PROSPECTIVE missing confirmed publication_confirmations record")
         if p.get("source_data_hash") != o.get("source_data_hash"):
             issues.append(f"{o['observation_id']}: data version differs between DB and payload")
     return {
@@ -358,8 +368,16 @@ def import_forward_predictions_readonly(
         content_hash = hashlib.sha256(
             json.dumps(p, ensure_ascii=False, sort_keys=True, separators=(",", ":"), default=str).encode()
         ).hexdigest()
+        conf = it.get("confirmation") or {}
+        frozen_origin = (p.get("committed_at") or p.get("persistence_confirmed_at")
+                         or o.get("persistence_confirmed_at") or conf.get("persistence_confirmed_at") or ts)
         with paper_store.transaction() as con:
-            existing = con.execute("SELECT * FROM paper_predictions WHERE prediction_id=?", (pred_id,)).fetchone()
+            existing = con.execute(
+                "SELECT * FROM paper_predictions WHERE prediction_id=? OR (strategy_id=? AND strategy_version=? AND target_execution_date=?)",
+                (pred_id, o["strategy_id"], o["strategy_version"], o["target_execution_date"]),
+            ).fetchone()
+            if existing is not None:
+                pred_id = existing["prediction_id"]
             if existing is None:
                 con.execute(
                     """INSERT INTO paper_predictions (prediction_id, strategy_id, strategy_version, signal_date,
@@ -371,7 +389,7 @@ def import_forward_predictions_readonly(
                         o["target_execution_date"], p.get("target_execution_time"),
                         json.dumps(p, ensure_ascii=False, sort_keys=True, default=str), content_hash,
                         o.get("source_data_hash"), "FORWARD_PAPER_IMPORTED_READONLY", "forward_ledger",
-                        source_obs, o["immutable_prediction_hash"], p.get("committed_at") or p.get("persistence_confirmed_at") or ts,
+                        source_obs, o["immutable_prediction_hash"], frozen_origin,
                     ),
                 )
             con.execute(
@@ -433,8 +451,16 @@ def save_paper_prediction(
     pid = "pred_" + hashlib.sha256(f"{strategy_id}|{strategy_version}|{target_execution_date}".encode()).hexdigest()[:16]
     ts = frozen_at or iso_ts()
     with paper_store.transaction() as con:
-        existing = con.execute("SELECT * FROM paper_predictions WHERE prediction_id=?", (pid,)).fetchone()
+        existing = con.execute(
+            "SELECT * FROM paper_predictions WHERE prediction_id=? OR (strategy_id=? AND strategy_version=? AND target_execution_date=?)",
+            (pid, strategy_id, strategy_version, target_execution_date),
+        ).fetchone()
         if existing is not None:
+            if existing["prediction_id"] != pid:
+                # another scheme already froze this (strategy, version, target): never overwrite
+                if existing["content_hash"] == content_hash:
+                    return {"prediction_id": existing["prediction_id"], "status": "already_identical", "content_hash": existing["content_hash"]}
+                return {"prediction_id": existing["prediction_id"], "status": "already_exists_other_source", "content_hash": existing["content_hash"]}
             if existing["content_hash"] != content_hash and existing["source"] != "forward_ledger":
                 raise RuntimeError(f"conflicting frozen paper prediction for {strategy_id} target {target_execution_date}")
             return {"prediction_id": pid, "status": "already_identical" if existing["content_hash"] == content_hash else "already_imported", "content_hash": existing["content_hash"]}

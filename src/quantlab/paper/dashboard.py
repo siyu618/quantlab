@@ -82,18 +82,18 @@ def build_dashboard_data(paper_store: PaperStore, store: Any, *, mode: str = "FO
         init = fnum(a["initial_capital"], 1.0)
         eq = fnum(today_row["total_equity"]) if today_row else fnum(a["total_equity"])
         nav = fnum(today_row["nav"]) if today_row else fnum(a["nav"])
-        daily_ret = fnum(today_row["daily_return"]) if today_row else 0.0
-        cum_ret = nav - 1.0
+        daily_ret = fnum(today_row["daily_return"]) if today_row else None
+        cum_ret = (nav - 1.0) if today_row else None
         bench_nav = benchmark_navs.get(today) if today else None
-        rel_nav = (nav / bench_nav) if bench_nav and bench_nav > 0 else None
+        rel_nav = (nav / bench_nav) if (today_row and bench_nav and bench_nav > 0) else None
         fee_total = sum(fnum(t["commission"]) + fnum(t["stamp_duty"]) + fnum(t["transfer_fee"]) + fnum(t["impact_cost"]) for t in paper_store.fetchall("SELECT * FROM trades WHERE account_id=?", (aid,)))
         n_positions = len(positions)
-        cash_ratio = ((fnum(today_row["available_cash"]) + fnum(today_row["frozen_cash"]) + fnum(today_row["unsettled_cash"])) / eq) if (today_row and eq > 0) else (fnum(a["available_cash"]) / eq if eq > 0 else 0.0)
+        cash_ratio = ((fnum(today_row["available_cash"]) + fnum(today_row["frozen_cash"]) + fnum(today_row["unsettled_cash"])) / eq) if (today_row and eq > 0) else None
         acc_list.append({
             "account_id": aid, "strategy_id": a["strategy_id"], "strategy_version": a["strategy_version"],
             "account_type": a["account_type"], "name": a["name"], "status": a["status"],
             "initial_capital": init, "total_equity": eq, "nav": nav, "daily_return": daily_ret,
-            "cumulative_return": cum_ret, "relative_nav": rel_nav, "max_drawdown": mdd,
+            "cumulative_return": cum_ret, "relative_nav": rel_nav, "max_drawdown": mdd if today_row else None,
             "available_cash": fnum(a["available_cash"]), "market_value": fnum(a["market_value"]),
             "n_positions": n_positions, "cash_ratio": cash_ratio, "total_cost": fee_total,
             "realized_pnl": fnum(a["realized_pnl"]), "unrealized_pnl": fnum(a["unrealized_pnl"]),
@@ -219,7 +219,7 @@ main {{ max-width:1760px; margin:0 auto; padding:16px 20px 40px; }}
 .grid-kpi {{ display:grid; grid-template-columns:repeat(8, minmax(0,1fr)); gap:10px; margin-bottom:14px; }}
 .kpi {{ background:var(--panel); border:1px solid var(--line); border-radius:10px; padding:10px 12px; box-shadow:var(--shadow); min-width:0; }}
 .kpi .k {{ color:var(--muted); font-size:11px; text-transform:uppercase; letter-spacing:.35px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
-.kpi .v {{ font-size:18px; font-weight:700; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }}
+.kpi .v {{ font-size:15px; font-weight:700; margin-top:3px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; font-variant-numeric:tabular-nums; }}
 .kpi .s {{ font-size:11px; color:var(--muted); margin-top:1px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }}
 .panel {{ background:var(--panel); border:1px solid var(--line); border-radius:12px; box-shadow:var(--shadow); padding:14px 16px; margin-bottom:14px; min-width:0; }}
 .panel h2 {{ margin:0 0 10px; font-size:14px; font-weight:650; color:var(--brand); display:flex; align-items:center; gap:8px; }}
@@ -228,12 +228,14 @@ main {{ max-width:1760px; margin:0 auto; padding:16px 20px 40px; }}
 .row2-eq {{ display:grid; grid-template-columns:1fr 1fr; gap:14px; }}
 .row3 {{ display:grid; grid-template-columns:repeat(3, minmax(0,1fr)); gap:14px; }}
 table {{ width:100%; border-collapse:collapse; font-size:12px; font-variant-numeric:tabular-nums; }}
-th {{ text-align:right; color:var(--muted); font-weight:600; border-bottom:1px solid var(--line); padding:7px 8px; white-space:nowrap; background:#f8fafc; position:sticky; top:0; }}
+th {{ text-align:right; color:var(--muted); font-weight:600; border-bottom:1px solid var(--line); padding:5px 6px; white-space:nowrap; background:#f8fafc; position:sticky; top:0; font-size:11px; }}
 th:first-child, td:first-child {{ text-align:left; }}
-td {{ text-align:right; padding:7px 8px; border-bottom:1px solid #f1f5f9; white-space:nowrap; }}
+td {{ text-align:right; padding:5px 6px; border-bottom:1px solid #f1f5f9; white-space:nowrap; font-size:11.5px; overflow:hidden; text-overflow:ellipsis; }}
 tr:hover td {{ background:#f8fbff; }}
 td.wrap {{ white-space:normal; min-width:120px; }}
 .table-wrap {{ overflow-x:auto; max-height:420px; overflow-y:auto; border:1px solid var(--line); border-radius:8px; }}
+.table-wrap.run-table table {{ table-layout:fixed; width:100%; }}
+.table-wrap.run-table td.wrap {{ white-space:normal; word-break:break-word; max-width:none; }}
 .num.up {{ color:var(--up); }} .num.down {{ color:var(--down); }}
 .pill {{ display:inline-block; padding:1px 7px; border-radius:999px; font-size:11px; font-weight:600; background:var(--chip); color:#3730a3; }}
 .pill.ok {{ background:#dcfce7; color:#166534; }} .pill.warn {{ background:#fef3c7; color:#92400e; }} .pill.bad {{ background:#fee2e2; color:#991b1b; }} .pill.muted {{ background:#f1f5f9; color:#475569; }}
@@ -281,20 +283,22 @@ select {{ border:1px solid var(--line); border-radius:8px; padding:5px 8px; back
   </div>
   <div id="content">
     <div class="grid-kpi" id="kpis"></div>
-    <div class="row2">
-      <div class="panel">
-        <h2>Strategy accounts <span class="tag">click a row for single-account detail</span></h2>
-        <div class="table-wrap" style="max-height:340px">
-          <table id="accountsTable"><thead><tr>
-            <th>Account / Strategy</th><th>Initial (CNY)</th><th>Current Equity</th><th>Today</th><th>Cumulative</th><th>Relative NAV</th><th>MDD</th><th>Positions</th><th>Cash %</th><th>Cost</th><th>Risk</th><th>Type</th>
-          </tr></thead><tbody></tbody></table>
-        </div>
-        <div class="small" style="margin-top:8px">Relative NAV = account NAV / CSI 500 benchmark NAV (B002). Report separate Track A signal observation vs Track B continuous paper account.</div>
+    <div class="panel">
+      <h2>Strategy accounts <span class="tag">click a row for single-account detail</span></h2>
+      <div class="table-wrap" style="max-height:340px">
+        <table id="accountsTable" style="table-layout:fixed;width:100%"><colgroup><col style="width:27%"><col style="width:8.5%"><col style="width:9.5%"><col style="width:7.5%"><col style="width:8.5%"><col style="width:7.5%"><col style="width:7.5%"><col style="width:5.5%"><col style="width:6.5%"><col style="width:6.5%"><col style="width:5.5%"></colgroup><thead><tr>
+          <th>Account / Strategy</th><th>Initial</th><th>Equity</th><th>Today</th><th>Cumulative</th><th>Rel NAV</th><th>MDD</th><th>Pos</th><th>Cash %</th><th>Cost</th><th>Risk</th>
+        </tr></thead><tbody></tbody></table>
       </div>
+      <div class="small" style="margin-top:8px">Relative NAV = account NAV / CSI 500 benchmark NAV (B002). Report separate Track A signal observation vs Track B continuous paper account.</div>
+    </div>
+    <div class="row2">
       <div class="panel">
         <h2>Today run status <span class="tag" id="runDateTag"></span></h2>
         <div id="runStatus"></div>
-        <h2 style="margin-top:12px">Data completeness</h2>
+      </div>
+      <div class="panel">
+        <h2>Data completeness</h2>
         <div id="dataCompleteness" class="small"></div>
       </div>
     </div>
@@ -382,7 +386,7 @@ function renderKPIs() {{
 function renderAccounts() {{
   const tb = document.querySelector('#accountsTable tbody');
   tb.innerHTML = DATA.accounts.map(a => `<tr class="acct-row" data-id="${{esc(a.account_id)}}">
-    <td><b>${{esc(a.account_id)}}</b> · ${{esc(a.strategy_id)}} <span class="small">v${{esc(a.strategy_version)}}</span></td>
+    <td><b>${{esc(a.account_id)}}</b> · ${{esc(a.strategy_id)}} <span class="small">v${{esc(a.strategy_version)}} · ${{esc(a.account_type)}}</span></td>
     <td>${{fmt(a.initial_capital,0)}}</td>
     <td>${{fmt(a.total_equity,2)}}</td>
     <td class="num ${{cls(a.daily_return)}}">${{pct(a.daily_return)}}</td>
@@ -392,8 +396,7 @@ function renderAccounts() {{
     <td>${{a.n_positions}}</td>
     <td>${{pct(a.cash_ratio)}}</td>
     <td>${{fmt(a.total_cost,2)}}</td>
-    <td><span class="pill ${{a.risk_status==='ALERT'?'warn':(a.risk_status==='OK'?'ok':'muted')}}">${{esc(a.risk_status)}}</span></td>
-    <td><span class="pill muted">${{esc(a.account_type)}}</span></td></tr>`).join('');
+    <td><span class="pill ${{a.risk_status==='ALERT'?'warn':(a.risk_status==='OK'?'ok':'muted')}}">${{esc(a.risk_status)}}</span></td></tr>`).join('');
   tb.querySelectorAll('tr').forEach(tr => tr.addEventListener('click', () => selectAccount(tr.dataset.id)));
 }}
 
@@ -402,8 +405,8 @@ function renderRunStatus() {{
   if (!r) {{ el('runStatus').innerHTML = '<div class="chart-empty">No daily run yet</div>'; return; }}
   el('runDateTag').textContent = r.run_date + ' · ' + r.mode;
   el('runStatus').innerHTML = `<div class="small" style="margin-bottom:6px">run_id: <b>${{esc(r.run_id)}}</b> · status: <span class="pill ${{r.status==='COMPLETED'?'ok':(r.status.includes('WAIT')||r.status.includes('WARN')?'warn':'muted')}}">${{esc(r.status)}}</span> · data_version: ${{esc((r.data_version||'').slice(0,18))}}</div>` +
-    '<div class="table-wrap" style="max-height:200px"><table><thead><tr><th>#</th><th>Step</th><th>Status</th><th>Reason</th></tr></thead><tbody>' +
-    DATA.run_steps.map(s => `<tr><td>${{s.step_no}}</td><td style="text-align:left">${{esc(s.step_name)}}</td><td><span class="pill ${{s.status==='COMPLETED'?'ok':(s.status.includes('WAITING')||s.status.includes('WARN')?'warn':'muted')}}">${{esc(s.status)}}</span></td><td class="wrap">${{esc(s.reason||'')}}</td></tr>`).join('') + '</tbody></table></div>';
+    '<div class="table-wrap run-table" style="max-height:200px"><table style="table-layout:fixed;width:100%"><colgroup><col style="width:8%"><col style="width:28%"><col style="width:22%"><col style="width:42%"></colgroup><thead><tr><th>#</th><th style="text-align:left">Step</th><th>Status</th><th style="text-align:left">Reason</th></tr></thead><tbody>' +
+    DATA.run_steps.map(s => `<tr><td>${{s.step_no}}</td><td style="text-align:left">${{esc(s.step_name)}}</td><td><span class="pill ${{s.status==='COMPLETED'?'ok':(s.status.includes('WAITING')||s.status.includes('WARN')?'warn':'muted')}}">${{esc(s.status)}}</span></td><td class="wrap" style="text-align:left">${{esc(s.reason||'')}}</td></tr>`).join('') + '</tbody></table></div>';
 }}
 
 function renderDataCompleteness() {{
@@ -429,7 +432,9 @@ function lineChart(series, labels, opts) {{
   if(!all.length) return null;
   let minV=Math.min(...all),maxV=Math.max(...all);
   if(minV===maxV){{minV-=0.01;maxV+=0.01;}}
-  const padV=(maxV-minV)*0.08; minV-=padV; maxV+=padV;
+  const padV=(maxV-minV)*0.08;
+  if (minV >= 0) {{ minV = Math.max(0, minV - padV * 0.0); }} else {{ minV -= padV; }}
+  maxV += padV;
   const n=Math.max(labels.length-1,1);
   const X=i=>pad.l+(w-pad.l-pad.r)*i/n;
   const Y=v=>pad.t+(h-pad.t-pad.b)*(1-(v-minV)/(maxV-minV));

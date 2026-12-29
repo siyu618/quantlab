@@ -201,18 +201,10 @@ def generate_forward_v3(
             raise QuantlabError(f"unknown forward strategy {sid!r}")
         sdef = STRATEGY_BY_ID[sid]
         version = sdef["strategy_version"]
-        strat = _load_strategy(store, sid, version)
-        values = _factor_matrix(panel, strat)[row]
-        target_symbols, target_weights, target_scores = _select_symbols(strat, values, eligible, symbols, sig_date)
-        has_weights = bool(target_weights) or strat["kind"] == "index"
-        weights_valid = has_weights and ((sum(target_weights.values()) - 1.0) ** 2 <= 1e-12 if target_weights else True)
-        computed_at = _tick()
         obs_id = hashlib.sha256(f"{sid}|{version}|{target_date.isoformat()}".encode()).hexdigest()[:16]
-        expected_cost_rate = 0.0 if strat["kind"] in ("index", "theoretical_ew") else round(0.0003 + 0.0005 + 0.00025 + 0.00001, 6)
-        payload_created_at = _tick()
-        persistence_started_at = _tick()
         path = forward_root(store) / "predictions" / sid / f"{obs_id}.json"
-        # check existing key first (idempotent / refuse conflict)
+        # Idempotency / crash recovery handled BEFORE re-generating real timestamps so a real-clock
+        # retry never raises on an existing immutable record.  Never backfill confirmation.
         existing = con.execute(
             "SELECT * FROM observations WHERE strategy_id=? AND strategy_version=? AND target_execution_date=?",
             (sid, version, target_date.isoformat()),
@@ -224,12 +216,6 @@ def generate_forward_v3(
                 raise ForwardImmutabilityError(
                     f"existing non-v3 prediction for {sid} target {target_date}; refusing conflicting v3 overwrite"
                 )
-            # regenerate deterministic payload content for comparison (timestamps differ -> conflict)
-            if ex_payload.get("started_at") != _iso_ts(started_at) or ex_payload.get("computed_at") != _iso_ts(computed_at):
-                con.close()
-                raise ForwardImmutabilityError(
-                    f"conflicting forward v3 prediction for {sid} target {target_date}: existing immutable payload differs"
-                )
             conf = con.execute("SELECT * FROM publication_confirmations WHERE observation_id=?", (existing["observation_id"],)).fetchone()
             if existing["provenance"] == "INCONCLUSIVE" or conf is None or not conf["confirmed"]:
                 counts["already_unconfirmed"] += 1
@@ -238,7 +224,15 @@ def generate_forward_v3(
                 counts["already_identical"] += 1
                 out_records.append({"strategy_id": sid, "observation_id": obs_id, "status": "already_identical", "provenance": existing["provenance"]})
             continue
-
+        strat = _load_strategy(store, sid, version)
+        values = _factor_matrix(panel, strat)[row]
+        target_symbols, target_weights, target_scores = _select_symbols(strat, values, eligible, symbols, sig_date)
+        has_weights = bool(target_weights) or strat["kind"] == "index"
+        weights_valid = has_weights and ((sum(target_weights.values()) - 1.0) ** 2 <= 1e-12 if target_weights else True)
+        computed_at = _tick()
+        expected_cost_rate = 0.0 if strat["kind"] in ("index", "theoretical_ew") else round(0.0003 + 0.0005 + 0.00025 + 0.00001, 6)
+        payload_created_at = _tick()
+        persistence_started_at = _tick()
         base_payload: dict[str, Any] = {
             "schema": FORWARD_SCHEMA_V3,
             "protocol_version": "v3",
