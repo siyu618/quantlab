@@ -8486,6 +8486,133 @@ def daily_replay_cmd(
     _print_json(out) if as_json else console.print(f"replay {label}: {res['n_trading_days']} days {res['start']}..{res['end']} statuses={res['day_status_counts']}")
 
 
+# ------------------------------------------------------- Phase 7.1 parity CLI
+parity_app = typer.Typer(help="Phase 7.1 execution parity framework (run/compare/explain/report; L1..L10).", no_args_is_help=True)
+app.add_typer(parity_app, name="parity")
+
+
+@parity_app.command("run")
+def parity_run_cmd(
+    ctx: typer.Context,
+    experiment: str = typer.Option("A", "--experiment", help="A=fixed signals execution parity, B=fixed factor+universe construction, C=full end-to-end."),
+    paper_db: str | None = typer.Option(None, "--paper-db", help="Paper SQLite DB (default: artifacts/paper/paper.sqlite)."),
+    account: str = typer.Option("P001", "--account", help="Paper account id (experiment A/C)."),
+    input_file: Path | None = typer.Option(None, "--input", help="Input JSON for experiment B (date -> factor_values/universe)."),
+    top_n: int = typer.Option(3, "--top-n"),
+    weight_mode: str = typer.Option("equal", "--weight-mode", help="equal | factor"),
+    output: Path | None = typer.Option(None, "--output", help="Write parity result JSON."),
+    save_levels: Path | None = typer.Option(None, "--save-levels", help="Write actual L1..L10 level map JSON."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Run a parity experiment and produce a per-day L1..L10 divergence record."""
+    from quantlab.operations.parity import (
+        experiment_a,
+        experiment_b,
+        experiment_c,
+        paper_levels,
+        save_parity_result,
+    )
+    from quantlab.paper.data import MarketData
+    from quantlab.paper.db import PaperStore
+    from quantlab.paper.protocol import default_paper_store
+
+    try:
+        store = _state(ctx).store()
+        exp = experiment.upper()
+        if exp in ("A", "C"):
+            ps = PaperStore(paper_db) if paper_db else default_paper_store(store)
+            data = MarketData(store)
+            if save_levels is not None:
+                lv = paper_levels(ps, account, data=data)
+                save_parity_result(lv, save_levels)
+            res = experiment_a(ps, account, data) if exp == "A" else experiment_c(store, ps, account, data)
+        elif exp == "B":
+            if input_file is None:
+                raise ValueError("experiment B requires --input JSON (date -> {factor_values, universe})")
+            days = json.loads(Path(input_file).read_text(encoding="utf-8"))
+            res = experiment_b(days, top_n=top_n, weight_mode=weight_mode)
+        else:
+            raise ValueError(f"unknown experiment {experiment!r}; expected A|B|C")
+        if output is not None:
+            save_parity_result(res, output)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("parity run", exc)
+        return
+    if as_json:
+        _print_json({k: res[k] for k in ("overall_identical", "dates_compared", "n_days_identical", "n_days_divergent", "parity_ratio", "first_divergence_date", "first_divergence_stage", "root_cause_counts")})
+    else:
+        console.print(f"parity {experiment}: identical={res['overall_identical']} days={res['dates_compared']} divergent={res['n_days_divergent']} first={res['first_divergence_date']}:{res['first_divergence_stage']} ratio={res['parity_ratio']:.4f}")
+
+
+@parity_app.command("compare")
+def parity_compare_cmd(
+    ctx: typer.Context,
+    left: Path = typer.Option(..., "--left", help="Expected side level JSON (date -> L1..L10 levels)."),
+    right: Path = typer.Option(..., "--right", help="Actual side level JSON."),
+    output: Path | None = typer.Option(None, "--output"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Compare two per-day L1..L10 level maps."""
+    from quantlab.operations.parity import compare_snapshot_files, save_parity_result
+
+    try:
+        res = compare_snapshot_files(left, right)
+        if output is not None:
+            save_parity_result(res, output)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("parity compare", exc)
+        return
+    if as_json:
+        _print_json({k: res[k] for k in ("overall_identical", "dates_compared", "n_days_divergent", "first_divergence_date", "first_divergence_stage", "root_cause_counts")})
+    else:
+        console.print(f"parity compare: identical={res['overall_identical']} days={res['dates_compared']} first={res['first_divergence_date']}:{res['first_divergence_stage']}")
+
+
+@parity_app.command("explain")
+def parity_explain_cmd(
+    ctx: typer.Context,
+    result: Path = typer.Option(..., "--result", help="Parity result JSON."),
+    date: str | None = typer.Option(None, "--date"),
+    stage: str | None = typer.Option(None, "--stage"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Explain divergence rows with stage-level root causes and downstream impact."""
+    from quantlab.operations.parity import explain_parity
+
+    try:
+        data = json.loads(Path(result).read_text(encoding="utf-8"))
+        out = explain_parity(data, date=date, stage=stage)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("parity explain", exc)
+        return
+    if as_json:
+        _print_json(out)
+    else:
+        console.print(f"parity explain: overall_identical={out['overall_identical']} first={out['first_divergence_date']}:{out['first_divergence_stage']} rows={len(out['rows'])}")
+        for r in out["rows"][:10]:
+            console.print(f"  {r['date']} {r.get('first_divergence_stage')} {r.get('root_cause_category')} affected={r.get('affected_symbols')} downstream={r.get('downstream_impact')}")
+
+
+@parity_app.command("report")
+def parity_report_cmd(
+    ctx: typer.Context,
+    result: Path = typer.Option(..., "--result", help="Parity result JSON."),
+    out_dir: Path | None = typer.Option(None, "--out-dir"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Write JSON + Markdown parity report from a parity result."""
+    from quantlab.operations.parity import write_parity_report
+
+    try:
+        store = _state(ctx).store()
+        data = json.loads(Path(result).read_text(encoding="utf-8"))
+        out = write_parity_report(data, out_dir or (Path(store.settings.artifacts_dir) / "parity" / "report"))
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("parity report", exc)
+        return
+    _print_json(out) if as_json else console.print(f"parity report: {out['markdown']}")
+
+
 __all__ = ["app"]
 
 

@@ -401,13 +401,44 @@ class OMS:
         if account_id:
             sql += " AND account_id=?"
             params.append(account_id)
-        sql += " ORDER BY account_id, CASE side WHEN 'SELL' THEN 0 ELSE 1 END, order_id"
+        sql += " ORDER BY account_id, CASE side WHEN 'SELL' THEN 0 ELSE 1 END, symbol, order_id"
         orders = self.store.fetchall(sql, tuple(params))
+        # Release per-order buy cash reservations into the account's available cash before
+        # sequential execution so every order sees the account's true remaining cash (the
+        # frozen bucket is only a submission-time reservation, not a per-order spending cap).
+        for aid in sorted({o["account_id"] for o in orders}):
+            self._release_buy_freezes_for_execution(aid, td)
         results = []
         for o in orders:
-            res = self.execute_order(o["order_id"], trading_date=td)
-            results.append({"order_id": o["order_id"], "account_id": o["account_id"], "symbol": o["symbol"], "side": o["side"], "status": res.get("status"), "reject_reason": res.get("reject_reason")})
+            fresh = self.store.fetchone("SELECT * FROM orders WHERE order_id=?", (o["order_id"],))
+            if fresh is None:
+                continue
+            if fresh["status"] not in ("CREATED", "VALIDATED", "SUBMITTED", "PARTIALLY_FILLED", "DEFERRED"):
+                results.append({"order_id": fresh["order_id"], "account_id": fresh["account_id"], "symbol": fresh["symbol"], "side": fresh["side"], "status": "already_terminal", "reject_reason": fresh.get("reject_reason")})
+                continue
+            res = self.execute_order(fresh["order_id"], trading_date=td)
+            results.append({"order_id": fresh["order_id"], "account_id": fresh["account_id"], "symbol": fresh["symbol"], "side": fresh["side"], "status": res.get("status"), "reject_reason": res.get("reject_reason")})
         return {"trading_date": td, "n_orders": len(orders), "results": results}
+
+    def _release_buy_freezes_for_execution(self, account_id: str, td: str) -> None:
+        """Move pending BUY order reservations back to available cash for sequential execution."""
+        open_orders = self.store.fetchall(
+            """SELECT * FROM orders WHERE account_id=? AND side='BUY' AND trading_date<=?
+               AND status IN ('CREATED','VALIDATED','SUBMITTED','PARTIALLY_FILLED','DEFERRED')""",
+            (account_id, td),
+        )
+        for o in open_orders:
+            meta = json.loads(o["meta_json"] or "{}")
+            rem = fnum(meta.get("frozen_outstanding"))
+            if rem <= 0:
+                continue
+            with contextlib.suppress(Exception):
+                self.service.release_cash(account_id, rem, trading_date=td, key=f"RELUNFREEZE|{o['order_id']}|{td}", order_id=o["order_id"])
+            meta["frozen_outstanding"] = 0.0
+            meta["freeze_released"] = round(fnum(meta.get("freeze_released")) + rem, 2)
+            with self.store.transaction() as con:
+                self._update_order(con, o["order_id"], meta_json=json.dumps(meta, sort_keys=True))
+                self._add_event(con, o["order_id"], "CASH_UNFROZEN_FOR_EXECUTION", {"released": rem, "trading_date": td})
 
     def expire_old_orders(self, *, trading_date: dt.date | str) -> dict[str, Any]:
         td = trading_date.isoformat() if isinstance(trading_date, dt.date) else str(trading_date)
