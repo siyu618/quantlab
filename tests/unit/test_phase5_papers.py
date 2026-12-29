@@ -648,7 +648,7 @@ def test_repo_evidence_batches_consistent_and_1990_pages_fixed():
         return _hashlib.sha256(s.encode()).hexdigest()[:16]
 
     files = sorted(_glob.glob("configs/papers/evidence/*.json"))
-    assert len(files) == 4
+    assert len(files) >= 4
     counts = {}
     for f in files:
         items = json.loads(Path(f).read_text(encoding="utf-8"))
@@ -663,7 +663,10 @@ def test_repo_evidence_batches_consistent_and_1990_pages_fixed():
             ids.append(eid)
         assert len(ids) == len(set(ids)), f"duplicate evidence ids in {f}"
         counts[pid] = len(items)
-    assert counts == {"jegadeesh_titman_1993": 14, "amihud_2019_revisit": 12, "ang_hodrick_xing_zhang_2006": 14, "jegadeesh_1990": 14}
+    first_batch = {"jegadeesh_titman_1993": 14, "amihud_2019_revisit": 12, "ang_hodrick_xing_zhang_2006": 14, "jegadeesh_1990": 14}
+    assert all(counts.get(pid) == n for pid, n in first_batch.items()), counts
+    if "bali_cakici_whitelaw_2011" in counts:
+        assert counts["bali_cakici_whitelaw_2011"] == 36  # blind-test paper evidence batch
     # 1990 scanned-paper evidence uses corrected local PDF pages 2..10 and verbatim-normalized quotes
     ev1990 = json.loads(Path("configs/papers/evidence/jegadeesh_1990.json").read_text(encoding="utf-8"))
     pages = [e["page_number"] for e in ev1990]

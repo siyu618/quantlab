@@ -2,7 +2,7 @@
 
 - **Branch**: `siyu618/phase5-paper-research-replication` (base `main` @ `0f9aa4b`)
 - **Data version**: `dv_2718f96460ed`
-- **Status**: finalization in progress (see checklist at bottom)
+- **Status**: complete (committed and pushed; see checklist at bottom)
 
 ## Completed steps
 
@@ -14,7 +14,9 @@
    - All four studies rerun with final code (`paper run --validate-formulas-on-panel`), 16/16 variants COMPLETED; formula validations all PASS with `engine_truncation` PASS (9 formulas: 6 translated PASS, 3 declared capability gaps).
    - Aligned standardized methodologies regenerated with final code; cross-paper summary, KB (218 entities / 224 relations; 0 cross-market REPLICATES; 4 Limitation; 17 Result), dashboard (5 papers / 4 completed studies incl. blocked amihud_2002 NOT_FEASIBLE) refreshed; reports regenerated compact/deterministic; `paper reproduce` run per study.
    - Docs updated with final numbers (001–004, `CROSS_PAPER_ANALYSIS.md` in `docs/` and canonical `docs/papers/CROSS_PAPER_ANALYSIS.md`), `PHASE5_RESULTS.md` (25 questions), `PHASE5_REVIEW.md` post-fix addendum.
-5. **Pending**:
-   - [ ] Full `uv run pytest -o addopts="" -q` + `uv run ruff check .`.
-   - [ ] Freeze source hash + independent-context blind test on 5th unseen paper via CLI/Spec V2 only (`docs/papers/BLIND_REPLICATION.md`).
-   - [ ] Final commit + push branch `siyu618/phase5-paper-research-replication`.
+5. **Final verification, freeze and blind test**:
+   - [x] Full `uv run pytest -o addopts="" -q` → 410 passed, 1 skipped in 65.99 s; `uv run ruff check .` → All checks passed.
+   - [x] Source freeze `cb8268dcf1d4627da6114896108b95bf7b73da271a3a846451f47bb6e15a4c58` (263 files; `artifacts/papers/reviews/source_hash_before_blind.json`).
+   - [x] Independent-context blind test on 5th unseen paper **Bali, Cakici & Whitelaw (2011), "Maxing Out"** (legal author-hosted accepted manuscript, 36 evidence records, 2/2 translated formulas PASS, `bmw_max_n_multiday` capability gap, 4/4 variants COMPLETED, QG WARNING, reproduce IDENTICAL; source hash identical after) — `docs/papers/BLIND_REPLICATION.md`, `docs/papers/005_maxing_out.md`, `configs/papers/005_maxing_out.yaml`.
+   - [x] `paper reproduce` for 001–004 → variants NUMERICALLY_EQUIVALENT, methodology IDENTICAL (`artifacts/papers/reviews/reproduce_*.json`).
+   - [x] Final commit + push branch `siyu618/phase5-paper-research-replication`.

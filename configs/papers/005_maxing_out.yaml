@@ -1,0 +1,1588 @@
+paper_id: bali_cakici_whitelaw_2011
+study_slug: 005_maxing_out
+title: "Bali, Cakici & Whitelaw (2011) — Maxing Out: Stocks as Lotteries and the Cross-Section of Expected Returns"
+base_spec:
+  apiVersion: quantlab/v2
+  kind: Research
+  metadata:
+    id: placeholder
+    name: 005 Bali Cakici Whitelaw (2011) MAX lottery-demand paper study
+    version: 1
+    description: Phase 5 paper study 005; author-hosted accepted JFE manuscript full text (36 evidence records); EXPLORATORY cross-market A-share study
+    tags:
+    - phase5
+    - paper_study
+    parent_research: null
+    created_at: '2026-12-29'
+  spec:
+    question: Does the maximum daily return over the past month (MAX) negatively predict future cross-sectional returns of A-share stocks (lottery-demand hypothesis of Bali, Cakici & Whitelaw 2011), and is the relation robust to size, momentum, reversal, liquidity, volatility and skewness controls?
+    hypothesis: 'Pre-registered (paper direction): stocks with higher MAX (extreme positive daily returns in the formation month) earn lower next-month returns; the high-MAX minus low-MAX decile spread is negative; controlling for MAX reverses the negative IVOL-return relation reported by Ang et al. (2006).'
+    null_hypothesis: MAX has no cross-sectional predictive power for next-month A-share returns (zero high-minus-low spread; zero Fama-MacBeth slope).
+    economic_rationale: Poorly diversified investors with a preference for lottery-like payoffs overpay for stocks with extreme positive daily returns, lowering subsequent expected returns (cumulative prospect theory / optimal beliefs; Bali, Cakici & Whitelaw 2011).
+    research_stage: EXPLORATORY
+    data:
+      dataset: stock_bars
+      version: dv_2718f96460ed
+      start: '2016-01-01'
+      end: '2025-12-31'
+      warmup_days: 500
+      markets:
+      - SH
+      - SZ
+      label_horizon: 5
+      adjustment: total_return
+      float_shares_overlay: true
+    universe:
+      markets:
+      - SH
+      - SZ
+      exclude_st: true
+      st_mode: research
+      exclude_suspended: true
+      exclude_zero_volume: true
+      min_listing_days: 250
+    features: {}
+    transformations: []
+    signals: {}
+    portfolio:
+      method: top_n
+      top_n: 30
+      quantile: 0.1
+      weighting: equal_weight
+      rebalance: monthly
+      max_weight: 0.1
+      cash_buffer: 0.01
+    execution:
+      initial_capital: 1000000.0
+      price: next_open
+      lot_size: 100
+      board_lot_rules: true
+      fill_model: open_full
+      max_participation: 0.1
+      lag_days: 1
+      limit_price_model: theoretical
+      delisted_policy: settle_last_close
+      delisted_haircut: 0.0
+    costs:
+      commission_rate: 0.0003
+      min_commission: 5.0
+      stamp_duty: historical
+      transfer_fee: historical
+      slippage_bps: 5.0
+      cost_multiplier: 1.0
+    benchmarks:
+    - theoretical_equal_weight
+    - csi500
+    experiments:
+      type: baseline
+      baseline: {}
+      variations: []
+      periods:
+      - name: full
+        start: '2016-01-01'
+        end: '2025-12-31'
+      - name: aligned
+        start: '2019-07-08'
+        end: '2025-12-31'
+    validation:
+      walk_forward:
+        enabled: false
+        train_years: 3
+        validation_months: 6
+        test_months: 6
+        step_months: 6
+        embargo_days: 5
+      purge: true
+      embargo_days: 5
+      truncation_test: true
+    statistics:
+    - rank_ic
+    - ic
+    - icir
+    - hac_t
+    - quantile_analysis
+    - annual_return
+    - sharpe
+    - max_drawdown
+    - turnover
+    - multiple_testing
+    attribution:
+      enabled: true
+      style_controls:
+      - log_market_cap
+      - amount_mean_20
+      - volatility_20
+      - momentum_20
+      - reversal_20
+      industry: true
+      rolling_months: 12
+    robustness: []
+    quality_gates:
+    - all
+    acceptance_criteria: []
+    rejection_criteria: []
+    resources:
+      max_experiments: 60
+      max_total_backtests: 200
+      threads: 1
+      memory_budget_mb: 0
+      timeout_seconds: 0
+      random_seed: 0
+      budget_policy: error
+    reporting:
+      formats:
+      - html
+      - markdown
+      - json
+      title: 005 Bali Cakici Whitelaw (2011) MAX lottery-demand paper study
+      note: Phase 5 paper study 005; author-hosted accepted JFE manuscript full text (36 evidence records); EXPLORATORY cross-market A-share study
+specs:
+  original_method:
+    metadata:
+      id: paper_005_max_original
+      name: 005 Bali et al. 2011 original-method rules (A-share decile low-MAX monthly)
+      version: 1
+      description: Phase 5 paper study 005; author-hosted accepted JFE manuscript full text (36 evidence records); EXPLORATORY cross-market A-share study
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-29'
+    spec:
+      features:
+        max_1m:
+          expr: rolling_max(daily_return, 21)
+      transformations: []
+      signals:
+        primary:
+          feature: max_1m
+          direction: ascending
+      portfolio:
+        method: quantile_select
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      reporting:
+        title: 005 Bali et al. 2011 original-method rules (A-share decile low-MAX monthly)
+        note: Original rule is a monthly decile sort on prior-month maximum daily return MAX (10 equal-weight deciles, portfolios 1=low MAX to 10=high MAX); local long-only engine holds the lowest-MAX decile (Paper Portfolio 1, the high-return long leg). Paper headline High-MAX minus Low-MAX spread is -1.03%/month VW; short leg is theoretical only locally. 21-day trailing rolling max approximates the calendar-month MAX.
+  cross_market:
+    metadata:
+      id: paper_005_max_cross_market
+      name: 005 Bali et al. 2011 A-share cross-market low-MAX (top50 monthly)
+      version: 1
+      description: Phase 5 paper study 005; author-hosted accepted JFE manuscript full text (36 evidence records); EXPLORATORY cross-market A-share study
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-29'
+    spec:
+      features:
+        max_1m:
+          expr: rolling_max(daily_return, 21)
+      transformations: []
+      signals:
+        primary:
+          feature: max_1m
+          direction: ascending
+      portfolio:
+        method: top_n
+        top_n: 50
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.05
+        cash_buffer: 0.01
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      reporting:
+        title: 005 Bali et al. 2011 A-share cross-market low-MAX (top50 monthly)
+        note: 'Cross-market A-share adaptation: top50 equal-weight long-only lowest-MAX stocks, monthly. Paper is US 1962-2005; original US results are NOT replicated (CROSS_MARKET_REPLICATION).'
+  tradable:
+    metadata:
+      id: paper_005_max_tradable
+      name: 005 Bali et al. 2011 tradable-constraint low-MAX (top30 monthly + variations)
+      version: 1
+      description: Phase 5 paper study 005; author-hosted accepted JFE manuscript full text (36 evidence records); EXPLORATORY cross-market A-share study
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-29'
+    spec:
+      features:
+        max_1m:
+          expr: rolling_max(daily_return, 21)
+        size_log:
+          expr: log(market_cap)
+        amt20:
+          expr: rolling_mean(amount, 20)
+        vol_20:
+          expr: rolling_std(daily_return, 20)
+        rev_21:
+          expr: pct_change(close, 21)
+        mom_11m:
+          expr: pct_change(lag(close, 42), 231)
+      transformations:
+      - op: neutralize
+        input: max_1m
+        controls:
+        - size_log
+        - amt20
+        - vol_20
+        - rev_21
+        - mom_11m
+        include_industry: true
+        output: max_1m_style_neutral
+        min_names: 50
+      signals:
+        primary:
+          feature: max_1m
+          direction: ascending
+      portfolio:
+        method: top_n
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      - random_top_n
+      experiments:
+        type: paired_comparison
+        baseline: {}
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+        variations:
+        - name: low_max_monthly_style_neutral
+          overrides:
+            signals:
+              primary:
+                feature: max_1m_style_neutral
+                direction: ascending
+        - name: high_max_long_only
+          overrides:
+            signals:
+              primary:
+                feature: max_1m
+                direction: descending
+        - name: low_max_top50_monthly
+          overrides:
+            portfolio:
+              top_n: 50
+      reporting:
+        title: 005 Bali et al. 2011 tradable-constraint low-MAX (top30 monthly + variations)
+        note: 'Tradable-constraint config: top30 equal-weight long-only lowest-MAX stocks monthly with next-open execution, board lots, T+1 and local costs; variations test style-neutral MAX and the long-only high-MAX leg (paper short leg analog).'
+  robustness:
+    metadata:
+      id: paper_005_max_robustness
+      name: 005 Bali et al. 2011 robustness grid (MAX 1/3/6/12m windows, price/size filters, style-neutral)
+      version: 1
+      description: Phase 5 paper study 005; author-hosted accepted JFE manuscript full text (36 evidence records); EXPLORATORY cross-market A-share study
+      tags:
+      - phase5
+      - paper_study
+      parent_research: null
+      created_at: '2026-12-29'
+    spec:
+      features:
+        max_1m:
+          expr: rolling_max(daily_return, 21)
+        max_3m:
+          expr: rolling_max(daily_return, 63)
+        max_6m:
+          expr: rolling_max(daily_return, 126)
+        max_12m:
+          expr: rolling_max(daily_return, 252)
+        size_log:
+          expr: log(market_cap)
+        amt20:
+          expr: rolling_mean(amount, 20)
+        vol_20:
+          expr: rolling_std(daily_return, 20)
+        rev_21:
+          expr: pct_change(close, 21)
+        mom_11m:
+          expr: pct_change(lag(close, 42), 231)
+      transformations:
+      - op: neutralize
+        input: max_1m
+        controls:
+        - size_log
+        - amt20
+        - vol_20
+        - rev_21
+        - mom_11m
+        include_industry: true
+        output: max_1m_style_neutral
+        min_names: 50
+      signals:
+        primary:
+          feature: max_1m
+          direction: ascending
+      portfolio:
+        method: top_n
+        top_n: 30
+        quantile: 0.1
+        weighting: equal_weight
+        rebalance: monthly
+        max_weight: 0.1
+        cash_buffer: 0.01
+      benchmarks:
+      - theoretical_equal_weight
+      - csi500
+      experiments:
+        type: paired_comparison
+        baseline: {}
+        periods:
+        - name: full
+          start: '2016-01-01'
+          end: '2025-12-31'
+        - name: aligned
+          start: '2019-07-08'
+          end: '2025-12-31'
+        variations:
+        - name: max_1m_3m_window
+          overrides:
+            signals:
+              primary:
+                feature: max_3m
+                direction: ascending
+        - name: max_1m_6m_window
+          overrides:
+            signals:
+              primary:
+                feature: max_6m
+                direction: ascending
+        - name: max_1m_12m_window
+          overrides:
+            signals:
+              primary:
+                feature: max_12m
+                direction: ascending
+        - name: max_1m_exclude_price_below_5
+          overrides:
+            universe:
+              min_price: 5.0
+        - name: max_1m_exclude_microcap
+          overrides:
+            universe:
+              min_market_cap: 3000000000.0
+        - name: max_1m_style_neutral
+          overrides:
+            signals:
+              primary:
+                feature: max_1m_style_neutral
+                direction: ascending
+      reporting:
+        title: 005 Bali et al. 2011 robustness grid (MAX 1/3/6/12m windows, price/size filters, style-neutral)
+        note: 'Robustness: MAX over 1/3/6/12 months (paper Table II / text), exclusion of stocks below CNY 5 (paper sub-$5 check) and below CNY 3bn market cap (approximate microcap exclusion), style-neutral MAX. MAX(N) average-of-top-N daily returns is a declared capability gap.'
+primary_variant: cross_market
+formulas:
+- formula_id: bmw_max_1m
+  equation_number: '2'
+  page_number: 27
+  evidence_ids:
+  - 597f4c422ef0114c
+  - 2c9b7d88aad38f93
+  math: 'MAX_{i,t} = max(R_{i,d}), d = 1,...,D_t, where R_{i,d} is the daily return of stock i on day d and D_t is the number of trading days in month t.'
+  quantlab_expression: rolling_max(daily_return, window=21)
+  variables:
+  - paper_symbol: R_{i,d}
+    quantlab_field: daily_return
+    definition: total-return adjusted daily return of stock i on day d (decimal fraction)
+    units: fraction
+    available_at: close of day d
+    adjustment: adjusted (corporate actions + dividends)
+  - paper_symbol: D_t
+    quantlab_field: rolling window 21 trading days
+    definition: number of trading days in month t; approximated by trailing 21 trading days ending at the formation month-end row
+    units: trading days
+    available_at: close of month-end day
+    mapping_note: 21 trading days approximates one calendar month; the window is a trailing rolling window and may straddle calendar-month boundaries
+  units_notes: decimal fraction daily returns; paper Table I reports average MAX in percent (1.30% low decile to 23.60% high decile)
+  timing_notes: signal at close of formation month t uses daily returns through t only; predicts month t+1 return; no look-ahead; trailing window at the month-end row is information available at that close
+  adjustment_notes: daily_return is total-return adjusted; paper R_{i,d} is CRSP daily return (dividends adjusted)
+  assumptions:
+  - 21 trading days ~ 1 calendar month in expressions; methodology uses calendar month-end rows with the same 21-day trailing window
+  - paper computes MAX within the calendar month D_t trading days; local trailing 21-day window may include days from the prior month when the month has fewer than 21 trading days and excludes early-month days when it has more
+  hand_example:
+    inputs:
+      daily_return:
+      - 0.0
+      - 0.01
+      - -0.02
+      - 0.03
+      - 0.0
+      - 0.01
+      - -0.01
+      - 0.02
+      - 0.0
+      - 0.01
+      - 0.0
+      - -0.03
+      - 0.01
+      - 0.0
+      - 0.02
+      - -0.01
+      - 0.0
+      - 0.01
+      - 0.0
+      - -0.02
+      - 0.04
+      - -0.05
+      - 0.01
+    expected:
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - 0.04
+    - 0.04
+    - 0.04
+    note: '23 daily returns; full 21-day window required (default min_observations=window); at t=20 window 0..20 max=0.04; at t=21 window 1..21 max=0.04; at t=22 window 2..22 max=0.04'
+- formula_id: bmw_min_1m
+  equation_number: '3'
+  page_number: 27
+  evidence_ids:
+  - 597f4c422ef0114c
+  math: 'MIN_{i,t} = -min(R_{i,d}), d = 1,...,D_t (paper Appendix Eq. 3); local expression negates the trailing minimum daily return.'
+  quantlab_expression: negate(rolling_min(daily_return, window=21))
+  variables:
+  - paper_symbol: R_{i,d}
+    quantlab_field: daily_return
+    definition: total-return adjusted daily return of stock i on day d
+    units: fraction
+    available_at: close of day d
+    adjustment: adjusted (corporate actions + dividends)
+  units_notes: decimal fraction; positive MIN corresponds to more extreme negative daily returns
+  timing_notes: same trailing-window timing as MAX; used as a bivariate control / long-side robustness variable in the paper (Table X)
+  adjustment_notes: total-return adjusted daily returns
+  assumptions:
+  - 21 trading days ~ 1 calendar month
+  hand_example:
+    inputs:
+      daily_return:
+      - 0.0
+      - 0.01
+      - -0.02
+      - 0.03
+      - 0.0
+      - 0.01
+      - -0.01
+      - 0.02
+      - 0.0
+      - 0.01
+      - 0.0
+      - -0.03
+      - 0.01
+      - 0.0
+      - 0.02
+      - -0.01
+      - 0.0
+      - 0.01
+      - 0.0
+      - -0.02
+      - 0.04
+      - -0.05
+      - 0.01
+    expected:
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - null
+    - 0.03
+    - 0.05
+    - 0.05
+    note: 'same 23 returns; at t=20 window 0..20 min=-0.03 -> 0.03; at t=21 window 1..21 min=-0.05 -> 0.05; at t=22 window 2..22 min=-0.05 -> 0.05'
+- formula_id: bmw_max_n_multiday
+  equation_number: text (Section II.B, Table II)
+  page_number: 6
+  evidence_ids:
+  - 9384772724f6e826
+  math: 'MAX(N)_{i,t} = (1/N) * sum of the N highest daily returns within month t, N = 1,...,5 (paper Table II alternative ranking variable).'
+  quantlab_expression: null
+  capability_gap_reason: average of the N highest daily returns within the month requires a trailing top-N sum/mean operator; the expression AST has rolling_max/rolling_min/rolling_mean/rolling_sum but no rolling top-k mean, and a single expression cannot combine the N largest values. Main MAX (N=1) is translated; MAX(N) is not computed locally and no proxy is substituted.
+  variables:
+  - paper_symbol: MAX(N)_{i,t}
+    quantlab_field: rolling_top_n_mean(daily_return, N) — unavailable operator (capability gap)
+    definition: average of the N highest daily returns within month t (N=1..5)
+    units: fraction
+    available_at: close of month t
+  units_notes: decimal fraction; paper Table II reports percent
+  timing_notes: within-month trailing daily returns
+  capability_gaps:
+  - missing: rolling top-N mean / average of N highest daily returns within month (MAX(N) for N=2..5)
+  hand_example:
+    inputs: {}
+    expected: []
+    note: not applicable (capability gap); MAX (N=1) hand example is in bmw_max_1m
+understanding:
+  fields:
+    basic_info:
+      value: "Turan G. Bali, Nusret Cakici, Robert F. Whitelaw (2011), 'Maxing Out: Stocks as Lotteries and the Cross-Section of Expected Returns', Journal of Financial Economics 99(2):427-446, DOI 10.1016/j.jfineco.2010.08.014. Local copy is the author-hosted accepted manuscript dated February 2010 (49-page PDF, NYU Stern co-author page); page numbers are PDF pages (printed page = PDF page - 1)."
+      status: VERIFIED
+      evidence_ids:
+      - e9f2f8342cf7e7f2
+      notes: all evidence page numbers refer to the 49-page PDF; published pagination may differ
+    research_question:
+      value: Does the maximum daily return over the past month (MAX), a proxy for lottery-like payoffs, negatively predict the cross-section of expected stock returns?
+      status: VERIFIED
+      evidence_ids:
+      - e9f2f8342cf7e7f2
+      notes: null
+    economic_rationale:
+      value: Poorly diversified investors with a preference for lottery-like payoffs overpay for stocks with extreme positive daily returns, leading to lower subsequent expected returns (cumulative prospect theory / optimal beliefs).
+      status: VERIFIED
+      evidence_ids:
+      - e9f2f8342cf7e7f2
+      - 50b50381849cf90c
+      notes: null
+    hypotheses:
+      value: Stocks with higher maximum daily returns (MAX) over the prior month have lower expected returns; the negative MAX-return relation is robust to size, book-to-market, momentum, short-term reversal, liquidity, idiosyncratic volatility and skewness controls.
+      status: VERIFIED
+      evidence_ids:
+      - e9f2f8342cf7e7f2
+      - 965404e5efed6210
+      - 33a482a3a49b6ebd
+      notes: null
+    null_hypothesis:
+      value: MAX has no cross-sectional relation with subsequent stock returns (zero high-minus-low decile spread; zero regression slope).
+      status: INFERRED
+      evidence_ids:
+      - e9f2f8342cf7e7f2
+      notes: null
+    market:
+      value: United States — CRSP NYSE/AMEX/NASDAQ stocks (daily and monthly returns, volume, prices, shares outstanding) plus Compustat book equity; 4-factor alphas use Fama-French-Carhart factors and CRSP value-weighted market index with one-month T-bill risk-free rate.
+      status: VERIFIED
+      evidence_ids:
+      - bdeb8a1a0fe48497
+      - 965404e5efed6210
+      notes: null
+    universe:
+      value: All NYSE, AMEX and NASDAQ financial and nonfinancial firms with CRSP daily returns; main portfolio tests use the July 1962-December 2005 sample (about 240,000 monthly returns in the extreme deciles per Table IV).
+      status: VERIFIED
+      evidence_ids:
+      - bdeb8a1a0fe48497
+      - 2c9b7d88aad38f93
+      notes: exact CRSP share-code/return-availability screens are not fully specified in the paper
+    sample_period:
+      value: CRSP data January 1926-December 2005; main portfolio and regression results July 1962-December 2005 (522 months); robustness subperiod January 1926-June 1962 and split at end-1983.
+      status: VERIFIED
+      evidence_ids:
+      - bdeb8a1a0fe48497
+      - 2c9b7d88aad38f93
+      notes: null
+    data_sources:
+      value: CRSP daily and monthly stock returns, volume, share prices and shares outstanding; Compustat equity book values; Fama-French-Carhart factor returns and one-month T-bill rate (Kenneth French data library).
+      status: VERIFIED
+      evidence_ids:
+      - bdeb8a1a0fe48497
+      - 965404e5efed6210
+      notes: null
+    filters:
+      value: Main sample uses NYSE/AMEX/NASDAQ CRSP stocks with daily data; robustness excludes stocks priced below $5, excludes AMEX/NASDAQ (NYSE-only), and excludes the smallest NYSE size quintile (two smallest size deciles). Exact CRSP return-availability filters are not fully reported.
+      status: AMBIGUOUS
+      evidence_ids:
+      - bdeb8a1a0fe48497
+      - 21904d65a5bea78f
+      - 14c3202e7dfbdb8c
+      notes: exact main-sample screening rules (share codes, price/return filters) not stated explicitly in the manuscript
+    factor_definitions:
+      value: 'MAX = maximum daily return within the prior month (Appendix Eq. 2); MIN = negative of the minimum daily return (Eq. 3); TVOL = std of daily returns (Eq. 4); IVOL = std of daily residuals from a single-factor market model (Eq. 6-7); SIZE = log market value of equity; BM = book-to-market; MOM = cumulative return t-12 to t-2; REV = prior-month return; ILLIQ = |R|/dollar volume (Eq. 8); TSKEW/SSKEW/ISKEW = daily return skewness measures.'
+      status: VERIFIED
+      evidence_ids:
+      - 597f4c422ef0114c
+      - ecd39df75abef5bc
+      - 14b7d96b04ce9e72
+      - 68d8d273e2861884
+      - cf75a30d8c4a9fba
+      - 2ae349fee4cfebdc
+      notes: null
+    original_formulas:
+      value: 'Eq. (1) firm-level monthly Fama-MacBeth regression R_{i,t+1} on MAX plus controls BETA, SIZE, BM, MOM, REV, ILLIQ; Eq. (2) MAX_{i,t} = max(R_{i,d}) over D_t trading days in month t; Eq. (6) R_{i,d}-r_{f,d} = alpha_i + beta_i(R_{m,d}-r_{f,d}) + eps_{i,d}; Eq. (7) IVOL = sqrt(var(eps)); Eq. (8) ILLIQ = |R_{i,t}|/VOLD_{i,t}.'
+      status: VERIFIED
+      evidence_ids:
+      - 5f4db61b2587a144
+      - 597f4c422ef0114c
+      - ecd39df75abef5bc
+      - 68d8d273e2861884
+      notes: null
+    variable_explanations:
+      value: R_{i,d} daily stock return; D_t trading days in month t; MAX extreme positive daily return; MIN negative minimum daily return; IVOL idiosyncratic volatility; SIZE market capitalization; BM book-to-market; MOM 11-month momentum skipping one month; REV prior-month return; ILLIQ Amihud-style illiquidity; TSKEW total skewness; SSKEW systematic skewness; ISKEW idiosyncratic skewness; lambda_t monthly cross-sectional slope coefficients.
+      status: VERIFIED
+      evidence_ids:
+      - 597f4c422ef0114c
+      - 5f4db61b2587a144
+      - 2ae349fee4cfebdc
+      - 14b7d96b04ce9e72
+      - 68d8d273e2861884
+      - cf75a30d8c4a9fba
+      notes: null
+    units:
+      value: Portfolio returns and alphas in percent per month (e.g., -1.03%/month); Fama-MacBeth slopes in decimal return per unit of the regressor (MAX slope -0.0434 on decimal MAX; 16% median MAX spread times slope ~ -69 bp); average MAX in percent (1.30 to 23.60); daily returns decimal.
+      status: VERIFIED
+      evidence_ids:
+      - 965404e5efed6210
+      - 96eaf12614d009aa
+      - b879c18cab29aaa3
+      notes: null
+    windows:
+      value: MAX over the prior one month; alternative MAX over past 3, 6 and 12 months; MAX(N) average of N=1..5 highest daily returns; skewness over one year of daily returns; MOM over t-12..t-2; REV over t-1.
+      status: VERIFIED
+      evidence_ids:
+      - 2c9b7d88aad38f93
+      - 9384772724f6e826
+      - 01f86317fae8d378
+      - cf75a30d8c4a9fba
+      notes: null
+    information_availability:
+      value: Portfolios formed at the end of month t using daily returns within month t; returns measured over month t+1; predictive regressions use one-month-lagged MAX and controls, with MOM over the 11 months ending 2 months before the return month.
+      status: VERIFIED
+      evidence_ids:
+      - 2c9b7d88aad38f93
+      - 5f4db61b2587a144
+      notes: null
+    sorting:
+      value: Stocks sorted each month into deciles on MAX (prior-month maximum daily return), Portfolio 1 = lowest MAX, Portfolio 10 = highest MAX; single-sort, conditional bivariate sorts (control decile first, then MAX within control decile), and Fama-MacBeth cross-sectional regressions.
+      status: VERIFIED
+      evidence_ids:
+      - 1e0adf4f4de153aa
+      - c4fe3ba398f829ea
+      - 5f4db61b2587a144
+      notes: null
+    grouping:
+      value: Ten equal-count decile portfolios (100 portfolios in 10x10 conditional bivariate sorts); Table VI reports average across the 10 control deciles.
+      status: VERIFIED
+      evidence_ids:
+      - 1e0adf4f4de153aa
+      - c4fe3ba398f829ea
+      notes: null
+    portfolio_construction:
+      value: Value-weighted and equal-weighted decile portfolios; zero-investment High-MAX minus Low-MAX spread; 4-factor Fama-French-Carhart alphas reported for VW and EW portfolios.
+      status: VERIFIED
+      evidence_ids:
+      - 965404e5efed6210
+      - b8c53ae082e941f2
+      - b879c18cab29aaa3
+      notes: null
+    holding_period:
+      value: One month (decile portfolios formed every month and held for the following month).
+      status: VERIFIED
+      evidence_ids:
+      - 2c9b7d88aad38f93
+      - 5f4db61b2587a144
+      notes: null
+    rebalance_frequency:
+      value: Monthly.
+      status: VERIFIED
+      evidence_ids:
+      - 2c9b7d88aad38f93
+      - b879c18cab29aaa3
+      notes: null
+    long_short_definition:
+      value: High MAX minus Low MAX (decile 10 minus decile 1) zero-investment portfolio spread; VW raw -1.03%/month (t -2.83), VW 4-factor alpha -1.18%/month (t -4.71); EW raw -0.65%/month (t -1.83), EW alpha -0.66%/month (t -2.31).
+      status: VERIFIED
+      evidence_ids:
+      - 965404e5efed6210
+      - b8c53ae082e941f2
+      - b879c18cab29aaa3
+      notes: prose p.5 for the EW paragraph says 'low MAX and high MAX' but reports the same negative numbers as Table I row 10-1 (High MAX minus Low MAX)
+    costs:
+      value: No explicit cost model or net-of-cost trading test is reported; the paper discusses short-selling constraints and small/illiquid high-MAX stocks as transaction-cost impediments to exploiting the anomaly.
+      status: EXTRACTED
+      evidence_ids:
+      - 703072c3b7902cc3
+      notes: qualitative discussion only; no commission/slippage parameters
+    risk_adjustment:
+      value: Four-factor Fama-French-Carhart alphas (excess market, SMB, HML, MOM) for VW and EW portfolios using Newey-West (1987) t-statistics; firm-level Fama-MacBeth regressions with controls; CRSP value-weighted market index and one-month T-bill rate in the daily factor models.
+      status: VERIFIED
+      evidence_ids:
+      - 965404e5efed6210
+      - bdeb8a1a0fe48497
+      - ecd39df75abef5bc
+      notes: FF factor returns and T-bill rate unavailable locally -> declared gap; local reports raw spreads
+    regression:
+      value: Eq. (1) monthly firm-level Fama-MacBeth cross-sectional regression of next-month return on lagged MAX and controls BETA, SIZE, BM, MOM, REV, ILLIQ; univariate MAX slope -0.0434 (t -2.92), full specification MAX slope -0.0637 (t -6.16 over 522 months).
+      status: VERIFIED
+      evidence_ids:
+      - 5f4db61b2587a144
+      - 96eaf12614d009aa
+      - 33a482a3a49b6ebd
+      - cb6f912469e2f8e5
+      notes: null
+    statistical_tests:
+      value: Newey-West adjusted t-statistics throughout; decile portfolio return and alpha differences; conditional bivariate sorts; cross-sectional correlations (MAX-IVOL ~0.75); Fama-MacBeth slope t-statistics; subperiod and subsample robustness tests.
+      status: VERIFIED
+      evidence_ids:
+      - 965404e5efed6210
+      - a7ecf170c5110ce8
+      - 6f3b74b5e41725f1
+      - 9384772724f6e826
+      notes: null
+    original_main_results:
+      value: 'VW decile 10-1 raw return difference -1.03%/month (t -2.83), 4-factor alpha -1.18%/month (t -4.71); EW -0.65%/month (t -1.83), alpha -0.66%/month (t -2.31). FM univariate MAX slope -0.0434 (t -2.92), full specification -0.0637 (t -6.16). Size-controlled bivariate VW spread -1.22%/month (t -4.49). Controlling for MAX reverses the IVOL relation: EW high-minus-low IVOL +0.98%/month (t 4.88). MAX effect robust to momentum, reversal, illiquidity and skewness controls.'
+      status: VERIFIED
+      evidence_ids:
+      - 965404e5efed6210
+      - b8c53ae082e941f2
+      - 96eaf12614d009aa
+      - 33a482a3a49b6ebd
+      - dbf11175e4020338
+      - 8e57af13e0c3bed5
+      - 01f86317fae8d378
+      notes: null
+    robustness:
+      value: 'MAX(N) average of N=1..5 highest daily returns (VW spread -1.03% to -1.23%); MAX over longer 3/6/12-month windows; exclude stocks below $5 (VW alpha -0.81%), NYSE-only, exclude smallest NYSE size quintile (VW alpha -0.72%); winsorize MAX; controls for size, BM, MOM, REV, ILLIQ, TSKEW, SSKEW, ISKEW; MAX persistent in decile transition (35% decile-10 persistence).'
+      status: VERIFIED
+      evidence_ids:
+      - 9384772724f6e826
+      - 21904d65a5bea78f
+      - 14c3202e7dfbdb8c
+      - 624033bab5909da2
+      - cb1ef1a95020f54e
+      - a1803cd7c6ec39a1
+      notes: null
+    paper_limitations:
+      value: Exploiting the anomaly requires shorting stocks with extreme positive returns; high-MAX stocks are small and illiquid, so short-sale constraints and transaction costs may impede implementation; no direct trading-cost test is reported; extreme returns are not classified by news type.
+      status: EXTRACTED
+      evidence_ids:
+      - 703072c3b7902cc3
+      notes: null
+    local_replication_prerequisites:
+      value: A-share daily OHLCV/amount and PIT market cap 2016-2025; MAX/MIN/REV/MOM/ILLIQ/IVOL/skewness proxies computable from daily returns and amount; book-to-market (Compustat), FF-Carhart factor returns, CRSP value-weighted market index and T-bill risk-free rate unavailable locally; long-only local engine -> theoretical long-short and tradable long-only reported separately; MAX(N) top-N average is a capability gap.
+      status: INFERRED
+      evidence_ids:
+      - 597f4c422ef0114c
+      - 2ae349fee4cfebdc
+      - ecd39df75abef5bc
+      - 68d8d273e2861884
+      notes: agent prerequisite assessment
+  crosscheck_protocol:
+    items:
+      signs:
+        checked: true
+        status: CHECKED
+        note: High MAX predicts lower next-month returns (Table I 10-1 spread negative -1.03%/month; FM slope -0.0434; p.5, p.15, p.34, p.42). Local methodology 'high_long' spread = High MAX minus Low MAX mirrors the 10-1 sign; long-only Spec V2 selects lowest MAX via signal direction ascending.
+        evidence_ids:
+        - 965404e5efed6210
+        - 96eaf12614d009aa
+        - 1e0adf4f4de153aa
+        - b879c18cab29aaa3
+      lags:
+        checked: true
+        status: CHECKED
+        note: MAX uses the prior one month (formation month t) to predict month t+1 return (p.5, Eq. 2 p.27, Eq. 1 p.15); no skip for MAX; MOM control is t-12..t-2 (p.28). Local rolling_max(daily_return, 21) at month-end row m is paired with monthly return m+1; mom_11m = pct_change(lag(close,42), 231) approximates t-12..t-2.
+        evidence_ids:
+        - 597f4c422ef0114c
+        - 5f4db61b2587a144
+        - cf75a30d8c4a9fba
+      sort_group_direction:
+        checked: true
+        status: CHECKED
+        note: Decile portfolios sorted on MAX; Portfolio 1 = lowest MAX, Portfolio 10 = highest MAX; Table I reports 10-1 difference (High MAX minus Low MAX) (p.5, p.34). Local univariate_sort direction high_long = group 10 minus group 1; local long-only configs select low MAX (direction ascending).
+        evidence_ids:
+        - 1e0adf4f4de153aa
+        - 2c9b7d88aad38f93
+        - b879c18cab29aaa3
+      numerator_denominator:
+        checked: true
+        status: CHECKED
+        note: MAX = max daily return R_{i,d} within month (Eq. 2, p.27); FM slope -0.0434 is per unit decimal MAX (median decile spread 16% times -0.0434 ~ -69bp, p.15). Local rolling_max(daily_return,21) uses decimal daily returns; no ratio denominator in core MAX formula.
+        evidence_ids:
+        - 597f4c422ef0114c
+        - 96eaf12614d009aa
+      return_amount_units:
+        checked: true
+        status: CHECKED
+        note: Paper portfolio returns/alphas in percent per month, daily/monthly returns decimal, FM slopes on decimal regressors; ILLIQ = |R|/VOLD in 1/CNY or 1/$ (Eq. 8 p.28). Local returns decimal (displayed percent in paper claims); local illiq_1m = |monthly return| / 21-day amount sum scaled by 1e9 for numerical scale only (rank/sign invariant).
+        evidence_ids:
+        - 965404e5efed6210
+        - 68d8d273e2861884
+      variable_definitions:
+        checked: true
+        status: CHECKED
+        note: R_{i,d} daily stock return; D_t trading days in month; IVOL = residual std of single-factor market model (Eq. 6-7); MOM = cumulative return t-12..t-2; REV = prior-month return; SIZE = log market cap; ILLIQ = |R|/VOLD; BM from Compustat (p.27-29). Local maps daily_return, rolling_residual_std(daily_return, market_return), pct_change lag windows, log(market_cap), amount-based ILLIQ; BM and Dimson beta gap noted.
+        evidence_ids:
+        - 597f4c422ef0114c
+        - ecd39df75abef5bc
+        - 14b7d96b04ce9e72
+        - 68d8d273e2861884
+        - 2ae349fee4cfebdc
+      price_adjustment:
+        checked: true
+        status: CHECKED
+        note: Paper uses CRSP daily/monthly returns (dividend adjusted) and market value of equity from price times shares. Local signals use total-return adjusted daily_return / adjusted close; execution engine uses raw prices; no split/dividend double counting.
+        evidence_ids:
+        - bdeb8a1a0fe48497
+        - 2ae349fee4cfebdc
+      rebalance_frequency:
+        checked: true
+        status: CHECKED
+        note: Decile portfolios are formed every month (p.5, Table I caption p.34; Table VI caption p.40; Table IX caption p.44). Local Spec V2 rebalance monthly; methodology analyses use calendar month-end rows.
+        evidence_ids:
+        - 2c9b7d88aad38f93
+        - b879c18cab29aaa3
+      holding_period:
+        checked: true
+        status: CHECKED
+        note: Portfolios formed at end of month t earn month t+1 returns; portfolios revised monthly (p.5; Eq. 1 dependent variable R_{i,t+1} p.15). Local monthly_returns[m+1] aligned with signal row m; holding 1 month.
+        evidence_ids:
+        - 5f4db61b2587a144
+        - 2c9b7d88aad38f93
+      skip_period:
+        checked: true
+        status: CHECKED
+        note: No skip between MAX formation month and return month; only the MOM control uses a 1-month gap (t-12..t-2) (p.28). Local MAX uses trailing 21 days to formation month-end; mom_11m skips 42 trading days (~2 months) with 231-day window.
+        evidence_ids:
+        - 5f4db61b2587a144
+        - cf75a30d8c4a9fba
+      information_timing:
+        checked: true
+        status: CHECKED
+        note: MAX at month t uses daily returns within month t only (Eq. 2 p.27; p.5) and predicts month t+1 return (Eq. 1 p.15); no look-ahead. Local month-end row m signal uses data <= month-end m and predicts return m+1; Spec V2 truncation test enabled.
+        evidence_ids:
+        - 597f4c422ef0114c
+        - 5f4db61b2587a144
+      cost_treatment:
+        checked: true
+        status: CHECKED
+        note: Paper reports gross returns and FF-Carhart alphas and qualitatively discusses shorting constraints and transaction costs on small/illiquid high-MAX stocks (p.26); no explicit commission/slippage model. Local theoretical long-short spreads are gross; tradable long-only Spec V2 applies local commission 3bp (min 5 CNY), historical stamp duty/transfer fee, 5bp slippage.
+        evidence_ids:
+        - 703072c3b7902cc3
+  replication_assumptions:
+  - Accepted manuscript dated February 2010 (author-hosted 49-page PDF) is the study text; published JFE 2011 99(2):427-446 pagination may differ; all page numbers refer to the PDF
+  - 21 trading days approximate one calendar month in Spec V2 expressions and methodology expressions; the trailing 21-day rolling window at a month-end row may straddle calendar-month boundaries when a month has fewer than 21 trading days
+  - A-share test of a US paper is CROSS_MARKET_REPLICATION; original US results are not expected to replicate; all local results are EXPLORATORY (2016-2025 viewed history)
+  - Book-to-market (Compustat), Dimson/Scholes-Williams beta, FF-Carhart factor returns, CRSP value-weighted market index and T-bill risk-free rate are unavailable locally; local controls use log market cap, 1-factor beta proxy, MOM/REV proxies, amount-based ILLIQ, total-vol and IVOL proxies
+  - MAX(N) average of the N highest daily returns (Table II, N=2..5) is not expressible with current operators -> capability gap, not simulated and no proxy substituted
+  - Long-short paper on long-only local engine: theoretical long-short decile spreads are evaluation analytics, not tradable; tradable long-only (lowest-MAX top-N) reported separately
+planning:
+  long_short: true
+  data_version: dv_2718f96460ed
+  uses_ml_model: false
+  dimensions:
+    paper_market:
+      status: APPROXIMATE
+      detail: US CRSP NYSE/AMEX/NASDAQ (1962-2005) vs local A-share SH/SZ (2016-2025); CROSS_MARKET_REPLICATION
+    universe:
+      status: APPROXIMATE
+      detail: local PIT SH/SZ universe with listing-age/ST(research)/suspension/zero-volume filters; paper all NYSE/AMEX/NASDAQ CRSP firms
+    fields:
+      status: APPROXIMATE
+      detail: daily_return, adjusted close, amount, market cap support MAX/MIN/REV/MOM/ILLIQ/IVOL/skewness proxies; book-to-market, Dimson beta, FF factor returns, risk-free rate unavailable
+    frequency:
+      status: APPROXIMATE
+      detail: monthly paper; local monthly Spec V2 and calendar month-end methodology; 21-day trailing rolling window approximates calendar month
+    sample_length:
+      status: APPROXIMATE
+      detail: paper 1962-07..2005-12 (522 months) vs local 2016-01..2025-12 (aligned 2019-07-08..2025-12-31)
+    history_coverage:
+      status: APPROXIMATE
+      detail: local warehouse 2015+; pre-2015 US history unavailable
+    pit_availability:
+      status: APPROXIMATE
+      detail: PIT market cap and industry available; ST SH/BJ unknown; float overlay estimated for delisted
+    delisted_coverage:
+      status: APPROXIMATE
+      detail: delisted SH/SZ names included with last-close settlement; float shares estimated overlay (never official)
+    financial_coverage:
+      status: UNAVAILABLE
+      detail: Compustat book equity for book-to-market (BM) not in local warehouse; BM control declared data gap
+    industry_classification:
+      status: APPROXIMATE
+      detail: PIT CSRC industry available locally; paper uses no industry classification (SIC/FF differs)
+    trading_rules:
+      status: APPROXIMATE
+      detail: local T+1, board lots, price limits, next-open execution differ from US market rules
+    costs:
+      status: APPROXIMATE
+      detail: paper has no explicit cost model (qualitative discussion); local tradable engine applies commission 3bp/min 5 CNY, historical stamp/transfer, 5bp slippage
+    short_capability:
+      status: PROXY
+      detail: paper long-short High-minus-Low MAX; local long-only engine -> theoretical long-short spread separated from tradable long-only top-N lowest-MAX portfolio
+    formula_support:
+      status: PROXY
+      detail: core MAX and MIN translated as single expressions and validated; MAX(N) multi-day average and generic double-sort/FM controls implemented via paper_methods or declared capability/data gaps
+    stats_support:
+      status: APPROXIMATE
+      detail: quantile sorts, conditional bivariate sorts, Fama-MacBeth with HAC available; FF-Carhart 4-factor alphas unavailable locally
+    model_training:
+      status: NOT_APPLICABLE
+      detail: no ML model in paper
+    data_licensing_access:
+      status: EXACT
+      detail: legal author-hosted full text available locally; not redistributed
+  methodology_diff:
+  - dimension: signal_window
+    paper_vs_local: paper MAX is the maximum daily return within calendar month t (D_t trading days); local rolling_max(daily_return, 21) uses a trailing 21-trading-day window ending at the formation month-end row, which may straddle calendar months when a month has fewer than 21 trading days
+  - dimension: universe_and_filters
+    paper_vs_local: paper uses all NYSE/AMEX/NASDAQ CRSP firms (1962-2005); local uses SH/SZ research universe (exclude ST in research mode, suspended, zero volume, min_listing_days 250; 2016-2025). Paper robustness excludes sub-$5 and microcaps; local robustness uses min_price 5 CNY and min_market_cap 3bn CNY approximations
+  - dimension: controls_and_risk_adjustment
+    paper_vs_local: paper uses Fama-French-Carhart 4-factor alphas (excess market, SMB, HML, MOM), Compustat BM, Dimson/Scholes-Williams BETA, CRSP value-weighted market index and T-bill rf; local lacks FF factors, BM, rf and VW market index -> raw spreads only, local FM controls SIZE/MOM/REV/ILLIQ/BETA-proxy/IVOL-proxy + PIT industry dummies; 4-factor alphas not computed
+  - dimension: weighting
+    paper_vs_local: paper reports both value-weighted and equal-weighted deciles; local methodology reports cap_weight (PIT market_cap weighting) and equal_weight decile spreads separately; engine long-only portfolios equal-weighted
+  - dimension: bivariate_sort_grid
+    paper_vs_local: paper conditional bivariate sorts use 10x10 decile grid (100 portfolios); local uses 5x5 conditional grid (min_names=50 and ~3-4k name universe); equal-weighted within cells and average across control groups
+  - dimension: max_n_multiday
+    paper_vs_local: paper Table II MAX(N) averages the N highest daily returns within the month (N=1..5); local has no rolling top-N mean expression operator -> capability gap, MAX(N) not simulated
+  - dimension: skewness_controls
+    paper_vs_local: paper TSKEW/SSKEW/ISKEW are computed from daily returns over the prior year with a Harvey-Siddique squared-market-return regression; local only total-skewness analog rolling_skew(daily_return, 252) is available
+  - dimension: sample_period
+    paper_vs_local: paper July 1962-December 2005 (522 months) plus 1926-1962 robustness; local 2016-2025 (aligned 2019-07-08..2025-12-31)
+  notes: CROSS_MARKET_REPLICATION; MAX core formula exact; MAX(N), BM, FF-Carhart alphas, Dimson beta, rf declared gaps; long-short theoretical vs long-only tradable separated.
+comparison:
+  original_results:
+  - id: bmw_max_vw_spread
+    label: High MAX minus Low MAX value-weighted raw return difference
+    value: -1.03
+    unit: percent/month
+    period: 1962-07..2005-12
+    table_number: I
+    page_number: 34
+    evidence_ids:
+    - b879c18cab29aaa3
+    - 965404e5efed6210
+  - id: bmw_max_vw_alpha
+    label: High MAX minus Low MAX value-weighted 4-factor alpha
+    value: -1.18
+    unit: percent/month
+    period: 1962-07..2005-12
+    table_number: I
+    page_number: 34
+    evidence_ids:
+    - b879c18cab29aaa3
+    - 965404e5efed6210
+  - id: bmw_max_ew_spread
+    label: High MAX minus Low MAX equal-weighted raw return difference
+    value: -0.65
+    unit: percent/month
+    period: 1962-07..2005-12
+    table_number: I
+    page_number: 34
+    evidence_ids:
+    - b879c18cab29aaa3
+    - b8c53ae082e941f2
+  - id: bmw_max_ew_alpha
+    label: High MAX minus Low MAX equal-weighted 4-factor alpha
+    value: -0.66
+    unit: percent/month
+    period: 1962-07..2005-12
+    table_number: I
+    page_number: 34
+    evidence_ids:
+    - b879c18cab29aaa3
+    - b8c53ae082e941f2
+  - id: bmw_max_fm_univariate
+    label: Fama-MacBeth univariate slope on MAX
+    value: -0.0434
+    unit: slope (decimal return per unit MAX)
+    period: 1962-07..2005-12
+    table_number: VII
+    page_number: 42
+    evidence_ids:
+    - cb6f912469e2f8e5
+    - 96eaf12614d009aa
+  - id: bmw_max_fm_full
+    label: Fama-MacBeth full-specification slope on MAX (with BETA, SIZE, BM, MOM, REV, ILLIQ)
+    value: -0.0637
+    unit: slope (decimal return per unit MAX)
+    period: 1962-07..2005-12
+    table_number: VII
+    page_number: 42
+    evidence_ids:
+    - cb6f912469e2f8e5
+    - 33a482a3a49b6ebd
+  - id: bmw_max_size_bivariate
+    label: Value-weighted MAX spread controlling for size
+    value: -1.22
+    unit: percent/month
+    period: 1962-07..2005-12
+    table_number: VI
+    page_number: 40
+    evidence_ids:
+    - 624033bab5909da2
+    - dbf11175e4020338
+  - id: bmw_max_mom_bivariate
+    label: Value-weighted MAX spread controlling for momentum
+    value: -0.65
+    unit: percent/month
+    period: 1962-07..2005-12
+    table_number: VI
+    page_number: 40
+    evidence_ids:
+    - 624033bab5909da2
+  - id: bmw_max_rev_bivariate
+    label: Value-weighted MAX spread controlling for short-term reversal
+    value: -0.81
+    unit: percent/month
+    period: 1962-07..2005-12
+    table_number: VI
+    page_number: 40
+    evidence_ids:
+    - 624033bab5909da2
+  - id: bmw_max_illiq_bivariate
+    label: Value-weighted MAX spread controlling for illiquidity
+    value: -1.11
+    unit: percent/month
+    period: 1962-07..2005-12
+    table_number: VI
+    page_number: 40
+    evidence_ids:
+    - 624033bab5909da2
+  - id: bmw_max_n5_spread
+    label: Value-weighted High MAX(5) minus Low MAX(5) raw return difference
+    value: -1.23
+    unit: percent/month
+    period: 1962-07..2005-12
+    table_number: II
+    page_number: 6
+    evidence_ids:
+    - 9384772724f6e826
+  - id: bmw_ivol_univariate_fm
+    label: Fama-MacBeth univariate slope on IVOL
+    value: -0.0530
+    unit: slope
+    period: 1962-07..2005-12
+    table_number: X
+    page_number: 46
+    evidence_ids:
+    - 6f3b74b5e41725f1
+  - id: bmw_ivol_fm_with_max
+    label: Fama-MacBeth slope on IVOL when MAX is included
+    value: 0.3857
+    unit: slope
+    period: 1962-07..2005-12
+    table_number: X
+    page_number: 46
+    evidence_ids:
+    - 6f3b74b5e41725f1
+    - 845b818769b1f201
+  - id: bmw_max_ivol_bivariate_vw
+    label: Value-weighted MAX spread controlling for IVOL
+    value: -0.35
+    unit: percent/month
+    period: 1962-07..2005-12
+    table_number: IX
+    page_number: 44
+    evidence_ids:
+    - 60cd9f48866fc7a8
+    - c9b5df1aa73b7c08
+  - id: bmw_ivol_control_max_ew
+    label: Equal-weighted high-minus-low IVOL spread controlling for MAX
+    value: 0.98
+    unit: percent/month
+    period: 1962-07..2005-12
+    table_number: IX
+    page_number: 45
+    evidence_ids:
+    - 9733ad900c7c2d9b
+    - 8e57af13e0c3bed5
+  - id: bmw_max_skew_bivariate
+    label: Value-weighted MAX spread controlling for total skewness (TSKEW)
+    value: -0.94
+    unit: percent/month
+    period: 1962-07..2005-12
+    table_number: XI
+    page_number: 47
+    evidence_ids:
+    - cb1ef1a95020f54e
+    - 01f86317fae8d378
+  - id: bmw_exclude_price5_alpha_vw
+    label: Value-weighted MAX 4-factor alpha spread excluding stocks priced below $5
+    value: -0.81
+    unit: percent/month
+    period: 1962-07..2005-12
+    page_number: 9
+    evidence_ids:
+    - 21904d65a5bea78f
+  - id: bmw_exclude_microcap_alpha_vw
+    label: Value-weighted MAX 4-factor alpha spread excluding smallest NYSE size quintile
+    value: -0.72
+    unit: percent/month
+    period: 1962-07..2005-12
+    page_number: 10
+    evidence_ids:
+    - 14c3202e7dfbdb8c
+  comparisons:
+  - id: cmp_max_vw_spread_sign
+    paper_claim_id: bmw_max_vw_spread
+    local_source: methods:cross_market:analyses.max_1m_sort_cap_weight.result.long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Sign of local A-share cap-weighted theoretical High-MAX minus Low-MAX decile spread (decimal/month) vs paper negative -1.03%/month; local signal is trailing 21-day MAX, cross-market, not the US original
+  - id: cmp_max_ew_spread_sign
+    paper_claim_id: bmw_max_ew_spread
+    local_source: methods:cross_market:analyses.max_1m_sort_ew.result.long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Sign of local A-share equal-weight theoretical High-MAX minus Low-MAX decile spread vs paper negative -0.65%/month
+  - id: cmp_max_fm_univariate_sign
+    paper_claim_id: bmw_max_fm_univariate
+    local_source: methods:cross_market:analyses.fama_macbeth_max_univariate.result.variables.max_1m.mean_beta
+    rule:
+      kind: sign
+    note: Sign of local monthly Fama-MacBeth raw slope on trailing-21-day MAX vs paper negative -0.0434; local HAC lag 4, rank/raw standardize=raw, decimal returns
+  - id: cmp_max_fm_full_sign
+    paper_claim_id: bmw_max_fm_full
+    local_source: methods:cross_market:analyses.fama_macbeth_max_full.result.variables.max_1m.mean_beta
+    rule:
+      kind: sign
+    note: Sign of local full-specification FM slope on MAX vs paper negative -0.0637; local controls SIZE, BETA proxy, REV, MOM, ILLIQ + PIT industry; BM unavailable locally
+  - id: cmp_max_size_bivariate_sign
+    paper_claim_id: bmw_max_size_bivariate
+    local_source: methods:cross_market:analyses.bivariate_max_size.result.conditional_long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Sign of local equal-weight 5x5 conditional bivariate spread (MAX within size groups) vs paper VW 10x10 -1.22%/month; sign-only comparison
+  - id: cmp_max_mom_bivariate_sign
+    paper_claim_id: bmw_max_mom_bivariate
+    local_source: methods:cross_market:analyses.bivariate_max_mom.result.conditional_long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Sign of local 5x5 conditional spread (MAX within momentum groups) vs paper -0.65%/month
+  - id: cmp_max_rev_bivariate_sign
+    paper_claim_id: bmw_max_rev_bivariate
+    local_source: methods:cross_market:analyses.bivariate_max_rev.result.conditional_long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Sign of local 5x5 conditional spread (MAX within reversal groups) vs paper -0.81%/month
+  - id: cmp_max_illiq_bivariate_sign
+    paper_claim_id: bmw_max_illiq_bivariate
+    local_source: methods:cross_market:analyses.bivariate_max_illiq.result.conditional_long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Sign of local 5x5 conditional spread (MAX within amount-based illiquidity groups) vs paper -1.11%/month
+  - id: cmp_max_ivol_bivariate_sign
+    paper_claim_id: bmw_max_ivol_bivariate_vw
+    local_source: methods:cross_market:analyses.bivariate_max_ivol.result.conditional_long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Sign of local equal-weight 5x5 conditional spread (MAX within IVOL-proxy groups) vs paper VW -0.35%/month
+  - id: cmp_ivol_control_max_ew_sign
+    paper_claim_id: bmw_ivol_control_max_ew
+    local_source: methods:cross_market:analyses.bivariate_ivol_max.result.conditional_long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Sign of local equal-weight 5x5 conditional IVOL (high-minus-low) spread within MAX groups vs paper EW +0.98%/month (which reverses Ang et al. 2006)
+  - id: cmp_ivol_fm_univariate_sign
+    paper_claim_id: bmw_ivol_univariate_fm
+    local_source: methods:cross_market:analyses.fama_macbeth_ivol_univariate.result.variables.ivol_1m.mean_beta
+    rule:
+      kind: sign
+    note: Sign of local FM univariate slope on IVOL proxy vs paper -0.0530 (insignificant, t -0.97)
+  - id: cmp_ivol_fm_with_max_sign
+    paper_claim_id: bmw_ivol_fm_with_max
+    local_source: methods:cross_market:analyses.fama_macbeth_max_ivol.result.variables.ivol_1m.mean_beta
+    rule:
+      kind: sign
+    note: Sign of local FM slope on IVOL (with MAX and log market cap) vs paper +0.3857 with MAX
+  - id: cmp_max_skew_bivariate_sign
+    paper_claim_id: bmw_max_skew_bivariate
+    local_source: methods:cross_market:analyses.bivariate_max_skew.result.conditional_long_short.mean_monthly
+    rule:
+      kind: sign
+    note: Sign of local 5x5 conditional MAX spread within rolling-252-day skewness groups vs paper VW TSKEW-controlled -0.94%/month
+factors:
+- name: max_daily_return_1m
+  datasets:
+  - stock_bars
+  - adj_factors
+  - stock_dividends
+  evidence_ids:
+  - 597f4c422ef0114c
+  - 2c9b7d88aad38f93
+- name: max_daily_return_multi_horizon
+  datasets:
+  - stock_bars
+  - adj_factors
+  - stock_dividends
+  evidence_ids:
+  - 9384772724f6e826
+  - 597f4c422ef0114c
+- name: ivol_1m_proxy
+  datasets:
+  - stock_bars
+  - adj_factors
+  - stock_dividends
+  evidence_ids:
+  - ecd39df75abef5bc
+  - a7ecf170c5110ce8
+- name: illiq_1m_proxy
+  datasets:
+  - stock_bars
+  - adj_factors
+  - stock_dividends
+  evidence_ids:
+  - 68d8d273e2861884
+- name: momentum_11m_proxy
+  datasets:
+  - stock_bars
+  - adj_factors
+  - stock_dividends
+  evidence_ids:
+  - cf75a30d8c4a9fba
+- name: reversal_1m_proxy
+  datasets:
+  - stock_bars
+  - adj_factors
+  - stock_dividends
+  evidence_ids:
+  - 14b7d96b04ce9e72
+- name: size_log
+  datasets:
+  - stock_bars
+  - share_capital
+  evidence_ids:
+  - 2ae349fee4cfebdc
+relations:
+- src: bali_cakici_whitelaw_2011
+  src_type: Paper
+  rel: RELATED_TO
+  dst: ang_hodrick_xing_zhang_2006
+  dst_type: Paper
+  claim_type: original_paper
+  evidence_ids:
+  - 50b50381849cf90c
+  - 8e57af13e0c3bed5
+  note: MAX is ~0.75 cross-sectionally correlated with IVOL; including MAX reverses the negative idiosyncratic-volatility-return relation documented by Ang et al. (2006, 2009)
+- src: bali_cakici_whitelaw_2011
+  src_type: Paper
+  rel: RELATED_TO
+  dst: jegadeesh_titman_1993
+  dst_type: Paper
+  claim_type: original_paper
+  evidence_ids:
+  - cf75a30d8c4a9fba
+  note: Paper defines its intermediate-term momentum control following Jegadeesh and Titman (1993) (t-12 to t-2)
+- src: bali_cakici_whitelaw_2011
+  src_type: Paper
+  rel: RELATED_TO
+  dst: amihud_2002
+  dst_type: Paper
+  claim_type: original_paper
+  evidence_ids:
+  - 68d8d273e2861884
+  note: Paper defines its illiquidity control following Amihud (2002) (|R|/dollar volume)
+contradictions:
+- rel: CONTRADICTS
+  against: ang_hodrick_xing_zhang_2006
+  against_type: Paper
+  claim: 'Bali, Cakici & Whitelaw (2011) report that including MAX reverses the negative IVOL-return relation of Ang et al. (2006, 2009): controlling for MAX, high IVOL stocks earn higher returns (EW +0.98%/month, t 4.88)'
+  claim_type: original_paper
+  evidence_ids:
+  - 50b50381849cf90c
+  - 8e57af13e0c3bed5
+  note: Paper-level claim in the original US sample; local A-share cross-market comparison is determined by the configured bivariate/FM comparisons, not assumed here
+methodology:
+  data:
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 600
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  expressions:
+    max_1m: rolling_max(daily_return, 21)
+    max_3m: rolling_max(daily_return, 63)
+    max_6m: rolling_max(daily_return, 126)
+    max_12m: rolling_max(daily_return, 252)
+    min_1m: negate(rolling_min(daily_return, 21))
+    tvol_1m: rolling_std(daily_return, 21)
+    ivol_1m: rolling_residual_std(daily_return, market_return, window=21)
+    beta_1m: rolling_beta(daily_return, market_return, window=21)
+    rev_1m: pct_change(close, 21)
+    mom_11m: pct_change(lag(close, 42), 231)
+    illiq_1m: multiply(divide(abs(pct_change(close, 21)), rolling_sum(amount, 21)), 1000000000)
+    skew_12m: rolling_skew(daily_return, 252)
+    size_log: log(market_cap)
+  analyses:
+  - id: max_1m_sort_ew
+    type: univariate_sort
+    signal: max_1m
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: max_1m_sort_cap_weight
+    type: univariate_sort
+    signal: max_1m
+    n_quantiles: 10
+    direction: high_long
+    weight: cap_weight
+    min_names: 50
+    hac_lag: 1
+  - id: max_1m_sort_low_long_cap_weight
+    type: univariate_sort
+    signal: max_1m
+    n_quantiles: 10
+    direction: low_long
+    weight: cap_weight
+    min_names: 50
+    hac_lag: 1
+  - id: max_3m_sort_ew
+    type: univariate_sort
+    signal: max_3m
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: max_6m_sort_ew
+    type: univariate_sort
+    signal: max_6m
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: max_12m_sort_ew
+    type: univariate_sort
+    signal: max_12m
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: min_1m_sort_ew
+    type: univariate_sort
+    signal: min_1m
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+  - id: ivol_1m_sort_cap_weight
+    type: univariate_sort
+    signal: ivol_1m
+    n_quantiles: 10
+    direction: high_long
+    weight: cap_weight
+    min_names: 50
+    hac_lag: 1
+  - id: bivariate_max_size
+    type: bivariate_sort
+    signal: max_1m
+    control: size_log
+    kind: conditional
+    n_quantiles: 5
+    n_control_groups: 5
+    direction: high_long
+    min_names: 50
+    hac_lag: 4
+  - id: bivariate_max_mom
+    type: bivariate_sort
+    signal: max_1m
+    control: mom_11m
+    kind: conditional
+    n_quantiles: 5
+    n_control_groups: 5
+    direction: high_long
+    min_names: 50
+    hac_lag: 4
+  - id: bivariate_max_rev
+    type: bivariate_sort
+    signal: max_1m
+    control: rev_1m
+    kind: conditional
+    n_quantiles: 5
+    n_control_groups: 5
+    direction: high_long
+    min_names: 50
+    hac_lag: 4
+  - id: bivariate_max_illiq
+    type: bivariate_sort
+    signal: max_1m
+    control: illiq_1m
+    kind: conditional
+    n_quantiles: 5
+    n_control_groups: 5
+    direction: high_long
+    min_names: 50
+    hac_lag: 4
+  - id: bivariate_max_ivol
+    type: bivariate_sort
+    signal: max_1m
+    control: ivol_1m
+    kind: conditional
+    n_quantiles: 5
+    n_control_groups: 5
+    direction: high_long
+    min_names: 50
+    hac_lag: 4
+  - id: bivariate_max_skew
+    type: bivariate_sort
+    signal: max_1m
+    control: skew_12m
+    kind: conditional
+    n_quantiles: 5
+    n_control_groups: 5
+    direction: high_long
+    min_names: 50
+    hac_lag: 4
+  - id: bivariate_ivol_max
+    type: bivariate_sort
+    signal: ivol_1m
+    control: max_1m
+    kind: conditional
+    n_quantiles: 5
+    n_control_groups: 5
+    direction: high_long
+    min_names: 50
+    hac_lag: 4
+  - id: fama_macbeth_max_univariate
+    type: fama_macbeth
+    variables:
+    - max_1m
+    controls: []
+    industry: false
+    hac_lag: 4
+    standardize: raw
+    min_names: 50
+  - id: fama_macbeth_max_full
+    type: fama_macbeth
+    variables:
+    - max_1m
+    - beta_1m
+    - rev_1m
+    - mom_11m
+    - illiq_1m
+    controls:
+    - log_market_cap
+    industry: true
+    hac_lag: 4
+    standardize: raw
+    min_names: 50
+  - id: fama_macbeth_max_ivol
+    type: fama_macbeth
+    variables:
+    - max_1m
+    - ivol_1m
+    controls:
+    - log_market_cap
+    industry: false
+    hac_lag: 4
+    standardize: raw
+    min_names: 50
+  - id: fama_macbeth_ivol_univariate
+    type: fama_macbeth
+    variables:
+    - ivol_1m
+    controls: []
+    industry: false
+    hac_lag: 4
+    standardize: raw
+    min_names: 50
+  - id: fama_macbeth_max_full_skew
+    type: fama_macbeth
+    variables:
+    - max_1m
+    - skew_12m
+    controls:
+    - log_market_cap
+    industry: false
+    hac_lag: 4
+    standardize: raw
+    min_names: 50
+standardized_methodology:
+  data:
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 600
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  expressions:
+    max_1m: rolling_max(daily_return, 21)
+  analyses:
+  - id: std_max_1m_sort
+    type: univariate_sort
+    signal: max_1m
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1
+standardized_factors:
+- factor: max_daily_return_1m
+  analysis_id: std_max_1m_sort
+  engine_variant: cross_market
+  engine_feature: max_1m
+standardized_methodology_aligned:
+  data:
+    start: '2019-07-08'
+    end: '2025-12-31'
+    warmup_days: 600
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  expressions:
+    max_1m: rolling_max(daily_return, 21)
+  analyses:
+  - id: std_max_1m_sort
+    type: univariate_sort
+    signal: max_1m
+    n_quantiles: 10
+    direction: high_long
+    min_names: 50
+    hac_lag: 1

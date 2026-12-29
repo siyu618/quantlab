@@ -339,11 +339,11 @@ This addendum records what was done after the independent review above. It is wr
 - **Rerun** (4 studies, final code, real-panel formula validation): `uv run quantlab paper run --config configs/papers/<study>.yaml --validate-formulas-on-panel --json` → all exit 0; 16/16 variants `COMPLETED`; `study_run.json` totals 309.8 s / 281.4 s / 319.5 s / 312.8 s (sum 1223.5 s; includes formula panel validation, engine runs, methodology, compare, report, KB). Worker `time -l` peak memory footprint 13,141,248–13,288,768 (per-paper process); max artifact `peak_memory_mb` 11,853 MB; 92 experiment-period rows (46 definitions × full/aligned).
 - **Formula validation** (`artifacts/papers/formulas/*/*.json`): 6 translated PASS / 3 capability gaps as in G.1 F4.
 - **Quality gate** (`artifacts/research/phase4_1/paper_*/report/report.json`): 16/16 `overall_status=WARNING`, `failed_checks=[delisting]` with `data_quality_status=FAIL` (alignment 0.6443) and `settlement_policy_status=PASS`; `inconclusive_checks=[reproducibility]` (independent recompute false); `formal_alpha_allowed=false`; tradability as in F1.
-- **Reproduce**: `uv run quantlab paper reproduce --paper-id <pid> --config <cfg> --json` saved under `artifacts/papers/reviews/reproduce_<pid>.json`; see G.3 for final classes. All variant cache verifications return `NUMERICALLY_EQUIVALENT` (identical metrics; plan/spec hash metadata excluded), and deterministic methodology reruns return `IDENTICAL`.
+- **Reproduce**: `uv run quantlab paper reproduce --paper-id <pid> --config <cfg> --json` run for all four studies and saved under `artifacts/papers/reviews/reproduce_<pid>.json` (jegadeesh_titman_1993, amihud_2019_revisit, ang_hodrick_xing_zhang_2006, jegadeesh_1990). For every study all four variants return `NUMERICALLY_EQUIVALENT` (identical metrics; plan/spec hash metadata excluded) and the deterministic cross-market methodology rerun returns `IDENTICAL`; `metrics.all_identical=true` for all four.
 - **Cross-paper / KB / dashboard**: `uv run python scripts/run_phase5_cross_paper.py` → 8 factor rows full + 8 aligned; clusters identical to pre-fix (illiquidity/low-amount/small-cap; IVOL/low-vol; reversal; momentum). `uv run quantlab knowledge rebuild --config-dir configs/papers --json` → 218 entities / 224 relations. `uv run quantlab paper dashboard --config-dir configs/papers --json` → 5 papers / 4 completed studies.
 - **Reports**: `uv run quantlab paper report --paper-id <pid> --config <cfg> --json` (4×) → 27 sections; sizes JSON 451–500 KB, Markdown 366 KB, HTML 500 KB; byte-identical regeneration verified for 001 json/md/html.
 - **Tests/lint**: full suite and ruff results recorded in `docs/PHASE5_RESULTS.md` Q23 and at the end of this addendum (see below).
-- **Source freeze + blind test**: recorded in `docs/papers/BLIND_REPLICATION.md` (source hash before/after and blind-test outcome).
+- **Source freeze + blind test**: frozen source hash `cb8268dcf1d4627da6114896108b95bf7b73da271a3a846451f47bb6e15a4c58` (263 files) identical before/after; independent-context blind test on unseen **Bali, Cakici & Whitelaw (2011), "Maxing Out"** (author-hosted legal accepted manuscript, 36 evidence records, 2/2 translated formulas PASS, `bmw_max_n_multiday` capability gap, 4/4 variants COMPLETED, QG WARNING, reproduce IDENTICAL, no source edits) recorded in `docs/papers/BLIND_REPLICATION.md` and `docs/papers/005_maxing_out.md`.
 
 ### G.3 Residual limitations after fixes
 
@@ -357,5 +357,5 @@ This addendum records what was done after the independent review above. It is wr
 
 ### G.4 Post-fix test/lint outcome
 
-- `uv run pytest -o addopts="" -q` → **410 passed, 1 skipped, 1 warning in 77.34 s** (exit 0; includes Phase 5 offline tests and new protocol/evidence/tradability/report tests).
+- `uv run pytest -o addopts="" -q` → **410 passed, 1 skipped in 65.99 s** (exit 0; includes Phase 5 offline tests and new protocol/evidence/tradability/report tests).
 - `uv run ruff check .` → **All checks passed!** (exit 0).
