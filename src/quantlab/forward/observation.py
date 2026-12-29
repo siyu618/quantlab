@@ -342,6 +342,11 @@ def _iso(t: dt.datetime) -> str:
     return t.astimezone(dt.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def _iso_ts(t: dt.datetime) -> str:
+    """Phase timestamp ISO format preserving sub-second precision when present."""
+    return t.astimezone(dt.UTC).isoformat().replace("+00:00", "Z")
+
+
 def _calendar(store: Any) -> list[dt.date]:
     cal = store.read_dataset("trade_calendar")
     if cal.height == 0:
@@ -626,7 +631,7 @@ def generate_forward(
     from quantlab.engine.executor import OVERLAY_REL
     from quantlab.experiments.low_liquidity_research import load_research_panel
 
-    fixed_now = now.astimezone(dt.UTC).replace(microsecond=0) if now is not None else None
+    fixed_now = now.astimezone(dt.UTC) if now is not None else None
 
     def _tick() -> dt.datetime:
         if clock is not None:
@@ -634,10 +639,10 @@ def generate_forward(
             parsed = _parse_dt(value)
             if parsed is None:
                 raise QuantlabError(f"invalid clock value {value!r}")
-            return parsed.astimezone(dt.UTC).replace(microsecond=0)
+            return parsed.astimezone(dt.UTC)
         if fixed_now is not None:
             return fixed_now
-        return utc_now()
+        return dt.datetime.now(dt.UTC)
 
     started_at = _tick()
     init_forward(store)
@@ -680,7 +685,7 @@ def generate_forward(
     symbols = list(panel.symbols)
     ids = strategy_ids or [s["strategy_id"] for s in STRATEGIES]
     out_records = []
-    n_true = n_back = n_invalid = n_insufficient = n_identical = 0
+    n_true = n_back = n_invalid = n_insufficient = n_identical = n_created = 0
     for sid in ids:
         if sid not in STRATEGY_BY_ID:
             raise QuantlabError(f"unknown forward strategy {sid!r}")
@@ -693,9 +698,48 @@ def generate_forward(
         weights_valid = (not target_weights) or abs(sum(target_weights.values()) - 1.0) <= 1e-6
         if strat["kind"] == "theoretical_ew" and target_weights:
             weights_valid = abs(sum(target_weights.values()) - 1.0) <= 1e-6
-        # Phase timestamps: computed after factor evaluation/selection, committed at
-        # the start of the write-once commit sequence (never before computation).
+        # Phase timestamps: computed_at after factor evaluation/selection; committed_at
+        # sampled as late as possible, after all payload content is prepared and
+        # immediately before classification/hash/write-once commit (never before
+        # computation; sub-second precision preserved).
         computed_at = _tick()
+        obs_id = hashlib.sha256(f"{sid}|{version}|{target_date.isoformat()}".encode()).hexdigest()[:16]
+        expected_cost_rate = 0.0 if strat["kind"] in ("index", "theoretical_ew") else round(0.0003 + 0.0005 + 0.00025 + 0.00001, 6)
+        base_payload = {
+            "schema": FORWARD_SCHEMA,
+            "observation_id": obs_id,
+            "strategy_id": sid,
+            "strategy_version": version,
+            "strategy_content_hash": strat["strategy_content_hash"],
+            "generated_at": _iso_ts(generated_at),
+            "started_at": _iso_ts(started_at),
+            "computed_at": _iso_ts(computed_at),
+            "data_available_at": _iso(data_available_at),
+            "data_cutoff": sig_date.isoformat(),
+            "signal_date": sig_date.isoformat(),
+            "target_execution_date": target_date.isoformat(),
+            "target_execution_time": _iso(target_execution_time),
+            "target_symbols": target_symbols,
+            "target_weights": target_weights,
+            "target_scores": target_scores,
+            "n_eligible": int(eligible.sum()),
+            "eligible_symbols_sha256": hashlib.sha256(",".join(sorted(symbols[i] for i in np.flatnonzero(eligible))).encode()).hexdigest(),
+            "expected_cost": {"one_way_rate": expected_cost_rate, "model": COST_MODEL, "estimated_cost_ratio": expected_cost_rate * 2 if expected_cost_rate else 0.0, "note": "approximate; index/theoretical EW gross"},
+            "execution_rules": {
+                "price": "next_open", "entry_time": _iso(target_execution_time),
+                "lot_size": 100, "board_lot_rules": True, "t_plus_one": True,
+                "long_only": True, "leverage": "none", "slippage_bps": 5.0,
+            },
+            "source_data_hash": data_version,
+            "source_code_hash": fp.fingerprint,
+            "git_commit": fp.git_commit,
+            "universe_definition": UNIVERSE_DEFINITION,
+            "evaluation_protocol": EVALUATION_PROTOCOL,
+            "observation_only": True,
+            "no_broker_no_orders": True,
+            "realized_execution": None,
+            "realized_return": None,
+        }
         committed_at = _tick()
         expected_latest = expected_latest_closed_day(store, committed_at)
         stale = expected_latest is not None and sig_date < expected_latest
@@ -716,48 +760,14 @@ def generate_forward(
         if not has_weights:
             lifecycle = "INSUFFICIENT_DATA"
             insufficient_reason = "no target symbols/weights available at signal date"
-        obs_id = hashlib.sha256(f"{sid}|{version}|{target_date.isoformat()}".encode()).hexdigest()[:16]
-        expected_cost_rate = 0.0 if strat["kind"] in ("index", "theoretical_ew") else round(0.0003 + 0.0005 + 0.00025 + 0.00001, 6)
-        payload = {
-            "schema": FORWARD_SCHEMA,
-            "observation_id": obs_id,
-            "strategy_id": sid,
-            "strategy_version": version,
-            "strategy_content_hash": strat["strategy_content_hash"],
-            "generated_at": _iso(generated_at),
-            "started_at": _iso(started_at),
-            "computed_at": _iso(computed_at),
-            "committed_at": _iso(committed_at),
-            "data_available_at": _iso(data_available_at),
-            "data_cutoff": sig_date.isoformat(),
-            "signal_date": sig_date.isoformat(),
-            "target_execution_date": target_date.isoformat(),
-            "target_execution_time": _iso(target_execution_time),
-            "target_symbols": target_symbols,
-            "target_weights": target_weights,
-            "target_scores": target_scores,
-            "n_eligible": int(eligible.sum()),
-            "eligible_symbols_sha256": hashlib.sha256(",".join(sorted(symbols[i] for i in np.flatnonzero(eligible))).encode()).hexdigest(),
-            "expected_cost": {"one_way_rate": expected_cost_rate, "model": COST_MODEL, "estimated_cost_ratio": expected_cost_rate * 2 if expected_cost_rate else 0.0, "note": "approximate; index/theoretical EW gross"},
-            "execution_rules": {
-                "price": "next_open", "entry_time": _iso(target_execution_time),
-                "lot_size": 100, "board_lot_rules": True, "t_plus_one": True,
-                "long_only": True, "leverage": "none", "slippage_bps": 5.0,
-            },
-            "source_data_hash": data_version,
-            "source_code_hash": fp.fingerprint,
-            "git_commit": fp.git_commit,
+        payload = dict(base_payload)
+        payload.update({
+            "committed_at": _iso_ts(committed_at),
             "provenance": prov,
             "provenance_reasons": reasons,
             "lifecycle_status": lifecycle,
             "insufficient_reason": insufficient_reason,
-            "universe_definition": UNIVERSE_DEFINITION,
-            "evaluation_protocol": EVALUATION_PROTOCOL,
-            "observation_only": True,
-            "no_broker_no_orders": True,
-            "realized_execution": None,
-            "realized_return": None,
-        }
+        })
         payload["immutable_prediction_hash"] = immutable_prediction_hash(payload)
         # write-once: check existing key
         path = forward_root(store) / "predictions" / sid / f"{obs_id}.json"
@@ -805,6 +815,7 @@ def generate_forward(
             (now_iso(), "prediction_written", obs_id, json.dumps({"provenance": prov, "lifecycle": lifecycle}, default=str)),
         )
         con.commit()
+        n_created += 1
         if prov == "TRUE_PROSPECTIVE":
             n_true += 1
         elif prov == "BACKFILLED":
@@ -821,10 +832,10 @@ def generate_forward(
         "signal_date": sig_date.isoformat(),
         "target_execution_date": target_date.isoformat(),
         "target_execution_time": _iso(target_execution_time),
-        "generated_at": _iso(generated_at),
-        "started_at": _iso(started_at),
-        "computed_at": _iso(computed_at),
-        "committed_at": _iso(committed_at),
+        "generated_at": _iso_ts(generated_at),
+        "started_at": _iso_ts(started_at),
+        "computed_at": _iso_ts(computed_at),
+        "committed_at": _iso_ts(committed_at),
         "data_cutoff": sig_date.isoformat(),
         "data_available_at": _iso(data_available_at),
         "expected_latest_closed_trading_day": expected_latest.isoformat() if expected_latest else None,
@@ -833,7 +844,7 @@ def generate_forward(
             f"warehouse latest bar {sig_date} < expected latest closed trading day {expected_latest}; update data before true prospective generation"
             if stale else None
         ),
-        "created": len(out_records) - n_identical,
+        "created": n_created,
         "already_identical": n_identical,
         "n_true_prospective": n_true,
         "n_backfilled": n_back,
