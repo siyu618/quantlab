@@ -808,6 +808,43 @@ def test_provider_id_includes_version(fake_ak: FakeAK) -> None:
     assert AKShareProvider.__name__ == "AKShareProvider"
 
 
+def test_stock_bars_stale_primary_range_falls_back_to_tx(fake_ak: FakeAK) -> None:
+    # Fake Sina has only 2024-01-02/03; requesting 2024-01-04 alone yields an
+    # empty filtered range from a reachable source -> fall back instead of
+    # declaring an explicit empty range.
+    def tx_jan4(**kwargs: Any) -> pd.DataFrame:
+        return pd.DataFrame(
+            {
+                "date": [dt.date(2024, 1, 4)],
+                "open": [1700.0],
+                "close": [1710.0],
+                "high": [1715.0],
+                "low": [1695.0],
+                "volume": [1000.0],
+                "turnover": [0.001],
+                "amount": [1.0e9],
+            }
+        )
+
+    fake_ak.stock_zh_a_hist_tx = tx_jan4  # type: ignore[method-assign]
+    res = _provider(fake_ak).get_stock_bars("600519", dt.date(2024, 1, 4), dt.date(2024, 1, 4))
+    assert res.complete is True
+    assert res.standard.height == 1
+    assert res.standard["date"].to_list() == [dt.date(2024, 1, 4)]
+    assert res.standard["source"].unique().to_list() == ["akshare:stock_zh_a_hist_tx"]
+    assert any(g.code == "source_fallback" for g in res.gaps)
+
+
+def test_stock_bars_all_sources_stale_history_empty_without_eastmoney(fake_ak: FakeAK) -> None:
+    # Both Sina and Tencent return only out-of-range history: valid empty range,
+    # no Eastmoney rate-limit fallback.
+    res = _provider(fake_ak).get_stock_bars("600519", dt.date(2024, 1, 4), dt.date(2024, 1, 4))
+    assert res.complete is True
+    assert res.standard.height == 0
+    assert not any(c[0] == "stock_zh_a_hist_em" for c in fake_ak.calls)
+    assert any(g.code == "no_bars_in_range" for g in res.gaps)
+
+
 def test_bars_empty_from_primary_is_valid_empty_without_eastmoney_fallback(fake_ak: FakeAK) -> None:
     def empty_sina(**kwargs: Any) -> pd.DataFrame:
         return pd.DataFrame(columns=["date", "open", "high", "low", "close", "volume", "amount"])

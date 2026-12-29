@@ -103,7 +103,7 @@ def _decode_sina_payload(text: str) -> list[dict[str, Any]]:
 
 
 def fetch_sina_stock_bars_threadsafe(
-    symbol: str, start_s: str, end_s: str
+    symbol: str, start_s: str, end_s: str, *, raise_on_stale: bool = False
 ) -> pl.DataFrame:
     """Thread-safe equivalent of ``stock_zh_a_hist_sina(adjust="")``.
 
@@ -125,8 +125,15 @@ def fetch_sina_stock_bars_threadsafe(
         return pl.DataFrame()
     df = df.with_columns(pl.col("date").cast(pl.String).str.slice(0, 10).alias("date"))
     compact = pl.col("date").str.replace_all("-", "")
+    full_dates = df["date"].to_list()
     df = df.filter((compact >= start_s) & (compact <= end_s))
     if df.height == 0:
+        if raise_on_stale and full_dates:
+            latest = max(full_dates)
+            raise ValueError(
+                f"stale source range: Sina history has no bars in {start_s}..{end_s} "
+                f"(latest available {latest})"
+            )
         return pl.DataFrame()
     keep = [c for c in ("date", "open", "high", "low", "close", "volume", "amount") if c in df.columns]
     df = df.select(
@@ -293,6 +300,7 @@ class AKShareProvider(DataProvider):
         self.retry = retry or RetryConfig()
         self.limiter = limiter
         self._ak_module = ak_module
+        self._injected_ak = ak_module is not None
         self._sleep = sleep_fn
         self._clock = clock_fn
         self._today = today_fn
@@ -632,8 +640,10 @@ class AKShareProvider(DataProvider):
                         end_date=end_s,
                         adjust="",
                     )
-                    if self._ak_module is not None
-                    else fetch_sina_stock_bars_threadsafe(sina_sym, start_s, end_s)
+                    if self._injected_ak
+                    else fetch_sina_stock_bars_threadsafe(
+                        sina_sym, start_s, end_s, raise_on_stale=True
+                    )
                 ),
                 self._standardize_sina_bars,
             ),
@@ -846,9 +856,30 @@ class AKShareProvider(DataProvider):
     ) -> FetchResult:
         calls: list[SourceCall] = []
         raws: list[RawFrame] = []
+        stale_prior: list[str] = []
         not_found_markers = ("no history", "没有", "未返回", "InvalidParameterError", "APIError")
         not_found_errors = 0
         for idx, (function, params, fn, standardizer) in enumerate(sources):
+            if function == "stock_zh_a_hist_em" and len(stale_prior) >= 2:
+                # Both primary sources returned history outside the requested
+                # range; treat the range as valid empty instead of hammering
+                # the aggressively rate-limited Eastmoney fallback.
+                gap = GapRecord(
+                    dataset=dataset,
+                    code="no_bars_in_range",
+                    message=(
+                        f"No source has bars for {symbol} {start}..{end}; "
+                        f"sources returned only out-of-range history: {stale_prior}"
+                    )[:500],
+                )
+                return FetchResult(
+                    dataset=dataset,
+                    standard=schemas.empty_frame(dataset),
+                    raws=raws,
+                    calls=calls,
+                    gaps=[gap],
+                    complete=True,
+                )
             res = self._call(dataset=dataset, function=function, params=params, fn=fn)
             calls.append(res.call)
             if res.raw is not None:
@@ -881,20 +912,29 @@ class AKShareProvider(DataProvider):
                     )
             if res.call.status == "ok":
                 src_tag = f"akshare:{function}"
+                raw_frame = res.raw.frame if res.raw is not None else None
                 standard = standardizer(res.raw.frame, symbol, start, end, src_tag)
                 # All bar datasets share one column schema; normalize against the
                 # dataset-specific spec so future divergence cannot leak through.
                 standard = schemas.normalize_frame(standard, schemas.SPECS[dataset])
+                if standard.height == 0 and raw_frame is not None and raw_frame.height > 0:
+                    # Source is reachable and has history, but none inside the
+                    # requested range (e.g. stale CDN cache / partially published
+                    # day).  Treat it as stale for this range and try the next
+                    # source rather than declaring an explicit empty range.
+                    stale_prior.append(function)
+                    continue
                 gaps: list[GapRecord] = []
                 if idx > 0:
                     failed_prior = [c.function for c in calls[:-1] if c.status == "error"]
+                    prior = failed_prior + [f for f in stale_prior if f not in failed_prior]
                     gaps.append(
                         GapRecord(
                             dataset=dataset,
                             code="source_fallback",
                             message=(
-                                f"Primary source(s) {failed_prior or 'earlier'} did not return data; "
-                                f"{function} supplied rows for {symbol} {start}..{end}."
+                                f"Primary source(s) {prior or 'earlier'} did not return data for "
+                                f"{start}..{end}; {function} supplied rows for {symbol} {start}..{end}."
                             ),
                         )
                     )
@@ -913,13 +953,16 @@ class AKShareProvider(DataProvider):
                 # Eastmoney) for symbols that simply have no bars in the range.
                 gaps = []
                 prior_errors = [c for c in calls[:-1] if c.status == "error"]
-                if prior_errors:
+                prior = [c.function for c in prior_errors] + [
+                    f for f in stale_prior if f not in {c.function for c in prior_errors}
+                ]
+                if prior:
                     gaps.append(
                         GapRecord(
                             dataset=dataset,
                             code="source_fallback",
                             message=(
-                                f"Primary source(s) {[c.function for c in prior_errors]} errored; "
+                                f"Primary source(s) {prior} had no rows for {start}..{end}; "
                                 f"{function} returned no rows for {symbol} {start}..{end} "
                                 "(treated as valid empty after fallback)."
                             ),
@@ -933,6 +976,25 @@ class AKShareProvider(DataProvider):
                     gaps=gaps,
                     complete=True,
                 )
+        # Every source returned history only outside the requested range (no
+        # source errored): valid empty for this range; do not treat as failure.
+        if stale_prior and all(c.status == "ok" for c in calls):
+            gap = GapRecord(
+                dataset=dataset,
+                code="no_bars_in_range",
+                message=(
+                    f"No source has bars for {symbol} {start}..{end}; "
+                    f"sources returned only out-of-range history: {stale_prior}"
+                )[:500],
+            )
+            return FetchResult(
+                dataset=dataset,
+                standard=schemas.empty_frame(dataset),
+                raws=raws,
+                calls=calls,
+                gaps=[gap],
+                complete=True,
+            )
         # Every source errored. If every error is an explicit "symbol/date has
         # no data here" answer from the primary sources (e.g. very old delisted
         # codes absent from Sina/Tencent), treat it as a valid empty result with
