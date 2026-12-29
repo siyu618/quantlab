@@ -315,7 +315,7 @@ def list_hypothesis_events(store: Any, hypothesis_id: str) -> list[dict[str, Any
 def duplicate_check(store: Any, h: dict[str, Any], *, threshold: float = 0.72) -> dict[str, Any]:
     hits = []
     for existing in list_hypotheses(store, limit=5000):
-        if existing["hypothesis_id"] == h.get("hypothesis_id") and existing.get("version") == h.get("version"):
+        if existing["hypothesis_id"] == h.get("hypothesis_id"):
             continue
         sim = similarity(h, existing)
         if sim["similarity"] >= threshold:

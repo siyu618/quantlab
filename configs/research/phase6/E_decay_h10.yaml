@@ -1,0 +1,172 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: phase6_e_decay_h10
+  name: Phase 6 Study E — Signal decay horizon 10d
+  version: 1
+  description: Phase 6 first-round exploratory study (phase6_e_decay_h10); all 2016-2025 history was viewed in earlier phases
+    -> EXPLORATORY only, not pristine OOS.
+  tags:
+  - phase6
+  - exploratory
+  - round1
+  - phase6
+  parent_research: null
+  created_at: '2026-12-29'
+spec:
+  question: How long do low-amount/reversal/MAX/low-vol/IVOL/Amihud factors retain predictive power at forward horizon 10
+    trading days?
+  hypothesis: 'H1: Rank IC magnitude decays with horizon; H2: low-amount and reversal have different decay; H3: longer horizons
+    reduce turnover/cost without losing prediction.'
+  null_hypothesis: 'H0: predictive power is horizon-invariant at 10d across factors.'
+  economic_rationale: Short-horizon microstructure/liquidity effects decay quickly while fundamental/risk premia persist longer;
+    decay curves guide rebalance frequency and turnover-cost tradeoffs.
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_placeholder
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    markets:
+    - SH
+    - SZ
+    label_horizon: 10
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  features:
+    low_amt: rolling_mean(amount, 20)
+    rev20: negate(pct_change(close, 20))
+    max21: rolling_max(daily_return, 21)
+    vol20: rolling_std(daily_return, 20)
+    ivol21: rolling_residual_std(daily_return, market_return, window=21)
+    amihud20: rolling_mean(divide(abs(daily_return), amount), 20)
+  transformations: []
+  signals:
+    primary:
+      feature: low_amt
+      direction: ascending
+    rev20:
+      feature: rev20
+      direction: descending
+    max21:
+      feature: max21
+      direction: ascending
+    vol20:
+      feature: vol20
+      direction: ascending
+    ivol21:
+      feature: ivol21
+      direction: ascending
+    amihud20:
+      feature: amihud20
+      direction: ascending
+  portfolio:
+    method: top_n
+    top_n: 30
+    weighting: equal_weight
+    rebalance: weekly
+    max_weight: 0.1
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000.0
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    max_participation: 0.1
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+  - theoretical_equal_weight
+  - csi500
+  experiments:
+    type: baseline
+    baseline: {}
+    variations: []
+    periods:
+    - name: full
+      start: '2016-01-01'
+      end: '2025-12-31'
+    - name: aligned
+      start: '2019-07-08'
+      end: '2025-12-31'
+  validation:
+    walk_forward:
+      enabled: false
+      train_years: 3
+      validation_months: 6
+      test_months: 6
+      step_months: 6
+      embargo_days: 5
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics:
+  - rank_ic
+  - ic
+  - icir
+  - hac_t
+  - quantile_analysis
+  - multiple_testing
+  attribution:
+    enabled: true
+    style_controls:
+    - log_market_cap
+    - log_float_market_cap
+    - amount_mean_20
+    - volatility_20
+    - momentum_20
+    - reversal_20
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates:
+  - all
+  acceptance_criteria:
+  - metric: analytics.low_amt.ic.rank_ic.hac_t
+    op: '>='
+    value: 2.0
+    period: full
+    description: 'Primary: low-amount RankIC HAC t >= 2 at horizon 10d full.'
+  - 'Textual secondary: compare IC/RankIC decay, signal autocorrelation, portfolio turnover, half-life where applicable, net
+    return across horizons 1/2/5/10/20/40/60.'
+  rejection_criteria:
+  - metric: analytics.low_amt.ic.rank_ic.hac_t
+    op: <
+    value: 2.0
+    period: aligned
+    description: Reject persistent low-amount predictive power at 10d if aligned HAC t < 2.
+  resources:
+    max_experiments: 2
+    max_total_backtests: 8
+    threads: 1
+    memory_budget_mb: 0
+    timeout_seconds: 0
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats:
+    - html
+    - markdown
+    - json
+    title: Phase 6 Study E — Signal decay horizon 10d
+    note: Phase 6 round 1; viewed 2016-2025 history -> EXPLORATORY; post-hoc tail diagnostics are not tradable signals.

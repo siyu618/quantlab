@@ -1129,7 +1129,7 @@ class ResearchExecutor:
                     inputs=[], data_version=self.data_version, config_hash=cfg.config_hash(),
                     code_fingerprint=component_code_fingerprint("engine"), metadata={"run_id": run_id},
                 )["artifact_id"]
-            for attr, kind in (("trades", "experiment_trades"), ("orders", "experiment_orders"), ("rejected_orders", "experiment_rejected_orders")):
+            for attr, kind in (("trades", "experiment_trades"), ("orders", "experiment_orders"), ("rejected_orders", "experiment_rejected_orders"), ("positions", "experiment_positions")):
                 frame = getattr(res, attr, None)
                 if isinstance(frame, pl.DataFrame) and frame.height:
                     refs[attr] = self.lineage.put_frame(

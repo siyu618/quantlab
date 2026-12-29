@@ -89,7 +89,7 @@ def _load_json(lin: LineageStore, aid: str | None) -> Any:
         return None
 
 
-def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root: Path) -> dict[str, Any]:
+def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root: Path, allow_current_data_version: bool = False) -> dict[str, Any]:
     rec = ereg.get_spec_record(baseline_store, rid)
     if rec is None:
         return {"research_id": rid, "classification": "INVALID", "reason": "not registered"}
@@ -114,6 +114,21 @@ def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root
     iso_settings = Settings(data_dir=Path(data_dir), artifacts_dir=iso_root)
     iso_store = DataStore(iso_settings)
     spec = rec["spec"]
+    original_dv = spec["spec"]["data"]["version"]
+    current_dv = iso_store.compute_data_version(record=False)
+    dv_overridden = False
+    if original_dv != current_dv:
+        if not allow_current_data_version:
+            return {
+                "research_id": rid, "classification": "FAILED",
+                "reason": f"spec data version {original_dv} != current warehouse {current_dv}; old dv snapshot was not recorded before the Phase 6 incremental update; pass allow_current_data_version for 2016-2025-window recompute with explicit disclosure",
+                "original_spec_data_version": original_dv, "current_data_version": current_dv,
+            }
+        import copy as _copy
+
+        spec = _copy.deepcopy(spec)
+        spec["spec"]["data"]["version"] = current_dv
+        dv_overridden = True
     try:
         plan = compile_spec_v2(spec, store=iso_store, lineage=None)
         run = execute_plan(iso_store, plan, force=True)
@@ -248,6 +263,9 @@ def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root
         "isolated_artifacts_root": str(iso_root),
         "isolated_output_dir": str(iso_out),
         "data_version_spec": spec["spec"]["data"]["version"],
+        "original_spec_data_version": original_dv,
+        "data_version_overridden_to_current": dv_overridden,
+        "data_version_note": ("old dv snapshot was not recorded in metadata before warehouse update; historical 2016-2025 window unchanged; current dv used with explicit override disclosure" if dv_overridden else "same data version as baseline"),
         "baseline_run_elapsed_seconds": base_rs.get("elapsed_seconds"),
         "recompute_elapsed_seconds": run.get("elapsed_seconds"),
         "recompute_nodes_computed": run.get("nodes_computed"),
@@ -261,13 +279,13 @@ def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root
     }
 
 
-def independent_recompute(store: Any, research_ids: list[str], *, data_dir: Path | str | None = None, out_root: Path | str | None = None) -> dict[str, Any]:
+def independent_recompute(store: Any, research_ids: list[str], *, data_dir: Path | str | None = None, out_root: Path | str | None = None, allow_current_data_version: bool = False) -> dict[str, Any]:
     out_root = Path(out_root) if out_root else Path(store.settings.artifacts_dir) / "research" / "phase6" / "independent_recompute"
     out_root.mkdir(parents=True, exist_ok=True)
     results = []
     for rid in research_ids:
         try:
-            res = _compare_research(store, rid, data_dir=Path(data_dir) if data_dir else Path(store.settings.data_dir), out_root=out_root)
+            res = _compare_research(store, rid, data_dir=Path(data_dir) if data_dir else Path(store.settings.data_dir), out_root=out_root, allow_current_data_version=allow_current_data_version)
         except Exception as exc:  # noqa: BLE001
             res = {"research_id": rid, "classification": "FAILED", "reason": f"{type(exc).__name__}: {exc}"}
         results.append(res)

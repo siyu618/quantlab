@@ -539,7 +539,7 @@ def compile_spec_v2(
             code_fingerprint=component_fp["expression"],
         )
         eff_fn_node = _feature_node_id(eff_feat)
-        eff_primary_node = signal_nodes.get("primary") if eff_feat == primary_feature else next((nid for nid, n in signal_nodes.items() if nodes[n]["effective_params"].get("feature") == eff_feat and nodes[n]["effective_params"].get("direction") == eff_dir), None)
+        eff_primary_node = signal_nodes.get("primary") if eff_feat == primary_feature else next((sid for _sname, sid in signal_nodes.items() if nodes[sid]["effective_params"].get("feature") == eff_feat and nodes[sid]["effective_params"].get("direction") == eff_dir), None)
         ekey = experiment_cache_key(eff, entry["period"], eff_signal_key, data_key)
         node_id = f"experiment.{entry['experiment_id']}"
         add_node(

@@ -1,0 +1,104 @@
+{
+  "hypothesis_id": "phase6_h_f_tail_risk",
+  "title": "Long-only factor returns are concentrated in few stocks/days/years and tail/delisting/suspension losses materially affect drawdowns",
+  "research_gap_ids": [
+    "gap_f306c52daec3",
+    "gap_584f0fade94c",
+    "gap_338e5dc77f0e",
+    "gap_e57974249c8e"
+  ],
+  "question": "Which strategies' returns come from a few extreme events/stocks/years; what are delisting losses, frozen suspension cash, bear-market performance and drawdown recovery, and how sensitive are results to removing extreme days/stocks?",
+  "economic_rationale": "Tail concentration and delisting/suspension frictions can make backtest performance fragile; ex-post sensitivity diagnostics (not tradable signals) show whether returns are broad-based or event-driven.",
+  "hypothesis": "H1: yearly and per-stock P&L contribution is concentrated (top year/top stocks large share); H2: removing best 10 days or best stock materially changes cumulative return; H3: bear-market episodes and delisting/suspension losses are substantial.",
+  "null_hypothesis": "H0: performance is broad-based and insensitive to removal of extreme days/stocks; delisting/suspension losses negligible.",
+  "alternative_explanations": [
+    "small-sample luck",
+    "factor exposure to market beta",
+    "data artifact in extreme days",
+    "delisting remediation artifact"
+  ],
+  "expected_direction": "NEGATIVE",
+  "factor_definitions": [
+    {
+      "name": "low_amt",
+      "expr": "rolling_mean(amount, 20)"
+    },
+    {
+      "name": "rev20",
+      "expr": "negate(pct_change(close, 20))"
+    },
+    {
+      "name": "vol20",
+      "expr": "rolling_std(daily_return, 20)"
+    },
+    {
+      "name": "max21",
+      "expr": "rolling_max(daily_return, 21)"
+    }
+  ],
+  "required_controls": [
+    "log_market_cap",
+    "industry",
+    "amount_mean_20"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings"
+  ],
+  "predicted_behavior": "top year contribution share > 0.3 or top10 stocks share > 0.3; ex-best 10 days cumulative materially lower; delisting settlement losses negative",
+  "falsification_conditions": [
+    "if yearly/per-stock concentration is low and ex-best-10-day sensitivity small and delisting losses negligible, concentration hypothesis is falsified"
+  ],
+  "primary_metric": "post-hoc diagnostic: top_year_contribution_share, top10_positive_contribution_share, cumulative_ex_best_k_days",
+  "secondary_metrics": [
+    "yearly contribution",
+    "per-stock/Top10/Top50 contribution",
+    "best/worst 10-day contribution",
+    "remove-extreme-day/stock sensitivity",
+    "delisting loss",
+    "suspension frozen cash",
+    "bear-market performance",
+    "MDD recovery"
+  ],
+  "acceptance_criteria": [
+    {
+      "metric": "metrics.total_costs",
+      "op": ">",
+      "value": 0.0,
+      "period": "full",
+      "description": "Transaction costs applied in baseline (descriptive diagnostic prerequisite for F)."
+    },
+    "Textual primary: report yearly/per-stock/Top10/Top50 contribution, best/worst 10-day contribution, remove-extreme-day/stock sensitivity, delisting loss, suspension frozen cash, bear-market performance and MDD recovery; all remove-extreme sensitivities EX-POST only."
+  ],
+  "rejection_criteria": [
+    {
+      "metric": "analytics.low_amt.ic.rank_ic.hac_t",
+      "op": "<",
+      "value": 0.0,
+      "period": "aligned",
+      "description": "Descriptive guard: reject positive rebalance-prediction narrative if aligned low-amount RankIC HAC t < 0."
+    },
+    "Reject any interpretation that presents ex-post extreme removal as an implementable strategy."
+  ],
+  "statistical_method": "descriptive ex-post diagnostics; no formal inference on removed extremes",
+  "multiple_testing_family": "phase6_round1_tail_risk",
+  "experiment_budget": {
+    "max_experiments": 8,
+    "max_configs": 8
+  },
+  "compute_budget": {
+    "max_runtime_minutes": 30,
+    "max_memory_gb": 24
+  },
+  "novelty": "medium",
+  "similarity_to_existing": [],
+  "dependencies": [
+    "phase6_h_a_reversal_tail"
+  ],
+  "status": "DRAFT",
+  "parent_hypothesis": null,
+  "source": "FAILURE_DRIVEN"
+}

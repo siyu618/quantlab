@@ -1,0 +1,299 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: phase6_a_reversal_tail
+  name: Phase 6 Study A — Reversal effective region / tail decomposition
+  version: 1
+  description: Phase 6 first-round exploratory study (phase6_a_reversal_tail); all 2016-2025 history was viewed in earlier
+    phases -> EXPLORATORY only, not pristine OOS.
+  tags:
+  - phase6
+  - exploratory
+  - round1
+  - phase6
+  parent_research: null
+  created_at: '2026-12-29'
+spec:
+  question: Why is 20d reversal Rank IC often significant while Top30 extreme-loser portfolios lose severely; does reversal
+    gain come mainly from avoiding winners rather than buying extreme losers?
+  hypothesis: 'H1: extreme-loser Top30 suffers tail/distress damage; H2: middle reversal bands outperform extreme Top30 and
+    the excess is not explained by cap/industry/liquidity neutralization; H3: excluding top-decile winners changes reversal
+    performance more than buying extreme losers.'
+  null_hypothesis: 'H0: excluding extreme losers / excluding winners does not change risk-adjusted performance; reversal alpha
+    is uniform across rank bands.'
+  economic_rationale: Extreme decile losers are dominated by distress, suspension, limit-down and delisting risk (lottery/distress
+    tail); rank IC is driven by broad middle cross-section, not investable extreme losers.
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_placeholder
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    markets:
+    - SH
+    - SZ
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  features:
+    rev20: negate(pct_change(close, 20))
+    rank_rev20: rank(negate(pct_change(close, 20)))
+    band_top1: conditional(minimum(subtract(rank_rev20, 0.99), subtract(1.01, rank_rev20)), rev20, log(negate(abs(volume))))
+    band_1_5: conditional(minimum(subtract(rank_rev20, 0.95), subtract(0.99, rank_rev20)), rev20, log(negate(abs(volume))))
+    band_5_10: conditional(minimum(subtract(rank_rev20, 0.90), subtract(0.95, rank_rev20)), rev20, log(negate(abs(volume))))
+    band_10_20: conditional(minimum(subtract(rank_rev20, 0.80), subtract(0.90, rank_rev20)), rev20, log(negate(abs(volume))))
+    band_20_40: conditional(minimum(subtract(rank_rev20, 0.60), subtract(0.80, rank_rev20)), rev20, log(negate(abs(volume))))
+    band_40_60: conditional(minimum(subtract(rank_rev20, 0.40), subtract(0.60, rank_rev20)), rev20, log(negate(abs(volume))))
+    rev20_ex_winners: conditional(subtract(0.9, rank(pct_change(close, 20))), negate(pct_change(close, 20)), log(negate(abs(volume))))
+    amt20: rolling_mean(amount, 20)
+  transformations:
+  - op: neutralize
+    input: rev20
+    controls:
+    - log_market_cap
+    output: rev20_cap
+    rank: true
+    min_names: 50
+  - op: industry_neutralize
+    input: rev20
+    output: rev20_ind
+    rank: true
+    min_names: 50
+  - op: neutralize
+    input: rev20
+    controls:
+    - amt20
+    output: rev20_liq
+    rank: true
+    min_names: 50
+  - op: neutralize
+    input: rev20
+    controls:
+    - log_market_cap
+    - amt20
+    include_industry: true
+    output: rev20_cap_ind_liq
+    rank: true
+    min_names: 50
+  signals:
+    primary:
+      feature: rev20
+      direction: descending
+  portfolio:
+    method: top_n
+    top_n: 30
+    weighting: equal_weight
+    rebalance: weekly
+    max_weight: 0.1
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000.0
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    max_participation: 0.1
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+  - theoretical_equal_weight
+  - csi500
+  - name: random_top_n
+    top_n: 30
+    seed: 0
+  - name: deterministic_nearest_match
+    match_variables:
+    - market_cap
+    - industry
+    - amount_mean_20
+    target_feature: rev20
+    max_distance: 0.25
+    top_n: 30
+    seed: 0
+  experiments:
+    type: paired_comparison
+    baseline: {}
+    variations:
+    - name: band_top1
+      overrides:
+        signals:
+          primary:
+            feature: band_top1
+            direction: descending
+        portfolio:
+          top_n: 5000
+          max_weight: 0.5
+    - name: band_1_5
+      overrides:
+        signals:
+          primary:
+            feature: band_1_5
+            direction: descending
+        portfolio:
+          top_n: 5000
+          max_weight: 0.5
+    - name: band_5_10
+      overrides:
+        signals:
+          primary:
+            feature: band_5_10
+            direction: descending
+        portfolio:
+          top_n: 5000
+          max_weight: 0.5
+    - name: band_10_20
+      overrides:
+        signals:
+          primary:
+            feature: band_10_20
+            direction: descending
+        portfolio:
+          top_n: 5000
+          max_weight: 0.5
+    - name: band_20_40
+      overrides:
+        signals:
+          primary:
+            feature: band_20_40
+            direction: descending
+        portfolio:
+          top_n: 5000
+          max_weight: 0.5
+    - name: band_40_60
+      overrides:
+        signals:
+          primary:
+            feature: band_40_60
+            direction: descending
+        portfolio:
+          top_n: 5000
+          max_weight: 0.5
+    - name: exclude_winners_top30
+      overrides:
+        signals:
+          primary:
+            feature: rev20_ex_winners
+            direction: descending
+    - name: cap_neutral_top30
+      overrides:
+        signals:
+          primary:
+            feature: rev20_cap
+            direction: descending
+    - name: industry_neutral_top30
+      overrides:
+        signals:
+          primary:
+            feature: rev20_ind
+            direction: descending
+    - name: liquidity_neutral_top30
+      overrides:
+        signals:
+          primary:
+            feature: rev20_liq
+            direction: descending
+    - name: cap_industry_liquidity_neutral_top30
+      overrides:
+        signals:
+          primary:
+            feature: rev20_cap_ind_liq
+            direction: descending
+    periods:
+    - name: full
+      start: '2016-01-01'
+      end: '2025-12-31'
+    - name: aligned
+      start: '2019-07-08'
+      end: '2025-12-31'
+  validation:
+    walk_forward:
+      enabled: false
+      train_years: 3
+      validation_months: 6
+      test_months: 6
+      step_months: 6
+      embargo_days: 5
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics:
+  - rank_ic
+  - ic
+  - icir
+  - hac_t
+  - quantile_analysis
+  - multiple_testing
+  - bootstrap
+  - permutation_test
+  attribution:
+    enabled: true
+    style_controls:
+    - log_market_cap
+    - log_float_market_cap
+    - amount_mean_20
+    - volatility_20
+    - momentum_20
+    - reversal_20
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates:
+  - all
+  acceptance_criteria:
+  - metric: analytics.rev20.ic.rank_ic.hac_t
+    op: <=
+    value: -2.0
+    period: full
+    description: 'Primary: rev20 higher (past losers) negatively predicts forward returns (HAC t <= -2).'
+  - metric: experiments.band_1_5.metrics.sharpe
+    op: '>'
+    value: 0.0
+    period: full
+    description: 'Primary: 1-5% band portfolio Sharpe > 0.'
+  - 'Textual secondary: compare extreme top30 vs middle bands, deciles, neutralized variants and turnover/cost; extreme tail
+    diagnostics (delisting/limit/suspension/skew/rejection/max loss/concentration/overnight-intraday) reported post-hoc.'
+  rejection_criteria:
+  - metric: analytics.rev20.ic.rank_ic.hac_t
+    op: '>'
+    value: -2.0
+    period: aligned
+    description: Reject uniform reversal claim if aligned HAC t > -2.
+  - metric: experiments.band_1_5.metrics.sharpe
+    op: <=
+    value: 0.0
+    period: aligned
+    description: Reject middle-band economic improvement claim if aligned Sharpe <= 0.
+  resources:
+    max_experiments: 24
+    max_total_backtests: 88
+    threads: 1
+    memory_budget_mb: 0
+    timeout_seconds: 0
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats:
+    - html
+    - markdown
+    - json
+    title: Phase 6 Study A — Reversal effective region / tail decomposition
+    note: Phase 6 round 1; viewed 2016-2025 history -> EXPLORATORY; post-hoc tail diagnostics are not tradable signals.

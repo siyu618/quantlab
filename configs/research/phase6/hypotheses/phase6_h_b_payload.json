@@ -1,0 +1,109 @@
+{
+  "hypothesis_id": "phase6_h_b_max_reversal",
+  "title": "MAX lottery-demand factor partially explains extreme reversal failure and adds incremental information",
+  "research_gap_ids": [
+    "gap_ba9f2f481bed",
+    "gap_26123589ef54",
+    "gap_7e05883cf34e"
+  ],
+  "question": "Can MAX explain part of extreme reversal strategy failure and does residual reversal / low-MAX combination add independent incremental predictive power?",
+  "economic_rationale": "Investors overpay for lottery-like high-MAX stocks (Bali-Cakici-Whitelaw); extreme past losers may overlap with high-MAX speculative/distress names, so controlling for MAX may purify reversal and combining reversal with low MAX may improve risk-adjusted returns.",
+  "hypothesis": "H1: low-MAX stocks outperform high-MAX stocks; H2: reversal residualized on MAX retains RankIC HAC t >= 2; H3: reversal+low-MAX combined portfolio Sharpe > raw reversal.",
+  "null_hypothesis": "H0: MAX and reversal are redundant; residual reversal RankIC HAC t < 2 and combined portfolio does not improve.",
+  "alternative_explanations": [
+    "size/illiquidity exposure",
+    "volatility/skewness",
+    "recent return overlap",
+    "industry concentration"
+  ],
+  "expected_direction": "POSITIVE",
+  "factor_definitions": [
+    {
+      "name": "rev20",
+      "expr": "negate(pct_change(close, 20))"
+    },
+    {
+      "name": "max21",
+      "expr": "rolling_max(daily_return, 21)"
+    },
+    {
+      "name": "rev_plus_low_max",
+      "expr": "add(zscore(negate(pct_change(close, 20)), min_names=50), zscore(negate(rolling_max(daily_return, 21)), min_names=50))"
+    }
+  ],
+  "required_controls": [
+    "log_market_cap",
+    "log_float_market_cap",
+    "amount_mean_20",
+    "volatility_20",
+    "momentum_20",
+    "reversal_20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "predicted_behavior": "rev20_resid_max RankIC HAC t >= 2 full; rev_plus_low_max Sharpe > 0; bivariate low-MAX/high-reversal sort improves vs raw extreme reversal",
+  "falsification_conditions": [
+    "if reversal residualized on MAX has aligned RankIC HAC t < 2, independent MAX-adjusted reversal is falsified",
+    "if combined portfolio Sharpe <= raw reversal, combination benefit is falsified"
+  ],
+  "primary_metric": "analytics.rev20_resid_max.ic.rank_ic.hac_t and experiments.rev_plus_low_max.metrics.sharpe",
+  "secondary_metrics": [
+    "rank IC of rev20 and max21",
+    "bivariate sorts",
+    "controls vol/amount/recent return",
+    "cap+industry neutral",
+    "turnover",
+    "cost"
+  ],
+  "acceptance_criteria": [
+    {
+      "metric": "analytics.rev20_resid_max.ic.rank_ic.hac_t",
+      "op": ">=",
+      "value": 2.0,
+      "period": "full",
+      "description": "Primary: reversal residualized on MAX retains RankIC HAC t >= 2 full."
+    },
+    {
+      "metric": "experiments.rev_plus_low_max.metrics.sharpe",
+      "op": ">",
+      "value": 0.0,
+      "period": "full",
+      "description": "Primary: reversal+low-MAX combined Sharpe > 0 full."
+    }
+  ],
+  "rejection_criteria": [
+    {
+      "metric": "analytics.rev20_resid_max.ic.rank_ic.hac_t",
+      "op": "<",
+      "value": 2.0,
+      "period": "aligned",
+      "description": "Reject independent residual reversal claim if aligned HAC t < 2."
+    }
+  ],
+  "statistical_method": "weekly RankIC HAC; residualization; multiple testing BH-FDR",
+  "multiple_testing_family": "phase6_round1_max_reversal",
+  "experiment_budget": {
+    "max_experiments": 20,
+    "max_configs": 20
+  },
+  "compute_budget": {
+    "max_runtime_minutes": 45,
+    "max_memory_gb": 24
+  },
+  "novelty": "high",
+  "similarity_to_existing": [],
+  "dependencies": [],
+  "status": "DRAFT",
+  "parent_hypothesis": null,
+  "source": "CONTRADICTION_DRIVEN"
+}

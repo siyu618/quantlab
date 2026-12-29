@@ -1,0 +1,98 @@
+{
+  "hypothesis_id": "phase6_h_c_volatility",
+  "title": "Total volatility and IVOL proxy are largely redundant; residual independent component is limited",
+  "research_gap_ids": [
+    "gap_5eb65ecd2ce7",
+    "gap_e0798feed815",
+    "gap_6840ecaf0f1c",
+    "gap_42c9e3861438"
+  ],
+  "question": "Total volatility and idiosyncratic volatility proxy factor returns correlate ~0.93; do they retain independent incremental value after mutual residualization, MAX/size/industry controls and proxy differences?",
+  "economic_rationale": "Ang et al. IVOL anomaly may proxy for low-volatility, MAX lottery or size exposure; local IVOL is a single-factor equal-weight market-model proxy rather than FF3, so high co-movement may reflect common risk/proxy construction.",
+  "hypothesis": "H1: vol20 and ivol21 both negatively predict returns raw; H2: after mutual residualization/MAX neutralization one component retains RankIC HAC t >= 2; H3: combined low-vol/low-IVOL adds little over either single component after costs.",
+  "null_hypothesis": "H0: vol20 and ivol21 are redundant; neither residualized component retains HAC t >= 2 and combined does not improve.",
+  "alternative_explanations": [
+    "size exposure",
+    "MAX/lottery exposure",
+    "equal-weight market proxy vs FF3",
+    "industry differences"
+  ],
+  "expected_direction": "TWO_SIDED",
+  "factor_definitions": [
+    {
+      "name": "vol20",
+      "expr": "rolling_std(daily_return, 20)"
+    },
+    {
+      "name": "ivol21",
+      "expr": "rolling_residual_std(daily_return, market_return, window=21)"
+    }
+  ],
+  "required_controls": [
+    "log_market_cap",
+    "log_float_market_cap",
+    "amount_mean_20",
+    "volatility_20",
+    "momentum_20",
+    "reversal_20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "predicted_behavior": "ivol_given_vol RankIC HAC t magnitude >= 2 or vol_given_ivol HAC t magnitude >= 2; factor-return correlation >0.8; combined incremental value limited",
+  "falsification_conditions": [
+    "if both residualized components have aligned HAC t < 2, independent incremental volatility component is falsified",
+    "if combined Sharpe <= max(single components), combination benefit is falsified"
+  ],
+  "primary_metric": "analytics.ivol_given_vol.ic.rank_ic.hac_t",
+  "secondary_metrics": [
+    "analytics.vol_given_ivol.ic.rank_ic.hac_t",
+    "cross-sectional/factor-return/yearly correlations",
+    "MAX-neutral variants",
+    "cap+industry neutral",
+    "turnover/cost"
+  ],
+  "acceptance_criteria": [
+    {
+      "metric": "analytics.ivol_given_vol.ic.rank_ic.hac_t",
+      "op": ">=",
+      "value": 2.0,
+      "period": "full",
+      "description": "Primary: IVOL residualized on total vol retains |HAC t| >= 2 (signed expected negative for ascending vol factor; evaluated as signed t >= 2 per pre-registered engine path)."
+    }
+  ],
+  "rejection_criteria": [
+    {
+      "metric": "analytics.ivol_given_vol.ic.rank_ic.hac_t",
+      "op": "<",
+      "value": 2.0,
+      "period": "aligned",
+      "description": "Reject independent IVOL residual component if aligned signed HAC t < 2."
+    }
+  ],
+  "statistical_method": "weekly RankIC HAC; factor-return correlation; yearly correlation; residual IC",
+  "multiple_testing_family": "phase6_round1_volatility",
+  "experiment_budget": {
+    "max_experiments": 22,
+    "max_configs": 22
+  },
+  "compute_budget": {
+    "max_runtime_minutes": 45,
+    "max_memory_gb": 24
+  },
+  "novelty": "medium",
+  "similarity_to_existing": [],
+  "dependencies": [],
+  "status": "DRAFT",
+  "parent_hypothesis": null,
+  "source": "CONTRADICTION_DRIVEN"
+}

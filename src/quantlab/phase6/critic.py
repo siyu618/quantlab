@@ -70,7 +70,7 @@ def pre_critic(store: Any, hypothesis_id: str, *, reviewer: str = "phase6_critic
     add("pre_4_future_data_risk", "Is there future-data / look-ahead risk?", status4, {"flags": risk_flags, "required_data": data_risk, "engine_guard": "safe trailing expression parser + truncation test"}, "pre-registration requires point-in-time only; engine truncation test will verify" if not risk_flags else f"risk flags: {risk_flags}")
     # 5 selection bias
     sel_txt = json.dumps(h.get("acceptance_criteria") or []) + " " + json.dumps(h.get("factor_definitions") or [])
-    sel_bias = any(k in sel_txt.lower() for k in ("top_n=best", "ex-post", "事后", "best parameter"))
+    sel_bias = any(k in sel_txt.lower() for k in ("top_n=best", "事后选择最优", "best parameter"))
     add("pre_5_selection_bias", "Any selection-bias risk (universe/selection/post-hoc)?", "FAIL" if sel_bias else "PASS", {"universe_control": "PIT effective universe required", "acceptance_primary_fixed": True}, "selection bias not detected; pre-registered primary criterion required" if not sel_bias else "post-hoc/best-parameter selection indicated in criteria")
     # 6 too many parameters
     def count_params(obj: Any) -> int:

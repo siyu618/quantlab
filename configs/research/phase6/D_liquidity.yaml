@@ -1,0 +1,295 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: phase6_d_liquidity
+  name: Phase 6 Study D — Low-amount independence & prior +318.73% verification
+  version: 1
+  description: Phase 6 first-round exploratory study (phase6_d_liquidity); all 2016-2025 history was viewed in earlier phases
+    -> EXPLORATORY only, not pristine OOS.
+  tags:
+  - phase6
+  - exploratory
+  - round1
+  - phase6
+  parent_research: null
+  created_at: '2026-12-29'
+spec:
+  question: Is the low-amount factor independent of total/float cap, Amihud, turnover, MAX, volatility, price and delisting
+    risk, and what explains the prior +318.73% historical result?
+  hypothesis: 'H1: low-amount top30 beats benchmarks before controls; H2: after total/float cap, Amihud, turnover, MAX, vol,
+    price, industry and nonlinear cap controls, residual low-amount RankIC/return weakens substantially; H3: capacity/fill/impact
+    stress reduces net performance.'
+  null_hypothesis: 'H0: low-amount retains significant incremental RankIC and net return after size/liquidity/style controls
+    and realistic fill/impact/cost stress.'
+  economic_rationale: Low-amount is a size/liquidity cluster proxy (Phase 5 factor-return correlation 0.67-0.94 with small
+    cap/Amihud); prior +318.73% may reflect small-cap/liquidity exposure, delisting/remediation effects and optimistic fill
+    assumptions.
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_placeholder
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    markets:
+    - SH
+    - SZ
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  features:
+    low_amt: rolling_mean(amount, 20)
+    amihud20: rolling_mean(divide(abs(daily_return), amount), 20)
+    turnover20: rolling_mean(turnover_rate_pct, 20)
+    max21: rolling_max(daily_return, 21)
+    vol20: rolling_std(daily_return, 20)
+    log_mcap_sq: power(log_market_cap, 2)
+    amt_cap_double_sort: conditional(multiply(subtract(0.5, rank(log_market_cap)), subtract(0.5, rank(rolling_mean(amount,
+      20)))), rolling_mean(amount, 20), log(negate(abs(volume))))
+  transformations:
+  - op: neutralize
+    input: low_amt
+    controls:
+    - log_market_cap
+    - log_float_market_cap
+    output: low_amt_cap_neutral
+    rank: true
+    min_names: 50
+  - op: neutralize
+    input: low_amt
+    controls:
+    - log_market_cap
+    - log_float_market_cap
+    - amihud20
+    - turnover20
+    - max21
+    - vol20
+    - raw_close
+    output: low_amt_multivar
+    rank: true
+    min_names: 50
+  - op: neutralize
+    input: low_amt
+    controls:
+    - log_market_cap
+    - log_mcap_sq
+    output: low_amt_nonlinear_cap
+    rank: true
+    min_names: 50
+  - op: industry_neutralize
+    input: low_amt
+    output: low_amt_industry
+    rank: true
+    min_names: 50
+  - op: neutralize
+    input: low_amt
+    controls:
+    - log_market_cap
+    - log_float_market_cap
+    - amihud20
+    - turnover20
+    - max21
+    - vol20
+    - raw_close
+    - log_mcap_sq
+    include_industry: true
+    output: low_amt_full_controls
+    rank: true
+    min_names: 50
+  signals:
+    primary:
+      feature: low_amt
+      direction: ascending
+  portfolio:
+    method: top_n
+    top_n: 30
+    weighting: equal_weight
+    rebalance: weekly
+    max_weight: 0.1
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000.0
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    max_participation: 0.1
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+  - theoretical_equal_weight
+  - csi500
+  - name: random_top_n
+    top_n: 30
+    seed: 0
+  - name: deterministic_nearest_match
+    match_variables: &id001
+    - market_cap
+    - industry
+    - volatility_20
+    target_feature: low_amt
+    max_distance: 0.25
+    top_n: 30
+    seed: 0
+  - name: randomized_matched_sampling
+    match_variables: *id001
+    target_feature: low_amt
+    max_distance: 0.25
+    top_n: 30
+    seed: 0
+    sampling: random_eligible
+  experiments:
+    type: paired_comparison
+    baseline: {}
+    variations:
+    - name: low_amt_cap_neutral
+      overrides:
+        signals:
+          primary:
+            feature: low_amt_cap_neutral
+            direction: ascending
+    - name: low_amt_multivar
+      overrides:
+        signals:
+          primary:
+            feature: low_amt_multivar
+            direction: ascending
+    - name: low_amt_nonlinear_cap
+      overrides:
+        signals:
+          primary:
+            feature: low_amt_nonlinear_cap
+            direction: ascending
+    - name: low_amt_industry
+      overrides:
+        signals:
+          primary:
+            feature: low_amt_industry
+            direction: ascending
+    - name: low_amt_full_controls
+      overrides:
+        signals:
+          primary:
+            feature: low_amt_full_controls
+            direction: ascending
+    - name: low_amt_double_sort
+      overrides:
+        signals:
+          primary:
+            feature: amt_cap_double_sort
+            direction: ascending
+        portfolio:
+          top_n: 5000
+          max_weight: 0.5
+    - name: low_amt_adv20_fill
+      overrides:
+        execution:
+          fill_model: adv20_amount_cap
+          max_participation: 0.1
+    - name: low_amt_prev_volume_fill
+      overrides:
+        execution:
+          fill_model: prev_volume_cap
+          max_participation: 0.1
+    - name: low_amt_impact_sqrt
+      overrides:
+        execution:
+          impact_model: sqrt
+          impact_y: 1.0
+    - name: low_amt_cost_2x
+      overrides:
+        costs:
+          cost_multiplier: 2.0
+    periods:
+    - name: full
+      start: '2016-01-01'
+      end: '2025-12-31'
+    - name: aligned
+      start: '2019-07-08'
+      end: '2025-12-31'
+  validation:
+    walk_forward:
+      enabled: false
+      train_years: 3
+      validation_months: 6
+      test_months: 6
+      step_months: 6
+      embargo_days: 5
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics:
+  - rank_ic
+  - ic
+  - icir
+  - hac_t
+  - quantile_analysis
+  - multiple_testing
+  - bootstrap
+  - permutation_test
+  attribution:
+    enabled: true
+    style_controls:
+    - log_market_cap
+    - log_float_market_cap
+    - amount_mean_20
+    - volatility_20
+    - momentum_20
+    - reversal_20
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates:
+  - all
+  acceptance_criteria:
+  - metric: analytics.low_amt_full_controls.ic.rank_ic.hac_t
+    op: '>='
+    value: 2.0
+    period: full
+    description: 'Primary: full-control residual low-amount RankIC HAC t >= 2 (ascending low amount predicts higher returns).'
+  - metric: experiments.low_amt_cap_neutral.metrics.sharpe
+    op: '>'
+    value: 0.0
+    period: full
+    description: 'Primary: cap-neutral low-amount portfolio Sharpe > 0.'
+  - 'Textual secondary: double sorts, multivariate/nonlinear/within-industry residual, matched random, capacity/fill/impact/cost
+    stress, verify prior +318.73% with same period/benchmark.'
+  rejection_criteria:
+  - metric: analytics.low_amt_full_controls.ic.rank_ic.hac_t
+    op: <
+    value: 2.0
+    period: aligned
+    description: Reject independent low-amount alpha if aligned full-control HAC t < 2.
+  resources:
+    max_experiments: 22
+    max_total_backtests: 104
+    threads: 1
+    memory_budget_mb: 0
+    timeout_seconds: 0
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats:
+    - html
+    - markdown
+    - json
+    title: Phase 6 Study D — Low-amount independence & prior +318.73% verification
+    note: Phase 6 round 1; viewed 2016-2025 history -> EXPLORATORY; post-hoc tail diagnostics are not tradable signals.

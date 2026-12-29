@@ -1,0 +1,111 @@
+{
+  "hypothesis_id": "phase6_h_d_low_amount",
+  "title": "Low-amount excess return is largely a size/liquidity exposure and does not survive full controls plus realistic fill/impact stress",
+  "research_gap_ids": [
+    "gap_d1c433817143",
+    "gap_1a521f2ef00c",
+    "gap_ee58fe9622de",
+    "gap_044f805b3ad7",
+    "gap_e57974249c8e"
+  ],
+  "question": "Is low-amount independent of total/float cap, Amihud, turnover, MAX, volatility, price and delisting risk, and what explains prior +318.73%?",
+  "economic_rationale": "Low-amount sits in the same factor-return cluster as small-cap and Amihud (correlation 0.67-0.94); prior +318.73% may reflect size/liquidity exposure, delisted float remediation and optimistic fills. Capacity/fill/impact stress tests its tradability.",
+  "hypothesis": "H1: raw low-amount top30 strongly outperforms; H2: after full controls (total/float cap, Amihud, turnover, MAX, vol, price, nonlinear cap, industry) residual RankIC HAC t < 2; H3: fill/impact/cost stress reduces net performance materially.",
+  "null_hypothesis": "H0: low-amount retains RankIC HAC t >= 2 and positive cap-neutral Sharpe after full controls and stress.",
+  "alternative_explanations": [
+    "small-cap size premium",
+    "Amihud illiquidity exposure",
+    "liquidity/remediation survivor artifact",
+    "fill/impact optimism",
+    "turnover/cost"
+  ],
+  "expected_direction": "TWO_SIDED",
+  "factor_definitions": [
+    {
+      "name": "low_amt",
+      "expr": "rolling_mean(amount, 20)"
+    },
+    {
+      "name": "amihud20",
+      "expr": "rolling_mean(divide(abs(daily_return), amount), 20)"
+    }
+  ],
+  "required_controls": [
+    "log_market_cap",
+    "log_float_market_cap",
+    "amount_mean_20",
+    "volatility_20",
+    "momentum_20",
+    "reversal_20",
+    "industry",
+    "raw_close",
+    "turnover_rate_pct"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "predicted_behavior": "raw low-amount high cumulative return; full-control residual RankIC HAC t < 2; matched random/benchmark comparison reduces excess",
+  "falsification_conditions": [
+    "if full-control residual low-amount aligned HAC t >= 2 and cap-neutral Sharpe > 0, independence hypothesis is falsified in favor of independent alpha",
+    "if fill/impact stress does not change returns materially, capacity concern is weak"
+  ],
+  "primary_metric": "analytics.low_amt_full_controls.ic.rank_ic.hac_t and experiments.low_amt_cap_neutral.metrics.sharpe",
+  "secondary_metrics": [
+    "double sorts",
+    "multivariate/nonlinear/industry residual",
+    "matched random",
+    "adv20/prev_volume fill",
+    "impact sqrt",
+    "2x cost",
+    "prior +318.73% verification"
+  ],
+  "acceptance_criteria": [
+    {
+      "metric": "analytics.low_amt_full_controls.ic.rank_ic.hac_t",
+      "op": ">=",
+      "value": 2.0,
+      "period": "full",
+      "description": "Primary: full-control residual low-amount RankIC HAC t >= 2 full."
+    },
+    {
+      "metric": "experiments.low_amt_cap_neutral.metrics.sharpe",
+      "op": ">",
+      "value": 0.0,
+      "period": "full",
+      "description": "Primary: cap-neutral low-amount Sharpe > 0 full."
+    }
+  ],
+  "rejection_criteria": [
+    {
+      "metric": "analytics.low_amt_full_controls.ic.rank_ic.hac_t",
+      "op": "<",
+      "value": 2.0,
+      "period": "aligned",
+      "description": "Reject independent low-amount alpha if aligned full-control HAC t < 2."
+    }
+  ],
+  "statistical_method": "weekly RankIC HAC; double sorts; residualization; matched random; cost/fill stress",
+  "multiple_testing_family": "phase6_round1_liquidity",
+  "experiment_budget": {
+    "max_experiments": 22,
+    "max_configs": 22
+  },
+  "compute_budget": {
+    "max_runtime_minutes": 45,
+    "max_memory_gb": 24
+  },
+  "novelty": "high",
+  "similarity_to_existing": [],
+  "dependencies": [],
+  "status": "DRAFT",
+  "parent_hypothesis": null,
+  "source": "FAILURE_DRIVEN"
+}
