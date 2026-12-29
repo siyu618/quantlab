@@ -40,6 +40,25 @@ TRADABLE_STRATEGY_IDS = [
 ALL_STRATEGY_IDS = [s["strategy_id"] for s in STRATEGIES]
 
 
+def _publish_confirmation(store: Any, paper_store: PaperStore, res: dict[str, Any], payload: dict[str, Any], *, started: dt.datetime, computed: dt.datetime, persistence_started: dt.datetime) -> dict[str, Any] | None:
+    if res.get("status") != "written" or payload.get("mode") != "FORWARD_PAPER":
+        return None
+    try:
+        from quantlab.operations.publisher import publish_paper_prediction_confirmation
+
+        return publish_paper_prediction_confirmation(
+            store, paper_store, prediction_id=res["prediction_id"], payload=payload,
+            target_execution_time=payload.get("target_execution_time"),
+            source_data_available_at=payload.get("source_data_available_at"),
+            started_at=started, computed_at=computed,
+            payload_created_at=computed, persistence_started_at=persistence_started,
+            protocol_version="v3",
+            has_weights=bool(payload.get("target_weights")) or STRATEGY_BY_ID[str(payload.get("strategy_id"))].get("kind") == "index",
+        )
+    except Exception as exc:  # noqa: BLE001
+        return {"status": "publication_confirmation_error", "error": f"{type(exc).__name__}: {exc}"}
+
+
 def _resolve_strategy(store: Any, sid: str, version: str) -> dict[str, Any]:
     import json as _json
     import sqlite3 as _sqlite3
@@ -151,6 +170,9 @@ def compute_signals_for_date(
             "realized_execution": None,
             "realized_return": None,
         }
+        started = dt.datetime.now(dt.UTC)
+        computed = dt.datetime.now(dt.UTC)
+        persistence_started = dt.datetime.now(dt.UTC)
         res = save_paper_prediction(
             paper_store,
             strategy_id=sid, strategy_version=version, signal_date=signal_date.isoformat(),
@@ -158,9 +180,10 @@ def compute_signals_for_date(
             payload=payload, data_version=data_version, mode=mode, source="paper_signal_engine",
             frozen_at=iso_ts(),
         )
+        publication = _publish_confirmation(store, paper_store, res, payload, started=started, computed=computed, persistence_started=persistence_started)
         if res["status"] == "written":
             written += 1
-        records.append({"strategy_id": sid, "status": res["status"], "prediction_id": res["prediction_id"], "n_symbols": len(target_symbols), "content_hash": res.get("content_hash")})
+        records.append({"strategy_id": sid, "status": res["status"], "prediction_id": res["prediction_id"], "n_symbols": len(target_symbols), "content_hash": res.get("content_hash"), "publication": ({"status": publication.get("classification"), "proof_grade": publication.get("proof_grade")} if publication else None)})
     return {
         "status": "OK",
         "signal_date": signal_date.isoformat(),
@@ -284,12 +307,16 @@ def compute_signals_many(
                 "realized_execution": None,
                 "realized_return": None,
             }
+            started = dt.datetime.now(dt.UTC)
+            computed = dt.datetime.now(dt.UTC)
+            persistence_started = dt.datetime.now(dt.UTC)
             res = save_paper_prediction(
                 paper_store, strategy_id=sid, strategy_version=version, signal_date=d.isoformat(),
                 target_execution_date=target_date.isoformat(), target_execution_time=_iso_ts(_target_open_dt(target_date)),
                 payload=payload, data_version=data_version, mode=mode, source="paper_signal_engine", frozen_at=iso_ts(),
             )
+            publication = _publish_confirmation(store, paper_store, res, payload, started=started, computed=computed, persistence_started=persistence_started)
             if res["status"] == "written":
                 written += 1
-            records.append({"strategy_id": sid, "signal_date": d.isoformat(), "status": res["status"], "prediction_id": res["prediction_id"]})
+            records.append({"strategy_id": sid, "signal_date": d.isoformat(), "status": res["status"], "prediction_id": res["prediction_id"], "publication": ({"status": publication.get("classification"), "proof_grade": publication.get("proof_grade")} if publication else None)})
     return {"status": "OK", "n_written": written, "n_skipped_existing": skipped, "signal_dates": [d.isoformat() for d in dates], "data_version": data_version, "records": records}

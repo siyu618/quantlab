@@ -8613,6 +8613,91 @@ def parity_report_cmd(
     _print_json(out) if as_json else console.print(f"parity report: {out['markdown']}")
 
 
+# ------------------------------------------------------- Phase 7.1 prediction publisher CLI
+prediction_app = typer.Typer(help="Phase 7.1 unified prediction publisher audit (audit/list/verify/lineage).", no_args_is_help=True)
+app.add_typer(prediction_app, name="prediction")
+
+
+def _prediction_context(ctx: typer.Context, paper_db: str | None = None):
+    from quantlab.paper.db import PaperStore
+    from quantlab.paper.protocol import default_paper_store
+
+    store = _state(ctx).store()
+    ps = PaperStore(paper_db) if paper_db else default_paper_store(store)
+    return store, ps
+
+
+@prediction_app.command("audit")
+def prediction_audit_cmd(ctx: typer.Context, paper_db: str | None = typer.Option(None, "--paper-db"), write: bool = typer.Option(False, "--write"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Audit forward + paper predictions with conservative proof grades (no retrospective upgrades)."""
+    from quantlab.operations.publisher import audit_predictions, write_prediction_audit
+
+    try:
+        store, ps = _prediction_context(ctx, paper_db)
+        res = audit_predictions(store, paper_store=ps)
+        paths = write_prediction_audit(store, res) if write else None
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("prediction audit", exc)
+        return
+    out = dict(res)
+    if paths:
+        out["report_paths"] = paths
+    if as_json:
+        _print_json(out)
+    else:
+        console.print(f"prediction audit: records={res['n_records']} grades={res['counts_by_grade']} accepted_true={res['n_true_prospective_accepted']}")
+
+
+@prediction_app.command("list")
+def prediction_list_cmd(ctx: typer.Context, ledger: str | None = typer.Option(None, "--ledger"), grade: str | None = typer.Option(None, "--grade"), paper_db: str | None = typer.Option(None, "--paper-db"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List predictions with proof grade and classification."""
+    from quantlab.operations.publisher import list_predictions
+
+    try:
+        store, ps = _prediction_context(ctx, paper_db)
+        rows = list_predictions(store, ledger=ledger, grade=grade, paper_store=ps)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("prediction list", exc)
+        return
+    if as_json:
+        _print_json(rows)
+    else:
+        console.print(f"predictions: {len(rows)}")
+        for e in rows[:50]:
+            console.print(f"  {e['ledger']} {e['prediction_id']} {e['strategy_id']} target={e['target_execution_date']} grade={e['proof_grade']} classification={e['classification']}")
+
+
+@prediction_app.command("verify")
+def prediction_verify_cmd(ctx: typer.Context, prediction_id: str = typer.Option(..., "--id"), paper_db: str | None = typer.Option(None, "--paper-db"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Verify content hash, payload file, DB row and publication confirmation for one prediction."""
+    from quantlab.operations.publisher import verify_prediction
+
+    try:
+        store, ps = _prediction_context(ctx, paper_db)
+        res = verify_prediction(store, prediction_id, paper_store=ps)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("prediction verify", exc)
+        return
+    _print_json(res) if as_json else console.print(f"prediction verify {prediction_id}: found={res['found']} verified={res['verified']} checks={len(res['checks'])}")
+
+
+@prediction_app.command("lineage")
+def prediction_lineage_cmd(ctx: typer.Context, prediction_id: str = typer.Option(..., "--id"), paper_db: str | None = typer.Option(None, "--paper-db"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show lineage chain from forward observation/publication to paper prediction/orders/trades."""
+    from quantlab.operations.publisher import prediction_lineage
+
+    try:
+        store, ps = _prediction_context(ctx, paper_db)
+        res = prediction_lineage(store, prediction_id, paper_store=ps)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("prediction lineage", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"lineage {prediction_id}: found={res['found']} steps={[c['step'] for c in res['chain']]}")
+
+
 __all__ = ["app"]
 
 
