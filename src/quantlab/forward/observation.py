@@ -418,7 +418,11 @@ def register_strategies(store: Any, *, strategy_ids: list[str] | None = None) ->
     for s in STRATEGIES:
         if strategy_ids and s["strategy_id"] not in strategy_ids:
             continue
-        payload = {
+        # Strategy definition content is frozen at registration.  Registration
+        # environment provenance (git commit / code fingerprint / data version)
+        # is recorded for new registrations but does not make an intact frozen
+        # strategy stale when it is re-verified later.
+        core = {
             "schema": "quantlab.forward_strategy.v1",
             "strategy_id": s["strategy_id"],
             "strategy_version": s["strategy_version"],
@@ -438,6 +442,9 @@ def register_strategies(store: Any, *, strategy_ids: list[str] | None = None) ->
             "evaluation_protocol": EVALUATION_PROTOCOL,
             "data_cutoff": "latest closed trading day in warehouse at generation time",
             "observation_start": "first target executed after registration (real generation timestamp only)",
+        }
+        payload = {
+            **core,
             "code_fingerprint": fp.fingerprint,
             "git_commit": fp.git_commit,
             "data_version_at_registration": data_version,
@@ -452,12 +459,33 @@ def register_strategies(store: Any, *, strategy_ids: list[str] | None = None) ->
             (s["strategy_id"], s["strategy_version"]),
         ).fetchone()
         if existing is not None:
-            if existing["content_hash"] != chash:
+            stored_hash = existing["content_hash"]
+            stored_payload = json.loads(existing["payload_json"])
+            stored_hash_check = _canonical_hash(
+                {k: v for k, v in stored_payload.items() if k not in ("registered_at", "strategy_content_hash")}
+            )
+            if stored_hash != stored_hash_check or stored_payload.get("strategy_content_hash") != stored_hash:
                 con.close()
                 raise ForwardImmutabilityError(
-                    f"strategy {s['strategy_id']} v{s['strategy_version']} already registered with different content; bump strategy_version"
+                    f"strategy {s['strategy_id']} v{s['strategy_version']} stored payload/hash inconsistent"
                 )
-            results.append({"strategy_id": s["strategy_id"], "version": s["strategy_version"], "status": "already_identical", "content_hash": chash})
+            if path.exists():
+                file_payload = json.loads(path.read_text(encoding="utf-8"))
+                file_hash_check = _canonical_hash(
+                    {k: v for k, v in file_payload.items() if k not in ("registered_at", "strategy_content_hash")}
+                )
+                if file_hash_check != stored_hash or file_payload.get("strategy_content_hash") != stored_hash:
+                    con.close()
+                    raise ForwardImmutabilityError(f"strategy file {path} exists with different content")
+            else:
+                con.close()
+                raise ForwardImmutabilityError(f"strategy file {path} missing for registered strategy")
+            if any(stored_payload.get(k) != v for k, v in core.items()):
+                con.close()
+                raise ForwardImmutabilityError(
+                    f"strategy {s['strategy_id']} v{s['strategy_version']} definition differs from frozen registration; bump strategy_version"
+                )
+            results.append({"strategy_id": s["strategy_id"], "version": s["strategy_version"], "status": "already_identical", "content_hash": stored_hash})
             continue
         if path.exists():
             old = json.loads(path.read_text(encoding="utf-8"))

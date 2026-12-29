@@ -600,6 +600,20 @@ def test_forward_timestamps_immutability_cutoff_and_evaluation(tmp_path: Path) -
     assert len(init["strategies"]) == 9
     reg = fwd.register_strategies(store)
     assert reg["n_registered"] == 9
+    # frozen definitions re-register idempotently even when environment provenance changes
+    orig_fp = fwd.compute_implementation_fingerprint
+
+    class _FakeFP:
+        fingerprint = "different-code-fingerprint"
+        git_commit = "different-commit"
+
+    fwd.compute_implementation_fingerprint = lambda: _FakeFP()
+    try:
+        reg_again = fwd.register_strategies(store)
+    finally:
+        fwd.compute_implementation_fingerprint = orig_fp
+    assert reg_again["n_registered"] == 9
+    assert all(x["status"] == "already_identical" for x in reg_again["strategies"])
     latest_bar = fwd._latest_bar_date(store)
     target = fwd._next_trading_day(fwd._calendar(store), latest_bar)
     # generated after close of latest bar, before target open -> TRUE_PROSPECTIVE
