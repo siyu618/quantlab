@@ -937,6 +937,61 @@ def data_coverage(
         console.print(f"\nReports written:\n  markdown: {paths['markdown']}\n  html:     {paths['html']}\n  json:     {paths['json']}")
 
 
+@data_app.command("readiness")
+def data_readiness_cmd(
+    ctx: typer.Context,
+    date: str = typer.Option("auto", "--date", help="Expected trading date (auto = today CST or latest calendar day)."),
+    write: bool = typer.Option(False, "--write", help="Write readiness JSON report under artifacts/paper/readiness/."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Per-trading-day, per-dataset readiness (never just MAX(stock_bars.date))."""
+    from quantlab.operations.readiness import assess_readiness, write_readiness_report
+    from quantlab.paper.util import cst_now
+
+    try:
+        store = _state(ctx).store()
+        if date == "auto":
+            from quantlab.paper.data import MarketData
+
+            cal = MarketData(store).calendar()
+            today = cst_now().date()
+            past = [d for d in cal if d <= today]
+            day = past[-1] if past else today
+        else:
+            day = dt.date.fromisoformat(date)
+        rep = assess_readiness(store, day)
+        path = write_readiness_report(store, rep) if write else None
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("data readiness", exc)
+        return
+    out = dict(rep)
+    if path is not None:
+        out["report_path"] = str(path)
+    if as_json:
+        _print_json(out)
+    else:
+        console.print(f"readiness {rep['expected_trading_date']}: overall={rep['overall_status']} data_version={rep['data_version']}")
+        for name, r in rep["datasets"].items():
+            console.print(f"  {name:<18} {r['readiness_status']:<20} {r['received_symbols']}/{r['expected_symbols']} missing={len(r['missing_symbols'])} invalid={r['invalid_rows']} dup={r['duplicate_rows']} latest={r['latest_date']} {r['reason']}")
+
+
+@data_app.command("calendar-check")
+def data_calendar_check_cmd(
+    ctx: typer.Context,
+    year: int = typer.Option(2026, "--year", help="Reference year for rollover validation."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Validate trade calendar weekends, holidays, 2026 last day / 2027 first day and year rollover."""
+    from quantlab.operations.readiness import validate_calendar
+
+    try:
+        rep = validate_calendar(_state(ctx).store(), reference_year=year)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("data calendar-check", exc)
+        return
+    _print_json(rep) if as_json else console.print(f"calendar ok={rep['ok']} last_2026={rep.get('last_trading_day_2026')} first_2027={rep.get('first_trading_day_2027')} issues={rep['issues']}")
+
+
 @data_app.command("audit")
 def data_audit(
     ctx: typer.Context,
