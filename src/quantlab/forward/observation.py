@@ -9,8 +9,15 @@ Separates prediction *authenticity* (immutable, derived from real timestamps) fr
   TRUE_PROSPECTIVE/BACKFILLED) and never overwrites provenance or timestamps.
 
 Hard rules:
-* ``TRUE_PROSPECTIVE`` requires ``data_available_at <= generated_at < target_execution_time``,
+* Distinct real timestamps: ``started_at`` (generation begins), ``computed_at`` (all
+  computation for the observation finished) and ``committed_at`` (write-once payload +
+  DB transaction finalized).  ``generated_at`` is kept for backward compatibility and
+  equals ``started_at`` for new records.
+* ``TRUE_PROSPECTIVE`` requires ``committed_at < target_execution_time`` (strict; equal
+  timestamps are not prospective), ``computed_at <= committed_at``,
+  ``data_available_at <= started_at <= computed_at <= committed_at``,
   ``data_cutoff == signal_date < target_execution_date`` and target = next trading day.
+  ``generated_at`` alone is never sufficient.
 * Write-once payload keyed by ``(strategy_id, strategy_version, target_execution_date)``;
   identical regeneration is a no-op, differing content raises ``ForwardImmutabilityError``.
 * Evaluations are separate append-only files; realized execution / return never mutate
@@ -24,6 +31,7 @@ import datetime as dt
 import hashlib
 import json
 import sqlite3
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -34,7 +42,9 @@ from quantlab.errors import QuantlabError
 from quantlab.experiments.fingerprint import compute_implementation_fingerprint
 from quantlab.timeutil import now_iso, utc_now
 
-FORWARD_SCHEMA = "quantlab.forward_observation.v1"
+FORWARD_SCHEMA = "quantlab.forward_observation.v2"
+FORWARD_SCHEMA_V1 = "quantlab.forward_observation.v1"
+TIMESTAMP_FIELDS = ("started_at", "computed_at", "committed_at")
 DB_REL = "forward"
 
 CST = dt.timezone(dt.timedelta(hours=8))
@@ -236,6 +246,9 @@ def _db(store: Any) -> sqlite3.Connection:
             payload_path TEXT NOT NULL,
             insufficient_reason TEXT,
             created_at TEXT NOT NULL,
+            started_at TEXT,
+            computed_at TEXT,
+            committed_at TEXT,
             UNIQUE (strategy_id, strategy_version, target_execution_date)
         );
         CREATE TABLE IF NOT EXISTS evaluations (
@@ -256,6 +269,12 @@ def _db(store: Any) -> sqlite3.Connection:
         );
         """
     )
+    # backward-compatible schema migration for pre-v2 databases (old rows keep NULLs)
+    cols = {r[1] for r in con.execute("PRAGMA table_info(observations)").fetchall()}
+    for col in TIMESTAMP_FIELDS:
+        if col not in cols:
+            con.execute(f"ALTER TABLE observations ADD COLUMN {col} TEXT")
+    con.commit()
     return con
 
 
@@ -292,7 +311,15 @@ PREDICTION_HASH_KEYS = (
 
 
 def immutable_prediction_hash(payload: dict[str, Any]) -> str:
-    return _canonical_hash({k: payload.get(k) for k in PREDICTION_HASH_KEYS})
+    """Immutable hash covering prediction content.
+
+    Legacy v1 payloads (no ``committed_at`` and schema v1) are hashed with the
+    original key set so preserved old records keep auditing cleanly; new v2
+    payloads additionally cover ``started_at``/``computed_at``/``committed_at``.
+    """
+    legacy = payload.get("schema") == FORWARD_SCHEMA_V1 and not any(k in payload for k in TIMESTAMP_FIELDS)
+    keys = PREDICTION_HASH_KEYS if legacy else PREDICTION_HASH_KEYS + TIMESTAMP_FIELDS
+    return _canonical_hash({k: payload.get(k) for k in keys})
 
 
 def _parse_dt(value: str | dt.datetime | None) -> dt.datetime | None:
@@ -518,7 +545,9 @@ def _select_symbols(
 
 
 def _classify_provenance(
-    generated_at: dt.datetime,
+    started_at: dt.datetime,
+    computed_at: dt.datetime,
+    committed_at: dt.datetime,
     data_available_at: dt.datetime,
     target_execution_time: dt.datetime,
     signal_date: dt.date,
@@ -528,6 +557,15 @@ def _classify_provenance(
     has_weights: bool,
     weights_valid: bool,
 ) -> tuple[str, list[str]]:
+    """Classify provenance from real phase timestamps.
+
+    Strict rule: ``TRUE_PROSPECTIVE`` needs the prediction durably committed
+    strictly before the target open (``committed_at < target_execution_time``);
+    ``computed_at``/``committed_at`` are never allowed before actual computation
+    or before data availability, and ``generated_at`` alone is insufficient.
+    Equal timestamps (``committed_at == target_execution_time``) are NOT
+    prospective.
+    """
     reasons: list[str] = []
     if signal_date != data_cutoff:
         reasons.append("signal_date != data_cutoff")
@@ -535,15 +573,23 @@ def _classify_provenance(
         reasons.append("data_cutoff after signal date")
     if target_date != next_trading_day or target_date <= signal_date:
         reasons.append("target date is not the next legal trading day after signal date")
-    if generated_at < data_available_at:
-        reasons.append("generated_at before data availability (future data risk)")
+    if started_at > computed_at:
+        reasons.append("computed_at before started_at (invalid phase ordering)")
+    if computed_at > committed_at:
+        reasons.append("committed_at before computed_at (invalid phase ordering)")
+    if started_at < data_available_at:
+        reasons.append("started_at before data availability (future data risk)")
+    if computed_at < data_available_at:
+        reasons.append("computed_at before data availability (future data risk)")
+    if committed_at < data_available_at:
+        reasons.append("committed_at before data availability (future data risk)")
     if not has_weights and not weights_valid:
         reasons.append("empty/invalid weights")
     if reasons:
         return "INVALID", reasons
-    if generated_at < target_execution_time and signal_date <= data_cutoff:
+    if committed_at < target_execution_time and signal_date <= data_cutoff:
         return "TRUE_PROSPECTIVE", []
-    return "BACKFILLED", ["generated_at after target_execution_time (post-target backfill, never prospective)"]
+    return "BACKFILLED", ["committed_at at/after target_execution_time (post-target or equal boundary; never prospective)"]
 
 
 def _target_open_dt(day: dt.date) -> dt.datetime:
@@ -560,18 +606,40 @@ def generate_forward(
     strategy_ids: list[str] | None = None,
     signal_date: dt.date | str | None = None,
     now: dt.datetime | None = None,
+    clock: Callable[[], dt.datetime] | None = None,
     mode: str = "latest",
 ) -> dict[str, Any]:
     """Generate immutable next-open observation predictions from the latest closed data.
 
-    ``signal_date`` defaults to the latest stock bar date.  Provenance is derived
-    from the real ``now`` timestamp (never simulated in CLI); a prediction generated
-    after the target open is stored honestly as BACKFILLED.  Stale warehouse data
-    is reported as INSUFFICIENT_DATA (never fabricated as current).
+    Three real phase timestamps are recorded per observation: ``started_at``
+    (generation begins), ``computed_at`` (factor evaluation/selection done) and
+    ``committed_at`` (write-once commit begins; always sampled after computation).
+    ``generated_at`` is preserved for compatibility and equals ``started_at``.
+    Provenance is derived from ``committed_at`` (never ``generated_at`` alone);
+    a prediction committed at/after target open is stored honestly as BACKFILLED.
+    Stale warehouse data is reported as INSUFFICIENT_DATA (never fabricated as
+    current).
+
+    ``now`` fixes all phases to one timestamp (tests/back-compat); ``clock`` lets
+    callers/tests supply real phase timestamps.  The CLI never simulates time.
     """
     from quantlab.engine.executor import OVERLAY_REL
     from quantlab.experiments.low_liquidity_research import load_research_panel
 
+    fixed_now = now.astimezone(dt.UTC).replace(microsecond=0) if now is not None else None
+
+    def _tick() -> dt.datetime:
+        if clock is not None:
+            value = clock()
+            parsed = _parse_dt(value)
+            if parsed is None:
+                raise QuantlabError(f"invalid clock value {value!r}")
+            return parsed.astimezone(dt.UTC).replace(microsecond=0)
+        if fixed_now is not None:
+            return fixed_now
+        return utc_now()
+
+    started_at = _tick()
     init_forward(store)
     con = _db(store)
     n_strat = con.execute("SELECT COUNT(*) FROM strategies").fetchone()[0]
@@ -579,7 +647,7 @@ def generate_forward(
         con.close()
         raise QuantlabError("no forward strategies registered; run `quantlab forward register` first")
 
-    generated_at = (now or utc_now()).astimezone(dt.UTC)
+    generated_at = started_at
     calendar = _calendar(store)
     latest_bar = _latest_bar_date(store)
     if latest_bar is None:
@@ -588,8 +656,6 @@ def generate_forward(
     target_date = _next_trading_day(calendar, sig_date)
     data_available_at = _data_available_dt(sig_date)
     target_execution_time = _target_open_dt(target_date)
-    expected_latest = expected_latest_closed_day(store, generated_at)
-    stale = expected_latest is not None and sig_date < expected_latest
 
     fp = compute_implementation_fingerprint()
     data_version = store.compute_data_version(record=False)
@@ -627,9 +693,16 @@ def generate_forward(
         weights_valid = (not target_weights) or abs(sum(target_weights.values()) - 1.0) <= 1e-6
         if strat["kind"] == "theoretical_ew" and target_weights:
             weights_valid = abs(sum(target_weights.values()) - 1.0) <= 1e-6
+        # Phase timestamps: computed after factor evaluation/selection, committed at
+        # the start of the write-once commit sequence (never before computation).
+        computed_at = _tick()
+        committed_at = _tick()
+        expected_latest = expected_latest_closed_day(store, committed_at)
+        stale = expected_latest is not None and sig_date < expected_latest
         prov, reasons = _classify_provenance(
-            generated_at, data_available_at, target_execution_time, sig_date, sig_date, target_date,
-            _next_trading_day(calendar, sig_date), has_weights, weights_valid,
+            started_at, computed_at, committed_at, data_available_at, target_execution_time,
+            sig_date, sig_date, target_date, _next_trading_day(calendar, sig_date),
+            has_weights, weights_valid,
         )
         # explicit insufficient-data lifecycle for stale warehouse data (kept separate from provenance)
         insufficient_reason = None
@@ -652,6 +725,9 @@ def generate_forward(
             "strategy_version": version,
             "strategy_content_hash": strat["strategy_content_hash"],
             "generated_at": _iso(generated_at),
+            "started_at": _iso(started_at),
+            "computed_at": _iso(computed_at),
+            "committed_at": _iso(committed_at),
             "data_available_at": _iso(data_available_at),
             "data_cutoff": sig_date.isoformat(),
             "signal_date": sig_date.isoformat(),
@@ -691,6 +767,16 @@ def generate_forward(
         ).fetchone()
         if existing is not None:
             if existing["immutable_prediction_hash"] != payload["immutable_prediction_hash"]:
+                if stale:
+                    # Stale-data rerun must never overwrite or conflict-raise over a
+                    # preserved record; report the existing immutable record honestly.
+                    n_insufficient += 1
+                    out_records.append({
+                        "strategy_id": sid, "observation_id": obs_id, "status": "already_existing_stale_no_overwrite",
+                        "provenance": payload.get("provenance"), "lifecycle_status": "INSUFFICIENT_DATA",
+                        "blocker": f"existing immutable record preserved; {insufficient_reason}",
+                    })
+                    continue
                 con.close()
                 raise ForwardImmutabilityError(
                     f"conflicting forward prediction for {sid} v{version} target {target_date}: "
@@ -704,13 +790,14 @@ def generate_forward(
             """INSERT INTO observations (observation_id, strategy_id, strategy_version, signal_date,
                target_execution_date, generated_at, data_available_at, data_cutoff, target_execution_time,
                provenance, lifecycle_status, immutable_prediction_hash, source_data_hash, source_code_hash,
-               payload_path, insufficient_reason, created_at)
-               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+               payload_path, insufficient_reason, created_at, started_at, computed_at, committed_at)
+               VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
             (
                 obs_id, sid, version, sig_date.isoformat(), target_date.isoformat(), payload["generated_at"],
                 payload["data_available_at"], payload["data_cutoff"], payload["target_execution_time"],
                 prov, lifecycle, payload["immutable_prediction_hash"], data_version, fp.fingerprint,
                 str(path), insufficient_reason, now_iso(),
+                payload["started_at"], payload["computed_at"], payload["committed_at"],
             ),
         )
         con.execute(
@@ -735,6 +822,9 @@ def generate_forward(
         "target_execution_date": target_date.isoformat(),
         "target_execution_time": _iso(target_execution_time),
         "generated_at": _iso(generated_at),
+        "started_at": _iso(started_at),
+        "computed_at": _iso(computed_at),
+        "committed_at": _iso(committed_at),
         "data_cutoff": sig_date.isoformat(),
         "data_available_at": _iso(data_available_at),
         "expected_latest_closed_trading_day": expected_latest.isoformat() if expected_latest else None,
@@ -749,7 +839,7 @@ def generate_forward(
         "n_backfilled": n_back,
         "n_invalid": n_invalid,
         "n_insufficient_data": n_insufficient,
-        "true_prospective_requires": f"generated_at < {_iso(target_execution_time)} and data_cutoff == signal_date == latest closed bar",
+        "true_prospective_requires": f"committed_at < {_iso(target_execution_time)} (strict) and data_cutoff == signal_date == latest closed bar; generated_at alone insufficient",
         "records": out_records,
     }
     _write_json(forward_root(store) / "reports" / f"generate_{sig_date.isoformat()}.json", result)
@@ -936,7 +1026,7 @@ def forward_status(store: Any) -> dict[str, Any]:
         "counts_by_lifecycle": counts_life,
         "by_strategy": by_strategy,
         "strategies": strats,
-        "true_prospective_note": "TRUE_PROSPECTIVE requires real generated_at < target 09:30 CST open and data_cutoff == signal_date == latest closed bar",
+        "true_prospective_note": "TRUE_PROSPECTIVE requires real committed_at strictly before target 09:30 CST open (computed_at <= committed_at, both after data availability) and data_cutoff == signal_date == latest closed bar; generated_at alone is insufficient",
     }
 
 
@@ -955,7 +1045,9 @@ def forward_report(store: Any, *, out_dir: Path | str | None = None) -> dict[str
         rows.append({
             "strategy_id": o["strategy_id"], "observation_id": o["observation_id"],
             "signal_date": o["signal_date"], "target_execution_date": o["target_execution_date"],
-            "generated_at": o["generated_at"], "data_cutoff": o["data_cutoff"],
+            "generated_at": o["generated_at"], "started_at": o.get("started_at"),
+            "computed_at": o.get("computed_at"), "committed_at": o.get("committed_at"),
+            "data_cutoff": o["data_cutoff"],
             "provenance": o["provenance"], "lifecycle_status": o["lifecycle_status"],
             "status": _derived_status(o["provenance"], o["lifecycle_status"]),
             "realized_return": ev.get("realized_return"), "evaluation_status": ev.get("status"),
@@ -972,17 +1064,18 @@ def forward_report(store: Any, *, out_dir: Path | str | None = None) -> dict[str
         f"- Strategies registered: {st['n_strategies_registered']}",
         f"- Observations: {st['n_observations']} (TRUE_PROSPECTIVE={st['n_true_prospective']}, BACKFILLED={st['n_backfilled']}, INVALID={st['n_invalid']})",
         f"- Lifecycle counts: {st['counts_by_lifecycle']}",
+        "- TRUE_PROSPECTIVE requires committed_at strictly before target open (09:30 CST); legacy records without started_at/computed_at/committed_at are preserved and never promoted.",
         "",
-        "| strategy | signal | target | generated_at | provenance | lifecycle | status | realized_return |",
-        "|---|---|---|---|---|---|---|---|",
+        "| strategy | signal | target | generated_at | started_at | computed_at | committed_at | provenance | lifecycle | status | realized_return |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for r in rows:
         md_lines.append(
-            f"| {r['strategy_id']} | {r['signal_date']} | {r['target_execution_date']} | {r['generated_at']} | {r['provenance']} | {r['lifecycle_status']} | {r['status']} | {r['realized_return']} |"
+            f"| {r['strategy_id']} | {r['signal_date']} | {r['target_execution_date']} | {r['generated_at']} | {r.get('started_at') or ''} | {r.get('computed_at') or ''} | {r.get('committed_at') or ''} | {r['provenance']} | {r['lifecycle_status']} | {r['status']} | {r['realized_return']} |"
         )
     (out / "forward_report.md").write_text("\n".join(md_lines) + "\n", encoding="utf-8")
     html_rows = "".join(
-        f"<tr><td>{r['strategy_id']}</td><td>{r['signal_date']}</td><td>{r['target_execution_date']}</td><td>{r['generated_at']}</td><td>{r['provenance']}</td><td>{r['lifecycle_status']}</td><td>{r['status']}</td><td>{r['realized_return']}</td></tr>"
+        f"<tr><td>{r['strategy_id']}</td><td>{r['signal_date']}</td><td>{r['target_execution_date']}</td><td>{r['generated_at']}</td><td>{r.get('started_at') or ''}</td><td>{r.get('computed_at') or ''}</td><td>{r.get('committed_at') or ''}</td><td>{r['provenance']}</td><td>{r['lifecycle_status']}</td><td>{r['status']}</td><td>{r['realized_return']}</td></tr>"
         for r in rows
     )
     html = f"""<!doctype html><html><head><meta charset="utf-8"><title>Forward Observation Report</title>
@@ -990,7 +1083,7 @@ def forward_report(store: Any, *, out_dir: Path | str | None = None) -> dict[str
 <h1>Forward Observation Report</h1>
 <p>Warehouse latest bar: {st['warehouse_latest_bar']} | expected latest closed: {st['expected_latest_closed_trading_day']} | data fresh: {st['data_fresh']}</p>
 <p>Strategies: {st['n_strategies_registered']} | observations: {st['n_observations']} | TRUE_PROSPECTIVE: {st['n_true_prospective']} | BACKFILLED: {st['n_backfilled']} | INVALID: {st['n_invalid']}</p>
-<table><thead><tr><th>strategy</th><th>signal</th><th>target</th><th>generated_at</th><th>provenance</th><th>lifecycle</th><th>status</th><th>realized_return</th></tr></thead><tbody>{html_rows}</tbody></table>
+<table><thead><tr><th>strategy</th><th>signal</th><th>target</th><th>generated_at</th><th>started_at</th><th>computed_at</th><th>committed_at</th><th>provenance</th><th>lifecycle</th><th>status</th><th>realized_return</th></tr></thead><tbody>{html_rows}</tbody></table>
 <p>Local simulation only; no broker, no real orders. Historical/backfilled records are never true prospective evidence.</p></body></html>"""
     (out / "forward_report.html").write_text(html, encoding="utf-8")
     return {"json": str(out / "forward_report.json"), "markdown": str(out / "forward_report.md"), "html": str(out / "forward_report.html"), "n_observations": len(rows), "status": st}
@@ -1001,8 +1094,30 @@ def audit_forward(store: Any) -> dict[str, Any]:
     init_forward(store)
     con = _db(store)
     obs = [dict(r) for r in con.execute("SELECT * FROM observations ORDER BY target_execution_date, strategy_id").fetchall()]
+    strats = [dict(r) for r in con.execute("SELECT strategy_id, strategy_version, content_hash, payload_json FROM strategies ORDER BY strategy_id").fetchall()]
     con.close()
     issues: list[dict[str, Any]] = []
+    strategy_issues: list[dict[str, Any]] = []
+    # verify frozen strategy registration payloads vs DB content hashes
+    strategies_checked = 0
+    for srow in strats:
+        strategies_checked += 1
+        spath = forward_root(store) / "strategies" / f"{srow['strategy_id']}__v{srow['strategy_version']}.json"
+        if not spath.exists():
+            strategy_issues.append({"strategy_id": srow["strategy_id"], "severity": "FAIL", "issue": "missing frozen strategy payload file"})
+            continue
+        spayload = json.loads(spath.read_text(encoding="utf-8"))
+        recomputed = _canonical_hash({k: v for k, v in spayload.items() if k not in ("registered_at", "strategy_content_hash")})
+        if recomputed != srow["content_hash"] or spayload.get("strategy_content_hash") != srow["content_hash"]:
+            strategy_issues.append({"strategy_id": srow["strategy_id"], "severity": "FAIL", "issue": "frozen strategy content hash mismatch (payload/DB modified?)"})
+        try:
+            db_payload = json.loads(srow["payload_json"])
+        except Exception:  # noqa: BLE001
+            strategy_issues.append({"strategy_id": srow["strategy_id"], "severity": "FAIL", "issue": "unparseable strategy DB payload"})
+            continue
+        if db_payload.get("strategy_content_hash") != srow["content_hash"]:
+            strategy_issues.append({"strategy_id": srow["strategy_id"], "severity": "FAIL", "issue": "strategy DB payload hash mismatch"})
+    issues.extend(strategy_issues)
     checked = 0
     for o in obs:
         checked += 1
@@ -1017,8 +1132,20 @@ def audit_forward(store: Any) -> dict[str, Any]:
         gen = _parse_dt(payload.get("generated_at"))
         avail = _parse_dt(payload.get("data_available_at"))
         open_t = _parse_dt(payload.get("target_execution_time"))
+        started = _parse_dt(payload.get("started_at"))
+        computed = _parse_dt(payload.get("computed_at"))
+        committed = _parse_dt(payload.get("committed_at"))
+        legacy = not any(k in payload for k in TIMESTAMP_FIELDS) and payload.get("schema") == FORWARD_SCHEMA_V1
         if not (gen and avail and open_t):
             issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "unparseable timestamps"})
+            continue
+        if legacy:
+            # preserved pre-v2 records: timestamps not rewritten; classification is historical.
+            started = computed = committed = gen
+            if payload.get("provenance") == "TRUE_PROSPECTIVE":
+                issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "legacy record lacks committed_at; cannot be TRUE_PROSPECTIVE under strict rule"})
+        elif not (started and computed and committed):
+            issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "missing started_at/computed_at/committed_at timestamps"})
             continue
         sig = dt.date.fromisoformat(payload["signal_date"])
         cut = dt.date.fromisoformat(payload["data_cutoff"])
@@ -1027,11 +1154,33 @@ def audit_forward(store: Any) -> dict[str, Any]:
             issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "data_cutoff after signal_date (future data)"})
         if tgt <= sig:
             issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "target_date <= signal_date"})
-        if gen < avail:
-            issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "generated_at before data_available_at"})
-        is_true = gen < open_t and cut == sig and sig <= cut and gen >= avail and tgt > sig
+        if not legacy:
+            if started > computed:
+                issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "computed_at before started_at"})
+            if computed > committed:
+                issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "committed_at before computed_at"})
+            if started < avail:
+                issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "started_at before data_available_at"})
+            if computed < avail:
+                issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "computed_at before data_available_at"})
+            if committed < avail:
+                issues.append({"observation_id": o["observation_id"], "severity": "INVALID", "issue": "committed_at before data_available_at"})
+            if o.get("committed_at") and o["committed_at"] != payload.get("committed_at"):
+                issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "DB committed_at differs from immutable payload"})
+        # strictly committed before target open; equal boundary is not prospective
+        is_true = (
+            committed < open_t
+            and computed <= committed
+            and started <= computed
+            and committed >= avail
+            and computed >= avail
+            and cut == sig
+            and sig <= cut
+            and tgt > sig
+            and not (legacy and payload.get("provenance") == "TRUE_PROSPECTIVE")
+        )
         if payload.get("provenance") == "TRUE_PROSPECTIVE" and not is_true:
-            issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "TRUE_PROSPECTIVE label violates timestamp/cutoff rules"})
+            issues.append({"observation_id": o["observation_id"], "severity": "FAIL", "issue": "TRUE_PROSPECTIVE label violates committed_at/cutoff/ordering rules"})
         if payload.get("provenance") != "TRUE_PROSPECTIVE" and is_true:
             issues.append({"observation_id": o["observation_id"], "severity": "WARNING", "issue": "timestamp rules indicate true prospective but label is not TRUE_PROSPECTIVE"})
         w = payload.get("target_weights") or {}
@@ -1066,6 +1215,8 @@ def audit_forward(store: Any) -> dict[str, Any]:
     eval_files = sorted(eval_dir.glob("*.json")) if eval_dir.exists() else []
     return {
         "schema": "quantlab.forward_audit.v1",
+        "n_strategies_checked": strategies_checked,
+        "strategies_intact": not strategy_issues,
         "n_observations_checked": checked,
         "n_issues": len(issues),
         "issues": issues,

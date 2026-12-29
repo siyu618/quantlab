@@ -614,12 +614,16 @@ def test_forward_timestamps_immutability_cutoff_and_evaluation(tmp_path: Path) -
     assert st["n_true_prospective"] == 3
     pred_path = next((Path(store.settings.artifacts_dir) / "forward" / "predictions" / "low_amount_top30").glob("*.json"))
     p = json.loads(pred_path.read_text(encoding="utf-8"))
-    for field in ("observation_id", "strategy_id", "strategy_version", "generated_at", "data_available_at", "data_cutoff", "target_execution_time", "target_symbols", "target_weights", "expected_cost", "execution_rules", "source_data_hash", "source_code_hash", "immutable_prediction_hash", "realized_execution", "realized_return"):
+    for field in ("observation_id", "strategy_id", "strategy_version", "generated_at", "started_at", "computed_at", "committed_at", "data_available_at", "data_cutoff", "target_execution_time", "target_symbols", "target_weights", "expected_cost", "execution_rules", "source_data_hash", "source_code_hash", "immutable_prediction_hash", "realized_execution", "realized_return"):
         assert field in p or field in ("realized_execution", "realized_return"), f"missing {field}"
     assert p["data_cutoff"] == p["signal_date"] == latest_bar.isoformat()
     assert p["target_execution_time"].startswith(target.isoformat())
     assert abs(sum(p["target_weights"].values()) - 1.0) < 1e-9
-    assert p["generated_at"] < p["target_execution_time"] and p["generated_at"] >= p["data_available_at"]
+    assert p["generated_at"] == p["started_at"]
+    assert p["started_at"] <= p["computed_at"] <= p["committed_at"] < p["target_execution_time"]
+    assert p["committed_at"] >= p["data_available_at"] and p["computed_at"] >= p["data_available_at"]
+    assert p["schema"] == fwd.FORWARD_SCHEMA
+    assert p["provenance"] == "TRUE_PROSPECTIVE"
     # idempotent identical generation
     same = fwd.generate_forward(store, now=now, strategy_ids=["low_amount_top30"])
     assert same["already_identical"] == 1 and same["created"] == 0
@@ -632,6 +636,7 @@ def test_forward_timestamps_immutability_cutoff_and_evaluation(tmp_path: Path) -
     # audit validates hashes/timestamps/cutoff/weights; missed recent targets reported honestly
     au = fwd.audit_forward(store)
     assert au["n_observations_checked"] == 3
+    assert au["n_strategies_checked"] == 9 and au["strategies_intact"]
     assert not [i for i in au["issues"] if i["severity"] in ("FAIL", "INVALID")], au["issues"]
     # backfilled case in a fresh store: generated after target open
     store2, _ = _fresh_synth_store(tmp_path / "backfill")
@@ -644,9 +649,132 @@ def test_forward_timestamps_immutability_cutoff_and_evaluation(tmp_path: Path) -
     assert p2["generated_at"] > p2["target_execution_time"]
     au2 = fwd.audit_forward(store2)
     assert au2["audit_ok"]
+
     # report outputs
     rep = fwd.forward_report(store2)
     assert Path(rep["json"]).exists() and Path(rep["markdown"]).exists() and Path(rep["html"]).exists()
+
+
+def test_forward_phase_timestamp_boundaries_and_legacy_records(tmp_path: Path) -> None:
+    """Boundary tests for started_at/computed_at/committed_at strict commit rule."""
+    from quantlab.forward import observation as fwd
+    from quantlab.forward.observation import ForwardImmutabilityError
+
+    def _store(name: str) -> Any:
+        store, _ = _fresh_synth_store(tmp_path / name)
+        fwd.register_strategies(store)
+        return store
+
+    def _clock(seq: list[dt.datetime]):
+        it = iter(seq)
+        return lambda: next(it)
+
+    def _payload(store: Any, sid: str = "low_amount_top30") -> dict[str, Any]:
+        path = next((Path(store.settings.artifacts_dir) / "forward" / "predictions" / sid).glob("*.json"))
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    # Case A: computed before target open, but committed after target open -> NOT prospective
+    store_a = _store("commit_after")
+    latest = fwd._latest_bar_date(store_a)
+    target = fwd._next_trading_day(fwd._calendar(store_a), latest)
+    open_t = dt.datetime.combine(target, dt.time(9, 30), tzinfo=fwd.CST)
+    times_a = iter([
+        open_t - dt.timedelta(minutes=20),
+        open_t - dt.timedelta(minutes=10),
+        open_t + dt.timedelta(minutes=1),
+    ])
+    res_a = fwd.generate_forward(store_a, clock=lambda: next(times_a), strategy_ids=["low_amount_top30"])
+    assert res_a["n_true_prospective"] == 0 and res_a["n_backfilled"] == 1, res_a
+    pa = _payload(store_a)
+    assert pa["started_at"] < pa["computed_at"] < pa["target_execution_time"] < pa["committed_at"]
+    assert pa["provenance"] == "BACKFILLED"
+    assert pa["generated_at"] == pa["started_at"]
+    au_a = fwd.audit_forward(store_a)
+    assert au_a["audit_ok"] and not [i for i in au_a["issues"] if i["severity"] in ("FAIL", "INVALID")], au_a["issues"]
+
+    # Case B: committed_at == target_execution_time exactly -> NOT prospective (strict <)
+    store_b = _store("commit_equal")
+    times_b = iter([open_t - dt.timedelta(minutes=30), open_t - dt.timedelta(minutes=5), open_t])
+    res_b = fwd.generate_forward(store_b, clock=lambda: next(times_b), strategy_ids=["low_amount_top30"])
+    assert res_b["n_true_prospective"] == 0 and res_b["n_backfilled"] == 1, res_b
+    pb = _payload(store_b)
+    assert pb["committed_at"] == pb["target_execution_time"]
+    assert pb["provenance"] == "BACKFILLED"
+    assert fwd.audit_forward(store_b)["audit_ok"]
+
+    # Case C: phase ordering violated (computed_at after committed_at) -> INVALID, never prospective
+    store_c = _store("bad_order")
+    times_c = iter([open_t - dt.timedelta(hours=2), open_t - dt.timedelta(minutes=1), open_t - dt.timedelta(minutes=5)])
+    res_c = fwd.generate_forward(store_c, clock=lambda: next(times_c), strategy_ids=["low_amount_top30"])
+    assert res_c["n_invalid"] == 1 and res_c["n_true_prospective"] == 0
+    pc = _payload(store_c)
+    assert pc["provenance"] == "INVALID"
+    au_c = fwd.audit_forward(store_c)
+    assert any(i["severity"] == "INVALID" for i in au_c["issues"])
+
+    # Case D: idempotent same key with identical phase timestamps -> no-op, no overwrite;
+    # conflicting timestamps for same key -> raise and preserve immutable payload/DB row.
+    store_d = _store("idempotent")
+    base = open_t - dt.timedelta(hours=12)
+    seq0 = [base, base + dt.timedelta(minutes=1), base + dt.timedelta(minutes=2)]
+    r1 = fwd.generate_forward(store_d, clock=_clock(seq0), strategy_ids=["low_amount_top30"])
+    assert r1["created"] == 1 and r1["n_true_prospective"] == 1
+    path_d = next((Path(store_d.settings.artifacts_dir) / "forward" / "predictions" / "low_amount_top30").glob("*.json"))
+    before_text = path_d.read_text(encoding="utf-8")
+    con = sqlite3.connect(str(Path(store_d.settings.artifacts_dir) / "forward" / "forward.sqlite"))
+    row_before = con.execute("SELECT observation_id, immutable_prediction_hash, started_at, computed_at, committed_at FROM observations").fetchone()
+    con.close()
+    same = fwd.generate_forward(store_d, clock=_clock(seq0), strategy_ids=["low_amount_top30"])
+    assert same["created"] == 0 and same["already_identical"] == 1 and same["n_true_prospective"] == 0
+    assert path_d.read_text(encoding="utf-8") == before_text
+    con = sqlite3.connect(str(Path(store_d.settings.artifacts_dir) / "forward" / "forward.sqlite"))
+    row_after = con.execute("SELECT observation_id, immutable_prediction_hash, started_at, computed_at, committed_at FROM observations").fetchone()
+    con.close()
+    assert row_after == row_before
+    seq_conflict = [base, base + dt.timedelta(minutes=1), base + dt.timedelta(minutes=3)]
+    with pytest.raises(ForwardImmutabilityError):
+        fwd.generate_forward(store_d, clock=_clock(seq_conflict), strategy_ids=["low_amount_top30"])
+    assert path_d.read_text(encoding="utf-8") == before_text
+    con = sqlite3.connect(str(Path(store_d.settings.artifacts_dir) / "forward" / "forward.sqlite"))
+    row_conflict = con.execute("SELECT observation_id, immutable_prediction_hash, started_at, computed_at, committed_at FROM observations").fetchone()
+    con.close()
+    assert row_conflict == row_before
+    assert fwd.audit_forward(store_d)["audit_ok"]
+
+    # Case E: preserved legacy v1 record (no started/computed/committed) keeps old hash,
+    # audits clean when BACKFILLED, and can never be TRUE_PROSPECTIVE under strict rule.
+    store_e = _store("legacy")
+    times_e = iter([open_t + dt.timedelta(hours=1), open_t + dt.timedelta(hours=1, minutes=1), open_t + dt.timedelta(hours=1, minutes=2)])
+    fwd.generate_forward(store_e, clock=lambda: next(times_e), strategy_ids=["low_amount_top30"])
+    pe = _payload(store_e)
+    legacy = {k: v for k, v in pe.items() if k not in fwd.TIMESTAMP_FIELDS}
+    legacy["schema"] = fwd.FORWARD_SCHEMA_V1
+    legacy["generated_at"] = pe["committed_at"]
+    legacy["provenance"] = "BACKFILLED"
+    legacy.pop("immutable_prediction_hash")
+    # legacy hash uses the original key set (no timestamp fields)
+    legacy_hash = fwd._canonical_hash({k: legacy.get(k) for k in fwd.PREDICTION_HASH_KEYS})
+    assert legacy_hash == fwd.immutable_prediction_hash(legacy)
+    assert legacy_hash != fwd.immutable_prediction_hash(pe)
+    legacy["immutable_prediction_hash"] = legacy_hash
+    path_e = next((Path(store_e.settings.artifacts_dir) / "forward" / "predictions" / "low_amount_top30").glob("*.json"))
+    path_e.write_text(json.dumps(legacy, ensure_ascii=False, indent=2, sort_keys=True, default=str), encoding="utf-8")
+    con = sqlite3.connect(str(Path(store_e.settings.artifacts_dir) / "forward" / "forward.sqlite"))
+    con.execute(
+        "UPDATE observations SET generated_at=?, provenance=?, immutable_prediction_hash=?, started_at=NULL, computed_at=NULL, committed_at=NULL WHERE strategy_id='low_amount_top30'",
+        (legacy["generated_at"], "BACKFILLED", legacy_hash),
+    )
+    con.commit()
+    con.close()
+    au_e = fwd.audit_forward(store_e)
+    assert not [i for i in au_e["issues"] if i["severity"] in ("FAIL", "INVALID")], au_e["issues"]
+    st_e = fwd.forward_status(store_e)
+    assert st_e["n_backfilled"] == 1 and st_e["n_true_prospective"] == 0
+    # strict rule: a legacy record labelled TRUE_PROSPECTIVE is a FAIL (no committed_at)
+    legacy_true = dict(legacy, provenance="TRUE_PROSPECTIVE")
+    path_e.write_text(json.dumps(legacy_true, ensure_ascii=False, indent=2, sort_keys=True, default=str), encoding="utf-8")
+    au_e_true = fwd.audit_forward(store_e)
+    assert any(i["severity"] == "FAIL" and "legacy record lacks committed_at" in i["issue"] for i in au_e_true["issues"])
 
 
 # ------------------------------------------- seven synthetic data scenarios
