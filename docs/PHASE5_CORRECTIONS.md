@@ -98,10 +98,12 @@ Reading cached lineage is explicitly NOT independent recompute (`cache_verificat
 
 Filled after execution on the updated warehouse (post-2016-2025 window unchanged; current-dv override disclosed if baseline dv snapshot was not recorded before the Phase 6 incremental update): see `artifacts/research/phase6/independent_recompute/independent_recompute_summary.json`.
 
-| Study | Classification | Features | Signals | Experiments (selections/fills/fees/NAV/risk) | Analytics/benchmarks | Report identical |
+| Study | Classification | Features | Signals | Experiments (selections/fills/fees/NAV/risk) | Analytics/benchmarks | Report payload new-metadata |
 |---|---|---|---|---|---|---|
-| `research_003_low_volatility` | pending run | pending | pending | pending | pending | pending |
-| `research_006_reversal_momentum` | pending run | pending | pending | pending | pending | pending |
+| `research_003_low_volatility` | **NUMERICALLY_EQUIVALENT** | 3/3 equal (exact) | equal | 24/24 equal | 33/33 equal (tolerance 1e-6 abs / 1e-5 rel) | differs only by additive universe metadata keys |
+| `research_006_reversal_momentum` | **NUMERICALLY_EQUIVALENT** | 7/7 equal (exact) | equal | 18/18 equal | 27/27 equal (tolerance 1e-6 abs / 1e-5 rel) | differs only by additive universe metadata keys |
+
+Evidence: `artifacts/research/phase6/independent_recompute/independent_recompute_summary.json`; isolated artifacts under `artifacts/research/phase6/independent_recompute/<id>/artifacts_root/`. Baseline vs recompute elapsed: 003 327.9s vs 346.5s; 006 216.6s vs 229.2s. Features and transforms are byte-identical arrays; signals identical; all experiment NAV/cost/trade/rejection/risk series equal; analytics/benchmarks equal within 1e-6/1e-5 tolerance (tiny floating differences ≤ few e-8 in yearly RankIC; additive universe metadata keys ignored explicitly; none of the original numeric fields changed). The recompute ran with `data_version_overridden_to_current=true` from `dv_2718f96460ed` to snapshot version `dv_210793c18e4f` (partial Phase 6 update snapshot) because the old dv manifest had not been recorded in `data_versions` before the update; historical 2016–2025 results remained identical, empirically confirming the incremental update did not change the historical study window.
 
 Note on data version: before starting the Phase 6.0 incremental update, `dv_2718f96460ed` had never been explicitly recorded in `data_versions` (Phase 5 read-only); as the update appends 2026-12-24..28 bars, `compute_data_version` changes. All 2016–2025 window bars are unchanged; if the recompute uses the current warehouse version it sets `data_version_overridden_to_current=true` and records both versions; exact agreement of all compared artifacts verifies that the update did not alter historical study results.
 

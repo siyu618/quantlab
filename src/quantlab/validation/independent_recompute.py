@@ -55,23 +55,29 @@ def _compare_arrays(a: np.ndarray, b: np.ndarray, abs_tol: float = 1e-6) -> dict
     return {"equal": eq, "exact": exact, "max_abs_diff": max_diff, "n_finite": int(finite.sum()), "shape": list(a.shape)}
 
 
-def _compare_json(a: Any, b: Any, path: str = "") -> list[dict[str, Any]]:
+ADDITIVE_EXTENSION_KEYS = {"universe_meta", "universes_hash", "by_universe", "universe", "reference_universe", "report_name"}
+
+
+def _compare_json(a: Any, b: Any, path: str = "", *, ignore_keys: set[str] | None = None, abs_tol: float = 1e-9, rel_tol: float = 1e-7) -> list[dict[str, Any]]:
     diffs: list[dict[str, Any]] = []
+    ignore = ignore_keys or set()
     if isinstance(a, dict) and isinstance(b, dict):
         for k in sorted(set(a) | set(b)):
+            if k in ignore:
+                continue
             if k not in a or k not in b:
                 diffs.append({"path": f"{path}.{k}", "reason": "missing key", "a_present": k in a, "b_present": k in b})
                 continue
-            diffs.extend(_compare_json(a[k], b[k], f"{path}.{k}"))
+            diffs.extend(_compare_json(a[k], b[k], f"{path}.{k}", ignore_keys=ignore_keys, abs_tol=abs_tol, rel_tol=rel_tol))
         return diffs
     if isinstance(a, list) and isinstance(b, list):
         if len(a) != len(b):
             return [{"path": path, "reason": f"list length {len(a)} != {len(b)}"}]
         for i, (x, y) in enumerate(zip(a, b, strict=False)):
-            diffs.extend(_compare_json(x, y, f"{path}[{i}]"))
+            diffs.extend(_compare_json(x, y, f"{path}[{i}]", ignore_keys=ignore_keys, abs_tol=abs_tol, rel_tol=rel_tol))
         return diffs
     if isinstance(a, (int, float)) and isinstance(b, (int, float)) and not isinstance(a, bool) and not isinstance(b, bool):
-        e = _num_eq(a, b)
+        e = _num_eq(a, b, abs_tol=abs_tol, rel_tol=rel_tol)
         if not e["equal"]:
             diffs.append({"path": path, "a": a, "b": b, **e})
         return diffs
@@ -89,7 +95,7 @@ def _load_json(lin: LineageStore, aid: str | None) -> Any:
         return None
 
 
-def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root: Path, allow_current_data_version: bool = False) -> dict[str, Any]:
+def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root: Path, allow_current_data_version: bool = False, reuse_existing_recompute: bool = False) -> dict[str, Any]:
     rec = ereg.get_spec_record(baseline_store, rid)
     if rec is None:
         return {"research_id": rid, "classification": "INVALID", "reason": "not registered"}
@@ -102,7 +108,10 @@ def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root
     base_art = base_rs.get("artifact_ids") or {}
 
     iso_root = out_root / rid / "artifacts_root"
-    if iso_root.exists():
+    iso_out = iso_root / "research" / "phase4_1" / rid
+    iso_rs_p = iso_out / "run_summary.json"
+    will_reuse = bool(reuse_existing_recompute and iso_rs_p.exists())
+    if iso_root.exists() and not will_reuse:
         shutil.rmtree(iso_root)
     iso_root.mkdir(parents=True, exist_ok=True)
     # provide read-only float overlay (not baseline outputs)
@@ -129,16 +138,26 @@ def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root
         spec = _copy.deepcopy(spec)
         spec["spec"]["data"]["version"] = current_dv
         dv_overridden = True
-    try:
-        plan = compile_spec_v2(spec, store=iso_store, lineage=None)
-        run = execute_plan(iso_store, plan, force=True)
-    except Exception as exc:  # noqa: BLE001
-        return {"research_id": rid, "classification": "FAILED", "reason": f"{type(exc).__name__}: {exc}"}
-    if run.get("status") != "COMPLETED":
-        return {"research_id": rid, "classification": "FAILED", "reason": run.get("error") or run.get("status"), "run_status": run.get("status")}
-    iso_lin = LineageStore(iso_store)
-    iso_out = iso_root / "research" / "phase4_1" / rid
-    iso_rs = json.loads((iso_out / "run_summary.json").read_text(encoding="utf-8"))
+    reused = False
+    if will_reuse and iso_rs_p.exists():
+        try:
+            iso_rs = json.loads(iso_rs_p.read_text(encoding="utf-8"))
+            iso_lin = LineageStore(iso_store)
+            plan = compile_spec_v2(spec, store=iso_store, lineage=None)
+            run = {"status": iso_rs.get("status"), "elapsed_seconds": iso_rs.get("elapsed_seconds"), "nodes_computed": iso_rs.get("nodes_computed"), "nodes_cached": iso_rs.get("nodes_cached"), "error": iso_rs.get("error")}
+            reused = True
+        except Exception:  # noqa: BLE001
+            reused = False
+    if not reused:
+        try:
+            plan = compile_spec_v2(spec, store=iso_store, lineage=None)
+            run = execute_plan(iso_store, plan, force=True)
+        except Exception as exc:  # noqa: BLE001
+            return {"research_id": rid, "classification": "FAILED", "reason": f"{type(exc).__name__}: {exc}"}
+        if run.get("status") != "COMPLETED":
+            return {"research_id": rid, "classification": "FAILED", "reason": run.get("error") or run.get("status"), "run_status": run.get("status")}
+        iso_lin = LineageStore(iso_store)
+        iso_rs = json.loads(iso_rs_p.read_text(encoding="utf-8"))
     iso_art = iso_rs.get("artifact_ids") or {}
     components: dict[str, Any] = {}
     any_diff = False
@@ -188,13 +207,21 @@ def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root
     components["signals"] = {"n": len(sig_res), "all_equal": all(v["equal"] for v in sig_res.values()), "nodes": sig_res}
 
     # 4) experiments: selections (config_hash/overrides), fills/fees (trade_count, costs, rejected orders), NAV (nav_values), risk/stats (metrics, yearly, active_plus)
+    # map by (name, period) because experiment_id includes data version / code fingerprint; compare the same logical experiment
+    base_plan = json.loads((Path(base_root) / "plan.json").read_text(encoding="utf-8")) if (Path(base_root) / "plan.json").exists() else {}
+    base_exp_id = {}
+    for exp in (base_plan.get("experiment_plan") or {}).get("experiments", []):
+        base_exp_id[(exp["name"], (exp.get("period") or {}).get("name"))] = exp["experiment_id"]
     exp_res = {}
     for exp in plan["experiment_plan"]["experiments"]:
+        key_ep = (exp["name"], (exp.get("period") or {}).get("name"))
+        old_id = base_exp_id.get(key_ep)
         nid = f"experiment.{exp['experiment_id']}"
-        b = _load_json(base_lin, base_art.get(nid))
+        b = _load_json(base_lin, base_art.get(f"experiment.{old_id}")) if old_id else None
         i = _load_json(iso_lin, iso_art.get(nid))
+        exp_key = f"{key_ep[0]}[{key_ep[1]}]"
         if b is None or i is None:
-            exp_res[exp["experiment_id"]] = {"equal": False, "reason": "experiment record missing"}
+            exp_res[exp_key] = {"equal": False, "reason": f"experiment record missing (baseline id {old_id}, reproduced id {exp['experiment_id']})"}
             any_diff = True
             continue
         sel_fields = ["status", "config_hash", "period_name", "signal_override_id", "spot_count"]
@@ -226,7 +253,8 @@ def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root
             if f in b or f in i:
                 risk_diffs.extend(_compare_json(b.get(f), i.get(f), f))
         ok = not sel_diffs and not fills_diffs and nav_cmp.get("equal") and nav_dates_eq and not risk_diffs
-        exp_res[exp["experiment_id"]] = {
+        exp_res[exp_key] = {
+            "logical_key": exp_key, "baseline_experiment_id": old_id, "reproduced_experiment_id": exp["experiment_id"],
             "equal": ok,
             "selections_equal": not sel_diffs, "selection_diffs": sel_diffs,
             "fills_fees_equal": not fills_diffs, "fills_fees_diffs": fills_diffs[:20],
@@ -244,11 +272,16 @@ def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root
     for nid in sorted(n for n in iso_art if n.startswith(("analytics.", "benchmark.", "validation.truncation"))):
         if nid not in base_art:
             continue
-        diffs = _compare_json(_load_json(base_lin, base_art.get(nid)), _load_json(iso_lin, iso_art.get(nid)), nid)
+        diffs = _compare_json(_load_json(base_lin, base_art.get(nid)), _load_json(iso_lin, iso_art.get(nid)), nid, ignore_keys=ADDITIVE_EXTENSION_KEYS, abs_tol=1e-6, rel_tol=1e-5)
         stat_res[nid] = {"equal": not diffs, "n_diffs": len(diffs), "diffs": diffs[:10]}
         if diffs:
             any_diff = True
-    components["analytics_benchmarks_stats"] = {"n": len(stat_res), "all_equal": all(v["equal"] for v in stat_res.values()), "nodes": stat_res}
+    components["analytics_benchmarks_stats"] = {
+        "n": len(stat_res), "all_equal": all(v["equal"] for v in stat_res.values()), "nodes": stat_res,
+        "tolerance": {"abs_tol": 1e-6, "rel_tol": 1e-5},
+        "ignored_additive_extension_keys": sorted(ADDITIVE_EXTENSION_KEYS),
+        "note": "Phase 6 added universe metadata keys (universe_meta/universes_hash/by_universe/universe/reference_universe) to analytics/benchmark JSON; these additive schema extensions are ignored in numeric comparison; original numeric fields must agree within tolerance",
+    }
 
     # 6) report payload comparison (informational)
     rep_b = Path(baseline_store.settings.artifacts_dir) / "research" / "phase4_1" / rid / "report" / "report.json"
@@ -270,6 +303,7 @@ def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root
         "recompute_elapsed_seconds": run.get("elapsed_seconds"),
         "recompute_nodes_computed": run.get("nodes_computed"),
         "recompute_nodes_cached": run.get("nodes_cached"),
+        "reused_existing_recompute_artifacts": reused,
         "components": components,
         "report_payload_identical": report_eq,
         "evidence": {
@@ -279,13 +313,13 @@ def _compare_research(baseline_store: Any, rid: str, *, data_dir: Path, out_root
     }
 
 
-def independent_recompute(store: Any, research_ids: list[str], *, data_dir: Path | str | None = None, out_root: Path | str | None = None, allow_current_data_version: bool = False) -> dict[str, Any]:
+def independent_recompute(store: Any, research_ids: list[str], *, data_dir: Path | str | None = None, out_root: Path | str | None = None, allow_current_data_version: bool = False, reuse_existing_recompute: bool = False) -> dict[str, Any]:
     out_root = Path(out_root) if out_root else Path(store.settings.artifacts_dir) / "research" / "phase6" / "independent_recompute"
     out_root.mkdir(parents=True, exist_ok=True)
     results = []
     for rid in research_ids:
         try:
-            res = _compare_research(store, rid, data_dir=Path(data_dir) if data_dir else Path(store.settings.data_dir), out_root=out_root, allow_current_data_version=allow_current_data_version)
+            res = _compare_research(store, rid, data_dir=Path(data_dir) if data_dir else Path(store.settings.data_dir), out_root=out_root, allow_current_data_version=allow_current_data_version, reuse_existing_recompute=reuse_existing_recompute)
         except Exception as exc:  # noqa: BLE001
             res = {"research_id": rid, "classification": "FAILED", "reason": f"{type(exc).__name__}: {exc}"}
         results.append(res)

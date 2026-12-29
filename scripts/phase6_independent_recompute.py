@@ -17,12 +17,13 @@ def main() -> None:
     ap.add_argument("--ids", default="research_003_low_volatility,research_006_reversal_momentum")
     ap.add_argument("--out-root", default="")
     ap.add_argument("--allow-current-data-version", action="store_true")
+    ap.add_argument("--reuse-existing-recompute", action="store_true", help="Reuse already-executed isolated recompute artifacts when re-classifying/comparing (still independent recompute, not cache verification).")
     args = ap.parse_args()
     store = DataStore(Settings())
     store.init()
     ids = [x.strip() for x in args.ids.split(",") if x.strip()]
     out_root = Path(args.out_root) if args.out_root else None
-    res = independent_recompute(store, ids, out_root=out_root, allow_current_data_version=args.allow_current_data_version)
+    res = independent_recompute(store, ids, out_root=out_root, allow_current_data_version=args.allow_current_data_version, reuse_existing_recompute=args.reuse_existing_recompute)
     res["generated_at"] = now_iso()
     p = Path(res["summary_path"])
     p.write_text(json.dumps(res, ensure_ascii=False, indent=2, sort_keys=True, default=str), encoding="utf-8")

@@ -229,11 +229,13 @@ def register_from_research(store: Any, research_id: str, *, alpha_id: str | None
     ev = ledger.list_events(store, research_id=research_id, limit=1000)
     trial_count = len([e for e in ev if e["kind"] in ("run", "parameter_tried", "direction_tried")])
     status = "RESEARCHED"
-    acc = report.get("acceptance") or {}
+    acc = report.get("acceptance") or ((report.get("statistical_significance") or {}).get("acceptance_criteria")) or {}
     if acc.get("status") == "MET":
         status = "RESEARCHED"
+    elif int(acc.get("n_rejection_triggered") or 0) > 0 or acc.get("status") == "REJECTED":
+        status = "REJECTED"
     elif acc.get("status") == "NOT_MET":
-        status = "REJECTED" if (m.get("quality_gate") or {}).get("failed_checks") else "INCONCLUSIVE"
+        status = "INCONCLUSIVE"
     payload = {
         "name": report.get("title") or research_id,
         "formula": m.get("formula"),
