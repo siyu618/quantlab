@@ -42,7 +42,7 @@ def _study_summaries(store: Any) -> list[dict[str, Any]]:
     """Phase 6 first-round/autonomous study docs/artifacts summaries if present."""
     root = common.artifacts_dir(store)
     for name in ("studies_summary.json", "phase6_studies_summary.json"):
-        d = _safe_load(root / name)
+        d = _safe_load(root / name) or _safe_load(common.root_path(store) / name)
         if isinstance(d, dict):
             if isinstance(d.get("studies"), list):
                 return d["studies"]
@@ -108,8 +108,23 @@ def _collect(store: Any) -> dict[str, Any]:
         peak_mem = max(peak_mem, float(d.get("peak_memory_mb") or 0.0))
     cache_hit_rate = nodes_cached / (nodes_cached + nodes_computed) if (nodes_cached + nodes_computed) else None
     delist = _safe_load(common.artifacts_dir(store) / "delisting_audit.json") or {}
+    p6_runs = []
+    p4_root = Path(store.settings.artifacts_dir) / "research" / "phase4_1"
+    if p4_root.exists():
+        for f in sorted(p4_root.glob("phase6_*/run_summary.json")):
+            d = _safe_load(f) or {}
+            if d.get("status") == "COMPLETED":
+                p6_runs.append(d)
+    phase6_execution = {
+        "n_study_configs": len(p6_runs),
+        "n_experiments": int(sum(int(d.get("n_experiments") or 0) for d in p6_runs)),
+        "elapsed_seconds": round(sum(float(d.get("elapsed_seconds") or 0.0) for d in p6_runs), 2),
+        "peak_memory_mb": round(max([float(d.get("peak_memory_mb") or 0.0) for d in p6_runs] or [0.0]), 2),
+        "n_research_reports": len(run_metrics),
+    }
     return {
         "generated_at": common.now(),
+        "phase6_execution": phase6_execution,
         "gaps": gap_list, "hypotheses": hyps, "jobs": jobs, "reviews": reviews,
         "alphas": alphas, "factor_candidates": candidates, "ledger": led, "forward": fwd,
         "leaderboard": lb, "correlations": corr, "clusters": clusters, "studies": studies,
@@ -244,7 +259,8 @@ def research_digest(store: Any, *, out_dir: Path | str | None = None) -> dict[st
     jobs = data["jobs"]
     events = ledger.list_events(store, limit=5000)
     todays = [e for e in events if str(e.get("ts") or "").startswith(today)]
-    n_experiments = sum(int(j.get("experiments_used") or 0) for j in jobs if j["status"] == "COMPLETED")
+    p6x = data.get("phase6_execution") or {}
+    n_experiments = int(p6x.get("n_experiments") or 0) + sum(int(j.get("experiments_used") or 0) for j in jobs if j["status"] == "COMPLETED")
     completed_runs = [e for e in events if e["kind"] == "run" and e["status"] == "completed"]
     rejected = [h for h in hyps if h["status"] == "REJECTED"]
     observing = [h for h in hyps if h["status"] in ("REGISTERED", "QUEUED", "RUNNING", "INCONCLUSIVE", "CRITICIZED")]
@@ -254,10 +270,10 @@ def research_digest(store: Any, *, out_dir: Path | str | None = None) -> dict[st
     res = data["resources"]
     fwd = data["forward"]
     answers = [
-        {"question": DIGEST_QUESTIONS[0], "answer": f"日期 {today}: 今日 ledger 事件 {len(todays)} 条；已登记研究 {len(data['research_reports'])} 个报告 / {len(data['studies'])} 个 Phase 6 研究摘要；完成队列实验 {n_experiments} 次；完成 run 事件 {len(completed_runs)} 条。", "evidence": {"events_today": len(todays), "completed_runs": len(completed_runs), "n_experiments": n_experiments}},
+        {"question": DIGEST_QUESTIONS[0], "answer": f"日期 {today}: 今日 ledger 事件 {len(todays)} 条；Phase 6 已执行研究配置 {p6x.get('n_study_configs', 0)} 个（引擎累计 {p6x.get('elapsed_seconds', 0)} s），研究摘要 {len(data['studies'])} 个 / 报告 {len(data['research_reports'])} 个；独立实验配置 {n_experiments} 个；完成 run 事件 {len(completed_runs)} 条。", "evidence": {"events_today": len(todays), "completed_runs": len(completed_runs), "n_experiments": n_experiments, "phase6_execution": p6x}},
         {"question": DIGEST_QUESTIONS[1], "answer": f"Research Gap Miner 当前记录 {len(gaps)} 条有证据缺口（{len([g for g in gaps if g['status']=='OPEN'])} OPEN）；类型分布 {_count_by(gaps, 'gap_type')}。", "evidence": {"gap_ids": [g["gap_id"] for g in gaps[:10]], "by_type": _count_by(gaps, "gap_type")}},
         {"question": DIGEST_QUESTIONS[2], "answer": f"共提出 {len(hyps)} 个假设施例（含历史版本）；其中 AGENT_PROPOSED {len([h for h in hyps if h.get('source')=='AGENT_PROPOSED'])}、PAPER_DERIVED {len([h for h in hyps if h.get('source')=='PAPER_DERIVED'])}；状态分布 {_count_by(hyps, 'status')}。", "evidence": {"hypothesis_ids": [h["hypothesis_id"] for h in hyps]}},
-        {"question": DIGEST_QUESTIONS[3], "answer": f"实际完成实验 {n_experiments}（队列 experiments_used 合计）；研究报告 headline 数 {len(data['research_reports'])}；未运行/失败项保留在报告与队列历史中。", "evidence": {"n_experiments": n_experiments, "jobs": _count_by(jobs, "status")}},
+        {"question": DIGEST_QUESTIONS[3], "answer": f"实际完成独立 backtest 实验配置 {n_experiments} 个（Phase 6 研究配置 {p6x.get('n_study_configs', 0)} 个；引擎累计 {p6x.get('elapsed_seconds', 0)} s）；研究报告 headline 数 {len(data['research_reports'])}；未运行/失败项保留在报告与队列历史中。", "evidence": {"n_experiments": n_experiments, "jobs": _count_by(jobs, "status"), "phase6_execution": p6x}},
         {"question": DIGEST_QUESTIONS[4], "answer": f"被否定假设 {len(rejected)} 个：" + "; ".join(str(h.get("title")) for h in rejected[:5]) if rejected else "当前没有被标记 REJECTED 的假设；否定性结果另见 alpha rejected / failed_experiments 报告。", "evidence": {"rejected": [{"hypothesis_id": h["hypothesis_id"], "title": h.get("title")} for h in rejected]}},
         {"question": DIGEST_QUESTIONS[5], "answer": f"值得继续观察（已注册/排队/运行/不确定）假设 {len(observing)} 个：" + "; ".join(str(h.get("title")) for h in observing[:5]) if observing else "暂无已注册待观察假设；需要独立 Agent 提出并预注册。", "evidence": {"observing": [{"hypothesis_id": h["hypothesis_id"], "status": h["status"]} for h in observing]}},
         {"question": DIGEST_QUESTIONS[6], "answer": f"因子重复证据：REDUNDANT_FACTOR gaps {len(dup_gaps)} 条；因子簇 {len(data['clusters'])} 个：{data['clusters']}；因子生成候选 {len(data['factor_candidates'])} 个（未删除任何有差异记录）。", "evidence": {"redundant_gap_ids": [g["gap_id"] for g in dup_gaps], "clusters": data["clusters"]}},

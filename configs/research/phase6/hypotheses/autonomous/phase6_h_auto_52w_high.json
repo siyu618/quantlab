@@ -1,0 +1,133 @@
+{
+  "acceptance_criteria": [
+    {
+      "description": "Primary: 52-week-high proximity positive RankIC HAC t >= 2 full.",
+      "metric": "analytics.dist52.ic.rank_ic.hac_t",
+      "op": ">=",
+      "period": "full",
+      "value": 2.0
+    },
+    {
+      "description": "Primary: incremental proximity after momentum/reversal/size/liquidity/vol/industry HAC t >= 2 full.",
+      "metric": "analytics.dist52_resid_all.ic.rank_ic.hac_t",
+      "op": ">=",
+      "period": "full",
+      "value": 2.0
+    }
+  ],
+  "alternative_explanations": [
+    "size / market-cap exposure",
+    "liquidity / traded-amount exposure",
+    "short-term reversal overlap",
+    "total or idiosyncratic volatility exposure",
+    "industry concentration",
+    "market-state timing / common time-series regime",
+    "delisting / ST / suspension data artifacts"
+  ],
+  "compute_budget": {
+    "max_memory_gb": 24,
+    "max_runtime_minutes": 20
+  },
+  "dependencies": [],
+  "economic_rationale": "Anchoring (George-Hwang 2004): investors underreact when prices approach prior 52-week highs because the high is a salient reference point; stocks near highs continue to outperform while far-from-high stocks suffer anchoring-driven pessimism. Distinct from 20-day reversal (short-term overreaction) and 12-month momentum (linear past return) because the mechanism is a non-linear reference-point distance rather than past return magnitude.",
+  "expected_direction": "POSITIVE",
+  "experiment_budget": {
+    "max_configs": 10,
+    "max_experiments": 10
+  },
+  "factor_definitions": [
+    {
+      "expr": "divide(close, rolling_max(close, 250))",
+      "name": "dist52"
+    },
+    {
+      "expr": "pct_change(close, 250)",
+      "name": "ret250"
+    },
+    {
+      "expr": "negate(pct_change(close, 20))",
+      "name": "rev20"
+    },
+    {
+      "expr": "rolling_std(daily_return, 20)",
+      "name": "vol20"
+    },
+    {
+      "expr": "rolling_mean(amount, 20)",
+      "name": "amt20"
+    },
+    {
+      "expr": "neutralize(dist52, [ret250, rev20, log_market_cap, vol20, amt20], include_industry=true)",
+      "name": "dist52_resid_all"
+    }
+  ],
+  "falsification_conditions": [
+    "if dist52 full RankIC HAC t < 2, the anchoring-proximity hypothesis is falsified",
+    "if dist52_resid_all aligned HAC t < 2, incremental anchoring beyond 12m momentum and 20d reversal is falsified",
+    "if near-high top30 underperforms EW and matched random after costs, tradability claim is falsified"
+  ],
+  "hypothesis": "H1: dist52 = close / rolling_max(close,250) has positive weekly RankIC (HAC t >= 2) over 2016-2025; H2: the relation survives neutralization on 250-day return, 20-day reversal, size, liquidity, volatility and industry; H3: a long near-52w-high top30 weekly portfolio is not explained by EW or matched random.",
+  "hypothesis_id": "phase6_h_auto_52w_high",
+  "multiple_testing_family": "phase6_round2_autonomous_52w_high",
+  "novelty": "high",
+  "null_hypothesis": "H0: proximity to 52-week high has zero incremental RankIC after 20-day reversal, 250-day momentum, size, liquidity, volatility and industry controls.",
+  "parent_hypothesis": null,
+  "predicted_behavior": "analytics.dist52.ic.rank_ic.hac_t >= 2 full; analytics.dist52_resid_all.ic.rank_ic.hac_t >= 2 full; near-high top30 portfolio Sharpe > 0 or beats EW/matched random",
+  "primary_metric": "analytics.dist52.ic.rank_ic.hac_t and analytics.dist52_resid_all.ic.rank_ic.hac_t",
+  "question": "Does proximity of price to its trailing 252-day high positively predict subsequent cross-sectional returns in A-shares and survive controls for 20-day reversal, 250-day momentum, size, liquidity, volatility and industry?",
+  "rejection_criteria": [
+    {
+      "description": "Reject proximity claim if aligned HAC t < 2.",
+      "metric": "analytics.dist52.ic.rank_ic.hac_t",
+      "op": "<",
+      "period": "aligned",
+      "value": 2.0
+    },
+    {
+      "description": "Reject incremental claim if aligned residual HAC t < 2.",
+      "metric": "analytics.dist52_resid_all.ic.rank_ic.hac_t",
+      "op": "<",
+      "period": "aligned",
+      "value": 2.0
+    }
+  ],
+  "required_controls": [
+    "ret250",
+    "rev20",
+    "log_market_cap",
+    "vol20",
+    "amt20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "research_gap_ids": [
+    "gap_8dd4c8796f1f",
+    "gap_0465c87825f0",
+    "gap_5ba68030437e"
+  ],
+  "secondary_metrics": [
+    "dist52 residualized on rev20 only",
+    "dist52 industry-neutral",
+    "12-month momentum ret250 control",
+    "quantile monotonicity",
+    "turnover/cost",
+    "matched random"
+  ],
+  "similarity_to_existing": [
+    "Distinct from phase6_h_a_reversal_tail (20-day reversal bands), phase6_h_b_max_reversal (MAX) and paper_001_jt1993 linear momentum; non-linear distance to 252-day high is a reference-point construct."
+  ],
+  "source": "PAPER_DERIVED",
+  "statistical_method": "weekly cross-sectional Spearman RankIC with Newey-West HAC lag 4; block bootstrap; permutation test; BH-FDR across feature family; quantile analysis; neutralized residuals",
+  "status": "DRAFT",
+  "title": "52-week-high proximity (anchoring underreaction) predicts returns incrementally to short-term reversal and 12-month momentum"
+}

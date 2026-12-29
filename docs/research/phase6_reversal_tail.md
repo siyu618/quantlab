@@ -1,6 +1,6 @@
 # Phase 6 Study A — Reversal Effective Region & Tail Decomposition
 
-- **Research id**: `phase6_a_reversal_tail` · **Config**: `configs/research/phase6/A_reversal_tail.yaml` · **Hypothesis**: `None`
+- **Research id**: `phase6_a_reversal_tail` · **Config**: `configs/research/phase6/A_reversal_tail.yaml` · **Hypothesis**: `phase6_h_a_reversal_tail`
 - **Stage**: EXPLORATORY (2016–2025 view history; not pristine OOS; true prospective separate)
 - **Data version**: `dv_c2545e79e4dc` · **Plan hash**: `03115f912a462b2b` · **Spec hash**: `eac5c3e11a5bb140`
 - **Configs executed**: 24 · **Elapsed**: 278.6 s · **Status**: COMPLETED
@@ -84,6 +84,10 @@
 | industry_neutral_top30 | -0.593 | 0.069 | 0.079 | 0.607 | -31359.8 | 0.040 | 0.470 | 0.054 | -89.25% | None | 0.533 |
 | liquidity_neutral_top30 | -0.551 | 0.060 | 0.069 | 0.606 | -24512.0 | 0.030 | 0.494 | 0.053 | -76.97% | None | 0.490 |
 | cap_industry_liquidity_neutral_top30 | -0.534 | 0.063 | 0.082 | 0.669 | -26935.4 | 0.030 | 0.522 | 0.048 | -84.33% | None | 0.522 |
+
+## Pre-registration sign/path caveat
+
+The registered v1 acceptance criterion for `analytics.rev20.ic.rank_ic.hac_t` was written as `<= -2.0` while the economic narrative H1 says reversal tail failure; observed rev20 RankIC is **+0.0516 (HAC t +7.78)** (losers on average outperform, consistent with short reversal), so the pre-registered metric criterion is NOT_MET/REJECTED because of the sign convention error. We did not alter the registered hypothesis after seeing results; secondary interpretation: extreme Top30 still loses -87.14% despite positive broad RankIC, middle band 1-5% loses -27.16% full / +9.78% aligned, all bands generally underperform EW. `band_1_5` Sharpe criterion >0 full failed (-0.026; aligned +0.177).
 
 ## Interpretation boundary
 

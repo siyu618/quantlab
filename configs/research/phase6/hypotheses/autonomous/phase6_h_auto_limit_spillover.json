@@ -1,0 +1,95 @@
+{
+  "acceptance_criteria": [
+    {
+      "description": "Primary (not runnable in round 2): limit-up hit frequency positive RankIC HAC t >= 2 full.",
+      "metric": "analytics.limit_up_count20.ic.rank_ic.hac_t",
+      "op": ">=",
+      "period": "full",
+      "value": 2.0
+    }
+  ],
+  "alternative_explanations": [
+    "size / market-cap exposure",
+    "liquidity / traded-amount exposure",
+    "short-term reversal overlap",
+    "total or idiosyncratic volatility exposure",
+    "industry concentration",
+    "market-state timing / common time-series regime",
+    "delisting / ST / suspension data artifacts"
+  ],
+  "compute_budget": {
+    "max_memory_gb": 24,
+    "max_runtime_minutes": 10
+  },
+  "dependencies": [],
+  "economic_rationale": "A-share daily price limits create truncated trading and magnet effects; limit-up hits attract retail attention and can continue (sealed-board premium) while limit-down hits trap liquidity and predict distress. This is distinct from MAX (Study B) because limit hits reflect exchange-rule constraints and queue priority, not free price maxima. Historical limit prices/status are unavailable before the recent retention window (gap_2a7c39872544), so event identification requires unavailable limit-price data; a fixed return-threshold proxy would confound ST/board rules and is not a faithful implementation.",
+  "expected_direction": "TWO_SIDED",
+  "experiment_budget": {
+    "max_configs": 6,
+    "max_experiments": 6
+  },
+  "factor_definitions": [
+    {
+      "expr": "UNSUPPORTED_CAPABILITY: no historical limit-price/status field; requires PIT limit-price/trading-status operator",
+      "name": "limit_up_count20"
+    }
+  ],
+  "falsification_conditions": [
+    "if an implementable limit-event feature shows aligned HAC t < 2, the continuation/distress claim is falsified",
+    "if historical limit data remains unavailable, the hypothesis is untestable without a confounded proxy"
+  ],
+  "hypothesis": "H1: limit-up hit frequency predicts continuation (positive RankIC); H2: limit-down hit frequency predicts negative returns/distress; H3: the effect survives MAX, reversal, size and industry. NOT_RUN: historical limit price/status data unavailable.",
+  "hypothesis_id": "phase6_h_auto_limit_spillover",
+  "multiple_testing_family": "phase6_round2_autonomous_limit_spillover",
+  "novelty": "high",
+  "null_hypothesis": "H0: limit-hit events have no incremental predictive power after MAX, reversal, size and industry.",
+  "parent_hypothesis": null,
+  "predicted_behavior": "NOT_RUN: expected analytics.limit_up_count20.ic.rank_ic.hac_t >= 2 full if historical limit data available.",
+  "primary_metric": "analytics.limit_up_count20.ic.rank_ic.hac_t",
+  "question": "Do stocks hitting daily price limits (limit-up sealed board versus limit-down) exhibit continuation or reversal, and does limit-hit lottery demand predict cross-sectional returns?",
+  "rejection_criteria": [
+    {
+      "description": "Reject limit-hit continuation claim if aligned HAC t < 2.",
+      "metric": "analytics.limit_up_count20.ic.rank_ic.hac_t",
+      "op": "<",
+      "period": "aligned",
+      "value": 2.0
+    }
+  ],
+  "required_controls": [
+    "max21",
+    "rev20",
+    "log_market_cap",
+    "amt20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "research_gap_ids": [
+    "gap_2a7c39872544",
+    "gap_9994db69003c"
+  ],
+  "secondary_metrics": [
+    "limit-down frequency",
+    "sealed-board next-day open",
+    "MAX control",
+    "reversal control",
+    "quantile monotonicity"
+  ],
+  "similarity_to_existing": [
+    "Distinct from phase6_h_b_max_reversal (free daily maximum) and phase6_h_a_reversal_tail; uses exchange price-limit events."
+  ],
+  "source": "ECONOMIC_INTUITION",
+  "statistical_method": "weekly cross-sectional Spearman RankIC with Newey-West HAC lag 4; block bootstrap; permutation test; BH-FDR across feature family; quantile analysis; neutralized residuals",
+  "status": "DRAFT",
+  "title": "Limit-up/limit-down continuation and lottery spillover: price-limit hit status predicts subsequent returns"
+}

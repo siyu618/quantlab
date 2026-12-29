@@ -1,0 +1,127 @@
+{
+  "acceptance_criteria": [
+    {
+      "description": "Primary: volatility expansion predicts lower returns HAC t <= -2 full.",
+      "metric": "analytics.vol_shock.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    },
+    {
+      "description": "Primary: incremental volatility shock after controls HAC t <= -2 full.",
+      "metric": "analytics.vol_shock_resid.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    }
+  ],
+  "alternative_explanations": [
+    "size / market-cap exposure",
+    "liquidity / traded-amount exposure",
+    "short-term reversal overlap",
+    "total or idiosyncratic volatility exposure",
+    "industry concentration",
+    "market-state timing / common time-series regime",
+    "delisting / ST / suspension data artifacts"
+  ],
+  "compute_budget": {
+    "max_memory_gb": 24,
+    "max_runtime_minutes": 20
+  },
+  "dependencies": [],
+  "economic_rationale": "Uncertainty shocks and attention-driven selling: a sudden volatility expansion relative to the stock's own baseline signals information arrival or overreaction and predicts short-term underperformance (volatility-of-volatility and uncertainty resolution). Static volatility level (Study C) and signed semivariance asymmetry (blind test) are different constructs; volatility change is a dynamic shock measure.",
+  "expected_direction": "NEGATIVE",
+  "experiment_budget": {
+    "max_configs": 10,
+    "max_experiments": 10
+  },
+  "factor_definitions": [
+    {
+      "expr": "divide(rolling_std(daily_return, 5), rolling_std(daily_return, 60))",
+      "name": "vol_shock"
+    },
+    {
+      "expr": "rolling_std(daily_return, 60)",
+      "name": "vol60"
+    },
+    {
+      "expr": "rolling_max(daily_return, 21)",
+      "name": "max21"
+    },
+    {
+      "expr": "negate(pct_change(close, 20))",
+      "name": "rev20"
+    },
+    {
+      "expr": "rolling_mean(amount, 20)",
+      "name": "amt20"
+    }
+  ],
+  "falsification_conditions": [
+    "if vol_shock full HAC t > -2, volatility-shock hypothesis is falsified",
+    "if vol_shock_resid aligned HAC t > -2, incremental effect beyond volatility level is falsified"
+  ],
+  "hypothesis": "H1: vol_shock = vol5/vol60 negative RankIC HAC t <= -2; H2: incremental to vol60, MAX, rev20, size, amount and industry; H3: low-vol-shock top30 does not underperform EW/matched random.",
+  "hypothesis_id": "phase6_h_auto_vol_shock",
+  "multiple_testing_family": "phase6_round2_autonomous_vol_shock",
+  "novelty": "high",
+  "null_hypothesis": "H0: volatility shock has no incremental RankIC after volatility level, MAX, reversal and controls.",
+  "parent_hypothesis": null,
+  "predicted_behavior": "analytics.vol_shock.ic.rank_ic.hac_t <= -2 full; analytics.vol_shock_resid.ic.rank_ic.hac_t <= -2 full",
+  "primary_metric": "analytics.vol_shock.ic.rank_ic.hac_t and analytics.vol_shock_resid.ic.rank_ic.hac_t",
+  "question": "Does a recent increase in volatility relative to its own long-run baseline (volatility shock) predict lower future returns beyond the static low-volatility level of Study C?",
+  "rejection_criteria": [
+    {
+      "description": "Reject volatility-shock claim if aligned HAC t > -2.",
+      "metric": "analytics.vol_shock.ic.rank_ic.hac_t",
+      "op": ">",
+      "period": "aligned",
+      "value": -2.0
+    },
+    {
+      "description": "Reject incremental claim if aligned residual HAC t > -2.",
+      "metric": "analytics.vol_shock_resid.ic.rank_ic.hac_t",
+      "op": ">",
+      "period": "aligned",
+      "value": -2.0
+    }
+  ],
+  "required_controls": [
+    "vol60",
+    "max21",
+    "rev20",
+    "log_market_cap",
+    "amt20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "research_gap_ids": [
+    "gap_92031d052ed7",
+    "gap_e181f791cbf6"
+  ],
+  "secondary_metrics": [
+    "vol5/vol60",
+    "vol20/vol120",
+    "residualized variants",
+    "low-vol control",
+    "turnover/cost",
+    "matched random"
+  ],
+  "similarity_to_existing": [
+    "Distinct from phase6_h_c_volatility (static total vol vs IVOL) and blind_test_vol_asymmetry (signed semivariance); tests volatility change/expansion."
+  ],
+  "source": "ECONOMIC_INTUITION",
+  "statistical_method": "weekly cross-sectional Spearman RankIC with Newey-West HAC lag 4; block bootstrap; permutation test; BH-FDR across feature family; quantile analysis; neutralized residuals",
+  "status": "DRAFT",
+  "title": "Volatility shock (short-term versus long-term volatility expansion) predicts negative returns beyond volatility level"
+}

@@ -1,0 +1,145 @@
+{
+  "acceptance_criteria": [
+    {
+      "description": "Primary: high turnover rate predicts lower returns HAC t <= -2 full.",
+      "metric": "analytics.turnover20.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    },
+    {
+      "description": "Primary: turnover acceleration negative RankIC HAC t <= -2 full.",
+      "metric": "analytics.turnover_shock.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    },
+    {
+      "description": "Primary: incremental residual turnover shock HAC t <= -2 full.",
+      "metric": "analytics.turnover_shock_resid.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    }
+  ],
+  "alternative_explanations": [
+    "size / market-cap exposure",
+    "liquidity / traded-amount exposure",
+    "short-term reversal overlap",
+    "total or idiosyncratic volatility exposure",
+    "industry concentration",
+    "market-state timing / common time-series regime",
+    "delisting / ST / suspension data artifacts"
+  ],
+  "compute_budget": {
+    "max_memory_gb": 24,
+    "max_runtime_minutes": 20
+  },
+  "dependencies": [],
+  "economic_rationale": "Turnover rate (shares traded / float shares) measures disagreement and speculative attention rather than raw size-linked traded amount. A short-term acceleration in turnover relative to its own 60-day baseline proxies retail overconfidence/attention crowding (Baker-Stein; Statman-Thorley-Viskanta). Low-amount/Amihud measures are size/liquidity levels; abnormal turnover can vary within size groups and should predict lower forward returns if speculative demand mean-reverts.",
+  "expected_direction": "NEGATIVE",
+  "experiment_budget": {
+    "max_configs": 10,
+    "max_experiments": 10
+  },
+  "factor_definitions": [
+    {
+      "expr": "rolling_mean(turnover_rate_pct, 20)",
+      "name": "turnover20"
+    },
+    {
+      "expr": "divide(rolling_mean(turnover_rate_pct, 5), rolling_mean(turnover_rate_pct, 60))",
+      "name": "turnover_shock"
+    },
+    {
+      "expr": "rolling_mean(amount, 20)",
+      "name": "low_amt"
+    },
+    {
+      "expr": "rolling_mean(divide(abs(daily_return), amount), 20)",
+      "name": "amihud20"
+    },
+    {
+      "expr": "rolling_std(daily_return, 20)",
+      "name": "vol20"
+    },
+    {
+      "expr": "rolling_max(daily_return, 21)",
+      "name": "max21"
+    },
+    {
+      "expr": "neutralize(turnover_shock, [low_amt, amihud20, log_market_cap, vol20, max21], include_industry=true)",
+      "name": "turnover_shock_resid"
+    }
+  ],
+  "falsification_conditions": [
+    "if turnover20 or turnover_shock full RankIC HAC t > -2, turnover negative-predictability is falsified",
+    "if turnover_shock_resid aligned HAC t > -2, incremental turnover shock beyond amount/size/illiquidity is falsified",
+    "if long-low-turnover top30 does not beat EW/matched random after costs, tradability claim is falsified"
+  ],
+  "hypothesis": "H1: turnover20 negative RankIC (high turnover -> lower forward returns) HAC t <= -2; H2: turnover_shock = turnover5 / turnover60 negative RankIC HAC t <= -2; H3: turnover_shock residualized on low_amt, Amihud, size, volatility and industry retains negative HAC t <= -2.",
+  "hypothesis_id": "phase6_h_auto_turnover_shock",
+  "multiple_testing_family": "phase6_round2_autonomous_turnover_shock",
+  "novelty": "high",
+  "null_hypothesis": "H0: turnover level and turnover acceleration have no incremental negative RankIC after amount, illiquidity, size, volatility and industry controls.",
+  "parent_hypothesis": null,
+  "predicted_behavior": "analytics.turnover20.ic.rank_ic.hac_t <= -2 full; analytics.turnover_shock.ic.rank_ic.hac_t <= -2 full; analytics.turnover_shock_resid.ic.rank_ic.hac_t <= -2 full; long low-turnover-shock top30 better than EW/matched random",
+  "primary_metric": "analytics.turnover_shock_resid.ic.rank_ic.hac_t and analytics.turnover20.ic.rank_ic.hac_t",
+  "question": "Does turnover rate normalized by shares and its short-vs-long acceleration predict negative forward returns after controlling for traded amount level, Amihud illiquidity, size, volatility and industry?",
+  "rejection_criteria": [
+    {
+      "description": "Reject incremental turnover-shock claim if aligned HAC t > -2.",
+      "metric": "analytics.turnover_shock_resid.ic.rank_ic.hac_t",
+      "op": ">",
+      "period": "aligned",
+      "value": -2.0
+    },
+    {
+      "description": "Reject turnover-level claim if aligned HAC t > -2.",
+      "metric": "analytics.turnover20.ic.rank_ic.hac_t",
+      "op": ">",
+      "period": "aligned",
+      "value": -2.0
+    }
+  ],
+  "required_controls": [
+    "low_amt",
+    "amihud20",
+    "log_market_cap",
+    "vol20",
+    "max21",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "research_gap_ids": [
+    "gap_e6d60cedb91d",
+    "gap_b14887abf637",
+    "gap_9994db69003c"
+  ],
+  "secondary_metrics": [
+    "turnover20 raw",
+    "turnover20 residualized",
+    "turnover_shock raw",
+    "turnover_shock residualized on low_amt only",
+    "quantile monotonicity",
+    "turnover/cost",
+    "matched random"
+  ],
+  "similarity_to_existing": [
+    "Distinct from phase6_h_d_low_amount (traded amount level/size cluster) and phase6_h_e_signal_decay (rebalancing/holding-period rules); turnover rate acceleration is a share-normalized speculative-attention mechanism."
+  ],
+  "source": "ECONOMIC_INTUITION",
+  "statistical_method": "weekly cross-sectional Spearman RankIC with Newey-West HAC lag 4; block bootstrap; permutation test; BH-FDR across feature family; quantile analysis; neutralized residuals",
+  "status": "DRAFT",
+  "title": "Abnormal turnover (turnover acceleration) captures speculative overconfidence beyond amount-level size and liquidity exposure"
+}

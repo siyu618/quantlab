@@ -1,0 +1,133 @@
+{
+  "acceptance_criteria": [
+    {
+      "description": "Primary: high beta predicts lower returns HAC t <= -2 full.",
+      "metric": "analytics.beta60.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    },
+    {
+      "description": "Primary: beta residualized on vol/IVOL/size/amount/reversal/industry HAC t <= -2 full.",
+      "metric": "analytics.beta60_resid.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    }
+  ],
+  "alternative_explanations": [
+    "size / market-cap exposure",
+    "liquidity / traded-amount exposure",
+    "short-term reversal overlap",
+    "total or idiosyncratic volatility exposure",
+    "industry concentration",
+    "market-state timing / common time-series regime",
+    "delisting / ST / suspension data artifacts"
+  ],
+  "compute_budget": {
+    "max_memory_gb": 24,
+    "max_runtime_minutes": 20
+  },
+  "dependencies": [],
+  "economic_rationale": "Leverage-constrained investors bid up high-beta assets so expected returns per unit beta are lower (Frazzini-Pedersen 2014 betting against beta); downside beta captures asymmetric loss co-movement and crash risk (Ang-Chen-Xing 2006). Total volatility and IVOL (Study C) measure dispersion, not systematic covariance; beta is a distinct systematic-risk construct.",
+  "expected_direction": "NEGATIVE",
+  "experiment_budget": {
+    "max_configs": 10,
+    "max_experiments": 10
+  },
+  "factor_definitions": [
+    {
+      "expr": "rolling_beta(daily_return, market_return, window=60)",
+      "name": "beta60"
+    },
+    {
+      "expr": "rolling_beta(conditional(negate(daily_return), daily_return, 0), conditional(negate(market_return), market_return, 0), window=60)",
+      "name": "down_beta60"
+    },
+    {
+      "expr": "rolling_std(daily_return, 20)",
+      "name": "vol20"
+    },
+    {
+      "expr": "rolling_residual_std(daily_return, market_return, window=21)",
+      "name": "ivol21"
+    },
+    {
+      "expr": "negate(pct_change(close, 20))",
+      "name": "rev20"
+    },
+    {
+      "expr": "rolling_mean(amount, 20)",
+      "name": "amt20"
+    }
+  ],
+  "falsification_conditions": [
+    "if beta60 full HAC t > -2, betting-against-beta is falsified",
+    "if down_beta60 aligned HAC t > -2, downside-beta incremental relation is falsified",
+    "if beta60_resid aligned HAC t > -2, independence from vol/IVOL is falsified"
+  ],
+  "hypothesis": "H1: beta60 negative RankIC HAC t <= -2 full; H2: down_beta60 negative RankIC HAC t <= -2 full; H3: beta60 residualized on vol20, ivol21, size, amount, reversal and industry retains negative HAC t <= -2.",
+  "hypothesis_id": "phase6_h_auto_low_beta",
+  "multiple_testing_family": "phase6_round2_autonomous_low_beta",
+  "novelty": "high",
+  "null_hypothesis": "H0: market beta and downside beta have no incremental RankIC after total/idiosyncratic volatility, size, liquidity, reversal and industry.",
+  "parent_hypothesis": null,
+  "predicted_behavior": "analytics.beta60.ic.rank_ic.hac_t <= -2 full; analytics.down_beta60.ic.rank_ic.hac_t <= -2 full; beta60_resid HAC t <= -2 full",
+  "primary_metric": "analytics.beta60.ic.rank_ic.hac_t and analytics.beta60_resid.ic.rank_ic.hac_t",
+  "question": "Do low market beta and low downside beta predict higher cross-sectional returns in A-shares after controlling for total volatility, IVOL proxy, size, liquidity, reversal and industry?",
+  "rejection_criteria": [
+    {
+      "description": "Reject beta claim if aligned HAC t > -2.",
+      "metric": "analytics.beta60.ic.rank_ic.hac_t",
+      "op": ">",
+      "period": "aligned",
+      "value": -2.0
+    },
+    {
+      "description": "Reject incremental beta claim if aligned HAC t > -2.",
+      "metric": "analytics.beta60_resid.ic.rank_ic.hac_t",
+      "op": ">",
+      "period": "aligned",
+      "value": -2.0
+    }
+  ],
+  "required_controls": [
+    "vol20",
+    "ivol21",
+    "log_market_cap",
+    "amt20",
+    "rev20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "research_gap_ids": [
+    "gap_1754c4518893",
+    "gap_71012752d770",
+    "gap_8e3dc6d7ad96"
+  ],
+  "secondary_metrics": [
+    "down_beta60",
+    "beta60 residualized",
+    "low-beta top30 portfolio",
+    "beta by period",
+    "turnover/cost",
+    "matched random"
+  ],
+  "similarity_to_existing": [
+    "Distinct from phase6_h_c_volatility (total vol vs IVOL) and blind_test_vol_asymmetry (semivariance); tests systematic market beta and downside beta residualized on vol/IVOL."
+  ],
+  "source": "PAPER_DERIVED",
+  "statistical_method": "weekly cross-sectional Spearman RankIC with Newey-West HAC lag 4; block bootstrap; permutation test; BH-FDR across feature family; quantile analysis; neutralized residuals",
+  "status": "DRAFT",
+  "title": "Betting-against-beta and downside-beta: low systematic market beta predicts higher returns beyond total and idiosyncratic volatility"
+}

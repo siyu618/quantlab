@@ -1,0 +1,202 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: phase6_auto_52w_high
+  name: Phase 6 Round 2 — 52-week-high proximity (anchoring underreaction)
+  version: 1
+  description: Phase 6 round-2 autonomous exploratory study (phase6_auto_52w_high); 2016-2025 history was viewed in earlier phases -> EXPLORATORY
+    only, not pristine OOS.
+  tags:
+  - phase6
+  - exploratory
+  - round2
+  - autonomous
+  parent_research: null
+  created_at: '2026-12-29'
+spec:
+  question: Does proximity of price to its trailing 252-day high positively predict subsequent cross-sectional returns and survive controls for
+    20-day reversal, 250-day momentum, size, liquidity, volatility and industry?
+  hypothesis: 'H1: dist52 = close/rolling_max(close,250) has positive weekly RankIC HAC t >= 2; H2: dist52 residualized on 250d return, 20d reversal,
+    size, liquidity, volatility and industry retains positive HAC t >= 2.'
+  null_hypothesis: 'H0: proximity to 52-week high has zero incremental RankIC after controls.'
+  economic_rationale: 'Anchoring (George-Hwang 2004): the 52-week high is a salient reference point; stocks near highs continue to outperform
+    while far-from-high stocks reflect anchoring pessimism. Distinct from 20d reversal and linear 12m momentum.'
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_c2545e79e4dc
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    markets:
+    - SH
+    - SZ
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  features:
+    dist52: divide(close, rolling_max(close, 250))
+    ret250: pct_change(close, 250)
+    rev20: negate(pct_change(close, 20))
+    vol20: rolling_std(daily_return, 20)
+    amt20: rolling_mean(amount, 20)
+  transformations:
+  - op: neutralize
+    input: dist52
+    controls:
+    - ret250
+    - rev20
+    - log_market_cap
+    - vol20
+    - amt20
+    include_industry: true
+    output: dist52_resid_all
+    rank: true
+    min_names: 50
+  signals:
+    primary:
+      feature: dist52
+      direction: descending
+  portfolio:
+    method: top_n
+    top_n: 30
+    weighting: equal_weight
+    rebalance: weekly
+    max_weight: 0.1
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000.0
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    max_participation: 0.1
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+  - theoretical_equal_weight
+  - csi500
+  - name: random_top_n
+    top_n: 30
+    seed: 0
+  - name: deterministic_nearest_match
+    match_variables:
+    - market_cap
+    - industry
+    - amount_mean_20
+    target_feature: dist52
+    max_distance: 0.25
+    top_n: 30
+    seed: 0
+  experiments:
+    type: paired_comparison
+    baseline: {}
+    variations:
+    - name: dist52_resid_all
+      overrides:
+        signals:
+          primary:
+            feature: dist52_resid_all
+            direction: descending
+    - name: ret250_mom
+      overrides:
+        signals:
+          primary:
+            feature: ret250
+            direction: descending
+    periods:
+    - name: full
+      start: '2016-01-01'
+      end: '2025-12-31'
+    - name: aligned
+      start: '2019-07-08'
+      end: '2025-12-31'
+  validation:
+    walk_forward:
+      enabled: false
+      train_years: 3
+      validation_months: 6
+      test_months: 6
+      step_months: 6
+      embargo_days: 5
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics:
+  - rank_ic
+  - ic
+  - icir
+  - hac_t
+  - quantile_analysis
+  - multiple_testing
+  - bootstrap
+  - permutation_test
+  attribution:
+    enabled: true
+    style_controls:
+    - log_market_cap
+    - log_float_market_cap
+    - amount_mean_20
+    - volatility_20
+    - momentum_20
+    - reversal_20
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates:
+  - all
+  acceptance_criteria:
+  - metric: analytics.dist52.ic.rank_ic.hac_t
+    op: '>='
+    value: 2.0
+    period: full
+    description: 'Primary: 52-week-high proximity positive RankIC HAC t >= 2 full.'
+  - metric: analytics.dist52_resid_all.ic.rank_ic.hac_t
+    op: '>='
+    value: 2.0
+    period: full
+    description: 'Primary: incremental proximity after controls HAC t >= 2 full.'
+  rejection_criteria:
+  - metric: analytics.dist52.ic.rank_ic.hac_t
+    op: <
+    value: 2.0
+    period: aligned
+    description: Reject proximity claim if aligned HAC t < 2.
+  - metric: analytics.dist52_resid_all.ic.rank_ic.hac_t
+    op: <
+    value: 2.0
+    period: aligned
+    description: Reject incremental claim if aligned residual HAC t < 2.
+  resources:
+    max_experiments: 6
+    max_total_backtests: 48
+    threads: 1
+    memory_budget_mb: 0
+    timeout_seconds: 0
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats:
+    - html
+    - markdown
+    - json
+    title: Phase 6 Round 2 — 52-week-high proximity (anchoring underreaction)
+    note: Phase 6 round 2 autonomous; viewed 2016-2025 history -> EXPLORATORY; no true forward validation.

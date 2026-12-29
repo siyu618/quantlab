@@ -1,0 +1,94 @@
+{
+  "acceptance_criteria": [
+    {
+      "description": "Primary (not runnable in round 2): dividend yield positive RankIC HAC t >= 2 full.",
+      "metric": "analytics.div_yield_12m.ic.rank_ic.hac_t",
+      "op": ">=",
+      "period": "full",
+      "value": 2.0
+    }
+  ],
+  "alternative_explanations": [
+    "size / market-cap exposure",
+    "liquidity / traded-amount exposure",
+    "short-term reversal overlap",
+    "total or idiosyncratic volatility exposure",
+    "industry concentration",
+    "market-state timing / common time-series regime",
+    "delisting / ST / suspension data artifacts"
+  ],
+  "compute_budget": {
+    "max_memory_gb": 24,
+    "max_runtime_minutes": 10
+  },
+  "dependencies": [],
+  "economic_rationale": "Dividend signaling (Bhattacharya 1979; Miller-Rock 1985) and the dividend premium/catering (Baker-Wurgler 2004): managers pay dividends to signal confidence; high-yield mature firms may earn a valuation premium. Local stock_dividends exists but no expression field or operator exposes dividend yield/cash dividends to the feature panel; a PIT join would require new platform source code (not allowed in round 2).",
+  "expected_direction": "POSITIVE",
+  "experiment_budget": {
+    "max_configs": 6,
+    "max_experiments": 6
+  },
+  "factor_definitions": [
+    {
+      "expr": "UNSUPPORTED_CAPABILITY: expression FIELDS has no dividend/yield field; requires PIT dividends-to-price feature operator",
+      "name": "div_yield_12m"
+    }
+  ],
+  "falsification_conditions": [
+    "if an implementable PIT dividend-yield feature shows aligned HAC t < 2, the dividend-premium/signaling claim is falsified",
+    "if no PIT dividend feature can be constructed without look-ahead, the hypothesis remains untestable (capability gap)"
+  ],
+  "hypothesis": "H1: dividend yield positive RankIC HAC t >= 2; H2: residualized on size, value proxy, reversal, volatility and industry. Requires a feature-panel dividend field/operator (capability gap: NOT_RUN).",
+  "hypothesis_id": "phase6_h_auto_dividend_signal",
+  "multiple_testing_family": "phase6_round2_autonomous_dividend_signal",
+  "novelty": "high",
+  "null_hypothesis": "H0: dividend yield has no cross-sectional predictive relation after controls.",
+  "parent_hypothesis": null,
+  "predicted_behavior": "NOT_RUN: expected analytics.div_yield_12m.ic.rank_ic.hac_t >= 2 full once a PIT dividend-yield feature operator exists.",
+  "primary_metric": "analytics.div_yield_12m.ic.rank_ic.hac_t",
+  "question": "Do high trailing 12-month cash dividend yield and first-time dividend initiations predict higher future returns and lower volatility in A-shares?",
+  "rejection_criteria": [
+    {
+      "description": "Reject dividend-premium claim if aligned HAC t < 2.",
+      "metric": "analytics.div_yield_12m.ic.rank_ic.hac_t",
+      "op": "<",
+      "period": "aligned",
+      "value": 2.0
+    }
+  ],
+  "required_controls": [
+    "log_market_cap",
+    "vol20",
+    "rev20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "research_gap_ids": [
+    "gap_6430e0981ba2",
+    "gap_047bc8846824",
+    "gap_171db196cf25"
+  ],
+  "secondary_metrics": [
+    "dividend initiation event study",
+    "yield residualized on size/industry",
+    "volatility relation",
+    "quantile monotonicity"
+  ],
+  "similarity_to_existing": [
+    "Distinct from all A-F and round-1 factors; dividend yield is not a price-volume factor."
+  ],
+  "source": "PAPER_DERIVED",
+  "statistical_method": "weekly cross-sectional Spearman RankIC with Newey-West HAC lag 4; block bootstrap; permutation test; BH-FDR across feature family; quantile analysis; neutralized residuals",
+  "status": "DRAFT",
+  "title": "Dividend yield and dividend initiation signal future returns (dividend premium and signaling)"
+}

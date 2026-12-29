@@ -23,6 +23,10 @@ Factors: low amount `rolling_mean(amount,20)` ascending, reversal `negate(pct_ch
 
 Observed: predictive IC magnitudes are near zero at 1-day horizon for several factors and **increase** with horizon (e.g., low-amount |HAC t| 0.98 at 1d → 7.90 at 5d → 8.90 at 60d; IVOL 1.03 → -12.19 → -13.85; reversal peaks around 5–10d t≈7.8 then declines to 5.45 at 60d). This rejects the strong pre-registered 'monotone decay from 1 to 60 days' expectation; instead there is a short-horizon microstructure/label noise zone (1–2d) followed by persistence for risk/liquidity factors, while reversal is more horizon-peaked. All 7 decay configs have pre-registered acceptance status **REJECTED** because the signed HAC-t criterion was written with the wrong sign for ascending factors (low_amt/ivol21/vol20/max21 are negative-signed); this is a pre-registration sign error, not a data result. Secondary magnitude reading is reported with that caveat; decay-curve acceptance should use abs(HAC t) or sign-aware direction in future pre-registrations.
 
+## Pre-registration sign convention caveat
+
+All 7 horizon configs pre-registered `analytics.low_amt.ic.rank_ic.hac_t >= 2.0` (and aligned rejection `< 2.0`) for ascending low-amount, but the observed sign is negative (-7.90 t at 5d), so all 7 decay acceptance statuses are **REJECTED** due to the sign conflict (the magnitudes are large and significant at 2-60d). The turnover config pre-registered `experiments.monthly.metrics.sharpe >= 0` and passed (ACCEPTED). Registered criteria were not edited after observing results.
+
 ## Turnover / rebalancing rules (full period; net of costs)
 
 | Experiment | Cumulative | Sharpe | MaxDD | Turnover (ann.) | Costs CNY | Rejected orders |

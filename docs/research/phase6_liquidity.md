@@ -1,6 +1,6 @@
 # Phase 6 Study D — Low-Amount Independence & Prior +318.73% Verification
 
-- **Research id**: `phase6_d_liquidity` · **Config**: `configs/research/phase6/D_liquidity.yaml` · **Hypothesis**: `None`
+- **Research id**: `phase6_d_liquidity` · **Config**: `configs/research/phase6/D_liquidity.yaml` · **Hypothesis**: `phase6_h_d_low_amount`
 - **Stage**: EXPLORATORY (2016–2025 view history; not pristine OOS; true prospective separate)
 - **Data version**: `dv_c2545e79e4dc` · **Plan hash**: `f6d791aba827a3c7` · **Spec hash**: `f8709ee5fbb387b4`
 - **Configs executed**: 22 · **Elapsed**: 227.9 s · **Status**: COMPLETED
@@ -76,6 +76,10 @@
 | low_amt_prev_volume_fill | -0.851 | 0.091 | 0.009 | 0.473 | -78353.5 | 0.143 | 0.319 | 0.144 | 167.19% | 657 | 0.168 |
 | low_amt_impact_sqrt | -0.886 | 0.091 | 0.009 | 0.485 | -68227.9 | 0.130 | 0.291 | 0.141 | 105.55% | 938 | 0.177 |
 | low_amt_cost_2x | -0.873 | 0.091 | 0.009 | 0.496 | -64722.7 | 0.126 | 0.298 | 0.142 | 97.27% | 959 | 0.177 |
+
+## Pre-registration sign/path caveat
+
+The registered v1 acceptance criterion `analytics.low_amt_full_controls.ic.rank_ic.hac_t >= 2.0` has the wrong sign for ascending low-amount (observed **-0.0025, HAC t -1.17**, magnitude < 2 anyway). The cap-neutral Sharpe criterion passed (+0.576). Acceptance is REJECTED: full-control residual is insignificant in magnitude as well as sign; do not modify registered hypothesis post hoc.
 
 ## Interpretation boundary
 

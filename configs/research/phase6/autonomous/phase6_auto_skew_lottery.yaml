@@ -1,0 +1,204 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: phase6_auto_skew_lottery
+  name: Phase 6 Round 2 — Return skewness lottery preference
+  version: 1
+  description: Phase 6 round-2 autonomous exploratory study (phase6_auto_skew_lottery); 2016-2025 history was viewed in earlier phases -> EXPLORATORY
+    only, not pristine OOS.
+  tags:
+  - phase6
+  - exploratory
+  - round2
+  - autonomous
+  parent_research: null
+  created_at: '2026-12-29'
+spec:
+  question: Does positive trailing return skewness (third moment) predict lower subsequent cross-sectional returns after controlling for MAX,
+    total volatility, 20-day reversal, size, liquidity and industry?
+  hypothesis: 'H1: skew60 negative RankIC HAC t <= -2; H2: skew60 residualized on MAX21, vol20, rev20, size, amount and industry retains negative
+    HAC t <= -2.'
+  null_hypothesis: 'H0: skewness has zero incremental negative RankIC after MAX, volatility, reversal, size, liquidity and industry controls.'
+  economic_rationale: Investors overweight small-probability large gains and overpay for positively skewed lottery-like stocks (Barberis-Huang
+    2008; Boyer-Mitton-Vorkink 2010). MAX is only the single largest day and vol is second-moment dispersion; skewness captures third-moment tail
+    asymmetry.
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_c2545e79e4dc
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    markets:
+    - SH
+    - SZ
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  features:
+    skew60: rolling_skew(daily_return, 60)
+    skew20: rolling_skew(daily_return, 20)
+    max21: rolling_max(daily_return, 21)
+    vol20: rolling_std(daily_return, 20)
+    rev20: negate(pct_change(close, 20))
+    amt20: rolling_mean(amount, 20)
+  transformations:
+  - op: neutralize
+    input: skew60
+    controls:
+    - max21
+    - vol20
+    - rev20
+    - log_market_cap
+    - amt20
+    include_industry: true
+    output: skew60_resid_all
+    rank: true
+    min_names: 50
+  signals:
+    primary:
+      feature: skew60
+      direction: ascending
+  portfolio:
+    method: top_n
+    top_n: 30
+    weighting: equal_weight
+    rebalance: weekly
+    max_weight: 0.1
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000.0
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    max_participation: 0.1
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+  - theoretical_equal_weight
+  - csi500
+  - name: random_top_n
+    top_n: 30
+    seed: 0
+  - name: deterministic_nearest_match
+    match_variables:
+    - market_cap
+    - industry
+    - amount_mean_20
+    target_feature: skew60
+    max_distance: 0.25
+    top_n: 30
+    seed: 0
+  experiments:
+    type: paired_comparison
+    baseline: {}
+    variations:
+    - name: skew60_resid_all
+      overrides:
+        signals:
+          primary:
+            feature: skew60_resid_all
+            direction: ascending
+    - name: skew20_low
+      overrides:
+        signals:
+          primary:
+            feature: skew20
+            direction: ascending
+    periods:
+    - name: full
+      start: '2016-01-01'
+      end: '2025-12-31'
+    - name: aligned
+      start: '2019-07-08'
+      end: '2025-12-31'
+  validation:
+    walk_forward:
+      enabled: false
+      train_years: 3
+      validation_months: 6
+      test_months: 6
+      step_months: 6
+      embargo_days: 5
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics:
+  - rank_ic
+  - ic
+  - icir
+  - hac_t
+  - quantile_analysis
+  - multiple_testing
+  - bootstrap
+  - permutation_test
+  attribution:
+    enabled: true
+    style_controls:
+    - log_market_cap
+    - log_float_market_cap
+    - amount_mean_20
+    - volatility_20
+    - momentum_20
+    - reversal_20
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates:
+  - all
+  acceptance_criteria:
+  - metric: analytics.skew60.ic.rank_ic.hac_t
+    op: <=
+    value: -2.0
+    period: full
+    description: 'Primary: high 60d return skewness predicts lower returns HAC t <= -2 full.'
+  - metric: analytics.skew60_resid_all.ic.rank_ic.hac_t
+    op: <=
+    value: -2.0
+    period: full
+    description: 'Primary: incremental skewness after controls HAC t <= -2 full.'
+  rejection_criteria:
+  - metric: analytics.skew60.ic.rank_ic.hac_t
+    op: '>'
+    value: -2.0
+    period: aligned
+    description: Reject skewness claim if aligned HAC t > -2.
+  - metric: analytics.skew60_resid_all.ic.rank_ic.hac_t
+    op: '>'
+    value: -2.0
+    period: aligned
+    description: Reject incremental skewness claim if aligned residual HAC t > -2.
+  resources:
+    max_experiments: 6
+    max_total_backtests: 48
+    threads: 1
+    memory_budget_mb: 0
+    timeout_seconds: 0
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats:
+    - html
+    - markdown
+    - json
+    title: Phase 6 Round 2 — Return skewness lottery preference
+    note: Phase 6 round 2 autonomous; viewed 2016-2025 history -> EXPLORATORY; no true forward validation.

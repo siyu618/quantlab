@@ -1,0 +1,208 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: phase6_auto_turnover_shock
+  name: Phase 6 Round 2 — Abnormal turnover (speculative overconfidence)
+  version: 1
+  description: Phase 6 round-2 autonomous exploratory study (phase6_auto_turnover_shock); 2016-2025 history was viewed in earlier phases -> EXPLORATORY
+    only, not pristine OOS.
+  tags:
+  - phase6
+  - exploratory
+  - round2
+  - autonomous
+  parent_research: null
+  created_at: '2026-12-29'
+spec:
+  question: Does turnover rate normalized by shares and its short-vs-long acceleration predict negative subsequent returns after controlling for
+    amount level, Amihud illiquidity, size, volatility and industry?
+  hypothesis: 'H1: turnover20 negative RankIC HAC t <= -2; H2: turnover_shock = turnover5/turnover60 negative RankIC HAC t <= -2; H3: turnover_shock
+    residualized on low_amt, Amihud, size, volatility and industry retains negative HAC t <= -2.'
+  null_hypothesis: 'H0: turnover level and turnover acceleration have no incremental negative RankIC after controls.'
+  economic_rationale: Turnover rate (shares/float) measures disagreement and speculative attention rather than size-linked traded amount; short-vs-long
+    turnover acceleration proxies retail overconfidence and should mean-revert.
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_c2545e79e4dc
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    markets:
+    - SH
+    - SZ
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  features:
+    turnover20: rolling_mean(turnover_rate_pct, 20)
+    turnover_shock: divide(rolling_mean(turnover_rate_pct, 5), rolling_mean(turnover_rate_pct, 60))
+    low_amt: rolling_mean(amount, 20)
+    amihud20: rolling_mean(divide(abs(daily_return), amount), 20)
+    vol20: rolling_std(daily_return, 20)
+    max21: rolling_max(daily_return, 21)
+  transformations:
+  - op: neutralize
+    input: turnover_shock
+    controls:
+    - low_amt
+    - amihud20
+    - log_market_cap
+    - vol20
+    - max21
+    include_industry: true
+    output: turnover_shock_resid
+    rank: true
+    min_names: 50
+  signals:
+    primary:
+      feature: turnover_shock
+      direction: ascending
+  portfolio:
+    method: top_n
+    top_n: 30
+    weighting: equal_weight
+    rebalance: weekly
+    max_weight: 0.1
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000.0
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    max_participation: 0.1
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+  - theoretical_equal_weight
+  - csi500
+  - name: random_top_n
+    top_n: 30
+    seed: 0
+  - name: deterministic_nearest_match
+    match_variables:
+    - market_cap
+    - industry
+    - amount_mean_20
+    target_feature: turnover_shock
+    max_distance: 0.25
+    top_n: 30
+    seed: 0
+  experiments:
+    type: paired_comparison
+    baseline: {}
+    variations:
+    - name: turnover20_low
+      overrides:
+        signals:
+          primary:
+            feature: turnover20
+            direction: ascending
+    - name: turnover_shock_resid_low
+      overrides:
+        signals:
+          primary:
+            feature: turnover_shock_resid
+            direction: ascending
+    periods:
+    - name: full
+      start: '2016-01-01'
+      end: '2025-12-31'
+    - name: aligned
+      start: '2019-07-08'
+      end: '2025-12-31'
+  validation:
+    walk_forward:
+      enabled: false
+      train_years: 3
+      validation_months: 6
+      test_months: 6
+      step_months: 6
+      embargo_days: 5
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics:
+  - rank_ic
+  - ic
+  - icir
+  - hac_t
+  - quantile_analysis
+  - multiple_testing
+  - bootstrap
+  - permutation_test
+  attribution:
+    enabled: true
+    style_controls:
+    - log_market_cap
+    - log_float_market_cap
+    - amount_mean_20
+    - volatility_20
+    - momentum_20
+    - reversal_20
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates:
+  - all
+  acceptance_criteria:
+  - metric: analytics.turnover20.ic.rank_ic.hac_t
+    op: <=
+    value: -2.0
+    period: full
+    description: 'Primary: high turnover rate predicts lower returns HAC t <= -2 full.'
+  - metric: analytics.turnover_shock.ic.rank_ic.hac_t
+    op: <=
+    value: -2.0
+    period: full
+    description: 'Primary: turnover acceleration negative RankIC HAC t <= -2 full.'
+  - metric: analytics.turnover_shock_resid.ic.rank_ic.hac_t
+    op: <=
+    value: -2.0
+    period: full
+    description: 'Primary: incremental residual turnover shock HAC t <= -2 full.'
+  rejection_criteria:
+  - metric: analytics.turnover_shock_resid.ic.rank_ic.hac_t
+    op: '>'
+    value: -2.0
+    period: aligned
+    description: Reject incremental turnover-shock claim if aligned HAC t > -2.
+  - metric: analytics.turnover20.ic.rank_ic.hac_t
+    op: '>'
+    value: -2.0
+    period: aligned
+    description: Reject turnover-level claim if aligned HAC t > -2.
+  resources:
+    max_experiments: 6
+    max_total_backtests: 48
+    threads: 1
+    memory_budget_mb: 0
+    timeout_seconds: 0
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats:
+    - html
+    - markdown
+    - json
+    title: Phase 6 Round 2 — Abnormal turnover (speculative overconfidence)
+    note: Phase 6 round 2 autonomous; viewed 2016-2025 history -> EXPLORATORY; no true forward validation.

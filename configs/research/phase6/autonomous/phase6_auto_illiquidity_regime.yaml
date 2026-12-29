@@ -1,0 +1,211 @@
+apiVersion: quantlab/v2
+kind: Research
+metadata:
+  id: phase6_auto_illiquidity_regime
+  name: Phase 6 Round 2 — Illiquidity premium conditional on market volatility regime
+  version: 1
+  description: Phase 6 round-2 autonomous exploratory study (phase6_auto_illiquidity_regime); 2016-2025 history was viewed in earlier phases ->
+    EXPLORATORY only, not pristine OOS.
+  tags:
+  - phase6
+  - exploratory
+  - round2
+  - autonomous
+  parent_research: null
+  created_at: '2026-12-29'
+spec:
+  question: Is the Amihud illiquidity-return relation conditional on market state - positive in calm markets and negative in high-volatility stress
+    (flight-to-liquidity)?
+  hypothesis: 'H1: amihud20 positive RankIC on calm dates (market volatility trailing percentile < 0.5) HAC t >= 2; H2: amihud20 negative RankIC
+    on stress dates (percentile > 0.5) HAC t <= -2.'
+  null_hypothesis: 'H0: the Amihud illiquidity premium is constant across market volatility regimes.'
+  economic_rationale: Liquidity risk (Pastor-Stambaugh 2003) is compensated mainly in stressed states when liquidity dries up; in calm states
+    illiquid stocks may earn a holding-cost premium. A-share illiquid/small stocks can crash in liquidity stress, producing regime-dependent sign
+    flips.
+  research_stage: EXPLORATORY
+  data:
+    dataset: stock_bars
+    version: dv_c2545e79e4dc
+    start: '2016-01-01'
+    end: '2025-12-31'
+    warmup_days: 500
+    markets:
+    - SH
+    - SZ
+    label_horizon: 5
+    adjustment: total_return
+    float_shares_overlay: true
+  universe:
+    markets:
+    - SH
+    - SZ
+    exclude_st: true
+    st_mode: research
+    exclude_suspended: true
+    exclude_zero_volume: true
+    min_listing_days: 250
+  features:
+    amihud20: rolling_mean(divide(abs(daily_return), amount), 20)
+    mkt_vol_pct: rolling_rank(rolling_std(market_return, 20), 250)
+    amt20: rolling_mean(amount, 20)
+    vol20: rolling_std(daily_return, 20)
+    amihud_calm: conditional(subtract(0.5, mkt_vol_pct), amihud20, log(negate(abs(volume))))
+    amihud_stress: conditional(subtract(mkt_vol_pct, 0.5), amihud20, log(negate(abs(volume))))
+  transformations:
+  - op: neutralize
+    input: amihud20
+    controls:
+    - log_market_cap
+    - amt20
+    - vol20
+    include_industry: true
+    output: amihud20_resid
+    rank: true
+    min_names: 50
+  signals:
+    primary:
+      feature: amihud20
+      direction: descending
+    amihud_calm:
+      feature: amihud_calm
+      direction: descending
+    amihud_stress:
+      feature: amihud_stress
+      direction: descending
+    mkt_vol_pct:
+      feature: mkt_vol_pct
+      direction: descending
+  portfolio:
+    method: top_n
+    top_n: 30
+    weighting: equal_weight
+    rebalance: weekly
+    max_weight: 0.1
+    cash_buffer: 0.01
+  execution:
+    initial_capital: 1000000.0
+    price: next_open
+    lot_size: 100
+    board_lot_rules: true
+    fill_model: open_full
+    max_participation: 0.1
+    lag_days: 1
+    limit_price_model: theoretical
+    delisted_policy: settle_last_close
+    delisted_haircut: 0.0
+  costs:
+    commission_rate: 0.0003
+    min_commission: 5.0
+    stamp_duty: historical
+    transfer_fee: historical
+    slippage_bps: 5.0
+    cost_multiplier: 1.0
+  benchmarks:
+  - theoretical_equal_weight
+  - csi500
+  - name: random_top_n
+    top_n: 30
+    seed: 0
+  - name: deterministic_nearest_match
+    match_variables:
+    - market_cap
+    - industry
+    - amount_mean_20
+    target_feature: amihud20
+    max_distance: 0.25
+    top_n: 30
+    seed: 0
+  experiments:
+    type: paired_comparison
+    baseline: {}
+    variations:
+    - name: amihud_low
+      overrides:
+        signals:
+          primary:
+            feature: amihud20
+            direction: ascending
+    - name: amihud_resid_high
+      overrides:
+        signals:
+          primary:
+            feature: amihud20_resid
+            direction: descending
+    periods:
+    - name: full
+      start: '2016-01-01'
+      end: '2025-12-31'
+    - name: aligned
+      start: '2019-07-08'
+      end: '2025-12-31'
+  validation:
+    walk_forward:
+      enabled: false
+      train_years: 3
+      validation_months: 6
+      test_months: 6
+      step_months: 6
+      embargo_days: 5
+    purge: true
+    embargo_days: 5
+    truncation_test: true
+  statistics:
+  - rank_ic
+  - ic
+  - icir
+  - hac_t
+  - quantile_analysis
+  - multiple_testing
+  - bootstrap
+  - permutation_test
+  attribution:
+    enabled: true
+    style_controls:
+    - log_market_cap
+    - log_float_market_cap
+    - amount_mean_20
+    - volatility_20
+    - momentum_20
+    - reversal_20
+    industry: true
+    rolling_months: 12
+  robustness: []
+  quality_gates:
+  - all
+  acceptance_criteria:
+  - metric: analytics.amihud_calm.ic.rank_ic.hac_t
+    op: '>='
+    value: 2.0
+    period: full
+    description: 'Primary: Amihud premium positive on calm dates HAC t >= 2 full.'
+  - metric: analytics.amihud_stress.ic.rank_ic.hac_t
+    op: <=
+    value: -2.0
+    period: full
+    description: 'Primary: Amihud premium negative on high-volatility stress dates HAC t <= -2 full.'
+  rejection_criteria:
+  - metric: analytics.amihud_calm.ic.rank_ic.hac_t
+    op: <
+    value: 2.0
+    period: aligned
+    description: Reject calm-regime premium if aligned HAC t < 2.
+  - metric: analytics.amihud_stress.ic.rank_ic.hac_t
+    op: '>'
+    value: -2.0
+    period: aligned
+    description: Reject stress-regime reversal if aligned HAC t > -2.
+  resources:
+    max_experiments: 6
+    max_total_backtests: 48
+    threads: 1
+    memory_budget_mb: 0
+    timeout_seconds: 0
+    random_seed: 0
+    budget_policy: error
+  reporting:
+    formats:
+    - html
+    - markdown
+    - json
+    title: Phase 6 Round 2 — Illiquidity premium conditional on market volatility regime
+    note: Phase 6 round 2 autonomous; viewed 2016-2025 history -> EXPLORATORY; no true forward validation.

@@ -1,0 +1,127 @@
+{
+  "acceptance_criteria": [
+    {
+      "description": "Primary: float share expansion predicts lower returns HAC t <= -2 full.",
+      "metric": "analytics.float_growth120.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    },
+    {
+      "description": "Primary: incremental float growth after controls HAC t <= -2 full.",
+      "metric": "analytics.float_growth120_resid.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    }
+  ],
+  "alternative_explanations": [
+    "size / market-cap exposure",
+    "liquidity / traded-amount exposure",
+    "short-term reversal overlap",
+    "total or idiosyncratic volatility exposure",
+    "industry concentration",
+    "market-state timing / common time-series regime",
+    "delisting / ST / suspension data artifacts"
+  ],
+  "compute_budget": {
+    "max_memory_gb": 24,
+    "max_runtime_minutes": 20
+  },
+  "dependencies": [],
+  "economic_rationale": "Equity issuance and share unlocks increase tradable supply and create overhang (Sloan 1996; Pontiff-Woodgate 2008); managers issue when overvalued. Conversely share buybacks/contraction signal undervaluation. Distinct from size level and trading liquidity because it measures a change in the share supply base.",
+  "expected_direction": "NEGATIVE",
+  "experiment_budget": {
+    "max_configs": 10,
+    "max_experiments": 10
+  },
+  "factor_definitions": [
+    {
+      "expr": "divide(float_market_cap, raw_close)",
+      "name": "float_shares_proxy"
+    },
+    {
+      "expr": "pct_change(divide(float_market_cap, raw_close), 120)",
+      "name": "float_growth120"
+    },
+    {
+      "expr": "rolling_mean(amount, 20)",
+      "name": "amt20"
+    },
+    {
+      "expr": "rolling_std(daily_return, 20)",
+      "name": "vol20"
+    },
+    {
+      "expr": "negate(pct_change(close, 20))",
+      "name": "rev20"
+    }
+  ],
+  "falsification_conditions": [
+    "if float_growth120 full HAC t > -2, supply-overhang hypothesis is falsified",
+    "if float_growth120_resid aligned HAC t > -2, incremental effect beyond controls is falsified"
+  ],
+  "hypothesis": "H1: float_growth120 negative RankIC HAC t <= -2 full; H2: the relation survives size/amount/reversal/volatility/industry controls; H3: high-growth top30 underperforms low-growth top30 after costs.",
+  "hypothesis_id": "phase6_h_auto_float_supply",
+  "multiple_testing_family": "phase6_round2_autonomous_float_supply",
+  "novelty": "high",
+  "null_hypothesis": "H0: float share expansion has no cross-sectional relation to future returns after controls.",
+  "parent_hypothesis": null,
+  "predicted_behavior": "analytics.float_growth120.ic.rank_ic.hac_t <= -2 full; analytics.float_growth120_resid.ic.rank_ic.hac_t <= -2 full",
+  "primary_metric": "analytics.float_growth120.ic.rank_ic.hac_t and analytics.float_growth120_resid.ic.rank_ic.hac_t",
+  "question": "Does the 120-day change in PIT float shares (float_market_cap / raw_close) predict cross-sectional returns, with share expansion (dilution/unlock) negative and contraction (buyback) positive, beyond size, amount and reversal?",
+  "rejection_criteria": [
+    {
+      "description": "Reject supply-overhang claim if aligned HAC t > -2.",
+      "metric": "analytics.float_growth120.ic.rank_ic.hac_t",
+      "op": ">",
+      "period": "aligned",
+      "value": -2.0
+    },
+    {
+      "description": "Reject incremental claim if aligned residual HAC t > -2.",
+      "metric": "analytics.float_growth120_resid.ic.rank_ic.hac_t",
+      "op": ">",
+      "period": "aligned",
+      "value": -2.0
+    }
+  ],
+  "required_controls": [
+    "log_market_cap",
+    "amt20",
+    "vol20",
+    "rev20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "research_gap_ids": [
+    "gap_18b3fd19087f",
+    "gap_384c462299c1",
+    "gap_e3be39a69574"
+  ],
+  "secondary_metrics": [
+    "60d/250d growth windows",
+    "residualized variants",
+    "high/low growth portfolios",
+    "event frequency diagnostics",
+    "data-quality overlay caveat",
+    "matched random"
+  ],
+  "similarity_to_existing": [
+    "Distinct from phase6_h_d_low_amount (amount level), phase6_h_auto_low_beta and phase6_h_auto_turnover_shock; measures changes in PIT float share supply rather than price/volume levels."
+  ],
+  "source": "ECONOMIC_INTUITION",
+  "statistical_method": "weekly cross-sectional Spearman RankIC with Newey-West HAC lag 4; block bootstrap; permutation test; BH-FDR across feature family; quantile analysis; neutralized residuals",
+  "status": "DRAFT",
+  "title": "Float-share expansion (supply overhang/unlock) predicts negative returns; float shrinkage positive"
+}

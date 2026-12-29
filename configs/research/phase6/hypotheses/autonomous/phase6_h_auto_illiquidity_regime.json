@@ -1,0 +1,137 @@
+{
+  "acceptance_criteria": [
+    {
+      "description": "Primary: Amihud premium positive on calm dates HAC t >= 2 full.",
+      "metric": "analytics.amihud_calm.ic.rank_ic.hac_t",
+      "op": ">=",
+      "period": "full",
+      "value": 2.0
+    },
+    {
+      "description": "Primary: Amihud premium negative on high-volatility stress dates HAC t <= -2 full.",
+      "metric": "analytics.amihud_stress.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    }
+  ],
+  "alternative_explanations": [
+    "size / market-cap exposure",
+    "liquidity / traded-amount exposure",
+    "short-term reversal overlap",
+    "total or idiosyncratic volatility exposure",
+    "industry concentration",
+    "market-state timing / common time-series regime",
+    "delisting / ST / suspension data artifacts"
+  ],
+  "compute_budget": {
+    "max_memory_gb": 24,
+    "max_runtime_minutes": 20
+  },
+  "dependencies": [],
+  "economic_rationale": "Liquidity risk (Pastor-Stambaugh 2003) is compensated mainly in stressed states when liquidity dries up, whereas in calm states illiquid stocks may earn a holding-cost premium. In A-shares illiquid/small stocks can crash in liquidity stress, producing regime-dependent sign flips of the Amihud premium despite positive average RankIC and long-only underperformance.",
+  "expected_direction": "TWO_SIDED",
+  "experiment_budget": {
+    "max_configs": 10,
+    "max_experiments": 10
+  },
+  "factor_definitions": [
+    {
+      "expr": "rolling_mean(divide(abs(daily_return), amount), 20)",
+      "name": "amihud20"
+    },
+    {
+      "expr": "rolling_rank(rolling_std(market_return, 20), 250)",
+      "name": "mkt_vol_pct"
+    },
+    {
+      "expr": "rolling_mean(amount, 20)",
+      "name": "amt20"
+    },
+    {
+      "expr": "rolling_std(daily_return, 20)",
+      "name": "vol20"
+    },
+    {
+      "expr": "conditional(subtract(0.5, mkt_vol_pct), amihud20, NaN_sentinel)",
+      "name": "amihud_calm"
+    },
+    {
+      "expr": "conditional(subtract(mkt_vol_pct, 0.5), amihud20, NaN_sentinel)",
+      "name": "amihud_stress"
+    },
+    {
+      "expr": "neutralize(amihud20, [log_market_cap, amt20, vol20], include_industry=true)",
+      "name": "amihud20_resid"
+    }
+  ],
+  "falsification_conditions": [
+    "if amihud_calm full HAC t < 2, the calm-market illiquidity premium is falsified",
+    "if amihud_stress full HAC t > -2, the stress-state illiquidity reversal is falsified",
+    "if calm and stress regime signs are not opposite in the aligned period, regime dependence is falsified"
+  ],
+  "hypothesis": "H1: amihud20 RankIC is positive on calm dates (market volatility trailing percentile < 0.5) with HAC t >= 2; H2: amihud20 RankIC is negative on high-volatility stress dates (percentile > 0.5) with HAC t <= -2; H3: the calm-minus-stress difference remains after size/amount/volatility/industry residualization.",
+  "hypothesis_id": "phase6_h_auto_illiquidity_regime",
+  "multiple_testing_family": "phase6_round2_autonomous_illiquidity_regime",
+  "novelty": "high",
+  "null_hypothesis": "H0: the Amihud illiquidity premium is constant across market volatility regimes (no positive calm / negative stress sign difference).",
+  "parent_hypothesis": null,
+  "predicted_behavior": "analytics.amihud_calm.ic.rank_ic.hac_t >= 2 full; analytics.amihud_stress.ic.rank_ic.hac_t <= -2 full; amihud_calm residual and stress residual preserve the opposite signs",
+  "primary_metric": "analytics.amihud_calm.ic.rank_ic.hac_t and analytics.amihud_stress.ic.rank_ic.hac_t",
+  "question": "Is the Amihud illiquidity-return relation conditional on market state - positive during calm/up markets and negative during high-volatility/down markets - explaining yearly sign flips despite positive unconditional RankIC?",
+  "rejection_criteria": [
+    {
+      "description": "Reject calm-regime premium if aligned HAC t < 2.",
+      "metric": "analytics.amihud_calm.ic.rank_ic.hac_t",
+      "op": "<",
+      "period": "aligned",
+      "value": 2.0
+    },
+    {
+      "description": "Reject stress-regime reversal if aligned HAC t > -2.",
+      "metric": "analytics.amihud_stress.ic.rank_ic.hac_t",
+      "op": ">",
+      "period": "aligned",
+      "value": -2.0
+    }
+  ],
+  "required_controls": [
+    "log_market_cap",
+    "amt20",
+    "vol20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "research_gap_ids": [
+    "gap_33e5bd6e0e11",
+    "gap_c501a144639e",
+    "gap_172ac1c74d1a",
+    "gap_7e2a679b4caf"
+  ],
+  "secondary_metrics": [
+    "amihud20 unconditional",
+    "amihud20 residualized",
+    "calm/stress residualized",
+    "up/down market variants",
+    "quantile monotonicity in each regime",
+    "turnover/cost",
+    "matched random"
+  ],
+  "similarity_to_existing": [
+    "Distinct from phase6_h_d_low_amount (unconditional low-amount/size cluster) and research_005_amihud (unconditional Amihud neutralization); this tests conditional sign flip across market-volatility states."
+  ],
+  "source": "REGIME_DEPENDENCE",
+  "statistical_method": "weekly cross-sectional Spearman RankIC with Newey-West HAC lag 4; block bootstrap; permutation test; BH-FDR across feature family; quantile analysis; neutralized residuals",
+  "status": "DRAFT",
+  "title": "Illiquidity premium is state-dependent: positive in calm markets, negative in high-volatility stress (flight-to-liquidity)"
+}

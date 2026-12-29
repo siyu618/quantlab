@@ -1,6 +1,6 @@
 # Phase 6 Study C — Low Volatility vs Idiosyncratic Volatility Proxy
 
-- **Research id**: `phase6_c_volatility` · **Config**: `configs/research/phase6/C_volatility.yaml` · **Hypothesis**: `None`
+- **Research id**: `phase6_c_volatility` · **Config**: `configs/research/phase6/C_volatility.yaml` · **Hypothesis**: `phase6_h_c_volatility`
 - **Stage**: EXPLORATORY (2016–2025 view history; not pristine OOS; true prospective separate)
 - **Data version**: `dv_c2545e79e4dc` · **Plan hash**: `b2d763bc3e7b3055` · **Spec hash**: `679351155400a334`
 - **Configs executed**: 22 · **Elapsed**: 196.8 s · **Status**: COMPLETED
@@ -80,6 +80,10 @@
 | ivol_cap_ind_max | -0.767 | 0.042 | 0.044 | 0.547 | -21439.2 | 0.020 | 0.332 | 0.046 | 6.59% | 1042 | 0.272 |
 | low_both | -1.142 | 0.050 | 0.037 | 0.517 | -21093.7 | 0.061 | 0.576 | 0.083 | -48.21% | None | 0.518 |
 | low_both_cap_ind | -1.274 | 0.048 | 0.049 | 0.565 | -23200.0 | 0.041 | 0.512 | 0.064 | -41.26% | None | 0.441 |
+
+## Pre-registration sign/path caveat
+
+The registered v1 acceptance criterion `analytics.ivol_given_vol.ic.rank_ic.hac_t >= 2.0` has the wrong sign for an ascending vol-type factor: observed IVOL residual RankIC is **-0.0343 (HAC t -6.00)**, i.e. high residual IVOL predicts lower forward returns; criterion is NOT_MET/REJECTED due to sign convention error. Total vol residualized on IVOL has IC +0.0023 (t 0.31). Do not retroactively flip registered criteria; secondary interpretation is disclosed.
 
 ## Interpretation boundary
 

@@ -1,6 +1,6 @@
 # Phase 6 Study B — MAX vs Reversal Interaction
 
-- **Research id**: `phase6_b_max_reversal` · **Config**: `configs/research/phase6/B_max_reversal.yaml` · **Hypothesis**: `None`
+- **Research id**: `phase6_b_max_reversal` · **Config**: `configs/research/phase6/B_max_reversal.yaml` · **Hypothesis**: `phase6_h_b_max_reversal`
 - **Stage**: EXPLORATORY (2016–2025 view history; not pristine OOS; true prospective separate)
 - **Data version**: `dv_c2545e79e4dc` · **Plan hash**: `09be47707919b402` · **Spec hash**: `c370c55d8818a37a`
 - **Configs executed**: 20 · **Elapsed**: 146.3 s · **Status**: COMPLETED
@@ -73,6 +73,10 @@
 | rev_cap_ind | -0.564 | 0.064 | 0.072 | 0.609 | -31418.6 | 0.033 | 0.503 | 0.047 | -82.05% | None | 0.509 |
 | max_cap_ind | -1.098 | 0.054 | 0.025 | 0.545 | -20523.0 | 0.034 | 0.487 | 0.052 | -37.21% | None | 0.400 |
 | rev_control_all | -0.484 | 0.055 | 0.086 | 0.627 | -14822.6 | 0.022 | 0.533 | 0.054 | -83.78% | None | 0.508 |
+
+## Pre-registration sign/path caveat
+
+The registered v1 acceptance criterion `experiments.rev_plus_low_max.metrics.sharpe` referenced the feature name `rev_plus_low_max`, while the experiment variation is named `reversal_plus_low_max`; the engine recorded observed=None (criterion cannot resolve), so acceptance is INCONCLUSIVE despite `rev20_resid_max` HAC t +4.46 passing. This is a pre-registration path typo, not changed after seeing results.
 
 ## Interpretation boundary
 

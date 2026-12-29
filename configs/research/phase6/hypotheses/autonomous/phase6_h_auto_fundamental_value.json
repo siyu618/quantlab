@@ -1,0 +1,90 @@
+{
+  "acceptance_criteria": [
+    {
+      "description": "Primary (not runnable in round 2): earnings yield positive RankIC HAC t >= 2 full.",
+      "metric": "analytics.earnings_yield.ic.rank_ic.hac_t",
+      "op": ">=",
+      "period": "full",
+      "value": 2.0
+    }
+  ],
+  "alternative_explanations": [
+    "size / market-cap exposure",
+    "liquidity / traded-amount exposure",
+    "short-term reversal overlap",
+    "total or idiosyncratic volatility exposure",
+    "industry concentration",
+    "market-state timing / common time-series regime",
+    "delisting / ST / suspension data artifacts"
+  ],
+  "compute_budget": {
+    "max_memory_gb": 24,
+    "max_runtime_minutes": 10
+  },
+  "dependencies": [],
+  "economic_rationale": "The value premium (Fama-French 1992) arises from distress and overvaluation correction. Without local PIT financial statements (financial_coverage gap) and without fundamental fields/operators in the expression registry, value factors cannot be constructed; snapshot or backfilled fundamentals would violate the no-look-ahead PIT rule.",
+  "expected_direction": "POSITIVE",
+  "experiment_budget": {
+    "max_configs": 6,
+    "max_experiments": 6
+  },
+  "factor_definitions": [
+    {
+      "expr": "UNSUPPORTED_CAPABILITY: no PIT fundamentals (financial statements) dataset/field locally",
+      "name": "earnings_yield"
+    }
+  ],
+  "falsification_conditions": [
+    "if an implementable PIT value feature shows aligned HAC t < 2, the value-premium claim is falsified",
+    "if no PIT fundamentals exist, the hypothesis remains untestable"
+  ],
+  "hypothesis": "H1: PIT earnings yield positive RankIC HAC t >= 2; H2: book-to-market positive; H3: value premium survives size/industry/reversal controls. NOT_RUN: no PIT fundamental data available.",
+  "hypothesis_id": "phase6_h_auto_fundamental_value",
+  "multiple_testing_family": "phase6_round2_autonomous_fundamental_value",
+  "novelty": "high",
+  "null_hypothesis": "H0: fundamental value measures have no incremental RankIC after controls.",
+  "parent_hypothesis": null,
+  "predicted_behavior": "NOT_RUN: expected analytics.earnings_yield.ic.rank_ic.hac_t >= 2 full if PIT fundamentals available.",
+  "primary_metric": "analytics.earnings_yield.ic.rank_ic.hac_t",
+  "question": "Do PIT accounting valuations (earnings yield, book-to-market, cash-flow yield) predict cross-sectional returns in A-shares after controlling for price-based size, reversal, volatility and industry?",
+  "rejection_criteria": [
+    {
+      "description": "Reject value-premium claim if aligned HAC t < 2.",
+      "metric": "analytics.earnings_yield.ic.rank_ic.hac_t",
+      "op": "<",
+      "period": "aligned",
+      "value": 2.0
+    }
+  ],
+  "required_controls": [
+    "log_market_cap",
+    "rev20",
+    "vol20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "financial_statements(unavailable)",
+    "trade_calendar",
+    "share_capital",
+    "industry_csrc"
+  ],
+  "research_gap_ids": [
+    "gap_047bc8846824",
+    "gap_6fb0062d8fe3",
+    "gap_6430e0981ba2"
+  ],
+  "secondary_metrics": [
+    "book-to-market",
+    "cash-flow yield",
+    "size/industry residualized",
+    "quantile monotonicity"
+  ],
+  "similarity_to_existing": [
+    "Distinct from all round-1 price/volume factors; fundamental valuation requires accounting data."
+  ],
+  "source": "PAPER_DERIVED",
+  "statistical_method": "weekly cross-sectional Spearman RankIC with Newey-West HAC lag 4; block bootstrap; permutation test; BH-FDR across feature family; quantile analysis; neutralized residuals",
+  "status": "DRAFT",
+  "title": "Fundamental value (earnings yield and book-to-market) predicts returns beyond price-based factors"
+}

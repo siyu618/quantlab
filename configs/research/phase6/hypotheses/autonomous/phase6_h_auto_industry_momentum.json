@@ -1,0 +1,96 @@
+{
+  "acceptance_criteria": [
+    {
+      "description": "Primary (not runnable in round 2): industry momentum positive RankIC HAC t >= 2 full.",
+      "metric": "analytics.industry_mom60.ic.rank_ic.hac_t",
+      "op": ">=",
+      "period": "full",
+      "value": 2.0
+    }
+  ],
+  "alternative_explanations": [
+    "size / market-cap exposure",
+    "liquidity / traded-amount exposure",
+    "short-term reversal overlap",
+    "total or idiosyncratic volatility exposure",
+    "industry concentration",
+    "market-state timing / common time-series regime",
+    "delisting / ST / suspension data artifacts"
+  ],
+  "compute_budget": {
+    "max_memory_gb": 24,
+    "max_runtime_minutes": 10
+  },
+  "dependencies": [],
+  "economic_rationale": "Industry momentum (Moskowitz-Grinblatt 1999) arises from gradual information diffusion across firms in the same industry; industry returns should predict member returns and dominate individual momentum in A-share retail markets. The safe expression language exposes group_rank within industry and industry neutralization but no group-mean/aggregation operator to construct industry-level past returns from member stocks; requires a new operator (capability gap).",
+  "expected_direction": "POSITIVE",
+  "experiment_budget": {
+    "max_configs": 6,
+    "max_experiments": 6
+  },
+  "factor_definitions": [
+    {
+      "expr": "UNSUPPORTED_CAPABILITY: requires group-mean aggregation over industry; no group_mean operator in safe expression registry (only group_rank/industry_neutralize)",
+      "name": "industry_mom60"
+    }
+  ],
+  "falsification_conditions": [
+    "if an implementable industry-momentum feature shows aligned HAC t < 2, the information-diffusion claim is falsified",
+    "if no industry aggregation operator exists, the hypothesis remains untestable (capability gap)"
+  ],
+  "hypothesis": "H1: industry past 60d/120d return positively predicts member future returns (HAC t >= 2); H2: industry momentum survives member controls; H3: stock-level reversal/momentum is absorbed by industry-relative terms.",
+  "hypothesis_id": "phase6_h_auto_industry_momentum",
+  "multiple_testing_family": "phase6_round2_autonomous_industry_momentum",
+  "novelty": "high",
+  "null_hypothesis": "H0: industry-level past returns have no incremental predictive power for member returns.",
+  "parent_hypothesis": null,
+  "predicted_behavior": "NOT_RUN: expected analytics.industry_mom60.ic.rank_ic.hac_t >= 2 full once an industry aggregation operator exists.",
+  "primary_metric": "analytics.industry_mom60.ic.rank_ic.hac_t",
+  "question": "Do industry-level trailing returns (PIT CSRC industries) predict member returns and does industry momentum explain part of stock momentum and reversal?",
+  "rejection_criteria": [
+    {
+      "description": "Reject industry momentum claim if aligned HAC t < 2.",
+      "metric": "analytics.industry_mom60.ic.rank_ic.hac_t",
+      "op": "<",
+      "period": "aligned",
+      "value": 2.0
+    }
+  ],
+  "required_controls": [
+    "log_market_cap",
+    "amt20",
+    "vol20",
+    "rev20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "research_gap_ids": [
+    "gap_6bd537029bc8",
+    "gap_5f34627c30b8",
+    "gap_9994db69003c"
+  ],
+  "secondary_metrics": [
+    "industry momentum 60d/120d",
+    "industry reversal",
+    "industry-relative stock reversal",
+    "industry breadth",
+    "quantile monotonicity"
+  ],
+  "similarity_to_existing": [
+    "Distinct from phase6_h_a_reversal_tail (stock-level reversal) and paper_001_jt1993 (stock-level momentum); tests industry-level aggregation."
+  ],
+  "source": "PAPER_DERIVED",
+  "statistical_method": "weekly cross-sectional Spearman RankIC with Newey-West HAC lag 4; block bootstrap; permutation test; BH-FDR across feature family; quantile analysis; neutralized residuals",
+  "status": "DRAFT",
+  "title": "Industry momentum and intra-industry information diffusion: industry-level past returns versus stock-level momentum"
+}

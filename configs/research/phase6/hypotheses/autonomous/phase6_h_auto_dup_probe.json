@@ -1,0 +1,119 @@
+{
+  "acceptance_criteria": [
+    {
+      "description": "Primary: rev20 RankIC HAC t <= -2 full.",
+      "metric": "analytics.rev20.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    },
+    {
+      "description": "Primary: 1-5% band portfolio Sharpe > 0 full.",
+      "metric": "experiments.band_1_5.metrics.sharpe",
+      "op": ">",
+      "period": "full",
+      "value": 0.0
+    }
+  ],
+  "alternative_explanations": [
+    "small-cap/liquidity exposure",
+    "delisting/remediation artifact",
+    "limit-down/suspension execution frictions",
+    "turnover/cost drag",
+    "skewness of extreme losers"
+  ],
+  "compute_budget": {
+    "max_memory_gb": 24,
+    "max_runtime_minutes": 45
+  },
+  "created_at": null,
+  "dependencies": [],
+  "economic_rationale": "Extreme losers are dominated by distress, suspension, limit-down and delisting risk; extreme winners are the short leg unavailable to a long-only strategy. Middle reversal bands may capture the broad cross-sectional reversal relation without the distressed extreme tail.",
+  "expected_direction": "POSITIVE",
+  "experiment_budget": {
+    "max_configs": 24,
+    "max_experiments": 24
+  },
+  "factor_definitions": [
+    {
+      "expr": "negate(pct_change(close, 20))",
+      "name": "rev20"
+    },
+    {
+      "expr": "conditional(minimum(subtract(rank(negate(pct_change(close, 20))), 0.95), subtract(0.99, rank(negate(pct_change(close, 20))))), negate(pct_change(close, 20)), log(negate(abs(volume))))",
+      "name": "band_1_5"
+    }
+  ],
+  "falsification_conditions": [
+    "if rev20 RankIC HAC t > -2 aligned or band_1_5 Sharpe <= 0 aligned, the middle-band reversal hypothesis is falsified",
+    "if extreme top30 is not worse than middle bands after costs, tail-damage explanation is falsified"
+  ],
+  "hypothesis": "H1: extreme-loser Top30 underperforms the 1-5% loser band and middle bands after costs; H2: cap/industry/liquidity neutralization does not eliminate the middle-band advantage; H3: excluding top-decile winners changes reversal performance at least as much as excluding extreme losers.",
+  "hypothesis_id": "phase6_h_auto_dup_probe",
+  "multiple_testing_family": "phase6_round1_reversal_tail",
+  "novelty": "high",
+  "null_hypothesis": "H0: rank bands have equal risk-adjusted performance and excluding extreme losers or winners does not change reversal portfolios.",
+  "parent_hypothesis": null,
+  "predicted_behavior": "rev20 RankIC HAC t <= -2; band_1_5 portfolio Sharpe > 0 and > extreme top30 Sharpe; middle bands less negative/drawdown than extreme top30",
+  "primary_metric": "analytics.rev20.ic.rank_ic.hac_t and experiments.band_1_5.metrics.sharpe",
+  "question": "Duplicate detection probe: Why is 20d reversal Rank IC significant while Top30 extreme-loser portfolios lose severely; is reversal gain from avoiding winners rather than buying extreme losers?",
+  "rejection_criteria": [
+    {
+      "description": "Reject uniform reversal claim if aligned HAC t > -2.",
+      "metric": "analytics.rev20.ic.rank_ic.hac_t",
+      "op": ">",
+      "period": "aligned",
+      "value": -2.0
+    },
+    {
+      "description": "Reject middle-band improvement if aligned Sharpe <= 0.",
+      "metric": "experiments.band_1_5.metrics.sharpe",
+      "op": "<=",
+      "period": "aligned",
+      "value": 0.0
+    }
+  ],
+  "required_controls": [
+    "log_market_cap",
+    "log_float_market_cap",
+    "amount_mean_20",
+    "volatility_20",
+    "momentum_20",
+    "reversal_20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "research_gap_ids": [
+    "gap_e46b0ee7e604",
+    "gap_1d2d4c0eb5b4",
+    "gap_11f50261b1f2"
+  ],
+  "secondary_metrics": [
+    "extreme_top30 cumulative return and Sharpe",
+    "band 5-10/10-20/20-40/40-60 returns",
+    "neutralized variants",
+    "turnover",
+    "cost",
+    "rejection rate",
+    "delisted/limit/suspension rates",
+    "skew",
+    "max single-stock loss",
+    "loss concentration",
+    "overnight/intraday"
+  ],
+  "similarity_to_existing": [],
+  "source": "FAILURE_DRIVEN",
+  "statistical_method": "weekly RankIC with Newey-West HAC lag 4; block bootstrap; BH-FDR across variants; DSR context",
+  "status": "DRAFT",
+  "title": "Reversal alpha comes from the middle bands / avoiding extreme losers and winners, not from buying extreme losers (duplicate probe)"
+}

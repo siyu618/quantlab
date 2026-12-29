@@ -1,6 +1,6 @@
 # Phase 6 Study F — Return Sources & Tail Risk (Ex-Post Diagnostics)
 
-- **Research id**: `phase6_f_tail_risk` · **Config**: `configs/research/phase6/F_tail_risk.yaml` · **Hypothesis**: `None`
+- **Research id**: `phase6_f_tail_risk` · **Config**: `configs/research/phase6/F_tail_risk.yaml` · **Hypothesis**: `phase6_h_f_tail_risk`
 - **Stage**: EXPLORATORY (2016–2025 view history; not pristine OOS; true prospective separate)
 - **Data version**: `dv_c2545e79e4dc` · **Plan hash**: `1c60e31900c29cf1` · **Spec hash**: `e89ab2c5a1521bac`
 - **Configs executed**: 8 · **Elapsed**: 113.3 s · **Status**: COMPLETED

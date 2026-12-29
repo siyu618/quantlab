@@ -1,0 +1,138 @@
+{
+  "acceptance_criteria": [
+    {
+      "description": "Primary: high 60d return skewness predicts lower returns HAC t <= -2 full.",
+      "metric": "analytics.skew60.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    },
+    {
+      "description": "Primary: incremental skewness after MAX/vol/reversal/size/amount/industry HAC t <= -2 full.",
+      "metric": "analytics.skew60_resid_all.ic.rank_ic.hac_t",
+      "op": "<=",
+      "period": "full",
+      "value": -2.0
+    }
+  ],
+  "alternative_explanations": [
+    "size / market-cap exposure",
+    "liquidity / traded-amount exposure",
+    "short-term reversal overlap",
+    "total or idiosyncratic volatility exposure",
+    "industry concentration",
+    "market-state timing / common time-series regime",
+    "delisting / ST / suspension data artifacts"
+  ],
+  "compute_budget": {
+    "max_memory_gb": 24,
+    "max_runtime_minutes": 20
+  },
+  "dependencies": [],
+  "economic_rationale": "Investors overweight small-probability large gains and overpay for positively skewed lottery-like stocks (Barberis-Huang 2008; Boyer-Mitton-Vorkink 2010). MAX captures only the single largest daily return and total volatility captures second-moment dispersion; skewness captures third-moment tail asymmetry and can retain independent cross-sectional information if lottery preference is driven by the shape of the return distribution rather than its maximum.",
+  "expected_direction": "NEGATIVE",
+  "experiment_budget": {
+    "max_configs": 10,
+    "max_experiments": 10
+  },
+  "factor_definitions": [
+    {
+      "expr": "rolling_skew(daily_return, 60)",
+      "name": "skew60"
+    },
+    {
+      "expr": "rolling_skew(daily_return, 20)",
+      "name": "skew20"
+    },
+    {
+      "expr": "rolling_max(daily_return, 21)",
+      "name": "max21"
+    },
+    {
+      "expr": "rolling_std(daily_return, 20)",
+      "name": "vol20"
+    },
+    {
+      "expr": "negate(pct_change(close, 20))",
+      "name": "rev20"
+    },
+    {
+      "expr": "rolling_mean(amount, 20)",
+      "name": "amt20"
+    },
+    {
+      "expr": "neutralize(skew60, [max21, vol20, rev20, log_market_cap, amt20], include_industry=true)",
+      "name": "skew60_resid_all"
+    }
+  ],
+  "falsification_conditions": [
+    "if skew60 full RankIC HAC t > -2, skewness lottery hypothesis is falsified",
+    "if skew60_resid_all aligned HAC t > -2, incremental skewness beyond MAX/vol/reversal is falsified",
+    "if low-skew top30 underperforms EW and matched random after costs, tradability claim is falsified"
+  ],
+  "hypothesis": "H1: skew60 negative RankIC HAC t <= -2 full; H2: skew60 residualized on MAX21, vol20, rev20, size, amount and industry retains negative HAC t <= -2; H3: low-skew top30 portfolio does not underperform EW/matched random (exploratory).",
+  "hypothesis_id": "phase6_h_auto_skew_lottery",
+  "multiple_testing_family": "phase6_round2_autonomous_skew_lottery",
+  "novelty": "high",
+  "null_hypothesis": "H0: skewness has zero incremental negative RankIC after MAX, volatility, reversal, size, liquidity and industry controls.",
+  "parent_hypothesis": null,
+  "predicted_behavior": "analytics.skew60.ic.rank_ic.hac_t <= -2 full; analytics.skew60_resid_all.ic.rank_ic.hac_t <= -2 full; low-skew top30 >= matched random after costs",
+  "primary_metric": "analytics.skew60.ic.rank_ic.hac_t and analytics.skew60_resid_all.ic.rank_ic.hac_t",
+  "question": "Does positive trailing return skewness (third moment) predict lower subsequent cross-sectional returns after controlling for MAX, total volatility, 20-day reversal, size, liquidity and industry?",
+  "rejection_criteria": [
+    {
+      "description": "Reject skewness claim if aligned HAC t > -2.",
+      "metric": "analytics.skew60.ic.rank_ic.hac_t",
+      "op": ">",
+      "period": "aligned",
+      "value": -2.0
+    },
+    {
+      "description": "Reject incremental skewness claim if aligned residual HAC t > -2.",
+      "metric": "analytics.skew60_resid_all.ic.rank_ic.hac_t",
+      "op": ">",
+      "period": "aligned",
+      "value": -2.0
+    }
+  ],
+  "required_controls": [
+    "max21",
+    "vol20",
+    "rev20",
+    "log_market_cap",
+    "amt20",
+    "industry"
+  ],
+  "required_data": [
+    "stock_bars",
+    "adj_factors",
+    "stock_dividends",
+    "trade_calendar",
+    "delistings",
+    "st_status",
+    "share_capital",
+    "float_shares_daily",
+    "industry_csrc"
+  ],
+  "research_gap_ids": [
+    "gap_f2bbc2ecc370",
+    "gap_f2e5c666ad00",
+    "gap_93f02fd46a99"
+  ],
+  "secondary_metrics": [
+    "skew20",
+    "skew60 residualized on MAX+vol only",
+    "skew60 industry neutral",
+    "skew60_resid_all",
+    "quantile monotonicity",
+    "turnover/cost",
+    "matched random"
+  ],
+  "similarity_to_existing": [
+    "Distinct from phase6_h_b_max_reversal (MAX is first-order maximum), phase6_h_c_volatility (second-moment vol/IVOL) and blind_test_vol_asymmetry (signed semivariance difference); this tests third-moment skewness residualized on MAX and vol."
+  ],
+  "source": "PAPER_DERIVED",
+  "statistical_method": "weekly cross-sectional Spearman RankIC with Newey-West HAC lag 4; block bootstrap; permutation test; BH-FDR across feature family; quantile analysis; neutralized residuals",
+  "status": "DRAFT",
+  "title": "Return skewness lottery preference predicts lower returns incrementally to MAX and volatility"
+}
