@@ -383,14 +383,32 @@ def _xc_engine_tradable(settings: Any, cfg: dict[str, Any]) -> dict[str, Any]:
             row = next((r for r in exps if r.get("name") == "baseline" and r.get("period") == per), None)
             if row:
                 m = row.get("metrics") or {}
+                fill = row.get("fill_rate_proxy")
+                rej = row.get("rejected_order_count")
+                reasons = row.get("rejection_reasons")
+                if (fill is None or rej is None) and row.get("artifact_id"):
+                    ap = Path(settings.artifacts_dir) / "research" / "phase4_1" / "artifacts" / "execution" / f"{row['artifact_id']}.json"
+                    if ap.exists():
+                        art = json.loads(ap.read_text(encoding="utf-8"))
+                        ec = ((art.get("info") or {}).get("execution_capacity")) or {}
+                        if fill is None:
+                            fill = art.get("fill_rate_proxy")
+                            if fill is None and m.get("trade_count") is not None and ec.get("rejected_order_count") is not None:
+                                n_trades, n_rej = float(m["trade_count"]), float(ec["rejected_order_count"])
+                                fill = n_trades / (n_trades + n_rej) if (n_trades + n_rej) > 0 else None
+                        if rej is None:
+                            rej = ec.get("rejected_order_count")
+                        if reasons is None:
+                            reasons = ec.get("rejected_by_reason")
                 out[per] = {
                     "cumulative_return": m.get("cumulative_return"), "annualized_return": m.get("annualized_return"),
                     "sharpe": m.get("sharpe"), "max_drawdown": m.get("max_drawdown"),
                     "annualized_volatility": m.get("annualized_volatility"), "total_costs": m.get("total_costs"),
                     "turnover_annualized": m.get("turnover_annualized"),
                     "trade_count": m.get("trade_count") if m.get("trade_count") is not None else m.get("n_trades"),
-                    "fill_rate_proxy": row.get("fill_rate_proxy"), "rejected_order_count": row.get("rejected_order_count"),
-                    "avg_cash_weight": row.get("avg_cash_weight"), "avg_positions": row.get("avg_positions"),
+                    "fill_rate_proxy": fill, "rejected_order_count": rej, "rejection_reasons": reasons,
+                    "avg_cash_weight": m.get("avg_cash_weight") if m.get("avg_cash_weight") is not None else row.get("avg_cash_weight"),
+                    "avg_positions": m.get("avg_position_count") if m.get("avg_position_count") is not None else row.get("avg_positions"),
                 }
     rp = base / "report" / "report.json"
     if rp.exists():

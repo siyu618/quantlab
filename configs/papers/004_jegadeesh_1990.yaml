@@ -1643,6 +1643,85 @@ understanding:
       - 23ef87e23d980b33
       - 71ad583f1290561a
       notes: agent prerequisite assessment
+  crosscheck_protocol:
+    items:
+      signs:
+        checked: true
+        status: CHECKED
+        note: S1 ranks ascending on 1-month lagged return (low past return = P1 long) and S12 descending on 12-month lagged return (p.9); local reversal_21 = -pct_change(21) high_long and momentum pct_change(252) high_long match; Eq.2 a1 negative, a12 positive (p.5).
+        evidence_ids:
+        - 27c525a3115caeb5
+        - 9a706bb86e1a6b48
+      lags:
+        checked: true
+        status: CHECKED
+        note: Cross-sectional regression uses lags 1..12 plus 24 and 36 months (Eq.2 p.4); local monthly_lag exposures L=1..12,24,36 verified; expression windows use 21/252-day analogs.
+        evidence_ids:
+        - 23ef87e23d980b33
+      sort_group_direction:
+        checked: true
+        status: CHECKED
+        note: S0 ranks descending on predicted returns, S1 ascending on 1-month lagged returns, S12 descending on 12-month lagged returns; ten decile portfolios P1..P10 equal weight (p.8-9).
+        evidence_ids:
+        - dcc89bc016ffa76d
+        - 27c525a3115caeb5
+      numerator_denominator:
+        checked: true
+        status: CHECKED
+        note: 'Eq.2: R~_it - Rbar_i = a0t + sum_{j=1..12} a_jt R_{i,t-j} + a13 R_{i,t-24} + a14 R_{i,t-36} + u (p.4); local Fama-MacBeth uses raw monthly returns (no ex-post Rbar; declared deviation).'
+        evidence_ids:
+        - 23ef87e23d980b33
+      return_amount_units:
+        checked: true
+        status: CHECKED
+        note: Paper reports monthly percent abnormal returns and decimal regression coefficients; local monthly decimal returns; percent shown only for display.
+        evidence_ids:
+        - 9a706bb86e1a6b48
+        - ef6e2d3af36c1c8b
+      variable_definitions:
+        checked: true
+        status: CHECKED
+        note: Monthly returns -> total-return adjusted close month-end returns; CRSP risk-free and equal-weighted market index for Eq.3 unavailable locally -> raw returns / Fama-MacBeth.
+        evidence_ids:
+        - 71ad583f1290561a
+      price_adjustment:
+        checked: true
+        status: CHECKED
+        note: Signals use total-return adjusted close; raw prices only in execution engine; CRSP returns adjusted for dividends.
+        evidence_ids:
+        - 71ad583f1290561a
+      rebalance_frequency:
+        checked: true
+        status: CHECKED
+        note: Monthly portfolio revision (p.8); local monthly paper_methods.
+        evidence_ids:
+        - dcc89bc016ffa76d
+      holding_period:
+        checked: true
+        status: CHECKED
+        note: One-month holding, portfolios revised each month (p.8-9).
+        evidence_ids:
+        - dcc89bc016ffa76d
+        - 27c525a3115caeb5
+      skip_period:
+        checked: true
+        status: CHECKED
+        note: No skip period; strategies use lagged returns through month t-1 for one-step-ahead forecasts (p.8).
+        evidence_ids:
+        - dcc89bc016ffa76d
+      information_timing:
+        checked: true
+        status: CHECKED
+        note: Forecast at month t uses lags up to t-1; local exposures at month m predict return m+1; truncation test PASS; lag 36 requires 36 months of history.
+        evidence_ids:
+        - 23ef87e23d980b33
+      cost_treatment:
+        checked: true
+        status: CHECKED
+        note: Paper assumes 0.5% two-way transaction cost with ~91% monthly turnover and reports after-cost S0/S1 20.8%/13.9% per year (p.10); local theoretical spreads gross, tradable engine applies local cost schedule.
+        evidence_ids:
+        - d4f4f3b7b0f230db
+        - b97b7d5e95fb8531
   replication_assumptions:
   - Scanned PDF read via rendered page images (agent vision); quotes are transcriptions with page numbers, not a text layer; confidence high for checked pages, not
     machine-OCR verified across all 19 pages
@@ -1666,6 +1745,15 @@ planning:
     short_capability:
       status: PROXY
       detail: paper zero-investment P1-P10; local long-only engine -> theoretical long-short separated
+  methodology_diff:
+  - dimension: serial_correlation_regression
+    paper_vs_local: paper Eq.2 regresses mean-adjusted excess returns (R_it - Rbar_i) on 14 lags each month and averages slopes; local generic Fama-MacBeth regresses raw next-month returns on rank-standardized lag exposures (no ex-post 60-month Rbar), 14 lags including lag 36
+  - dimension: forecast_strategy_S0
+    paper_vs_local: paper S0 rolling out-of-sample multi-lag return forecast is a declared capability gap; local tests cover S1/S12 and monthly Fama-MacBeth coefficient pattern only
+  - dimension: risk_adjustment
+    paper_vs_local: paper estimates abnormal returns with market-model Eq.3 using CRSP equal-weighted index and T-bill risk-free rate; local lacks CRSP/risk-free history and reports raw long-short spreads plus FM specifications
+  - dimension: sample_period
+    paper_vs_local: paper portfolio tests 1934-1987 and serial-correlation 1929-1982; local 2016-2025; lag-36 regression starts ~2019-01 once 36 monthly lags exist
   notes: CROSS_MARKET_REPLICATION; scanned full text with agent-vision evidence; S0 gap declared.
 comparison:
   original_results:

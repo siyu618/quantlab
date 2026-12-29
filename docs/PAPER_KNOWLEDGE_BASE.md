@@ -9,7 +9,7 @@ Relations: `CITES, EXTENDS, CONTRADICTS, SUPPORTS, REPLICATES, USES_FACTOR, USES
 Every entity and relation carries `claim_type` ∈ {`original_paper`, `quantlab_local`, `agent_inference`, `unverified_hypothesis`} and `evidence_ids` where applicable. Contradiction/support relations only exist from explicit, evidence-linked claims (configured in paper study config or derived comparisons); no automatic semantic inference.
 
 ## Population
-`knowledge rebuild --config-dir configs/papers` rebuilds from: registry papers/authors/evidence; understanding fields (question/rationale/hypotheses/limitations); replication plan (Replication entity with classification/dimensions, ResearchGap entities per data gap); study configs (Equation, Factor, Dataset, relations/contradictions).
+`knowledge rebuild --config-dir configs/papers` rebuilds from: registry papers/authors/evidence; understanding fields (question/rationale/hypotheses/`paper_limitations` → Limitation entities); replication plan (Replication entity with classification/dimensions, ResearchGap entities per data gap). Cross-market/conceptual plans link Replication to Paper via `RELATED_TO` (never `REPLICATES`, which is reserved for EXACT/CLOSE replication); study configs contribute Equation/Factor/Dataset/Result entities, configured relations/contradictions, and any unresolved configured relation endpoint is recorded as an explicit ResearchGap (never silently dropped).
 
 ## Query patterns
 - papers on momentum / illiquidity: `knowledge search --query momentum`; `knowledge factors`.

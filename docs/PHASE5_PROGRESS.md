@@ -1,25 +1,20 @@
 # Phase 5 Progress
 
-- **Branch**: `phase5-paper-research-replication` (base `main` @ `0f9aa4b`)
+- **Branch**: `siyu618/phase5-paper-research-replication` (base `main` @ `0f9aa4b`)
 - **Data version**: `dv_2718f96460ed`
-- **Status**: in progress (see checklist at bottom)
+- **Status**: finalization in progress (see checklist at bottom)
 
 ## Completed steps
 
-1. **Pre-work**: read README/AGENTS/CLAUDE, Phase 4.1 docs, engine/agent code and skills; baseline `uv run pytest -q` → 390 passed, 1 skipped; `uv run ruff check .` clean; worktree clean at base `0f9aa4b`.
-2. **Phase 5.0 code fixes** (commit pending):
-   - Quality gate evidence-derived checks (delisting data-quality vs settlement policy, tradability components + additive `tradability` check, reproducibility levels; benchmark status-key fix; multi-period cross-validation; matched-random seed report names; holdout WARNING; empty-slice warnings).
-   - Effective-universe cross-section transforms with `reference_universe` effective/base/fixed, variant recompute/cache/lineage/stats, full universe mask including liquidity/cap filters.
-   - Composed feature expressions (feature refs, cycle/undefined/collision/time-dependency validation, expansion, provenance, dependency-ordered reuse, common-subexpression artifact reuse) + `rolling_beta` / `rolling_residual_std`.
-   - New tests `tests/unit/test_phase5_0_fixes.py` (6 tests, offline synthetic TEST DATA only); full suite passes (396 passed, 1 skipped); ruff clean.
-
-## Pending steps
-
-- [ ] Phase 4.1 historical regression rerun + `docs/PHASE4_1_CORRECTIONS.md` (after all engine fingerprints settle).
-- [ ] Paper package `src/quantlab/papers/` (registry, reader, understanding, formula translation, planner, spec generation, compare, knowledge, report) + CLI commands.
-- [ ] Generic paper-method operators (`paper_methods.py`, operator registry entries) + tests.
-- [ ] Real paper studies 001–004 with legal full text/evidence; configs; runs; reports.
-- [ ] Cross-paper standardized comparison + knowledge base population + dashboard.
-- [ ] Skills (`quant-paper-research`, `quant-paper-reader`, `quant-paper-extraction`, `quant-formula-translation`, `quant-paper-replication`, `quant-paper-review`, `quant-literature-review`) + README/AGENTS/CLAUDE updates.
-- [ ] Independent review (`docs/PHASE5_REVIEW.md`), source freeze + independent blind test (`docs/BLIND_REPLICATION.md`), final results (`docs/PHASE5_RESULTS.md`).
-- [ ] Final test suite + ruff + commit + push branch.
+1. **Pre-work**: read README/AGENTS/CLAUDE, Phase 4.1 docs, engine/agent code and skills; baseline `uv run pytest -q` → 390 passed, 1 skipped; `uv run ruff check .` clean.
+2. **Phase 5.0 code fixes** (commit `fea2b7f`): evidence-derived quality gate (delisting data-quality vs settlement policy, tradability components, reproducibility levels; benchmark status-key fix; per-period benchmark cross-validation; matched-random seed report names; holdout WARNING; empty-slice warnings); effective-universe cross-section transforms with `reference_universe` effective/base/fixed; composed feature expressions (`rolling_beta`, `rolling_residual_std`, `market_return`); tests.
+3. **Paper pipeline + studies** (commits `025adbc`, `d961b66`, `67a095d`): `src/quantlab/papers/` (registry, reader, understanding, formula translation, planner, spec generation, compare, knowledge base, reports, pipeline), generic `engine/paper_methods.py`, CLI `paper`/`knowledge`, skills `quant-paper-*`, configs 001–004 + evidence batches, real studies 001–004, cross-paper analysis, KB, dashboard, 27-section reports, independent review (`docs/PHASE5_REVIEW.md`, verdict ACCEPT WITH FIXES), review-fix commit `67a095d` (tradability `execution_capacity` fill/rejections, formula engine-truncation + prior-validation preservation, provenance path/experiment ids, warmup formation history, warmup-aware formation grid, report determinism/compactness, KB semantics, evidence configs 1990 page fixes, unified cross-paper analysis).
+4. **Finalization pass (this commit series)**:
+   - Remaining review fixes: `paper cross-compare` CLI schema/`summary` collision fixed (rich `table_full`/`table_aligned`); cross-check protocol normalized/validated and populated with actual 12/12 CHECKED items per paper config; explicit `methodology_diff` entries for 1-week→1-month skip analog, rolling vs calendar ILLIQ, FF-3 proxy, Eq. 2 deviations; report benchmark `dates`/`nav` series stripped (reports 365–500 KB / ~7k lines, byte-identical regeneration verified); cross-paper tradable fill/rejection evidence read from execution artifacts.
+   - All four studies rerun with final code (`paper run --validate-formulas-on-panel`), 16/16 variants COMPLETED; formula validations all PASS with `engine_truncation` PASS (9 formulas: 6 translated PASS, 3 declared capability gaps).
+   - Aligned standardized methodologies regenerated with final code; cross-paper summary, KB (218 entities / 224 relations; 0 cross-market REPLICATES; 4 Limitation; 17 Result), dashboard (5 papers / 4 completed studies incl. blocked amihud_2002 NOT_FEASIBLE) refreshed; reports regenerated compact/deterministic; `paper reproduce` run per study.
+   - Docs updated with final numbers (001–004, `CROSS_PAPER_ANALYSIS.md` in `docs/` and canonical `docs/papers/CROSS_PAPER_ANALYSIS.md`), `PHASE5_RESULTS.md` (25 questions), `PHASE5_REVIEW.md` post-fix addendum.
+5. **Pending**:
+   - [ ] Full `uv run pytest -o addopts="" -q` + `uv run ruff check .`.
+   - [ ] Freeze source hash + independent-context blind test on 5th unseen paper via CLI/Spec V2 only (`docs/papers/BLIND_REPLICATION.md`).
+   - [ ] Final commit + push branch `siyu618/phase5-paper-research-replication`.

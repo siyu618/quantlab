@@ -19,16 +19,16 @@ Statuses:
 ## Evidence records
 Table `evidence`: `evidence_id` (deterministic hash of paper/version/type/page/equation/table/source hash — idempotent), `paper_id`, `document_version`, `evidence_type`, `page_number`, `section`, `equation_number`, `table_number`, `bbox`, `source_text` (short quote/transcription), `source_hash`, `extraction_method`, `confidence`, `verification_status`, `note`, `created_at`.
 - Add via `paper add-evidence` or `paper evidence-import --file configs/papers/evidence/<pid>.json`.
-- Curated evidence batches are stored in `configs/papers/evidence/*.json` (short quotes + page/equation/table pointers only; not full text).
+- Curated evidence batches are stored in `configs/papers/evidence/*.json` (short quotes + page/equation/table pointers only; not full text). Re-importing every batch with `paper evidence-import` deterministically reconstructs the registry evidence ID set (IDs are content-addressed; 14/14/12/14 records for JT1993/Amihud2019/Ang/1990 respectively).
 
 ## Observed registry (Phase 5 first batch, 2026-12-28)
 | paper_id | full text | source / version | evidence |
 |---|---|---|---|
 | `jegadeesh_titman_1993` | yes (28-page PDF, university-hosted JSTOR scan; local only) | University of Houston Bauer course page; published JF 1993 48(1):65-91 | 14 records |
-| `ang_hodrick_xing_zhang_2006` | yes (43-page 13 Aug 2003 working paper) | Rice University co-author page; published JF 2006 61(1):259-299 | 13 records |
+| `ang_hodrick_xing_zhang_2006` | yes (43-page 13 Aug 2003 working paper) | Rice University co-author page; published JF 2006 61(1):259-299 | 14 records (all `working_paper_preprint`; includes Table 10 sign-convention footnote p.40) |
 | `amihud_2002` | **no — ACCESS_BLOCKED** | NYU Faculty Digital Archive `FIN-00-041.pdf` returned HTTP 503 maintenance on 2026-12-28; Elsevier paywalled; metadata from Crossref/OpenAlex only | 0 (no original quotes) |
 | `amihud_2019_revisit` | yes (19-page open journal PDF) | Critical Finance Review 8:203-221 legal open PDF; separate follow-up paper by Amihud explaining/extending 2002 (used as secondary source for ILLIQ; not the 2002 original) | 12 records |
-| `jegadeesh_1990` | yes (19-page scanned PDF; no text layer) | Public academic finance archive; scanned published JF 1990 45(3):881-898; read via rendered pages + agent vision | 12 records (agent_vision transcriptions) |
+| `jegadeesh_1990` | yes (19-page scanned PDF; no text layer) | Public academic finance archive; scanned published JF 1990 45(3):881-898; read via rendered pages + agent vision | 14 records (agent_vision verbatim-normalized transcriptions; page numbers corrected to local PDF pages = article page − 879) |
 
 Commands:
 ```bash

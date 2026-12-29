@@ -25,16 +25,16 @@ Unit/timing audit: uses `amount` (CNY turnover) not volume; returns decimal; **o
 CROSS_MARKET_REPLICATION; long-short → `short_capability=PROXY`; `formula_support=PROXY`; frequency/universe/data-licensing/industry/PIT/costs/trading APPROXIMATE; gaps list calendar-year aggregation, Shumway delisting adjustment, FF factors (for alpha), exact NYSE/AMEX filters, 1963–1997 history, shorting. Original `amihud_2002` plan: **NOT_FEASIBLE** (`data_licensing_access=UNAVAILABLE`, replication_status ACCESS_BLOCKED).
 
 ## 4. Local A-share studies (data version `dv_2718f96460ed`, EXPLORATORY)
-Configs: `configs/research/phase5/002_amihud_revisit/002_amihud_revisit__*.yaml`. Runs (all COMPLETED; QG WARNING with non-critical failed `delisting`; reproducibility INCONCLUSIVE; formal_alpha_allowed=false):
+Configs: `configs/research/phase5/002_amihud_revisit/002_amihud_revisit__*.yaml`. Runs (all COMPLETED; QG WARNING with non-critical failed `delisting`; reproducibility INCONCLUSIVE; tradability WARNING from limit-price coverage/open_full liquidity with fill_rate computed from engine execution capacity; formal_alpha_allowed=false):
 
 | variant | research_id | plan_hash | spec_hash | exps | elapsed s | peak MB |
 |---|---|---|---:|---:|---:|---:|
-| original_method | `paper_002_amihud_original` | `88fcb86999d5a5c9` | `d86801e1a437f052` | 2 | 55.7 | 11,057 |
-| cross_market | `paper_002_amihud_cross_market` | `bbf7aad52b113bd5` | `eee319c9b31028af` | 2 | 53.7 | 13,063 |
-| tradable | `paper_002_amihud_tradable` | `d3409c999ab70455` | `3dfd55f3e063bb16` | 8 | 80.4 | 13,063 |
-| robustness | `paper_002_amihud_robustness` | `db9ba83c3461e059` | `3abd0f78235b2183` | 10 | 49.8 | 13,063 |
+| original_method | `paper_002_amihud_original` | `80f3d9b66eab7368` | `d86801e1a437f052` | 2 | 57.0 | 9,614 |
+| cross_market | `paper_002_amihud_cross_market` | `05edd19b07c3749e` | `eee319c9b31028af` | 2 | 53.6 | 10,323 |
+| tradable | `paper_002_amihud_tradable` | `989310d6c546bbf2` | `3dfd55f3e063bb16` | 8 | 81.4 | 11,076 |
+| robustness | `paper_002_amihud_robustness` | `a2477467a481f4c3` | `3abd0f78235b2183` | 10 | 47.8 | 11,076 |
 
-Total 273.8 s (+17.7 s methods). Benchmark EW monthly +50.16% full / +119.01% aligned; benchmark CV PASS.
+Total 281.4 s (+17.7 s cross-market methods and 11.4 s standardized methods). Benchmark EW monthly +50.16% full / +119.01% aligned; benchmark CV PASS.
 
 ### Theoretical sorts (monthly equal-weight deciles, next-month return, HAC lag 1)
 | analysis | signal / direction | long-short mean/month | HAC t | monotonicity Spearman | quantile extremes (1 → 10) |
@@ -74,7 +74,7 @@ EW monthly benchmark +50.16% full / +119.01% aligned. Weekly Rank IC: `amihud_21
 Differences from original method: 21/252-day rolling vs calendar-year ending November; no Shumway delisting adjustment; equal-weight monthly deciles vs 3×5 value-weighted double sort; no risk-free/FF factors for alpha.
 
 ## 6. Failed / ambiguous & caveats
-Neutralized Amihud (`amihud_21_style`, `amihud_252_joint`) loses heavily (−92.6% / −85.5%); 21d/252d long-only still below low-amount strategy; original 2002 full text blocked; QG WARNING (delisting data-quality FAIL preserved, reproducibility INCONCLUSIVE, tradability INCONCLUSIVE components); all results exploratory.
+Neutralized Amihud (`amihud_21_style`, `amihud_252_joint`) loses heavily (−92.6% / −85.5%); 21d/252d long-only still below low-amount strategy; original 2002 full text blocked; QG WARNING (delisting data-quality FAIL preserved, reproducibility INCONCLUSIVE, tradability WARNING from limit-price coverage/open_full liquidity with fill-rate/rejections populated); all results exploratory.
 
 ## 7. Reproduce
 ```bash

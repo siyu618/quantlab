@@ -59,6 +59,30 @@ def load_review(registry: PaperRegistry, paper_id: str) -> dict[str, Any]:
     return json.loads(p.read_text(encoding="utf-8"))
 
 
+def _strip_series_arrays(obj: Any) -> Any:
+    """Recursively drop long time-series arrays (dates/nav) from report payloads.
+
+    Full series remain available in the linked variant report artifacts under
+    ``artifacts/research/phase4_1/<research_id>/report/report.json``; keeping
+    them out of the paper report keeps the 27-section report readable and
+    deterministic (series_omitted marker records the omission).
+    """
+    if isinstance(obj, dict):
+        out: dict[str, Any] = {}
+        omitted = False
+        for k, v in obj.items():
+            if k in ("dates", "nav"):
+                omitted = True
+                continue
+            out[k] = _strip_series_arrays(v)
+        if omitted:
+            out["series_omitted"] = True
+        return out
+    if isinstance(obj, list):
+        return [_strip_series_arrays(v) for v in obj]
+    return obj
+
+
 def _compact_test_record(t: Any) -> Any:
     """Drop large hand-example expected/got arrays from reports; keep status/metrics."""
     if not isinstance(t, dict):
@@ -212,7 +236,7 @@ def build_paper_payload(
         for v in variants
     }
     sections["tradable_portfolio"] = {
-        v: {"headline": _local_metric(v, "report", "headline_metrics"), "table": ((_local_metric(v, "report", "nav_series") or {}).get("table")), "benchmark_validity": _local_metric(v, "report", "benchmark_validity")}
+        v: {"headline": _local_metric(v, "report", "headline_metrics"), "table": ((_local_metric(v, "report", "nav_series") or {}).get("table")), "benchmark_validity": _strip_series_arrays(_local_metric(v, "report", "benchmark_validity"))}
         for v in variants
     }
     sections["risk_cost"] = {

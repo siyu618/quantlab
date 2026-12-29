@@ -588,6 +588,20 @@ def test_end_to_end_paper_pipeline_report_reproduce_kb_dashboard(tmp_path: Path)
     ftests = payload["sections"]["original_formulas"][0].get("tests") or {}
     assert all(("expected" not in t and "got" not in t) for t in ftests.values())
     assert any(t.get("arrays_omitted") for t in ftests.values())
+    # report payload must not embed long raw dates/nav series arrays
+    def _long_series_keys(o, path=""):
+        found = []
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k in ("dates", "nav") and isinstance(v, list) and len(v) > 100:
+                    found.append(path + "." + k)
+                found.extend(_long_series_keys(v, path + "." + k))
+        elif isinstance(o, list):
+            for i, v in enumerate(o):
+                found.extend(_long_series_keys(v, f"{path}[{i}]"))
+        return found
+    assert not _long_series_keys(payload["sections"]["tradable_portfolio"])
+    assert len(json.dumps(payload, default=str)) < 1_500_000
     write_paper_report(store, reg, "synth_paper", study_cfg=study_cfg, output_dir=tmp_path / "regen_report")
     assert (tmp_path / "regen_report" / "report.html").read_bytes() == html_before
     assert (tmp_path / "regen_report" / "report.md").read_bytes() == md_before
@@ -614,12 +628,50 @@ def test_end_to_end_paper_pipeline_report_reproduce_kb_dashboard(tmp_path: Path)
     row = cc["summary"]["table_full"]["rows"][0]
     assert row["paper_id"] == "synth_paper" and row["factor"] == "synth_vol_20"
     assert row["ls_mean_monthly"] is not None and row["ls_hac_t"] is not None
+    trad = cc["summary"]["by_paper"]["synth_paper"]["tradable"]
+    assert trad["full"]["fill_rate_proxy"] is not None
+    assert trad["full"]["rejected_order_count"] is not None
     # dashboard
     dash = write_dashboard(store, reg, output_dir=tmp_path / "dash", study_configs={"synth_paper": study_cfg})
     assert Path(dash["html"]).exists() and dash["summary"]["n_papers"] == 1
     dash_html = Path(dash["html"]).read_text(encoding="utf-8")
     assert "Paper Research Dashboard" in dash_html and "synth_paper" in dash_html
     assert "EXPLORATORY" in dash_html
+
+
+def test_repo_evidence_batches_consistent_and_1990_pages_fixed():
+    """F3/F11: curated evidence batches are well-formed, unique, and use corrected 1990 pages."""
+    import glob as _glob
+    import hashlib as _hashlib
+
+    def _sid(s):
+        return _hashlib.sha256(s.encode()).hexdigest()[:16]
+
+    files = sorted(_glob.glob("configs/papers/evidence/*.json"))
+    assert len(files) == 4
+    counts = {}
+    for f in files:
+        items = json.loads(Path(f).read_text(encoding="utf-8"))
+        assert isinstance(items, list) and len(items) >= 12
+        pid = Path(f).stem
+        ids = []
+        for it in items:
+            assert it.get("source_text") and it.get("page_number") is not None
+            assert it.get("evidence_type") and it.get("verification_status") == "VERIFIED"
+            st = str(it["source_text"])
+            eid = it.get("evidence_id") or _sid(f"{pid}|{it.get('document_version') or 'published'}|{it.get('evidence_type') or 'text'}|{it['page_number']}|{it.get('equation_number')}|{it.get('table_number')}|{it.get('source_hash') or _sid(st)}")
+            ids.append(eid)
+        assert len(ids) == len(set(ids)), f"duplicate evidence ids in {f}"
+        counts[pid] = len(items)
+    assert counts == {"jegadeesh_titman_1993": 14, "amihud_2019_revisit": 12, "ang_hodrick_xing_zhang_2006": 14, "jegadeesh_1990": 14}
+    # 1990 scanned-paper evidence uses corrected local PDF pages 2..10 and verbatim-normalized quotes
+    ev1990 = json.loads(Path("configs/papers/evidence/jegadeesh_1990.json").read_text(encoding="utf-8"))
+    pages = [e["page_number"] for e in ev1990]
+    assert min(pages) == 2 and max(pages) == 10 and all(2 <= p <= 10 for p in pages)
+    assert any("R~_it - Rbar_i" in e["source_text"] for e in ev1990)  # Eq. 2 includes mean-adjusted LHS
+    # Ang working-paper evidence version
+    evang = json.loads(Path("configs/papers/evidence/ang_hodrick_xing_zhang_2006.json").read_text(encoding="utf-8"))
+    assert all(e.get("document_version") == "working_paper_preprint" for e in evang)
 
 
 def test_knowledge_claim_types_and_spec_gen_validation(tmp_path: Path):
@@ -683,6 +735,36 @@ def test_knowledge_claim_types_and_spec_gen_validation(tmp_path: Path):
     bad["specs"].pop("robustness")
     with pytest.raises(ValueError):
         generate_specs(bad, output_dir=tmp_path / "cfg2", write=False)
+
+
+def test_crosscheck_protocol_normalization_and_validation(tmp_path: Path):
+    from quantlab.papers.understanding import (
+        CROSSCHECK_PROTOCOL_ITEMS,
+        build_understanding,
+        normalize_crosscheck_protocol,
+    )
+
+    store = DataStore(Settings(data_dir=tmp_path / "data", artifacts_dir=tmp_path / "artifacts"))
+    store.init()
+    reg = PaperRegistry(store)
+    reg.import_paper(title="Protocol Test Paper", paper_id="proto", doi="10.1/proto")
+    ev = reg.add_evidence("proto", {"page_number": 1, "source_text": "R_t = P_t/P_{t-1}-1"})
+    # default template stays pending
+    default = normalize_crosscheck_protocol(None)
+    assert len(default["items"]) == len(CROSSCHECK_PROTOCOL_ITEMS)
+    assert all(not v["checked"] and v["status"] == "PENDING" for v in default["items"].values())
+    # flat mapping accepted; missing items remain pending
+    proto = normalize_crosscheck_protocol({"signs": {"checked": True, "status": "CHECKED", "note": "verified", "evidence_ids": [ev["evidence_id"]]}})
+    assert proto["items"]["signs"]["checked"] is True
+    assert proto["items"]["lags"]["status"] == "PENDING"
+    und = build_understanding("proto", fields={}, crosscheck_protocol=proto, registry=reg)
+    assert und["formula_crosscheck_protocol"]["items"]["signs"]["checked"] is True
+    # checked without note/evidence rejected
+    bad = normalize_crosscheck_protocol({"signs": {"checked": True, "status": "CHECKED"}})
+    with pytest.raises(ValueError):
+        build_understanding("proto", fields={}, crosscheck_protocol=bad, registry=reg)
+    with pytest.raises(ValueError):
+        normalize_crosscheck_protocol({"bogus_item": {"checked": True}})
 
 
 def test_formula_validation_preserves_panel_evidence_and_status_partial(tmp_path: Path):

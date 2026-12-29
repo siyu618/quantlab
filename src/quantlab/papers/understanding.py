@@ -75,11 +75,51 @@ def _claim_type_for(status: str) -> str:
     return "missing"
 
 
+PROTOCOL_STATUSES = ("CHECKED", "PENDING", "FAIL", "NOT_APPLICABLE")
+
+
 def default_crosscheck_protocol() -> dict[str, Any]:
     return {
-        "items": {k: {"checked": False, "status": "PENDING", "note": None} for k in CROSSCHECK_PROTOCOL_ITEMS},
+        "items": {k: {"checked": False, "status": "PENDING", "note": None, "evidence_ids": []} for k in CROSSCHECK_PROTOCOL_ITEMS},
         "rule": "Every core formula is checked on signs, lags, sort/group direction, numerator/denominator, return/amount units, variable definitions, adjustment, rebalance, holding, skip period, information timing and costs by an independent agent/reference implementation before translation is accepted.",
     }
+
+
+def normalize_crosscheck_protocol(raw: dict[str, Any] | None) -> dict[str, Any]:
+    """Normalize a 12-item formula cross-check protocol record.
+
+    Accepts either ``{"items": {...}}`` or a flat mapping item -> record. Missing
+    items stay PENDING/false (never silently marked checked); unknown item keys
+    or invalid statuses raise ValueError.
+    """
+    base = default_crosscheck_protocol()
+    if raw is None:
+        return base
+    if not isinstance(raw, dict):
+        raise ValueError("formula_crosscheck_protocol must be a mapping")
+    items_in = raw.get("items") if isinstance(raw.get("items"), dict) else raw
+    for key, val in items_in.items():
+        if key == "rule":
+            continue
+        if key not in CROSSCHECK_PROTOCOL_ITEMS:
+            raise ValueError(f"unknown crosscheck protocol item {key!r}")
+        if not isinstance(val, dict):
+            val = {"checked": bool(val), "status": "CHECKED" if val else "PENDING"}
+        status = str(val.get("status") or ("CHECKED" if val.get("checked") else "PENDING")).upper()
+        if status not in PROTOCOL_STATUSES:
+            raise ValueError(f"protocol item {key!r}: invalid status {status!r}")
+        checked = bool(val.get("checked", status == "CHECKED"))
+        if status == "CHECKED" and not checked:
+            raise ValueError(f"protocol item {key!r}: status CHECKED requires checked=true")
+        base["items"][key] = {
+            "checked": checked,
+            "status": status,
+            "note": val.get("note"),
+            "evidence_ids": [str(x) for x in (val.get("evidence_ids") or [])],
+        }
+    if raw.get("rule"):
+        base["rule"] = str(raw["rule"])
+    return base
 
 
 def validate_understanding(record: dict[str, Any], *, registry: PaperRegistry | None = None) -> list[str]:
@@ -116,6 +156,27 @@ def validate_understanding(record: dict[str, Any], *, registry: PaperRegistry | 
         errs.append(f"unknown understanding field(s): {extra}")
     if not isinstance(record.get("replication_assumptions"), list):
         errs.append("replication_assumptions must be a list (assumptions kept separate from original content)")
+    proto = record.get("formula_crosscheck_protocol")
+    if proto is not None:
+        if not isinstance(proto, dict) or not isinstance(proto.get("items"), dict):
+            errs.append("formula_crosscheck_protocol must have an 'items' mapping")
+        else:
+            unknown = sorted(set(proto["items"]) - set(CROSSCHECK_PROTOCOL_ITEMS))
+            missing = sorted(set(CROSSCHECK_PROTOCOL_ITEMS) - set(proto["items"]))
+            if unknown:
+                errs.append(f"formula_crosscheck_protocol unknown item(s): {unknown}")
+            if missing:
+                errs.append(f"formula_crosscheck_protocol missing item(s): {missing}")
+            for k, v in proto["items"].items():
+                if not isinstance(v, dict) or str(v.get("status")) not in PROTOCOL_STATUSES:
+                    errs.append(f"formula_crosscheck_protocol item {k!r}: invalid record/status")
+                elif v.get("checked") and not (v.get("note") or v.get("evidence_ids")):
+                    errs.append(f"formula_crosscheck_protocol item {k!r}: checked=true requires note or evidence_ids")
+                if registry is not None:
+                    for eid in (v.get("evidence_ids") or []) if isinstance(v, dict) else []:
+                        ev = registry.get_evidence(str(eid))
+                        if ev is None or ev.get("paper_id") != record.get("paper_id"):
+                            errs.append(f"formula_crosscheck_protocol item {k!r}: unknown/foreign evidence_id {eid!r}")
     return errs
 
 
@@ -178,7 +239,7 @@ def build_understanding(
         "n_fields": len(FIELD_KEYS),
         "fields": norm_fields,
         "replication_assumptions": assumptions,
-        "formula_crosscheck_protocol": crosscheck_protocol or default_crosscheck_protocol(),
+        "formula_crosscheck_protocol": normalize_crosscheck_protocol(crosscheck_protocol),
     }
     errs = validate_understanding(rec, registry=registry)
     if errs:
@@ -228,6 +289,7 @@ def summarize_understanding(record: dict[str, Any]) -> dict[str, Any]:
 __all__ = [
     "CROSSCHECK_PROTOCOL_ITEMS", "FIELD_KEYS", "STATUSES", "UNDERSTANDING_FIELDS",
     "build_understanding", "default_crosscheck_protocol", "load_understanding",
+    "normalize_crosscheck_protocol",
     "save_understanding", "summarize_understanding", "understanding_path",
     "validate_understanding",
 ]

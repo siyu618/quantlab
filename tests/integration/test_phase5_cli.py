@@ -99,6 +99,11 @@ def test_cli_paper_import_list_extract_read_evidence_render_and_kb(paper_env):
     plan = json.loads(_cli(data_dir, art_dir, "paper", "plan", "--paper-id", "cli_synth", "--config", str(cfg_path), "--json").output)
     assert plan["plan"]["classification"] == "CROSS_MARKET_REPLICATION"
     assert Path(plan["artifacts"]["data_gap_report"]).exists()
+    # cross-compare CLI must emit the unified rich schema keys (table_full/table_aligned)
+    cc = _cli(data_dir, art_dir, "paper", "cross-compare", "--configs", str(cfg_path), "--json")
+    assert cc.exit_code == 0, cc.output
+    ccd = json.loads(cc.output)
+    assert ccd["success"] is True and ccd["metrics"]["n_rows"] == 0 and ccd["metrics"]["n_rows_aligned"] == 0
     # report + dashboard + KB
     rep = _cli(data_dir, art_dir, "paper", "report", "--paper-id", "cli_synth", "--config", str(cfg_path), "--json")
     assert rep.exit_code == 0, rep.output

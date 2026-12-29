@@ -9,11 +9,11 @@
 
 ## 1. What the paper does (original_paper claims, with evidence)
 - Sample: CRSP daily returns, NYSE/AMEX stocks, 1965–1989 (PDF p.4–6; evidence `614b1b7077a858bb`, `e573c7ba6a48f7f0`, `3f5e82555830b0ef`).
-- Strategy: rank stocks at month start on past J-month return (J=3,6,9,12), form ten equal-weight deciles (top = winner/buy, bottom = loser/sell), hold K months (K=3,6,9,12), overlapping holding periods (each month holds K cohorts); 16 strategies + 16 skip-one-week variants (PDF p.5–6; evidence `7014bc6298630733`, `d20c91a1cad5ee67`, `b6026b4dc055bc78`, `ffa3e0c8832aef9e`).
+- Strategy: rank stocks at month start on past J-month return (J=3,6,9,12), form ten equal-weight deciles (top = winner/buy, bottom = loser/sell), hold K months (K=3,6,9,12), overlapping holding periods (each month holds K cohorts); 16 strategies + 16 skip-one-week variants (PDF p.5–6; evidence `7014bc6298630733`, `d20c91a1cad5ee67`, `b6026b4dc055bc78`, `db38380b8e6adae8`).
 - Main results (Table I, PDF p.7; evidence `7472378859c74e71`, `677c148ff22dcf22`, `d2d96224d0bb90cb`, `9daf82944553037b`, `b7e3844724812065`):
   - All 32 zero-cost strategies positive; most successful 12-month/3-month skip-1-week **1.49%/month (t=4.28)**, no-skip 1.31% (t=3.74).
   - 6-month/6-month no-skip **0.95%/month (t=3.07)**, skip **1.10% (t=3.61)**; 6-month formation ~1%/month across holding periods.
-- Understanding: 30 fields, status counts VERIFIED 21, EXTRACTED 3, AMBIGUOUS 3, INFERRED 2, MISSING 1 (costs not found in extracted main sections); 3 assumptions (21d≈1 month in expressions; monthly rebalanced cohorts approximate buy-and-hold; long-only engine approximates winner leg only). Formula cross-check protocol stored. Understanding at `artifacts/papers/understanding/jegadeesh_titman_1993.json`.
+- Understanding: 30 fields, status counts VERIFIED 21, EXTRACTED 3, AMBIGUOUS 3, INFERRED 2, MISSING 1 (costs not found in extracted main sections); 3 assumptions (21d≈1 month in expressions; monthly rebalanced cohorts approximate buy-and-hold; long-only engine approximates winner leg only). Formula cross-check protocol recorded: 12/12 items CHECKED with notes/evidence in `configs/papers/001_jegadeesh_titman_1993.yaml` → understanding artifact. Understanding at `artifacts/papers/understanding/jegadeesh_titman_1993.json`.
 
 ## 2. Formula translation (original evidence → QuantLab)
 | formula | expression | validation |
@@ -27,28 +27,28 @@ Variable map: price → `close` (total-return adjusted), units decimal/month, av
 `artifacts/papers/plans/jegadeesh_titman_1993/replication_plan.yaml`: classification **CROSS_MARKET_REPLICATION**; long-short paper on long-only local engine → `short_capability=PROXY` (theoretical long-short reported separately from tradable long-only); `formula_support=PROXY` (overlapping method generic; calendar months approximated by 21 trading days in expressions); market/universe/sample/frequency/costs/trading rules/industry/delisting/PIT all APPROXIMATE. Data gaps: 1965–1989 history unavailable, US CRSP/NYSE/AMEX universe, security-lending/shorting unavailable, month-length approximation, delisted float overlay estimated, no historical limit prices/impact.
 
 ## 4. Local Spec V2 studies (no per-paper Python)
-Generated configs: `configs/research/phase5/001_jegadeesh_titman_1993/001_jegadeesh_titman_1993__{original_method,cross_market,tradable,robustness}.yaml`. Runs (all COMPLETED; QG **WARNING** with one non-critical failed check `delisting` = known raw delisting-alignment data-quality FAIL 0.644 from bias audit, never upgraded; reproducibility INCONCLUSIVE by design absent independent recompute; `formal_alpha_allowed=false`):
+Generated configs: `configs/research/phase5/001_jegadeesh_titman_1993/001_jegadeesh_titman_1993__{original_method,cross_market,tradable,robustness}.yaml`. Runs (all COMPLETED; QG **WARNING** with one non-critical failed check `delisting` = known raw delisting-alignment data-quality FAIL 0.644 from bias audit, never upgraded; reproducibility INCONCLUSIVE by design absent independent recompute; tradability WARNING from `limit_price_coverage`/`liquidity_constraints` (open_full model) while `fill_rate` PASS 0.9706 from engine `execution_capacity` with 114 rejected orders [missing_bar 65, insufficient_cash 29, limit_down 13, limit_up 7]; `formal_alpha_allowed=false`):
 
 | variant | research_id | plan_hash | spec_hash | exps | elapsed s | peak MB |
 |---|---|---|---:|---:|---:|---:|
-| original_method | `paper_001_jt1993_original` | `67fb97bb812a82cd` | `67f6d2cfcb6ad45a` | 2 | 58.8 | 12,248 |
-| cross_market | `paper_001_jt1993_cross_market` | `c03320fa09dcb417` | `9ddfe9b63d9f7415` | 2 | 46.7 | 13,197 |
-| tradable | `paper_001_jt1993_tradable` | `02e45520d542242f` | `71d5c4c1e23908e7` | 8 | 70.7 | 13,197 |
-| robustness | `paper_001_jt1993_robustness` | `557b6b2a5af32a96` | `0e250318723cce00` | 12 | 87.6 | 13,197 |
+| original_method | `paper_001_jt1993_original` | `78700d2a7c883b6c` | `67f6d2cfcb6ad45a` | 2 | 60.5 | 10,971 |
+| cross_market | `paper_001_jt1993_cross_market` | `cee552487be237c1` | `9ddfe9b63d9f7415` | 2 | 47.3 | 11,329 |
+| tradable | `paper_001_jt1993_tradable` | `c582358d8830e6c6` | `71d5c4c1e23908e7` | 8 | 70.7 | 11,329 |
+| robustness | `paper_001_jt1993_robustness` | `effd664e59348141` | `0e250318723cce00` | 12 | 89.8 | 11,329 |
 
-Total study elapsed 298.7 s (includes 19.4 s methodology); monthly theoretical EW benchmark +50.16% full / +119.01% aligned (independent monthly EW; weekly independent EW +56.93% full / +127.96% aligned — engine benchmark EW matches independent monthly within 1.1pp cross-validation PASS; benchmark audit PASS).
+Total study elapsed 309.8 s (includes 17.4 s cross-market methodology and 11.9 s standardized methodology; calendar-formation month-end grid now starts from the loaded warmup history so JT J×K cells have 118–119 formations instead of losing 2016 months); monthly theoretical EW benchmark +50.16% full / +119.01% aligned (independent monthly EW; weekly independent EW +56.93% full / +127.96% aligned — engine benchmark EW matches independent monthly within 1.1pp cross-validation PASS; benchmark audit PASS).
 
 ### Original-method A-share test (calendar-month deciles, `paper_methods.overlapping_analysis`, equal-weight theoretical long-short)
 32 J×K×skip combinations; key rows (mean monthly long-short spread, Newey-West HAC t with lag max(K-1,1)):
 | J (months) | K | skip | mean/month | HAC t | p |
 |---:|---:|---:|---:|---:|---:|
-| 12 | 3 | 1 | +0.045% | 0.10 | 0.920 |
-| 12 | 3 | 0 | −0.049% | −0.10 | 0.917 |
-| 6 | 6 | 1 | +0.294% | 0.82 | 0.414 |
-| 6 | 6 | 0 | −0.002% | −0.004 | 0.997 |
-| 9 | 6 | 1 | +0.284% | 0.71 | 0.476 |
-| 3 | 3 | 0 | −0.639% | −1.88 | 0.059 |
-No combination reaches |HAC t| ≥ 1.96; 12/3 skip mean is positive but economically tiny vs US 1.49%/month; 6/6 no-skip is negative; 3-month cells negative.
+| 12 | 3 | 1 | −0.018% | −0.043 | 0.966 |
+| 12 | 3 | 0 | −0.144% | −0.339 | 0.735 |
+| 6 | 6 | 1 | +0.320% | 0.944 | 0.345 |
+| 6 | 6 | 0 | −0.007% | −0.019 | 0.984 |
+| 9 | 6 | 1 | +0.192% | 0.518 | 0.604 |
+| 3 | 3 | 0 | −0.700% | **−2.084** | 0.037 |
+Of the 32 J×K×skip cells, 13 have positive mean spreads; max |HAC t| is **2.084** (3/3 no-skip, −0.700%/month, p 0.037: significant negative short-horizon momentum). No other cell reaches |HAC t| ≥ 1.96; 12/3 skip is slightly negative and economically nil vs US +1.49%/month; 6/6 no-skip is negative; all 3-month cells are negative.
 
 Univariate monthly decile sort on 12-1 momentum (`mom_12_1_sort`): long-short **−0.039%/month, HAC t −0.085**, monotonicity Spearman −0.09; quantile means non-monotone (group 1 0.57%, group 3 0.87%, group 5 1.13%, group 10 0.53%). Subperiods: 2016–2019 +0.36% (t 0.59), 2020–2022 +0.20% (t 0.20), 2023–2025 −0.78% (t −1.03); rolling 24m windows positive fraction 50.5%.
 
@@ -75,13 +75,13 @@ Weekly rank IC (`mom_12_1`, n=504 dates, ~3,617 names): mean Rank IC **−0.0119
 | `jt_cmp_12_3_skip_sign` | 12/3 skip 1.49%/mo (Table I p.7; `d2d96224d0bb90cb`) | A-share 12/3 skip +0.045%/mo | SUPPORTS (sign only) | original_paper vs quantlab_local; comparison agent_inference |
 | `jt_cmp_6_6_noskip_sign` | 6/6 no-skip 0.95%/mo (`677c148ff22dcf22`) | A-share 6/6 no-skip −0.00002/mo | CONTRADICTS (sign) | same |
 
-Sign agreement for one cell is not economic replication: US 1.49%/month vs A-share 0.045%/month, insignificant; overall A-share momentum is weak/unreliable, especially 2023–2025 and after costs. Cross-market classification holds.
+Both sign comparisons contradict the paper's positive winner-minus-loser signs (A-share 12/3 skip −0.018%/month, t −0.04; 6/6 no-skip −0.007%/month, t −0.02); the only |t| ≥ 1.96 cell is 3/3 no-skip at −0.700%/month (t −2.08, p 0.037), i.e. short-horizon reversal rather than medium momentum. Overall A-share momentum is absent/weak, especially 2023–2025 and after costs. Cross-market classification holds.
 
 ## 6. Why prior QuantLab 20-day momentum lost (agent_inference, evidence-linked)
 - Different construct: 20-day reversal/momentum windows and extreme top30 selection are not JT's 3–12 month formation with skip month and decile portfolios; even JT's 12-1 decile spread on A-shares is ~0 and rank IC negative; extreme top30 portfolios concentrate in volatile/small names and lose more (tradable −42% vs decile original-method +9.85% vs EW +50.16%). Costs (turnover 9–15x) add drag. This explains why 20d momentum failed without requiring a hidden bug.
 
 ## 7. Failed/insignificant cells & limitations
-All 32 JT cells retained (none significant HAC t≥1.96); tradable variations all negative in full sample; QG WARNING (delisting data quality, reproducibility INCONCLUSIVE, liquidity open_full WARNING, capacity model-conditional; tradability components flagged INCONCLUSIVE). Local evidence is A-share research only; US original result not replicated; 21-day≈month approximation in expressions; monthly rebalanced cohort approximation; no shorting. The paper's 1-week skip is mapped to a 1-month (21-day) skip analog; US 1-week microstructure timing is not directly testable monthly. Monthly theoretical sorts drop missing/delisted bars from group returns without Shumway delisting-return adjustment; delisting is handled separately in engine backtests (settle last close/haircut) — this can bias theoretical long-short spreads.
+All 32 JT cells retained (31 insignificant at 5%; 3/3 no-skip significant negative t −2.08); tradable variations all negative in full sample; QG WARNING (delisting data quality FAIL preserved, reproducibility INCONCLUSIVE without independent recompute, tradability WARNING from limit-price coverage and open_full liquidity; fill rate evidence populated from engine execution capacity; capacity model-conditional). Local evidence is A-share research only; US original result not replicated; 21-day≈month approximation in expressions; monthly rebalanced cohort approximation; no shorting. The paper's 1-week skip is mapped to a 1-month (21-day) skip analog; US 1-week microstructure timing is not directly testable monthly. Monthly theoretical sorts drop missing/delisted bars from group returns without Shumway delisting-return adjustment; delisting is handled separately in engine backtests (settle last close/haircut) — this can bias theoretical long-short spreads.
 
 ## 8. Reproduce
 ```bash

@@ -1157,6 +1157,82 @@ understanding:
       evidence_ids:
       - 655c1d83b148070e
       notes: agent assessment
+  crosscheck_protocol:
+    items:
+      signs:
+        checked: true
+        status: CHECKED
+        note: IML = average high-ILLIQ quintile returns minus average low-ILLIQ quintile returns (p.5); local high_long on ILLIQ proxy equals illiquid-minus-liquid; comparison rules reflect paper positive alpha.
+        evidence_ids:
+        - b0ebf84783734474
+        - ac91553d00acf520
+      lags:
+        checked: true
+        status: CHECKED
+        note: Annual ILLIQ from trailing daily data over 12 months ending November used for year y+1 returns; local trailing rolling 21/252-day proxies use data <= t only.
+        evidence_ids:
+        - 40fd921515db8763
+      sort_group_direction:
+        checked: true
+        status: CHECKED
+        note: Stocks sorted into 3 SD portfolios and within each into 5 ILLIQ quintiles; IML = average top-ILLIQ quintile minus bottom (p.4-5); local generic bivariate_sort implements the same direction.
+        evidence_ids:
+        - ce0f83288dd0f457
+        - b0ebf84783734474
+      numerator_denominator:
+        checked: true
+        status: CHECKED
+        note: ILLIQ_d = |return_d| / dollar volume_d averaged over the period (p.4); dollar volume = price x shares mapped to CNY amount; hand example constant |r|/amount = 0.01 after scaling verified.
+        evidence_ids:
+        - 655c1d83b148070e
+      return_amount_units:
+        checked: true
+        status: CHECKED
+        note: Return decimal absolute value; dollar volume USD -> local CNY turnover amount; x1e9 scaling is rank-preserving; share volume never substituted for amount.
+        evidence_ids:
+        - 655c1d83b148070e
+      variable_definitions:
+        checked: true
+        status: CHECKED
+        note: return -> daily_return (total-return adjusted close); dollar volume -> amount (CNY turnover); market cap -> PIT market_cap with estimated float overlay for delisted names.
+        evidence_ids:
+        - 655c1d83b148070e
+      price_adjustment:
+        checked: true
+        status: CHECKED
+        note: Signals use total-return adjusted close; paper price filter $5-$1000 approximated by local universe price filter on raw close; no look-ahead.
+        evidence_ids:
+        - 0feb16f72be61098
+      rebalance_frequency:
+        checked: true
+        status: CHECKED
+        note: Monthly portfolio formation within year y; local monthly sorts on calendar month-end grid.
+        evidence_ids:
+        - ce0f83288dd0f457
+      holding_period:
+        checked: true
+        status: CHECKED
+        note: Portfolios formed each month and held one month; local univariate/bivariate sort uses next-month returns.
+        evidence_ids:
+        - ce0f83288dd0f457
+      skip_period:
+        checked: true
+        status: CHECKED
+        note: 'No skip period: ILLIQ_{j,y} uses data through November and is applied to year y+1 returns; local trailing ILLIQ at month m predicts month m+1.'
+        evidence_ids:
+        - 40fd921515db8763
+      information_timing:
+        checked: true
+        status: CHECKED
+        note: Annual ILLIQ known before year y+1; local trailing rolling windows use data <= t and next-month returns; truncation tests PASS.
+        evidence_ids:
+        - 40fd921515db8763
+      cost_treatment:
+        checked: true
+        status: CHECKED
+        note: IML factor returns are gross in Table 1 and costs are not modeled; local theoretical spreads gross and tradable engine applies local cost schedule separately.
+        evidence_ids:
+        - 83ab0c8441653e5f
   replication_assumptions:
   - Original Amihud (2002) full text is blocked; only the legal 2019 revisit is used for ILLIQ formula/design description; no 2002 table values are claimed as verified
     via original text
@@ -1186,6 +1262,15 @@ planning:
       status: APPROXIMATE
       detail: Amihud (2002) full text ACCESS BLOCKED (NYU archive HTTP 503 + paywall); ILLIQ formula from legal secondary source Amihud (2019) revisit (paper id amihud_2019_revisit);
         not formal replication of 2002 original
+  methodology_diff:
+  - dimension: illiquidity_aggregation
+    paper_vs_local: paper uses calendar-year mean daily ILLIQ ending November (annual, applied next year); local uses rolling 21-day/252-day trailing means as proxies, not the original annual ILLIQ
+  - dimension: value_weighting
+    paper_vs_local: paper IML portfolios value-weighted by previous-month market capitalization; local standardized sort is equal-weight (value-weighting only where generic methods support it)
+  - dimension: delisting_adjustment
+    paper_vs_local: revisit applies Shumway (1997) delisting return adjustment; local monthly theoretical sorts drop missing/delisted bars without Shumway adjustment (engine backtests settle delisting separately)
+  - dimension: source_access
+    paper_vs_local: Amihud (2002) full text ACCESS_BLOCKED (NYU archive HTTP 503, publisher paywall); ILLIQ/IML design verified from the legal 2019 revisit secondary source; study is conceptual/secondary-source cross-market, not formal replication of 2002
   notes: Original Amihud (2002) is metadata-only ACCESS_BLOCKED; this study is a conceptual/secondary-source cross-market A-share ILLIQ study. Never label as formal
     Amihud (2002) replication.
 comparison:

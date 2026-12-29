@@ -21,6 +21,8 @@
 
 (Exact values from `artifacts/papers/cross_paper/cross_paper_summary.json`; rolling 24m positive share reported in per-paper method artifacts, e.g. low_amount 98.0%, amihud_21 88.7%, momentum 50.5%.)
 
+**Post-review rerun note**: all four studies were rerun with the frozen final code after the review fixes. The warmup-history fix for calendar formations (`paper_methods.py`) changed the JT original-method J×K×skip grid from 106–116 to 118–119 formations and flipped the 12/3 skip spread to slightly negative; standardized expression-based results above were unchanged (118–119 formations). Tradability evidence now carries engine fill rates/rejections (e.g. JT tradable fill 0.971, 114 rejected; 004 weekly fill 0.905, 2,092 rejected). All numbers in this doc and `docs/papers/*.md` are from the final rerun artifacts.
+
 ### Aligned window 2019-07-08..2025-12-31
 | paper | factor | mean / month | HAC t | annualized (linear) | Sharpe | MaxDD (monthly) | monotonicity |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -56,13 +58,13 @@ Correlation matrix (key pairs; full matrix in JSON):
 - IVOL proxy retains negative FM beta (−0.0048 t −2.90) alongside total vol (t 1.28), but IVOL and low-vol factor returns correlate 0.93; tradable long-only excess is not established (full +20.7% vs EW +50.2%; aligned +91.3% vs EW +119.0%).
 - Short reversal has significant Rank IC and theoretical long-short spread surviving size controls on average (+0.87%/mo t 2.92), but extreme long-only top30 loses catastrophically (see `docs/papers/004_reversal.md`); middle-quantile tradability untested.
 - Momentum has no significant A-share predictive power in these tests (Rank IC negative t −1.70; all JT HAC t < 1.96).
-- Low amount/small cap capture the strongest long-only historical returns (+300.6% / +?) but are the same size/liquidity cluster and already exploited/viewed in prior phases (exploratory).
+- Low amount captures the strongest long-only historical returns (+300.58% full / +317.22% aligned); small-cap is the strongest standardized theoretical sort (+1.287%/mo t 2.32) and the two sit in the same size/liquidity cluster already exploited/viewed in prior phases (exploratory).
 - **No new tradable long-only independent alpha is established by this batch after costs/style controls and benchmark comparison.**
 
 ## 4. Differences original paper vs A-share (Q11)
 | paper | original market/period | original headline | A-share standardized headline (full) | cross-market difference |
 |---|---|---|---|---|
-| JT 1993 | US NYSE/AMEX 1965–1989 | 12/3 skip +1.49%/mo (t 4.28); 6/6 no-skip +0.95% | 12/3 skip +0.045%/mo (t 0.10); 6/6 no-skip −0.002%; Rank IC −0.012 | momentum weak/absent in A-shares 2016–2025; costs/high turnover crush long-only winners |
+| JT 1993 | US NYSE/AMEX 1965–1989 | 12/3 skip +1.49%/mo (t 4.28); 6/6 no-skip +0.95% | 12/3 skip −0.018%/mo (t −0.04); 6/6 no-skip −0.007% (t −0.02); 3/3 no-skip −0.700% (t −2.08, p 0.037); Rank IC −0.012 | momentum weak/absent in A-shares 2016–2025 (only significant JT cell is negative 3-month); costs/high turnover crush long-only winners |
 | Amihud 2002 / revisit | US NYSE/AMEX 1964–1997/1998–2017 | IML +0.635%/mo (t 4.47), alpha +0.372% | 21d raw spread +1.405%/mo (t 3.11) but residual FM beta −0.0039 | raw illiquidity premium exists but is a size/amount proxy; residual sign flips |
 | Ang et al. 2006 (2003 WP) | US CRSP 1963–2000 | 5−1 IVOL −1.06%/mo raw, −1.31% FF-3 alpha; total-vol −0.97% | IVOL proxy low−high +1.53%/mo (t 4.70); total-vol +1.02% (t 2.60) | same direction (high vol underperforms) with larger spread; FF-3/VIX untestable locally; proxy + equal weight |
 | Jegadeesh 1990 | US 1929–1987 | a1 −0.092, a12 +0.034; S1 1.99%/mo, S12 0.93% | a1 −0.034 (t −2.66), a12 +0.0069 (t 1.57); S1 reversal decile +1.36%/mo (t 3.15); S12 −0.39% | short reversal present but weaker/more extreme-tail dependent; S12 absent; S0 gap |

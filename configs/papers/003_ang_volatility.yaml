@@ -1193,6 +1193,81 @@ understanding:
       evidence_ids:
       - a77dca84999c9fc1
       notes: agent prerequisite assessment
+  crosscheck_protocol:
+    items:
+      signs:
+        checked: true
+        status: CHECKED
+        note: Paper '5-1' = portfolio 5 (high IVOL) minus portfolio 1 (low IVOL) (p.40); local low_long sort is low-minus-high and comparison inverts local sign (invert_local=true); sign verified.
+        evidence_ids:
+        - cb00183e0e4ed22b
+        - 3b7ab1cab31ccfb9
+      lags:
+        checked: true
+        status: CHECKED
+        note: IVOL at month t estimated from trailing daily returns over L months ending at t (p.20); local rolling 21-day residual std is trailing only.
+        evidence_ids:
+        - 71aa7f5bfd3e05c2
+      sort_group_direction:
+        checked: true
+        status: CHECKED
+        note: Stocks sorted into quintiles on idiosyncratic volatility level; 1/0/1 strategy (p.20); local low_long quintile direction matches low-minus-high.
+        evidence_ids:
+        - bbdc30f9f3f978bb
+      numerator_denominator:
+        checked: true
+        status: CHECKED
+        note: IVOL = sqrt(var(residual)) from r_i = a + b MKT + b SMB + b HML + e (Eq. 12, p.20); local proxy = rolling_residual_std(daily_return, market_return, window=21) 1-factor; hand example verified.
+        evidence_ids:
+        - a77dca84999c9fc1
+        - 1a9ba1e35b521c23
+      return_amount_units:
+        checked: true
+        status: CHECKED
+        note: Daily returns decimal; local total-return adjusted decimal returns; volatility computed on returns not prices.
+        evidence_ids:
+        - a77dca84999c9fc1
+      variable_definitions:
+        checked: true
+        status: CHECKED
+        note: MKT/SMB/HML from FF-3 unavailable locally; equal-weight cross-sectional market_return used as declared proxy; total-volatility sort uses rolling_std(daily_return, 21).
+        evidence_ids:
+        - a77dca84999c9fc1
+      price_adjustment:
+        checked: true
+        status: CHECKED
+        note: Signals use total-return adjusted close; raw prices only in execution engine.
+        evidence_ids: []
+      rebalance_frequency:
+        checked: true
+        status: CHECKED
+        note: Monthly rebalance; local monthly paper_methods and engine monthly rebalance.
+        evidence_ids:
+        - bbdc30f9f3f978bb
+      holding_period:
+        checked: true
+        status: CHECKED
+        note: One-month holding for main 1/0/1 strategy; local next-month monthly return evaluation.
+        evidence_ids:
+        - bbdc30f9f3f978bb
+      skip_period:
+        checked: true
+        status: CHECKED
+        note: Paper skips 1 week between volatility estimation and portfolio holding (p.20); local monthly tests use a 1-month skip analog (declared approximation).
+        evidence_ids:
+        - 71aa7f5bfd3e05c2
+      information_timing:
+        checked: true
+        status: CHECKED
+        note: IVOL at month t uses daily data through end of the estimation period; local trailing windows use data <= t; truncation tests PASS.
+        evidence_ids:
+        - 71aa7f5bfd3e05c2
+      cost_treatment:
+        checked: true
+        status: CHECKED
+        note: Gross returns/alphas without transaction-cost model in extracted sections (costs MISSING); local theoretical spreads gross, tradable engine costs separate.
+        evidence_ids:
+        - a802d7f7c30f6e2a
   replication_assumptions:
   - Local full text is the 2003 working paper, not the published 2006 JF version; evidence page numbers refer to the working paper PDF
   - FF-3 SMB/HML and VIX/aggregate volatility data unavailable; local IVOL uses 1-factor market model residual std with equal-weight market_return proxy; value-weighted
@@ -1221,6 +1296,17 @@ planning:
     short_capability:
       status: PROXY
       detail: paper quintile long-short spreads; local engine long-only -> theoretical long-short separate
+  methodology_diff:
+  - dimension: risk_model
+    paper_vs_local: paper IVOL from CAPM and Fama-French 3-factor regressions (MKT, SMB, HML); local proxy uses 1-factor market model with equal-weight local market_return (SMB/HML/VIX unavailable)
+  - dimension: skip_period
+    paper_vs_local: paper skips 1 week between IVOL estimation and holding; local monthly tests use a 1-month (21-day) skip analog
+  - dimension: weighting
+    paper_vs_local: paper L/M/N portfolios value-weighted; local standardized sorts equal-weight and engine top-N long-only proxy equal-weight
+  - dimension: aggregate_volatility
+    paper_vs_local: paper tests VIX/aggregate volatility exposure and FF-3 factors; not testable locally (no VIX, FF-3 or risk-free series) — declared data gap
+  - dimension: full_text_version
+    paper_vs_local: local full text is the 13 Aug 2003 working paper (43pp); published 2006 JF version may differ; page/equation references follow the 2003 working paper
   notes: CROSS_MARKET_REPLICATION using 2003 working paper version; IVOL is a declared proxy (market model); never claim exact FF-3 IVOL replication.
 comparison:
   original_results:

@@ -2,7 +2,7 @@
 
 - **Paper ID**: `ang_hodrick_xing_zhang_2006`
 - **Full text/version**: legal local copy of the **13 August 2003 working paper** (43 pages) hosted on co-author Yuhang Xing's Rice University page (`http://www.ruf.rice.edu/~yxing/vol.pdf`; title page evidence `eb2df32159f65a50`). Published version: Journal of Finance 61(1):259-299, 2006, DOI 10.1111/j.1540-6261.2006.00836.x (NBER WP 10852). Page/equation numbers refer to the 2003 working paper PDF; the published 2006 version may differ.
-- **Evidence records in `configs/papers/evidence/ang_hodrick_xing_zhang_2006.json` (including Table 10 sign-convention footnote `cb00183e0e4ed22b` and Table 8 p.38 text); `pdfplumber`, `VERIFIED`.
+- **Evidence records**: 14 records in `configs/papers/evidence/ang_hodrick_xing_zhang_2006.json` (including Table 10 sign-convention footnote `cb00183e0e4ed22b` and Table 8 p.38 text); all `document_version=working_paper_preprint`, `pdfplumber`, `VERIFIED`.
 - **Replication classification**: **CROSS_MARKET_REPLICATION** (A-share test of a US study; original US/FF-3 result NOT replicated). `is_formal_original_market_replication=false`.
 - **Stage/data**: EXPLORATORY; `dv_2718f96460ed`; 2016-01-01..2025-12-31 and aligned 2019-07-08..2025-12-31; SH/SZ PIT universe. Prospective = 0.
 
@@ -27,16 +27,16 @@
 CROSS_MARKET_REPLICATION; `financial_coverage=UNAVAILABLE` (FF factors, VIX), `formula_support=PROXY`, `short_capability=PROXY`, `financial_coverage=UNAVAILABLE`; market/universe/industry/trading/costs/PIT/frequency APPROXIMATE. Long-short theoretical spreads reported separately from long-only engine; value-weighted quintiles approximated by equal-weight local engine portfolios.
 
 ## 4. Local A-share studies (`dv_2718f96460ed`, EXPLORATORY)
-Configs: `configs/research/phase5/003_ang_volatility/003_ang_volatility__*.yaml`. Runs (all COMPLETED; QG WARNING with non-critical failed `delisting`; reproducibility INCONCLUSIVE; formal_alpha_allowed=false):
+Configs: `configs/research/phase5/003_ang_volatility/003_ang_volatility__*.yaml`. Runs (all COMPLETED; QG WARNING with non-critical failed `delisting`; reproducibility INCONCLUSIVE; tradability WARNING from limit-price coverage/open_full liquidity with fill-rate/rejections populated from engine execution capacity; formal_alpha_allowed=false):
 
 | variant | research_id | plan_hash | spec_hash | exps | elapsed s | peak MB |
 |---|---|---|---:|---:|---:|---:|
-| original_method | `paper_003_ang_original` | `280106bc2c7453c8` | `577f219a0391a0b8` | 2 | 64.1 | 12,082 |
-| cross_market | `paper_003_ang_cross_market` | `97e899a711c4b2a6` | `f555faf9eb19b451` | 2 | 54.6 | 12,114 |
-| tradable | `paper_003_ang_tradable` | `24282c6731d30b5c` | `bfd848892cc34ae8` | 8 | 93.8 | 12,114 |
-| robustness | `paper_003_ang_robustness` | `4a0ae04b6289bc68` | `a9c637e0c4395deb` | 12 | 78.3 | 12,114 |
+| original_method | `paper_003_ang_original` | `7fb260b567a36ac4` | `df84a673ae419f39` | 2 | 58.6 | 10,270 |
+| cross_market | `paper_003_ang_cross_market` | `e944aa05c307d3ee` | `0d8a53bfe8049d39` | 2 | 54.2 | 11,303 |
+| tradable | `paper_003_ang_tradable` | `b7182cdad578743b` | `1265ec43628d27a9` | 8 | 84.0 | 11,853 |
+| robustness | `paper_003_ang_robustness` | `a2a33ffdb9eb21db` | `a9c637e0c4395deb` | 12 | 78.6 | 11,853 |
 
-Total 320.6 s (+15.6 s methods). Benchmark EW monthly +50.16% full / +119.01% aligned; benchmark CV PASS.
+Total 319.5 s (+14.6 s cross-market methods and 9.8 s standardized methods). Benchmark EW monthly +50.16% full / +119.01% aligned; benchmark CV PASS.
 
 ### Theoretical sorts (monthly equal-weight quintiles, next-month return, HAC lag 1)
 | analysis | signal / direction | low-minus-high spread | HAC t | monotone Spearman | quintile means (1..5) |
@@ -76,7 +76,7 @@ Agreement is qualitative/sign-level: magnitudes are larger locally (A-share IVOL
 
 ## 6. Failed / weak & caveats
 - Original-method total-vol long-only +6.99% full vs EW +50.16%; weekly top30 total-vol +3.72% full; style-neutral full negative. Only aligned window / industry-neutral IVOL shows positive excess, with high turnover/costs.
-- FF-3 SMB/HML and VIX unavailable → cannot reproduce Table 2/4/5 aggregate volatility exposure or FF-3 alphas; 2003 working paper not 2006 published version; value-weighted quintiles approximated by equal-weight engine; monthly theoretical sorts drop missing/delisted bars without Shumway delisting-return adjustment (declared approximation); QG WARNING (delisting raw FAIL preserved, reproducibility INCONCLUSIVE, trade fill/liquidity components from engine execution capacity).
+- FF-3 SMB/HML and VIX unavailable → cannot reproduce Table 2/4/5 aggregate volatility exposure or FF-3 alphas; 2003 working paper not 2006 published version; value-weighted quintiles approximated by equal-weight engine; monthly theoretical sorts drop missing/delisted bars without Shumway delisting-return adjustment (declared approximation); QG WARNING (delisting raw FAIL preserved, reproducibility INCONCLUSIVE, tradability WARNING from limit-price coverage/open_full liquidity; fill_rate PASS 0.980 from engine execution capacity with 129 rejected orders).
 
 ## 7. Reproduce
 ```bash

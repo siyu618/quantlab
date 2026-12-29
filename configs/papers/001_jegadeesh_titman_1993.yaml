@@ -1642,6 +1642,82 @@ understanding:
       evidence_ids:
       - 989c2bcd9269dda3
       notes: agent prerequisite assessment for local replication
+  crosscheck_protocol:
+    items:
+      signs:
+        checked: true
+        status: CHECKED
+        note: 'Winner-minus-loser sign: high past return = buy/winner, low = sell/loser (Table I caption p.7); local high_long direction equals winner-minus-loser; comparison sign rules agree.'
+        evidence_ids:
+        - 7472378859c74e71
+        - d2d96224d0bb90cb
+      lags:
+        checked: true
+        status: CHECKED
+        note: 12-month formation with 1-month skip analog implemented as pct_change(lag(close,21), n=252); trailing only; hand example, reference truncation and engine truncation PASS.
+        evidence_ids:
+        - db38380b8e6adae8
+      sort_group_direction:
+        checked: true
+        status: CHECKED
+        note: Ten equal-count decile portfolios ranked ascending on past J-month return; lowest decile sell / highest decile buy; local high_long quantile selection matches.
+        evidence_ids:
+        - b6026b4dc055bc78
+        - db38380b8e6adae8
+        - 7472378859c74e71
+      numerator_denominator:
+        checked: true
+        status: CHECKED
+        note: Formation return = P_{t-skip}/P_{t-skip-J} - 1; hand example close[t-21]/close[t-273]-1 verified numerically against independent reference.
+        evidence_ids:
+        - db38380b8e6adae8
+      return_amount_units:
+        checked: true
+        status: CHECKED
+        note: Paper reports monthly decimal returns (0.0095 = 0.95%/month); local signals use decimal daily returns; no percent/decimal mix.
+        evidence_ids:
+        - 7472378859c74e71
+      variable_definitions:
+        checked: true
+        status: CHECKED
+        note: Past return -> total-return adjusted close -> pct_change; paper CRSP returns adjusted for dividends/splits; variable map records close/daily_return.
+        evidence_ids:
+        - 614b1b7077a858bb
+        - e573c7ba6a48f7f0
+      price_adjustment:
+        checked: true
+        status: CHECKED
+        note: Signals use total-return adjusted close; raw unadjusted prices only in execution engine; dividends credited separately (no double counting).
+        evidence_ids: []
+      rebalance_frequency:
+        checked: true
+        status: CHECKED
+        note: Monthly portfolio formation/rebalance; local paper_methods month-end grid and engine monthly rebalance.
+        evidence_ids:
+        - d20c91a1cad5ee67
+      holding_period:
+        checked: true
+        status: CHECKED
+        note: K = 3, 6, 9, 12 month overlapping cohorts; generic overlapping_analysis holds K cohorts and averages active cohort returns monthly.
+        evidence_ids:
+        - d20c91a1cad5ee67
+      skip_period:
+        checked: true
+        status: CHECKED
+        note: Paper skips 1 week between formation and holding; local original-method grid uses a 1-month skip analog and expressions use a 21-day lag (approximation declared in methodology_diff).
+        evidence_ids:
+        - 7014bc6298630733
+      information_timing:
+        checked: true
+        status: CHECKED
+        note: Signal at close t uses data <= t; engine executes next open (lag_days=1); Spec V2 truncation tests PASS.
+        evidence_ids: []
+      cost_treatment:
+        checked: true
+        status: CHECKED
+        note: Paper Table I returns are gross (costs not modelable from extracted text; understanding costs status MISSING); local theoretical spreads gross and tradable engine applies commission/stamp/transfer/slippage separately.
+        evidence_ids:
+        - 7472378859c74e71
   replication_assumptions:
   - Month approximated as 21 trading days in Spec V2 expressions; generic paper methods use exact calendar month-end closes
   - Local A-share monthly equal-weight cohort returns rebalanced monthly within cohort are an approximation to buy-and-hold (paper reports both are similar)
@@ -1665,6 +1741,13 @@ planning:
     formula_support:
       status: PROXY
       detail: overlapping long-short computed generically by paper_methods; expression config approximates monthly windows with trading days
+  methodology_diff:
+  - dimension: skip_period
+    paper_vs_local: paper skips 1 week between formation and holding; local monthly tests use a 1-month (21 trading-day) skip analog; US weekly skip is not directly reproducible with monthly portfolios
+  - dimension: calendar_month_approximation
+    paper_vs_local: paper uses calendar months; Spec V2 feature expressions approximate 1 month = 21 trading days and 12 months = 252 trading days; generic paper_methods use exact calendar month-end closes
+  - dimension: cohort_rebalancing
+    paper_vs_local: overlapping equal-weight cohorts rebalanced monthly within cohort approximate buy-and-hold; paper reports both similar
   notes: 'CROSS_MARKET_REPLICATION: A-share tests of JT momentum; never claim original US result replicated.'
 comparison:
   original_results:

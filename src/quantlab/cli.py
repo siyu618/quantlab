@@ -6817,11 +6817,14 @@ def paper_cross_compare_cmd(
     try:
         paths = _csv_list(configs)
         res = paper_cross_compare(store, paths, output_dir=output)
+        table_full = res["summary"].get("table_full") or {"rows": []}
+        table_aligned = res["summary"].get("table_aligned") or {"rows": []}
         env.emit(env.ok(
-            f"cross-compare: {len(res['summary']['table']['rows'])} factor row(s)",
-            metrics={"n_rows": len(res["summary"]["table"]["rows"])},
+            f"cross-compare: {len(table_full['rows'])} full-window / {len(table_aligned['rows'])} aligned factor row(s)",
+            metrics={"n_rows": len(table_full["rows"]), "n_rows_aligned": len(table_aligned["rows"])},
             artifacts={"summary": res["path"]},
-            **res,
+            path=res["path"],
+            cross_paper=res["summary"],
         ), as_json=as_json)
     except Exception as exc:  # noqa: BLE001
         env.emit(env.fail(env.ErrorCode.WORKFLOW_FAILED, str(exc)), as_json=as_json)

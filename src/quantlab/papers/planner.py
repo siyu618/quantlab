@@ -184,6 +184,9 @@ def build_feasibility(
         {"dimension": d, "paper_vs_local": dims[d]["detail"]}
         for d in DIMENSIONS if dims[d]["status"] in ("APPROXIMATE", "PROXY", "UNAVAILABLE")
     ]
+    for extra in (plan_cfg.get("methodology_diff") or []):
+        if isinstance(extra, dict) and extra.get("dimension") and extra.get("paper_vs_local"):
+            methodology_diff.append({"dimension": str(extra["dimension"]), "paper_vs_local": str(extra["paper_vs_local"])})
     return {
         "schema": "phase5_replication_plan_v1",
         "paper_id": paper.get("paper_id"),
