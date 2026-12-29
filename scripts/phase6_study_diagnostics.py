@@ -310,6 +310,7 @@ def diagnose_research(store: Any, research_id: str, *, out_dir: Path | None = No
     if not rs_path.exists():
         raise FileNotFoundError(f"run_summary not found: {rs_path}")
     rs = json.loads(rs_path.read_text(encoding="utf-8"))
+    rs_art = rs.get("artifact_ids") or {}
     lin = LineageStore(store)
     exp_rows = []
     exps = []
@@ -321,7 +322,7 @@ def diagnose_research(store: Any, research_id: str, *, out_dir: Path | None = No
         exps = []
     seen = set()
     for row in exps:
-        aid = row.get("artifact_id")
+        aid = row.get("artifact_id") or ((row.get("experiment_id") and rs_art.get(f"experiment.{row.get('experiment_id')}")) or None)
         if not aid or (row.get("name"), row.get("period")) in seen:
             continue
         seen.add((row.get("name"), row.get("period")))

@@ -27,7 +27,7 @@ spec:
   research_stage: EXPLORATORY
   data:
     dataset: stock_bars
-    version: dv_placeholder
+    version: dv_c2545e79e4dc
     start: '2016-01-01'
     end: '2025-12-31'
     warmup_days: 500

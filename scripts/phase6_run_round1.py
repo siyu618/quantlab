@@ -50,6 +50,7 @@ def main() -> None:
     ap.add_argument("--force", action="store_true")
     ap.add_argument("--max-configs", type=int, default=BUDGET_MAX_CONFIGS)
     ap.add_argument("--only", default="", help="Comma-separated config filenames to run.")
+    ap.add_argument("--rerun", action="store_true", help="Re-run studies even if a completed run exists (reuses unchanged cache nodes; recomputes changed code-fingerprint nodes).")
     args = ap.parse_args()
     store = DataStore(Settings())
     store.init()
@@ -101,7 +102,7 @@ def main() -> None:
             evidence_refs=[str(f)],
         )
         prev_events = [e for e in ledger.list_events(store, research_id=rid, limit=200) if e["kind"] == "run"]
-        if prev_events and not args.force and (Path(store.settings.artifacts_dir) / "research" / "phase4_1" / rid / "run_summary.json").exists():
+        if prev_events and not args.force and not args.rerun and (Path(store.settings.artifacts_dir) / "research" / "phase4_1" / rid / "run_summary.json").exists():
             rs = json.loads((Path(store.settings.artifacts_dir) / "research" / "phase4_1" / rid / "run_summary.json").read_text(encoding="utf-8"))
             status = rs.get("status")
             print(f"[CACHED] {rid}: {status} n_exp={n_exp}", flush=True)

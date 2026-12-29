@@ -1185,7 +1185,10 @@ class ResearchExecutor:
             if hit is not None:
                 aid, content = hit
                 self._artifacts_by_node[node["node_id"]] = aid
-                self.results["experiments"]["by_id"].setdefault(eid, {})[exp["period"]["name"]] = content
+                rec_cached = dict(content) if isinstance(content, dict) else content
+                if isinstance(rec_cached, dict):
+                    rec_cached.setdefault("artifact_id", aid)
+                self.results["experiments"]["by_id"].setdefault(eid, {})[exp["period"]["name"]] = rec_cached
                 self._cached_nodes += 1
             else:
                 missing.append(exp)
@@ -1895,12 +1898,22 @@ class ResearchExecutor:
         trunc_panel = _truncate_panel(panel, cutoff_row)
         per_feature: dict[str, Any] = {}
         all_passed = True
-        for fname, meta in self.sp["features"].items():
+        # evaluate features in dependency order with the same float32 feature_ref
+        # arrays as the production pipeline, so boundary-sensitive expressions
+        # (e.g. conditional on a rank threshold) are compared consistently.
+        from quantlab.engine.expressions import feature_dependency_order
+
+        order = feature_dependency_order({n: m["ast"] for n, m in self.sp["features"].items()})
+        trunc_arrays: dict[str, np.ndarray] = {}
+        for fname in order:
+            meta = self.sp["features"][fname]
+            arr = evaluate_dense(meta["ast"], trunc_panel, feature_arrays=trunc_arrays)
+            trunc_arrays[fname] = np.asarray(arr, dtype=np.float32)
+        for fname in order:
             full = self._feature_arrays.get(fname)
-            eval_ast = meta.get("expanded_ast") or meta["ast"]
             if full is None:
-                full = np.asarray(evaluate_dense(eval_ast, panel), dtype=np.float32)
-            trunc = np.asarray(evaluate_dense(eval_ast, trunc_panel), dtype=np.float32)
+                full = trunc_arrays[fname]
+            trunc = trunc_arrays[fname]
             n = min(full.shape[0], trunc.shape[0], cutoff_row + 1)
             a = full[:n].astype(np.float64)
             b = trunc[:n].astype(np.float64)
