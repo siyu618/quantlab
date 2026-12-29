@@ -690,3 +690,21 @@ Read [docs/RESEARCH_AGENT.md](docs/RESEARCH_AGENT.md), [docs/RESEARCH_SPEC.md](d
 * **Phase 5 commands:** `paper ...` and `knowledge ...` (see README `Phase 5` quick reference);
   skills `quant-paper-research`, `quant-paper-reader`, `quant-paper-extraction`,
   `quant-formula-translation`, `quant-paper-replication`, `quant-paper-review`, `quant-literature-review`.
+
+
+## Phase 6 (autonomous alpha research)
+
+* Architecture & docs: `docs/PHASE6_DESIGN.md`, `PHASE6_PROGRESS.md`, `PHASE6_RESULTS.md`, `PHASE6_REVIEW.md`,
+  `PHASE5_CORRECTIONS.md`, `AUTONOMOUS_RESEARCH.md`, `RESEARCH_GAP_MINING.md`, `HYPOTHESIS_PROTOCOL.md`,
+  `FACTOR_FACTORY.md`, `FACTOR_DEDUPLICATION.md`, `RESEARCH_SCHEDULER.md`, `RESEARCH_CRITIC.md`,
+  `RESEARCH_TRIAL_LEDGER.md`, `ALPHA_LIBRARY.md`, `FORWARD_OBSERVATION.md`.
+* Deterministic tooling only; external LLM/Agent reasoning enters via structured handoff/`WAITING_FOR_AGENT`
+  (token budget unknown if not exposed). New research must remain Spec V2 YAML + structured APIs; no arbitrary
+  Agent Python, no per-study Python dispatch, no source edits during autonomous round 2.
+* Immutable records: registered hypotheses, frozen forward predictions, trial ledger events, alpha lifecycle;
+  conflicting writes raise. No auto-promotion to FORWARD_VALIDATED/live trading; no broker/orders; no timers
+  installed without owner approval.
+* All 2016–2025 results are exploratory; trial ledger/statistical corrections (HAC/bootstrap/block bootstrap/
+  permutation/BH/Holm/DSR/PBO) disclose correlation/assumption limits and return INSUFFICIENT_EVIDENCE when
+  assumptions fail. Budget caps are enforced by CLI/queue/autonomous runner.
+* Phase 6 commands/skills listed in CLAUDE.md/README; skills `quant-autonomous-research` + 8 sub-skills.

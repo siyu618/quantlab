@@ -331,3 +331,33 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
   `artifacts/papers/` (never committed). All studies EXPLORATORY; cross-market ≠ original replication.
 * Skills: `quant-paper-research`, `quant-paper-reader`, `quant-paper-extraction`,
   `quant-formula-translation`, `quant-paper-replication`, `quant-paper-review`, `quant-literature-review`.
+
+
+## Phase 6 (autonomous alpha research) quick reference
+
+* Docs: `docs/PHASE6_DESIGN.md`, `PHASE6_PROGRESS.md`, `PHASE6_RESULTS.md`, `PHASE6_REVIEW.md`,
+  `PHASE5_CORRECTIONS.md`, `AUTONOMOUS_RESEARCH.md`, `RESEARCH_GAP_MINING.md`, `HYPOTHESIS_PROTOCOL.md`,
+  `FACTOR_FACTORY.md`, `FACTOR_DEDUPLICATION.md`, `RESEARCH_SCHEDULER.md`, `RESEARCH_CRITIC.md`,
+  `RESEARCH_TRIAL_LEDGER.md`, `ALPHA_LIBRARY.md`, `FORWARD_OBSERVATION.md`,
+  `docs/research/phase6_{reversal_tail,max_reversal,volatility,liquidity,signal_decay,tail_risk,autonomous_discovery}.md`.
+* Code: `src/quantlab/forward/`, `src/quantlab/phase6/` (`common`, `gaps`, `hypotheses`, `factor_factory`,
+  `dedup`, `scheduler`, `critic`, `ledger`, `alpha_library`, `reporting`),
+  `src/quantlab/validation/{delisting_audit,independent_recompute}.py`,
+  `scripts/phase6_{make_configs,run_round1,summarize_studies,study_diagnostics,delisting_audit,independent_recompute}.py`.
+* Commands: `quantlab forward init|register|status|generate|evaluate|report|audit`;
+  `quantlab gap discover|list|show|search|prioritize|resolve`;
+  `quantlab hypothesis propose|validate|list|show|compare|register|reject`;
+  `quantlab factor generate|validate|canonicalize|similarity|lineage|candidates`;
+  `quantlab queue list|submit|status|run|pause|resume|cancel|history`;
+  `quantlab autonomous plan|run|status|report`; `quantlab critic pre|post|list`;
+  `quantlab ledger summary|budget`; `quantlab alpha show|family|lineage|candidates|rejected|leaderboard|register`;
+  `quantlab research digest`; `quantlab dashboard generate`.
+* Round-1 studies A–F: pure Spec V2 YAML under `configs/research/phase6/` (124 experimental
+  configs ≤240 budget), hypotheses in `configs/research/phase6/hypotheses/`.
+* Forward observation: 9 frozen observation strategies under `artifacts/forward/`; provenance
+  (`TRUE_PROSPECTIVE`/`BACKFILLED`/`INVALID`) immutable, lifecycle append-only; no broker/live trading;
+  never install timers without owner approval.
+* All 2016–2025 (and loaded 2026) history is EXPLORATORY; true prospective records tracked separately.
+* Skills: `quant-autonomous-research` (unified) + `quant-gap-mining`, `quant-hypothesis-generation`,
+  `quant-factor-discovery`, `quant-factor-deduplication`, `quant-research-critic`, `quant-alpha-library`,
+  `quant-forward-observation`, `quant-research-digest`.

@@ -747,3 +747,30 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   `quant-formula-translation`, `quant-paper-replication`, `quant-paper-review`, `quant-literature-review`.
 * All historical 2016–2025 / aligned studies are EXPLORATORY; true prospective records = 0.
   Cross-market A-share studies of US papers are `CROSS_MARKET_REPLICATION` and never claim original-market replication.
+
+
+## Phase 6 — Autonomous Alpha Research
+
+* Docs: `docs/PHASE6_DESIGN.md`, `PHASE6_PROGRESS.md`, `PHASE6_RESULTS.md`, `PHASE6_REVIEW.md`,
+  `PHASE5_CORRECTIONS.md`, `AUTONOMOUS_RESEARCH.md`, `RESEARCH_GAP_MINING.md`, `HYPOTHESIS_PROTOCOL.md`,
+  `FACTOR_FACTORY.md`, `FACTOR_DEDUPLICATION.md`, `RESEARCH_SCHEDULER.md`, `RESEARCH_CRITIC.md`,
+  `RESEARCH_TRIAL_LEDGER.md`, `ALPHA_LIBRARY.md`, `FORWARD_OBSERVATION.md`,
+  `docs/research/phase6_{reversal_tail,max_reversal,volatility,liquidity,signal_decay,tail_risk,autonomous_discovery}.md`.
+* Code: `src/quantlab/forward/`, `src/quantlab/phase6/` (`gaps`, `hypotheses`, `factor_factory`, `dedup`,
+  `scheduler`, `critic`, `ledger`, `alpha_library`, `reporting`, `common`), `src/quantlab/validation/{delisting_audit,independent_recompute}.py`.
+* New CLI: `quantlab forward init|register|status|generate|evaluate|report|audit`;
+  `quantlab gap discover|list|show|search|prioritize|resolve`;
+  `quantlab hypothesis propose|validate|list|show|compare|register|reject`;
+  `quantlab factor generate|validate|canonicalize|similarity|lineage|candidates` (extends existing factor app);
+  `quantlab queue list|submit|status|run|pause|resume|cancel|history`;
+  `quantlab autonomous plan|run|status|report`; `quantlab critic pre|post|list`; `quantlab ledger summary|budget`;
+  `quantlab alpha show|family|lineage|candidates|rejected|leaderboard|register` (existing alpha list/compare preserved);
+  `quantlab research digest`; `quantlab dashboard generate`.
+* First-round studies A–F use only declarative Spec V2 YAML (`configs/research/phase6/*.yaml`) through the generic engine,
+  with hypotheses/pre-critic/registration/post-critic/memory/Alpha Library records; see `docs/PHASE6_RESULTS.md`.
+* Forward observation (`artifacts/forward/`) distinguishes immutable provenance (`TRUE_PROSPECTIVE`/`BACKFILLED`/`INVALID`)
+  from append-only lifecycle (`PENDING`/`EVALUATED`/`MISSED`/`INSUFFICIENT_DATA`); no broker/live trading, no timers installed.
+* Skills: `quant-autonomous-research` (unified) + `quant-gap-mining`, `quant-hypothesis-generation`,
+  `quant-factor-discovery`, `quant-factor-deduplication`, `quant-research-critic`, `quant-alpha-library`,
+  `quant-forward-observation`, `quant-research-digest`.
+* All 2016–2025 (and loaded 2026) historical studies are EXPLORATORY; true prospective validation is separate.
