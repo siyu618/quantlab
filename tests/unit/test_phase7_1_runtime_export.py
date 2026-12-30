@@ -54,7 +54,7 @@ def test_runtime_export_sanitized_structure_allowlist_and_sizes(tmp_path: Path) 
     out = tmp_path / "docs" / "runtime"
     res = export_runtime(store, out_dir=out)
     assert res["layer"] == "SYNTHETIC_TEST"  # inferred from synthetic source marker; never mislabelled FORWARD_PAPER
-    assert res["n_items"] == 22
+    assert res["n_items"] == 26
     for name in ("latest.json", "latest.md", "forward_summary.json", "account_summary.json", "health_summary.json", "dashboard_preview.png"):
         assert (out / name).exists(), name
     assert (out / "daily" / f"{target.isoformat()}.json").exists()
@@ -63,12 +63,14 @@ def test_runtime_export_sanitized_structure_allowlist_and_sizes(tmp_path: Path) 
     assert summary["schema"] == "quantlab.runtime_export.v1"
     assert summary["layer"] == "SYNTHETIC_TEST"
     assert set(summary["items"].keys()) == set(REQUIRED_ITEMS)
-    assert len(REQUIRED_ITEMS) == 22 and len(summary["items"]) == 22
+    assert len(REQUIRED_ITEMS) == 26 and len(summary["items"]) == 26
     assert summary["items"]["paper_account_count"]["value"] == 7
     assert summary["items"]["paper_benchmark_account_count"]["value"] == 2
     assert summary["items"]["latest_trading_day"]["value"] == target.isoformat()
     assert summary["items"]["paper_aggregate_nav"]["value"]["mean_nav"] is not None
-    assert summary["items"]["forward_observations_total"]["value"] >= 0
+    assert summary["items"]["forward_predictions_total"]["value"] >= 0
+    assert summary["items"]["forward_valid_realized_returns"]["value"] == 0
+    assert summary["items"]["forward_invalid"]["value"] == 0
     # verify passes
     ver = verify_runtime_export(out)
     assert ver["ok"] is True, (ver["issues"], ver["banned_content_hits"][:5])
@@ -175,7 +177,7 @@ def test_runtime_cli_export_verify_summary_diff(tmp_path: Path) -> None:
     r = runner.invoke(app, [*args, "runtime", "export", "--out-dir", str(out), "--json"])
     assert r.exit_code == 0, r.output
     res = json.loads(r.output)
-    assert res["layer"] == "SYNTHETIC_TEST" and res["n_items"] == 22
+    assert res["layer"] == "SYNTHETIC_TEST" and res["n_items"] == 26
     rv = runner.invoke(app, [*args, "runtime", "verify", "--dir", str(out), "--json"])
     assert rv.exit_code == 0, rv.output
     assert json.loads(rv.output)["ok"] is True
@@ -218,3 +220,57 @@ def test_runtime_verify_scans_screenshots_extra_files_and_daily_allowlist(tmp_pa
     assert any("!= latest.json layer" in i for i in v3["issues"])
     daily_json.write_text(orig)
     assert verify_runtime_export(out)["ok"] is True
+
+
+def test_count_forward_outcomes_split_metrics_and_valid_return_rules() -> None:
+    from quantlab.operations.runtime_export import count_forward_outcomes
+
+    obs = [
+        {"observation_id": "o1", "provenance": "TRUE_PROSPECTIVE", "lifecycle_status": "PENDING"},
+        {"observation_id": "o2", "provenance": "TRUE_PROSPECTIVE", "lifecycle_status": "EVALUATED"},
+        {"observation_id": "o3", "provenance": "TRUE_PROSPECTIVE", "lifecycle_status": "INSUFFICIENT_DATA"},
+        {"observation_id": "o4", "provenance": "TRUE_PROSPECTIVE", "lifecycle_status": "WAITING_FOR_DATA"},
+        {"observation_id": "o5", "provenance": "TRUE_PROSPECTIVE", "lifecycle_status": "FAILED"},
+        {"observation_id": "o6", "provenance": "BACKFILLED", "lifecycle_status": "EVALUATED"},
+        {"observation_id": "o7", "provenance": "INVALID", "lifecycle_status": "EVALUATED"},
+        {"observation_id": "o8", "provenance": "TRUE_PROSPECTIVE", "lifecycle_status": "EVALUATED"},
+    ]
+    evals = [
+        # legacy INSUFFICIENT_DATA rows must never count as valid
+        {"observation_id": "o3", "status": "INSUFFICIENT_DATA", "realized_return": None},
+        {"observation_id": "o2", "status": "EVALUATED", "realized_return": 0.0123},
+        {"observation_id": "o6", "status": "EVALUATED", "realized_return": 0.05},  # backfilled -> not forward evidence
+        {"observation_id": "o7", "status": "EVALUATED", "realized_return": 0.02},  # invalid source
+        # duplicate valid evaluations with conflicting returns -> excluded, flagged
+        {"observation_id": "o8", "status": "EVALUATED", "realized_return": 0.01},
+        {"observation_id": "o8", "status": "EVALUATED", "realized_return": 0.02},
+    ]
+    attempts = [
+        {"observation_id": "o1", "lifecycle_state": "PENDING", "realized_return": None, "created_at": "2026-12-29T00:00:00Z"},
+        {"observation_id": "o4", "lifecycle_state": "WAITING_FOR_DATA", "realized_return": None, "created_at": "2026-12-29T00:00:00Z"},
+        {"observation_id": "o5", "lifecycle_state": "FAILED", "realized_return": None, "created_at": "2026-12-29T00:00:00Z"},
+    ]
+    r = count_forward_outcomes(obs, evals, attempts)
+    assert r["evaluation_records"] == 6
+    assert r["valid_realized_returns"] == 1
+    assert r["valid_observation_ids"] == ["o2"]
+    assert r["duplicate_conflicts"] == ["o8"]
+    assert r["pending"] == 1 and r["waiting_for_data"] == 1 and r["failed"] == 1
+    assert r["insufficient_data"] == 1
+    # same-value duplicate valid evaluation still counts once, never twice
+    r2 = count_forward_outcomes(
+        [{"observation_id": "x", "provenance": "TRUE_PROSPECTIVE", "lifecycle_status": "EVALUATED"}],
+        [{"observation_id": "x", "status": "EVALUATED", "realized_return": 0.03},
+         {"observation_id": "x", "status": "EVALUATED", "realized_return": 0.03}],
+        [],
+    )
+    assert r2["valid_realized_returns"] == 1 and r2["duplicate_conflicts"] == []
+    # non-finite or absurd return never valid
+    r3 = count_forward_outcomes(
+        [{"observation_id": "y", "provenance": "TRUE_PROSPECTIVE", "lifecycle_status": "EVALUATED"},
+         {"observation_id": "z", "provenance": "TRUE_PROSPECTIVE", "lifecycle_status": "EVALUATED"}],
+        [{"observation_id": "y", "status": "EVALUATED", "realized_return": float("nan")},
+         {"observation_id": "z", "status": "EVALUATED", "realized_return": 99.0}],
+        [],
+    )
+    assert r3["valid_realized_returns"] == 0

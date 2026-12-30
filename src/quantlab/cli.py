@@ -9119,6 +9119,100 @@ def backup_status_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "-
         console.print(f"backup status: backups={res['n_backups']} latest={lb.get('backup_id')} verified={(res.get('latest_verification') or {}).get('ok')}")
 
 
+# ----------------------------------------------------------------- Phase 8 web workspace
+
+web_app = typer.Typer(
+    help="Read-only QuantLab web workspace (FastAPI API + React UI). Default http://127.0.0.1:8787.",
+    invoke_without_command=True,
+    no_args_is_help=False,
+)
+app.add_typer(web_app, name="web")
+
+
+def _web_config(ctx: typer.Context, *, mode: str | None, replay_window: str, frontend_dir: Path | None):
+    from quantlab.web.config import WebConfig
+
+    state = _state(ctx)
+    resolved_mode = (mode or "FORWARD_PAPER").strip().upper()
+    if resolved_mode not in ("FORWARD_PAPER", "HISTORICAL_REPLAY", "DEMO"):
+        raise typer.BadParameter("--mode must be FORWARD_PAPER, HISTORICAL_REPLAY or DEMO")
+    rw = replay_window.strip().lower()
+    if rw not in ("60d", "250d"):
+        raise typer.BadParameter("--replay-window must be 60d or 250d")
+    return WebConfig(settings=state.settings, default_mode=resolved_mode, replay_window=rw, frontend_dir=frontend_dir)
+
+
+@web_app.callback()
+def web_serve(
+    ctx: typer.Context,
+    port: int = typer.Option(8787, "--port", min=1, max=65535, help="Port to bind on 127.0.0.1."),
+    dev: bool = typer.Option(False, "--dev", help="Development mode: allow Vite dev origin and backend auto-reload."),
+    demo: bool = typer.Option(False, "--demo", help="Start in isolated synthetic DEMO mode (clearly labelled DEMO)."),
+    mode: str | None = typer.Option(None, "--mode", help="Default data mode: FORWARD_PAPER | HISTORICAL_REPLAY | DEMO."),
+    replay_window: str = typer.Option("60d", "--replay-window", help="HISTORICAL_REPLAY window: 60d | 250d."),
+    frontend_dir: Path | None = typer.Option(None, "--frontend-dir", help="Built frontend directory (default: web/dist)."),
+) -> None:
+    """Start the read-only web workspace server on 127.0.0.1."""
+    if ctx.invoked_subcommand is not None:
+        return
+    import os
+
+    import uvicorn
+
+    state = _state(ctx)
+    resolved_mode = "DEMO" if demo else (mode or "FORWARD_PAPER").strip().upper()
+    cfg = _web_config(ctx, mode=resolved_mode, replay_window=replay_window, frontend_dir=frontend_dir)
+    os.environ["QUANTLAB_DATA_DIR"] = str(state.settings.data_dir)
+    os.environ["QUANTLAB_ARTIFACTS_DIR"] = str(state.settings.artifacts_dir)
+    os.environ["QUANTLAB_WEB_MODE"] = resolved_mode
+    os.environ["QUANTLAB_WEB_REPLAY_WINDOW"] = cfg.replay_window
+    if frontend_dir is not None:
+        os.environ["QUANTLAB_WEB_FRONTEND_DIR"] = str(frontend_dir)
+    if dev:
+        os.environ["QUANTLAB_WEB_AUTO_APP"] = "1"
+        os.environ["QUANTLAB_WEB_DEV_ORIGINS"] = "http://127.0.0.1:5173,http://localhost:5173"
+        console.print(f"QuantLab web (dev, mode={resolved_mode}) -> http://127.0.0.1:{port}  (Vite dev: cd web && npm run dev)")
+        uvicorn.run("quantlab.web.app:app", host="127.0.0.1", port=port, reload=True, log_level="info")
+        return
+    from quantlab.web.app import create_app
+
+    application = create_app(cfg)
+    console.print(f"QuantLab web ({resolved_mode}, read-only) -> http://127.0.0.1:{port}")
+    uvicorn.run(application, host="127.0.0.1", port=port, log_level="info")
+
+
+@web_app.command("doctor")
+def web_doctor(
+    ctx: typer.Context,
+    demo: bool = typer.Option(False, "--demo"),
+    mode: str | None = typer.Option(None, "--mode"),
+    replay_window: str = typer.Option("60d", "--replay-window"),
+    frontend_dir: Path | None = typer.Option(None, "--frontend-dir"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Check data sources, read-only SQLite, replay availability and frontend build."""
+    from quantlab.web.doctor import run_doctor
+
+    resolved_mode = "DEMO" if demo else (mode or "FORWARD_PAPER").strip().upper()
+    cfg = _web_config(ctx, mode=resolved_mode, replay_window=replay_window, frontend_dir=frontend_dir)
+    res = run_doctor(cfg)
+    if as_json:
+        _print_json(res)
+        if not res["ok"]:
+            raise typer.Exit(code=1)
+        return
+    console.print(f"web doctor: ok={res['ok']} checks={res['n_checks']} errors={res['n_errors']} warnings={res['n_warnings']} mode={res['default_mode']}")
+    for c in res["checks"]:
+        mark = "OK" if c["ok"] else c["severity"].upper()
+        detail = c.get("detail")
+        summary = ""
+        if isinstance(detail, dict):
+            summary = ", ".join(f"{k}={v}" for k, v in detail.items() if k in ("uri_mode", "wal_bytes", "accounts", "observations", "latest", "launchd_plist_installed", "files", "host"))
+        console.print(f"  [{mark}] {c['check']} {summary}")
+    if not res["ok"]:
+        raise typer.Exit(code=1)
+
+
 __all__ = ["app"]
 
 

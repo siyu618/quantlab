@@ -43,8 +43,9 @@ REQUIRED_ITEMS = [
     "schema_version", "layer", "data_version", "latest_trading_day", "latest_stock_date", "latest_index_date",
     "data_readiness", "daily_run_status", "daily_run_last_success", "paper_account_count",
     "paper_benchmark_account_count", "paper_aggregate_nav", "paper_account_status_counts",
-    "forward_observations_total", "forward_true_prospective", "forward_backfilled",
-    "forward_evaluations", "forward_pending_lifecycle", "scheduler_gate", "backup_latest",
+    "forward_predictions_total", "forward_true_prospective", "forward_backfilled", "forward_invalid",
+    "forward_evaluation_records", "forward_valid_realized_returns", "forward_pending",
+    "forward_waiting_for_data", "forward_failed", "scheduler_gate", "backup_latest",
     "health_overall", "reconciliation_anomalies",
 ]
 MAX_FILE_BYTES = 350_000
@@ -183,13 +184,133 @@ def _infer_layer(store: Any, artifacts_dir: Path, paper_db: Path | None, request
     return inferred, evidence
 
 
+PENDING_LIFECYCLE_STATES = ("PENDING", "WAITING_FOR_ENTRY", "WAITING_FOR_EXIT")
+FAILED_LIFECYCLE_STATES = ("FAILED", "BLOCKED", "ERROR")
+
+
+def _valid_return_value(value: Any) -> float | None:
+    """A realized return is valid only when finite and economically plausible."""
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        r = float(value)
+    except (TypeError, ValueError):
+        return None
+    if r != r or r in (float("inf"), float("-inf")):
+        return None
+    # long-only next-open horizon: loss bounded by -100%; reject absurd magnitudes
+    if r < -1.0 or r > 10.0:
+        return None
+    return r
+
+
+def count_forward_outcomes(obs: list[dict[str, Any]], evals: list[dict[str, Any]], attempts: list[dict[str, Any]]) -> dict[str, Any]:
+    """Split forward outcomes without conflating records, valid returns and failures.
+
+    * ``evaluation_records`` counts every legacy ``evaluations`` row (including
+      ``INSUFFICIENT_DATA``) — never presented as valid realized returns.
+    * ``valid_realized_returns`` requires a genuine source (TRUE_PROSPECTIVE
+      observation), a successful EVALUATED state, a finite plausible return and
+      no duplicate/conflicting evaluations for the observation.
+    * legacy ``INSUFFICIENT_DATA`` evaluations never count as valid.
+    """
+    by_obs_evals: dict[str, list[dict[str, Any]]] = {}
+    for e in evals:
+        by_obs_evals.setdefault(str(e.get("observation_id")), []).append(e)
+    by_obs_attempts: dict[str, list[dict[str, Any]]] = {}
+    for a in attempts:
+        by_obs_attempts.setdefault(str(a.get("observation_id")), []).append(a)
+
+    def _latest_attempt(oid: str) -> dict[str, Any] | None:
+        rows = by_obs_attempts.get(oid) or []
+        if not rows:
+            return None
+        rows = sorted(rows, key=lambda r: str(r.get("created_at") or r.get("attempted_at") or ""))
+        return rows[-1]
+
+    valid_ids: list[str] = []
+    duplicate_conflicts: list[str] = []
+    lifecycle_counts: dict[str, int] = {}
+    pending = waiting = failed = insufficient = missed = 0
+    for o in obs:
+        oid = str(o["observation_id"])
+        ls = str(o.get("lifecycle_status") or "UNKNOWN")
+        lifecycle_counts[ls] = lifecycle_counts.get(ls, 0) + 1
+        latest_attempt = _latest_attempt(oid)
+        eval_list = by_obs_evals.get(oid) or []
+        # effective evaluation state: validated attempts take precedence, legacy row otherwise
+        legacy_eval = eval_list[-1] if eval_list else None
+        if latest_attempt is not None and latest_attempt.get("lifecycle_state"):
+            eff_state = str(latest_attempt["lifecycle_state"])
+        elif legacy_eval is not None:
+            eff_state = str(legacy_eval.get("status") or "UNKNOWN")
+        else:
+            eff_state = ls
+        if ls in PENDING_LIFECYCLE_STATES or eff_state in PENDING_LIFECYCLE_STATES:
+            pending += 1
+        if ls == "WAITING_FOR_DATA" or eff_state == "WAITING_FOR_DATA":
+            waiting += 1
+        if ls in FAILED_LIFECYCLE_STATES or eff_state in FAILED_LIFECYCLE_STATES:
+            failed += 1
+        if ls == "INSUFFICIENT_DATA" or eff_state == "INSUFFICIENT_DATA":
+            insufficient += 1
+        if ls == "MISSED" or eff_state == "MISSED":
+            missed += 1
+        # valid realized return: genuine source + successful evaluation + finite return + no duplicates
+        if o.get("provenance") != "TRUE_PROSPECTIVE":
+            continue
+        candidate_returns: list[float] = []
+        if eff_state == "EVALUATED":
+            if latest_attempt is not None and latest_attempt.get("lifecycle_state") == "EVALUATED":
+                rv = _valid_return_value(latest_attempt.get("realized_return"))
+                if rv is not None:
+                    candidate_returns.append(rv)
+            elif legacy_eval is not None and legacy_eval.get("status") == "EVALUATED":
+                rv = _valid_return_value(legacy_eval.get("realized_return"))
+                if rv is not None:
+                    candidate_returns.append(rv)
+        # any conflicting valid legacy rows for the same observation are duplicates
+        legacy_valid = [
+            rv for e in eval_list if e.get("status") == "EVALUATED"
+            for rv in [_valid_return_value(e.get("realized_return"))] if rv is not None
+        ]
+        if len(legacy_valid) > 1 and len({round(v, 10) for v in legacy_valid}) > 1:
+            duplicate_conflicts.append(oid)
+            continue
+        if candidate_returns:
+            valid_ids.append(oid)
+
+    return {
+        "evaluation_records": len(evals),
+        "valid_realized_returns": len(valid_ids),
+        "valid_observation_ids": sorted(valid_ids),
+        "duplicate_conflicts": sorted(duplicate_conflicts),
+        "pending": pending,
+        "waiting_for_data": waiting,
+        "failed": failed,
+        "insufficient_data": insufficient,
+        "missed": missed,
+        "lifecycle_counts": dict(sorted(lifecycle_counts.items())),
+    }
+
+
 def _read_forward_summary(forward_db: Path) -> dict[str, Any]:
     con = _ro_connect(forward_db)
     if con is None:
-        return {"available": False, "n_observations": 0, "by_provenance": {}, "n_evaluations": 0, "pending_lifecycle": 0, "latest_signal_date": None, "earliest_target_date": None, "latest_target_date": None, "prediction_latency_s": None}
+        return {
+            "available": False, "n_observations": 0, "by_provenance": {}, "evaluation_records": 0,
+            "valid_realized_returns": 0, "pending": 0, "waiting_for_data": 0, "failed": 0,
+            "insufficient_data": 0, "missed": 0, "latest_signal_date": None,
+            "earliest_target_date": None, "latest_target_date": None, "prediction_latency_s": None,
+            "n_true_prospective": 0, "n_backfilled": 0, "n_invalid": 0, "pending_lifecycle": 0,
+        }
     try:
         obs = [dict(r) for r in con.execute("SELECT observation_id, strategy_id, signal_date, target_execution_date, provenance, lifecycle_status, computed_at, persistence_confirmed_at FROM observations").fetchall()]
-        n_eval = con.execute("SELECT COUNT(*) FROM evaluations").fetchone()[0]
+        evals = [dict(r) for r in con.execute("SELECT * FROM evaluations").fetchall()]
+        tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
+        attempts: list[dict[str, Any]] = []
+        if "evaluation_attempts" in tables:
+            attempts = [dict(r) for r in con.execute("SELECT * FROM evaluation_attempts").fetchall()]
         proof_counts: dict[str, int] = {}
         try:
             confs = [dict(r) for r in con.execute("SELECT observation_id, confirmed, proof_level, provenance FROM publication_confirmations").fetchall()]
@@ -200,9 +321,12 @@ def _read_forward_summary(forward_db: Path) -> dict[str, Any]:
         con.close()
     by_prov: dict[str, int] = {}
     by_strategy: dict[str, int] = {}
+    invalid_ids: set[str] = set()
     for o in obs:
         by_prov[o["provenance"]] = by_prov.get(o["provenance"], 0) + 1
         by_strategy[o["strategy_id"]] = by_strategy.get(o["strategy_id"], 0) + 1
+        if o.get("provenance") == "INVALID" or o.get("lifecycle_status") == "INVALID":
+            invalid_ids.add(str(o["observation_id"]))
         schema_proof = "LEGACY_V1"
         c = conf_map.get(o["observation_id"])
         if c is not None and c.get("confirmed") and c.get("proof_level") == "V3_PERSISTENCE_CONFIRMED":
@@ -219,9 +343,10 @@ def _read_forward_summary(forward_db: Path) -> dict[str, Any]:
                 latencies.append((b - a).total_seconds())
             except Exception:  # noqa: BLE001
                 pass
-    pending = sum(1 for o in obs if o.get("lifecycle_status") in ("PENDING", "WAITING_FOR_ENTRY", "WAITING_FOR_EXIT", "WAITING_FOR_DATA"))
+    outcomes = count_forward_outcomes(obs, evals, attempts)
     signals = sorted(str(o["signal_date"])[:10] for o in obs if o.get("signal_date"))
     targets = sorted(str(o["target_execution_date"])[:10] for o in obs if o.get("target_execution_date"))
+    legacy_insufficient = sum(1 for e in evals if str(e.get("status")) == "INSUFFICIENT_DATA")
     return {
         "available": True,
         "n_observations": len(obs),
@@ -230,8 +355,20 @@ def _read_forward_summary(forward_db: Path) -> dict[str, Any]:
         "proof_grade_counts": dict(sorted(proof_counts.items())),
         "n_true_prospective": by_prov.get("TRUE_PROSPECTIVE", 0),
         "n_backfilled": by_prov.get("BACKFILLED", 0),
-        "n_evaluations": int(n_eval),
-        "pending_lifecycle": int(pending),
+        "n_invalid": len(invalid_ids),
+        "evaluation_records": outcomes["evaluation_records"],
+        "valid_realized_returns": outcomes["valid_realized_returns"],
+        "duplicate_conflicts": outcomes["duplicate_conflicts"],
+        "pending": outcomes["pending"],
+        "waiting_for_data": outcomes["waiting_for_data"],
+        "failed": outcomes["failed"],
+        "insufficient_data": outcomes["insufficient_data"],
+        "missed": outcomes["missed"],
+        "lifecycle_counts": outcomes["lifecycle_counts"],
+        "legacy_insufficient_data_evaluations": legacy_insufficient,
+        # backward-compatible aliases kept explicit about their meaning
+        "n_evaluations": outcomes["evaluation_records"],
+        "pending_lifecycle": outcomes["pending"] + outcomes["waiting_for_data"],
         "latest_signal_date": signals[-1] if signals else None,
         "earliest_target_date": targets[0] if targets else None,
         "latest_target_date": targets[-1] if targets else None,
@@ -467,11 +604,15 @@ def export_runtime(
         "paper_benchmark_account_count": {"value": account_summary.get("n_benchmark_accounts")},
         "paper_aggregate_nav": {"value": {"mean_nav": agg.get("paper_mean_nav"), "min_nav": agg.get("paper_min_nav"), "max_nav": agg.get("paper_max_nav"), "mean_cumulative_return": agg.get("paper_mean_cumulative_return")}},
         "paper_account_status_counts": {"value": account_summary.get("status_counts", {})},
-        "forward_observations_total": {"value": forward_summary.get("n_observations")},
+        "forward_predictions_total": {"value": forward_summary.get("n_observations")},
         "forward_true_prospective": {"value": forward_summary.get("n_true_prospective")},
         "forward_backfilled": {"value": forward_summary.get("n_backfilled")},
-        "forward_evaluations": {"value": forward_summary.get("n_evaluations")},
-        "forward_pending_lifecycle": {"value": forward_summary.get("pending_lifecycle")},
+        "forward_invalid": {"value": forward_summary.get("n_invalid")},
+        "forward_evaluation_records": {"value": forward_summary.get("evaluation_records")},
+        "forward_valid_realized_returns": {"value": forward_summary.get("valid_realized_returns")},
+        "forward_pending": {"value": forward_summary.get("pending")},
+        "forward_waiting_for_data": {"value": forward_summary.get("waiting_for_data")},
+        "forward_failed": {"value": forward_summary.get("failed")},
         "scheduler_gate": {"value": (sched_sec.get("gate") or {}).get("action"), "state": sched_sec.get("state")},
         "backup_latest": {"value": {"name": backup.get("name"), "mtime": backup.get("mtime")}},
         "health_overall": {"value": health.get("overall_state")},
@@ -493,7 +634,7 @@ def export_runtime(
         "n_summary_items": len(REQUIRED_ITEMS),
         "items": items,
         "account_aggregate": agg,
-        "forward_headline": {k: forward_summary.get(k) for k in ("available", "n_observations", "by_provenance", "proof_grade_counts", "n_true_prospective", "n_backfilled", "n_evaluations", "pending_lifecycle", "latest_signal_date", "prediction_latency_s")},
+        "forward_headline": {k: forward_summary.get(k) for k in ("available", "n_observations", "by_provenance", "proof_grade_counts", "n_true_prospective", "n_backfilled", "n_invalid", "evaluation_records", "valid_realized_returns", "pending", "waiting_for_data", "failed", "insufficient_data", "missed", "legacy_insufficient_data_evaluations", "latest_signal_date", "prediction_latency_s")},
         "health_headline": {"overall_state": health.get("overall_state"), "states": health_summary["states"], "code_version": health.get("code_version")},
         "scheduler_headline": {"state": sched_sec.get("state"), "gate_action": (sched_sec.get("gate") or {}).get("action")},
         "note": "field-allowlist export; no holdings, prediction tickers, target weights, raw bars, secrets, env vars, absolute paths or local database files",
@@ -508,7 +649,7 @@ def export_runtime(
         f"- Trading day: {trading_day}",
         f"- Health: {health.get('overall_state')}",
         "",
-        "## 22 summary items",
+        f"## {len(REQUIRED_ITEMS)} summary items",
         "",
         "| # | item | value |",
         "|---|---|---|",
@@ -538,7 +679,7 @@ def export_runtime(
     daily_json = daily_dir / f"{trading_day}.json"
     daily_md = daily_dir / f"{trading_day}.md"
     atomic_write_text(daily_json, json.dumps({**summary, "daily_date": trading_day}, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
-    daily_lines = [f"# QuantLab Runtime Daily — {trading_day} ({resolved_layer})", "", f"- Generated: {summary['generated_at']}", f"- Health: {health.get('overall_state')} | Data readiness: {items['data_readiness']['value']} | Daily run: {items['daily_run_status']['value']}", f"- Paper accounts: {items['paper_account_count']['value']} | mean NAV: {(agg or {}).get('paper_mean_nav')}", f"- Forward: observations={forward_summary.get('n_observations')} true_prospective={forward_summary.get('n_true_prospective')} backfilled={forward_summary.get('n_backfilled')} evaluations={forward_summary.get('n_evaluations')}", f"- Scheduler: {(sched_sec.get('gate') or {}).get('action')} | Backup: {backup.get('name')}", "", f"Layer note: {summary['layer_note']}", ""]
+    daily_lines = [f"# QuantLab Runtime Daily — {trading_day} ({resolved_layer})", "", f"- Generated: {summary['generated_at']}", f"- Health: {health.get('overall_state')} | Data readiness: {items['data_readiness']['value']} | Daily run: {items['daily_run_status']['value']}", f"- Paper accounts: {items['paper_account_count']['value']} | mean NAV: {(agg or {}).get('paper_mean_nav')}", f"- Forward: predictions={forward_summary.get('n_observations')} true_prospective={forward_summary.get('n_true_prospective')} backfilled={forward_summary.get('n_backfilled')} evaluation_records={forward_summary.get('evaluation_records')} valid_realized_returns={forward_summary.get('valid_realized_returns')} pending={forward_summary.get('pending')} waiting_for_data={forward_summary.get('waiting_for_data')} failed={forward_summary.get('failed')}", f"- Scheduler: {(sched_sec.get('gate') or {}).get('action')} | Backup: {backup.get('name')}", "", f"Layer note: {summary['layer_note']}", ""]
     atomic_write_text(daily_md, _redact_text("\n".join(daily_lines)))
     atomic_write_text(out / "forward_summary.json", json.dumps(forward_summary, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     atomic_write_text(out / "account_summary.json", json.dumps(account_summary, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
@@ -618,8 +759,8 @@ def verify_runtime_export(out_dir: Path | str = "docs/runtime") -> dict[str, Any
             missing = [k for k in REQUIRED_ITEMS if k not in (summary.get("items") or {})]
             if missing:
                 issues.append(f"missing summary items: {missing}")
-            if len(summary.get("items") or {}) != 22:
-                issues.append("summary items must be exactly 22")
+            if len(summary.get("items") or {}) != len(REQUIRED_ITEMS):
+                issues.append(f"summary items must be exactly {len(REQUIRED_ITEMS)}")
             extra = sorted(set(summary) - allowed_top)
             if extra:
                 issues.append(f"unallowlisted top-level fields in latest.json: {extra}")
