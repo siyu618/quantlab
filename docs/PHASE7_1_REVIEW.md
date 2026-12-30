@@ -1,12 +1,30 @@
-# Phase 7.1 Review — PROVISIONAL (independent review findings incorporated; re-review pending)
+# Phase 7.1 Review — PASS after independent rounds 1–3
 
-**Status: PROVISIONAL.** Round-1 independent review of `dff0e23` returned `FIX REQUIRED`
-(`/tmp/phase7_1_independent_review.md`); P0-1, P1-1..P1-4 and actionable P2s were fixed
-(`724198d`, `3f51dc8`, `b396d9f`). Round-2 independent review of `b396d9f` returned
-`FIX REQUIRED (narrow)` with P0=0, one new P1 (P1-5 coverage-threshold readiness bypass) and
-P2-R1..R12 (`/tmp/phase7_1_independent_review_round2.md`); these are addressed in the
-round-2 fix commits (table below). This document remains **provisional until the independent
-reviewer re-reviews the fixed branch (round 3) and confirms the resolutions**.
+**Status: PASS (independent round-3 re-review of `a7ec1c5`).** Round-1 independent review of
+`dff0e23` returned `FIX REQUIRED` (`/tmp/phase7_1_independent_review.md`); P0-1, P1-1..P1-4
+and actionable P2s were fixed (`724198d`, `3f51dc8`, `b396d9f`). Round-2 independent review
+of `b396d9f` returned `FIX REQUIRED (narrow)` with P0=0, one new P1 (P1-5 coverage-threshold
+readiness bypass) and P2-R1..R12 (`/tmp/phase7_1_independent_review_round2.md`); these were
+fixed at `a7ec1c5` (`daa7ca1` code). Round-3 independent re-review of `a7ec1c5` returned
+**PASS** with P0=0, no remaining P1 (P1-5 FIXED; prior P0-1 and P1-1..P1-4 remain fixed) and
+only P2 residual notes (`/tmp/phase7_1_independent_review_round3.md`), including: direct
+republish fast path uses lighter validation than audit recovery, `missing_symbols` list still
+uncapped on WAITING days, audit orphan recovery can insert a recovered publisher row, and
+orphan payload-path fallback edge. Full suite verified by reviewer and coordinator:
+**541 passed, 1 skipped**; `ruff check .` clean.
+
+**Coordinator production verification after merge (`main` `a7ec1c5`):** created
+`backup_20261230T032316Z_phase7_1_pre_real_run` (manifest `quantlab.backup_manifest.v1`,
+20 files, 1,581,012 bytes, forward+paper integrity ok, 18 observations / 9 evaluations /
+9 strategies, 9 accounts, 0 orders/trades/positions, 9 paper predictions, 9 legacy
+evaluations); `backup verify` ok with no issues; `backup restore --dry-run` ok; isolated
+restore drill into `/tmp/quantlab_p71_restore_drill` (`--apply --to`) returned
+`drill.ok=true` and all 11 comparisons matched (accounts, cash/positions, orders, trades,
+NAV, ledger, daily-run status, forward count/hash/evaluations, 18 payload hashes),
+`production_untouched=true`. Refreshed sanitized `docs/runtime/` export + verify ok
+(0 banned hits, 9 files, 311,370 bytes, 1 screenshot scanned). Real 2026-12-30 data update
+and simulated fills remain pending real market-data publication (clock: 2026-12-30
+11:30 CST, market open; no 12-30 bars yet) and are not claimed here.
 
 ## Independent review findings — resolution status
 

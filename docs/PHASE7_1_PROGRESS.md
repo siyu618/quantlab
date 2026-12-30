@@ -84,3 +84,17 @@ Total new: 70 test functions (49 initial Phase 7.1 + 15 round-1 regressions + 6 
   normalized/capped, parity hygiene note + sanitized aggregates, WAL immutable read-only
   shared helper + test, CLI post-run recovery guarded, corporate_actions PARTIAL warning
   explicit; production 7.1 backup remains coordinator prerequisite (disclosed).
+
+## Final coordinator verification (after merge to main)
+
+* Round-3 independent re-review of `a7ec1c5`: **PASS** (P0=0, no remaining P1; P1-5 FIXED;
+  P2 notes only). Coordinator reran full suite on merged main: 541 passed, 1 skipped;
+  `ruff check .` clean.
+* Merged `a7ec1c5` to main and pushed; `docs/runtime/` refreshed after production backup
+  (`811821b` on main). Dev branches pushed at `a7ec1c5`.
+* Production backup `backup_20261230T032316Z_phase7_1_pre_real_run` created, verify ok
+  (20 files, 1,581,012 bytes, valid 7.1 manifest), restore dry-run ok, isolated restore
+  drill `ok=true` with all 11 comparisons matched, `production_untouched=true`; sanitized
+  runtime export verify ok (0 banned hits, 9 files, 311,370 bytes, 1 screenshot scanned).
+* Real 2026-12-30 production data update / fills / realized returns remain PENDING future
+  market data; one-off Orca reminder scheduled 2026-12-30 17:30 CST. No timer installed.

@@ -14,7 +14,7 @@ for read-only copies of the replay DBs used in parity experiments (SQLite opened
 | code complete | YES (including independent review P0/P1 + actionable P2 fixes) | `src/quantlab/operations/*`, extended `paper/*`, CLI, docs, skills |
 | synthetic tests pass | YES — **541 passed, 1 skipped** (`uv run pytest -o addopts="" -q`); `uv run ruff check .` clean | `tests/unit/test_phase7_1_*.py`, existing suite |
 | historical replay parity | REAL isolated-copy parity ran: 60d all 7 accounts + 250d all 7 accounts (Experiments A and C with clean-room independent L1-L5); **0 divergent days at L1-L5**; pre-fix first divergences at L7 (cash reservation/order sequence) and L6 (ex-dividend sizing equity inflation); fresh after-fix 60d replay parity identical L1-L10 for all 7 accounts | `docs/EXECUTION_PARITY.md`; real result JSONs under `/tmp/p71_parity/` (not committed) |
-| isolated restore drill | synthetic tests PASS (accounts, cash, positions, orders, trades, NAV, ledger, daily run status, forward prediction count/hash/evaluations, payload hashes/path rewrite); **production has only a legacy pre-7.1 backup (not a valid 7.1 backup; verify reports `legacy_format=true`, `ok=false`)** — coordinator must run `backup create` + verify + isolated drill | `tests/unit/test_phase7_1_backup.py`, `docs/BACKUP_RECOVERY.md` |
+| isolated restore drill | synthetic tests PASS (accounts, cash, positions, orders, trades, NAV, ledger, daily run status, forward prediction count/hash/evaluations, payload hashes/path rewrite); **coordinator production drill PASS**: created `backup_20261230T032316Z_phase7_1_pre_real_run` (valid `quantlab.backup_manifest.v1`, 20 files, 1.58 MB), verify ok, dry-run ok, isolated `--apply --to /tmp/quantlab_p71_restore_drill` drill `ok=true` with all 11 comparisons matched and `production_untouched=true`. Legacy pre-7.1 backup remains honestly reported as `legacy_format=true`, `ok=false` | `tests/unit/test_phase7_1_backup.py`, `docs/BACKUP_RECOVERY.md`, `docs/PHASE7_1_REVIEW.md` |
 | scheduler isolated simulation | PASS 13/13 steps, `SYNTHETIC_TEST_ISOLATED`, no timer installed | `uv run quantlab scheduler simulate --json` |
 | sanitized runtime export | generated read-only from production after final code commit; verify ok, 0 banned hits, 22 items; real production screenshot regenerated and scanned | `docs/runtime/` |
 | real data update (2026-12-30) | NOT RUN BY WORKER — PENDING coordinator after merge/data publication (data did not exist during development) | production stock/index latest 2026-12-29 |
@@ -165,9 +165,13 @@ scheduler 7, track_ab 4 (70 Phase 7.1 test functions total).
 
 ## Remaining for coordinator
 
-* Run real 2026-12-30 recovery after real data publication (`daily run --date auto --mode
-  forward`); readiness auto-recovery is fixed and tested with production-shaped evidence.
-* Create a valid 7.1 backup + verify + isolated restore drill on production (legacy
-  pre-backup is not valid 7.1 and is reported as unverified).
-* Re-review the fixed branch to clear the PROVISIONAL review status; any timer installation
-  still requires explicit owner authorization (none installed).
+* DONE: independent round-3 re-review of `a7ec1c5` returned **PASS** (P0=0, no remaining P1);
+  `docs/PHASE7_1_REVIEW.md` updated from PROVISIONAL to PASS.
+* DONE: production valid 7.1 backup `backup_20261230T032316Z_phase7_1_pre_real_run` created,
+  verified, dry-run checked and isolated restore drill passed with `production_untouched=true`;
+  sanitized runtime export refreshed after backup (verify ok, 0 banned hits, 9 files).
+* PENDING by clock (2026-12-30 11:30 CST, market open): real 2026-12-30 data update and
+  recovery of `day_forward_paper_20261230` after real bars are published; no future data,
+  fill, or realized return is fabricated. A one-off Orca reminder is scheduled for
+  2026-12-30 17:30 CST to run the real recovery if data is available.
+* Any timer installation still requires explicit owner authorization (none installed).
