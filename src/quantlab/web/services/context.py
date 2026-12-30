@@ -170,6 +170,20 @@ class WorkspaceContext:
             return "2026-12-29"
         return self.warehouse_meta().get("latest_index_date")
 
+    def latest_complete_trading_day(self) -> str | None:
+        """Latest trading day for which BOTH stock_bars and index_bars exist.
+
+        During a partial update one dataset can advance earlier than the other;
+        the complete-day marker (used by topbar/meta/health "latest trading day")
+        must not jump ahead to the partial date. Actual per-dataset dates remain
+        exposed separately as latest_stock_date / latest_index_date.
+        """
+        stock = self.latest_stock_date()
+        index = self.latest_index_date()
+        if stock and index:
+            return min(str(stock)[:10], str(index)[:10])
+        return None
+
     def stock_meta(self) -> dict[str, dict[str, Any]]:
         if self.mode == "DEMO":
             from quantlab.web.services import demo
@@ -196,7 +210,7 @@ class WorkspaceContext:
             "data_mode_label": self.mode_ctx.mode_info["label"],
             "replay_window": self.replay_window if self.mode == "HISTORICAL_REPLAY" else None,
             "data_version": meta.get("data_version"),
-            "latest_trading_day": meta.get("latest_stock_date"),
+            "latest_trading_day": self.latest_complete_trading_day(),
             "latest_stock_date": meta.get("latest_stock_date"),
             "latest_index_date": meta.get("latest_index_date"),
             "data_updated_at": meta.get("data_updated_at"),

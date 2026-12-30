@@ -2,6 +2,14 @@
 
 Status: **COMPLETE** (2026-12-30). Latest entry at top.
 
+## Post-merge — Health page fixes (2026-12-31)
+
+- **DONE** Fixed Health 交易日历 card: backend `operations.health()` now includes readiness `calendar` in `trade_calendar` area; HealthView shows 日历覆盖至/起始/交易日总数/2026 最后交易日/2027 首个交易日/日历校验 (+horizon note) instead of duplicate 最新/最晚 labels.
+- **DONE** Fixed topbar freshness mapping (`lib/freshness.ts`): only HEALTHY+data HEALTHY shows 数据已就绪; WAITING/WAITING_FOR_DATA/WAITING_FOR_PROVIDER → 等待数据发布; DEGRADED/PARTIAL/STALE → 部分降级; FAILED/BLOCKED/UNKNOWN explicit; no date-equality inference.
+- **DONE** Added `WorkspaceContext.latest_complete_trading_day()` = min(stock_bars, index_bars); used in base envelope/meta context/topbar/Health data card/metrics; actual per-dataset dates remain visible (`latest_stock_date`/`latest_index_date`; Health `actual_latest_date` + readiness latest when different). Partial stock update no longer jumps topbar to 2026-12-30.
+- **DONE** `fmtDateTime` normalizes naive timestamps as UTC before Asia/Shanghai conversion; tests for Z/naive/offset; Health generated_at and topbar data_updated_at verified CST on live server.
+- **VERIFIED** Vitest 34 passed (incl. freshness + timestamp tests); Playwright 14/14 (adds Health calendar + waiting topbar test); targeted live Playwright checks all true (calendar 6 values, topbar 等待数据发布 + 2026-12-29, data card complete/actual split, CST timestamps); backend unit tests 19 passed; ruff clean; full pytest 566 collected → 564 passed, 2 skipped. `system-health.png` refreshed.
+
 ## Round 4 — final polish batch after round-2 PASS (2026-12-30)
 
 - **DONE** Fixed residual P2-R1..R9 from the round-2 visual re-review (PASS, P0=0, P1=0):

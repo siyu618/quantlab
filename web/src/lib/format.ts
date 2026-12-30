@@ -108,11 +108,26 @@ export function fmtDate(v: unknown): string {
   return m ? m[1] : s.slice(0, 10);
 }
 
+export function parseInstant(v: unknown): Date | null {
+  if (v === null || v === undefined || v === '') return null;
+  let iso = String(v).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    iso = `${iso}T00:00:00Z`;
+  } else {
+    iso = iso.replace(' ', 'T');
+    // Warehouse/API timestamps without an explicit zone are UTC (API spec: UTC ISO-8601).
+    // Treat naive timestamps as UTC instead of browser-local so Asia/Shanghai display is correct.
+    if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?$/.test(iso)) iso = `${iso}Z`;
+  }
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
 export function fmtDateTime(v: unknown, timeZone = 'Asia/Shanghai'): string {
   if (!v) return DASH;
   const s = String(v);
-  const d = new Date(s);
-  if (Number.isNaN(d.getTime())) return s.slice(0, 19).replace('T', ' ');
+  const d = parseInstant(s);
+  if (!d) return s.slice(0, 19).replace('T', ' ');
   try {
     const parts = new Intl.DateTimeFormat('en-CA', {
       timeZone,
@@ -129,8 +144,8 @@ export function fmtDateTime(v: unknown, timeZone = 'Asia/Shanghai'): string {
 export function fmtTime(v: unknown): string {
   if (!v) return DASH;
   const s = String(v);
-  const d = new Date(s);
-  if (Number.isNaN(d.getTime())) return s;
+  const d = parseInstant(s);
+  if (!d) return s;
   try {
     return new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Shanghai', hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false }).format(d);
   } catch {

@@ -30,6 +30,13 @@ describe('format utilities', () => {
   });
   it('formats dates/timestamps with market timezone conversion', () => {
     expect(fmtDateTime('2026-12-29T14:27:13Z')).toBe('2026-12-29 22:27:13');
+    // naive UTC and explicit offsets normalize to Asia/Shanghai (never browser-local 14:54)
+    expect(fmtDateTime('2026-12-30T14:54:00Z')).toBe('2026-12-30 22:54:00');
+    expect(fmtDateTime('2026-12-30T14:54:00')).toBe('2026-12-30 22:54:00');
+    expect(fmtDateTime('2026-12-30 14:54:00')).toBe('2026-12-30 22:54:00');
+    expect(fmtDateTime('2026-12-30T14:54:00+00:00')).toBe('2026-12-30 22:54:00');
+    expect(fmtDateTime('2026-12-30T22:54:00+08:00')).toBe('2026-12-30 22:54:00');
+    expect(fmtDateTime('2026-12-30T23:30:00')).toBe('2026-12-31 07:30:00');
     expect(fmtDateTime(null)).toBe(DASH);
   });
   it('formats bytes', () => {

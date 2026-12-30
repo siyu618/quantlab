@@ -11,6 +11,7 @@ import { useMetaContext } from '../api/hooks';
 import { useI18n, useT } from '../i18n';
 import { useAppState, type DataMode } from '../state/AppState';
 import { fmtDate, fmtDateTime } from '../lib/format';
+import { deriveFreshness } from '../lib/freshness';
 import { CommandPalette } from './CommandPalette';
 import { Badge, Button, Select } from './ui';
 
@@ -168,14 +169,11 @@ function Topbar({ onOpenSearch, onOpenMobile }: { onOpenSearch: () => void; onOp
   const crumbs = useBreadcrumbs();
   const modeInfo = MODE_STYLE[mode];
   const ModeIcon = modeInfo.icon;
-  const tradeDate = ctx?.latest_trading_day || ctx?.latest_stock_date || null;
-  const today = ctx?.calendar_today_cst || null;
-  const state = ctx?.system_state || null;
-  const freshness = state === 'FAILED' || state === 'BLOCKED' || state === 'DEGRADED'
-    ? { label: t('common.freshnessDegraded'), cls: 'text-warn', dot: 'bg-warn' }
-    : tradeDate && today && tradeDate < today
-      ? { label: t('common.freshnessWaiting'), cls: 'text-warn', dot: 'bg-warn' }
-      : { label: t('common.freshnessFresh'), cls: 'text-ok', dot: 'bg-ok' };
+  // latest_trading_day from the API is the latest COMPLETE day (both stock + index bars);
+  // never fall back to the partial latest_stock_date in the topbar.
+  const tradeDate = ctx?.latest_trading_day || null;
+  const freshInfo = deriveFreshness(ctx?.system_state, ctx?.system_state_sections?.data);
+  const freshness = { ...freshInfo, label: t(freshInfo.labelKey) };
 
   const refresh = () => {
     setSpinning(true);
@@ -198,7 +196,7 @@ function Topbar({ onOpenSearch, onOpenMobile }: { onOpenSearch: () => void; onOp
       </nav>
       <div className="flex-1 min-w-0" />
       <div className="hidden min-[1420px]:flex items-center gap-2 text-[11px] text-muted whitespace-nowrap shrink-0">
-        <span className="flex items-center gap-1.5" title={t('common.freshnessFresh')}>
+        <span className="flex items-center gap-1.5" title={freshness.label}>
           <span className={clsx('w-1.5 h-1.5 rounded-full', freshness.dot)} />
           <span className={freshness.cls}>{freshness.label}</span>
         </span>
@@ -207,7 +205,7 @@ function Topbar({ onOpenSearch, onOpenMobile }: { onOpenSearch: () => void; onOp
         <span className="text-borderstrong">|</span>
         <span title={t('common.dataUpdated')}>{t('common.dataUpdated')}: <span className="mono text-ink">{ctx?.data_updated_at ? fmtDateTime(ctx.data_updated_at).slice(0, 16) : '—'}</span></span>
       </div>
-      <div className="hidden xl:flex min-[1420px]:hidden items-center gap-1.5 text-[11px] text-muted whitespace-nowrap shrink-0" title={`${t('common.latestTradingDay')}: ${tradeDate ? fmtDate(tradeDate) : '—'}`}>
+      <div className="hidden xl:flex min-[1420px]:hidden items-center gap-1.5 text-[11px] text-muted whitespace-nowrap shrink-0" title={`${freshness.label} · ${t('common.latestTradingDay')}: ${tradeDate ? fmtDate(tradeDate) : '—'}`}>
         <span className={clsx('w-1.5 h-1.5 rounded-full', freshness.dot)} />
         <span className="hidden sm:inline">{t('common.latestTradingDay')}:</span>
         <span className="mono text-ink">{tradeDate ? fmtDate(tradeDate) : '—'}</span>
