@@ -8976,6 +8976,127 @@ def runtime_diff_cmd(
         console.print(f"runtime diff: identical={res['identical']} changed_items={res['n_item_changes']}")
 
 
+# ------------------------------------------------------- Phase 7.1 backup CLI
+backup_app = typer.Typer(help="Phase 7.1 backup & recovery (create/list/verify/restore/status); never deletes historical backups.", no_args_is_help=True)
+app.add_typer(backup_app, name="backup")
+
+
+def _backup_store_readonly(ctx: typer.Context):
+    from quantlab.storage.store import DataStore
+
+    return DataStore(_state(ctx).settings)
+
+
+def _resolve_backup_path(store, backup_id: str | None, path: Path | None) -> Path:
+    from quantlab.operations.backup import backup_root
+
+    if path is not None:
+        return path
+    if not backup_id:
+        raise ValueError("provide --backup-id or --path")
+    return backup_root(store) / backup_id
+
+
+@backup_app.command("create")
+def backup_create_cmd(ctx: typer.Context, label: str | None = typer.Option(None, "--label"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Create a consistent snapshot backup with manifest, hashes and integrity checks."""
+    from quantlab.operations.backup import create_backup
+
+    try:
+        res = create_backup(_backup_store_readonly(ctx), label=label)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("backup create", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"backup create: {res['backup_id']} status={res['status']} files={res['n_files']} verified={res['verification']['ok']}")
+
+
+@backup_app.command("list")
+def backup_list_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """List backups with retention/space report (never deletes)."""
+    from quantlab.operations.backup import list_backups
+
+    try:
+        res = list_backups(_backup_store_readonly(ctx))
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("backup list", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"backups: {res['n_backups']} total_bytes={res['space']['total_backup_bytes']} disk_free={res['space']['disk_free_bytes']}")
+        for b in res["backups"]:
+            console.print(f"  {b['backup_id']} created={b['created_at']} bytes={b['bytes']} data_version={b['data_version']}")
+
+
+@backup_app.command("verify")
+def backup_verify_cmd(ctx: typer.Context, backup_id: str | None = typer.Option(None, "--backup-id"), path: Path | None = typer.Option(None, "--path"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Verify manifest hashes, SQLite integrity and recovery readiness."""
+    from quantlab.operations.backup import verify_backup
+
+    try:
+        store = _backup_store_readonly(ctx)
+        bdir = _resolve_backup_path(store, backup_id, path)
+        res = verify_backup(bdir)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("backup verify", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"backup verify {res.get('backup_id')}: ok={res['ok']} issues={res['issues']}")
+
+
+@backup_app.command("restore")
+def backup_restore_cmd(
+    ctx: typer.Context,
+    backup_id: str | None = typer.Option(None, "--backup-id"),
+    path: Path | None = typer.Option(None, "--path"),
+    dry_run: bool = typer.Option(True, "--dry-run/--apply"),
+    to: Path | None = typer.Option(None, "--to", help="Isolated target directory for restore drill (never production)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Restore plan (--dry-run default) or isolated restore drill (--apply --to DIR)."""
+    from quantlab.operations.backup import restore_dry_run, restore_to_isolated
+
+    try:
+        store = _backup_store_readonly(ctx)
+        bdir = _resolve_backup_path(store, backup_id, path)
+        if dry_run or to is None:
+            res = restore_dry_run(store, bdir)
+        else:
+            res = restore_to_isolated(bdir, to, production_artifacts_dir=store.settings.artifacts_dir)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("backup restore", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        if "verification" in res and "dry_run" in res:
+            console.print(f"backup restore dry-run: backup={res.get('backup_id')} verified={res['verification']['ok']} estimated_bytes={res['estimated_bytes']}")
+        else:
+            console.print(f"backup restore drill: ok={res['drill']['ok']} target={res['target_root']}")
+
+
+@backup_app.command("status")
+def backup_status_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Latest backup status, verification and space/retention summary."""
+    from quantlab.operations.backup import backup_status
+
+    try:
+        res = backup_status(_backup_store_readonly(ctx))
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("backup status", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        lb = res.get("latest_backup") or {}
+        console.print(f"backup status: backups={res['n_backups']} latest={lb.get('backup_id')} verified={(res.get('latest_verification') or {}).get('ok')}")
+
+
 __all__ = ["app"]
 
 
