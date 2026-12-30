@@ -8732,6 +8732,161 @@ def prediction_lineage_cmd(ctx: typer.Context, prediction_id: str = typer.Option
         console.print(f"lineage {prediction_id}: found={res['found']} steps={[c['step'] for c in res['chain']]}")
 
 
+# ------------------------------------------------------- Phase 7.1 observability CLI
+health_app = typer.Typer(help="Phase 7.1 system health (all|data|forward|paper|scheduler|account).", no_args_is_help=True)
+logs_app = typer.Typer(help="Phase 7.1 structured JSON logs (list/show/errors).", no_args_is_help=True)
+trace_app = typer.Typer(help="Phase 7.1 trace_id timeline across daily run steps.", no_args_is_help=True)
+app.add_typer(health_app, name="health")
+app.add_typer(logs_app, name="logs")
+app.add_typer(trace_app, name="trace")
+
+
+def _health_emit(ctx: typer.Context, section: str, deep_reconcile: bool, exporter: str, as_json: bool) -> None:
+    from quantlab.operations.health import collect_health, get_metrics_exporter, render_health_text
+
+    try:
+        store = _state(ctx).store()
+        snap = collect_health(store, section, deep_reconcile=deep_reconcile)
+        exported = get_metrics_exporter(exporter).export(snap)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("health", exc)
+        return
+    if as_json:
+        _print_json(snap)
+    else:
+        console.print(render_health_text(snap))
+    if exported and not as_json:
+        typer.echo(exported)
+
+
+@health_app.command("all")
+def health_all_cmd(ctx: typer.Context, deep_reconcile: bool = typer.Option(False, "--deep-reconcile"), exporter: str = typer.Option("null", "--exporter"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Health snapshot for all sections."""
+    _health_emit(ctx, "all", deep_reconcile, exporter, as_json)
+
+
+@health_app.command("data")
+def health_data_cmd(ctx: typer.Context, deep_reconcile: bool = typer.Option(False, "--deep-reconcile"), exporter: str = typer.Option("null", "--exporter"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Data readiness/freshness health."""
+    _health_emit(ctx, "data", deep_reconcile, exporter, as_json)
+
+
+@health_app.command("forward")
+def health_forward_cmd(ctx: typer.Context, deep_reconcile: bool = typer.Option(False, "--deep-reconcile"), exporter: str = typer.Option("null", "--exporter"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Forward ledger health."""
+    _health_emit(ctx, "forward", deep_reconcile, exporter, as_json)
+
+
+@health_app.command("paper")
+def health_paper_cmd(ctx: typer.Context, deep_reconcile: bool = typer.Option(False, "--deep-reconcile"), exporter: str = typer.Option("null", "--exporter"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Paper trading DB health."""
+    _health_emit(ctx, "paper", deep_reconcile, exporter, as_json)
+
+
+@health_app.command("scheduler")
+def health_scheduler_cmd(ctx: typer.Context, deep_reconcile: bool = typer.Option(False, "--deep-reconcile"), exporter: str = typer.Option("null", "--exporter"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Scheduler gate/lock/heartbeat health."""
+    _health_emit(ctx, "scheduler", deep_reconcile, exporter, as_json)
+
+
+@health_app.command("account")
+def health_account_cmd(ctx: typer.Context, deep_reconcile: bool = typer.Option(False, "--deep-reconcile"), exporter: str = typer.Option("null", "--exporter"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Account status health."""
+    _health_emit(ctx, "account", deep_reconcile, exporter, as_json)
+
+
+@logs_app.command("list")
+def logs_list_cmd(
+    ctx: typer.Context,
+    limit: int = typer.Option(200, "--limit"),
+    level: str | None = typer.Option(None, "--level"),
+    trace_id: str | None = typer.Option(None, "--trace-id"),
+    component: str | None = typer.Option(None, "--component"),
+    event: str | None = typer.Option(None, "--event"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """List structured JSON log entries."""
+    from quantlab.operations.logs import read_logs
+
+    try:
+        entries = read_logs(_state(ctx).store(), limit=limit, level=level, trace_id=trace_id, component=component, event=event)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("logs list", exc)
+        return
+    if as_json:
+        _print_json(entries)
+    else:
+        console.print(f"log entries: {len(entries)}")
+        for e in entries[-30:]:
+            console.print(f"  {e.get('ts')} {e.get('level')} {e.get('component')} {e.get('event')} trace={e.get('trace_id')} stage={e.get('stage')}")
+
+
+@logs_app.command("show")
+def logs_show_cmd(ctx: typer.Context, trace_id: str | None = typer.Option(None, "--trace-id"), limit: int = typer.Option(100, "--limit"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show log entries (or one trace timeline)."""
+    from quantlab.operations.logs import read_logs, trace_timeline
+
+    try:
+        store = _state(ctx).store()
+        if trace_id:
+            res = trace_timeline(store, trace_id)
+        else:
+            res = {"schema": "quantlab.log_entries.v1", "entries": read_logs(store, limit=limit)}
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("logs show", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        for e in res.get("entries", [])[-limit:]:
+            console.print(json.dumps(e, ensure_ascii=False, sort_keys=True, default=str))
+
+
+@logs_app.command("errors")
+def logs_errors_cmd(ctx: typer.Context, limit: int = typer.Option(100, "--limit"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show ERROR log entries."""
+    from quantlab.operations.logs import read_logs
+
+    try:
+        entries = read_logs(_state(ctx).store(), limit=limit, errors_only=True)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("logs errors", exc)
+        return
+    if as_json:
+        _print_json(entries)
+    else:
+        console.print(f"error log entries: {len(entries)}")
+        for e in entries:
+            console.print(f"  {e.get('ts')} {e.get('component')} {e.get('event')} trace={e.get('trace_id')}: {e.get('error') or e.get('reason') or ''}")
+
+
+@trace_app.command("show")
+def trace_show_cmd(ctx: typer.Context, trace_id: str | None = typer.Option(None, "--trace-id"), limit: int = typer.Option(1000, "--limit"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show the trace timeline (Daily Run -> Data Update -> Signal -> Prediction -> Order -> Trade -> Settlement -> Account -> Report)."""
+    from quantlab.operations.logs import read_logs, trace_timeline
+
+    try:
+        store = _state(ctx).store()
+        tid = trace_id
+        if not tid:
+            entries = read_logs(store, limit=0)
+            tids = [e.get("trace_id") for e in entries if e.get("trace_id")]
+            tid = tids[-1] if tids else None
+        if not tid:
+            res = {"schema": "quantlab.trace_timeline.v1", "trace_id": None, "n_entries": 0, "entries": [], "stages_seen": [], "by_stage": {}}
+        else:
+            res = trace_timeline(store, tid, limit=limit)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("trace show", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"trace {res.get('trace_id')}: entries={res.get('n_entries')} stages={res.get('stages_seen')}")
+        for e in res.get("entries", [])[:limit]:
+            console.print(f"  {e.get('ts')} {e.get('level')} {e.get('component')}/{e.get('event')} stage={e.get('stage')} status={e.get('status')} step={e.get('step_no')}")
+
+
 __all__ = ["app"]
 
 

@@ -69,6 +69,11 @@ STEP_NAMES = [
 MODE_FORWARD = "FORWARD_PAPER"
 MODE_REPLAY = "HISTORICAL_REPLAY"
 MARKET_CLOSE_CHECK = dt.time(15, 5)
+STEP_STAGE = {
+    1: "daily_run", 2: "data_update", 3: "data_update", 4: "data_update", 5: "account",
+    6: "order", 7: "trade", 8: "account", 9: "settlement", 10: "account", 11: "account",
+    12: "prediction", 13: "signal", 14: "prediction", 15: "account", 16: "report", 17: "audit",
+}
 
 
 @dataclass
@@ -408,7 +413,8 @@ class DailyPipeline:
                     "step_finished", trace_id=trace_id, run_id=run_id, run_date=day_s,
                     step_no=no, step_name=STEP_NAMES[no - 1], status=res.get("status"),
                     gate=res.get("gate"), error_code=res.get("error_code"), reason=res.get("reason"),
-                    elapsed_s=res.get("elapsed_s"), stage=(res.get("outputs") or {}).get("stage") or "daily_run",
+                    elapsed_s=res.get("elapsed_s"),
+                    stage=(res.get("outputs") or {}).get("stage") or STEP_STAGE.get(no, "daily_run"),
                 )
             if res["status"] == "already_completed":
                 res_out = res.get("outputs") or {}

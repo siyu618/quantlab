@@ -30,7 +30,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from quantlab.operations.logs import get_logger
+from quantlab.operations.logs import current_trace, get_logger
 from quantlab.paper.util import CST, atomic_write_text, iso_ts
 
 REQUIRED_INDEX_SYMBOLS = ("000300", "000905", "000852", "932000")
@@ -503,7 +503,6 @@ def run_incremental_update(
     sleep = sleep_fn or time.sleep
     day = target_date if isinstance(target_date, dt.date) else dt.date.fromisoformat(str(target_date)[:10])
     t0 = time.monotonic()
-    tracker = getattr(store, "_trace_logger", None)
     before_version = store.compute_data_version(record=False)
     per_dataset: dict[str, Any] = {}
     attempts_total = 0
@@ -524,14 +523,13 @@ def run_incremental_update(
                 elapsed = round(time.monotonic() - started, 4)
                 attempts.append({"attempt": attempt, "status": "ok", "elapsed_s": elapsed, "result": res if isinstance(res, dict) else {"raw": str(res)[:200]}})
                 ok = True
-                if tracker is not None:
-                    tracker("data_update", "dataset_updated", {"dataset": ds, "date": day.isoformat(), "attempt": attempt, "elapsed_s": elapsed})
+                logger.info("dataset_updated", dataset=ds, date=day.isoformat(), attempt=attempt, elapsed_s=elapsed, stage="data_update", trace_id=current_trace())
                 break
             except Exception as exc:  # noqa: BLE001
                 retryable, code = classify_update_error(exc)
                 elapsed = round(time.monotonic() - started, 4)
                 attempts.append({"attempt": attempt, "status": "failed", "error": f"{type(exc).__name__}: {exc}", "error_code": code, "retryable": retryable, "elapsed_s": elapsed})
-                logger.warning("update_failed", extra={"dataset": ds, "attempt": attempt, "retryable": retryable, "error": str(exc)})
+                logger.warning("update_failed", dataset=ds, attempt=attempt, retryable=retryable, error=str(exc), stage="data_update", trace_id=current_trace())
                 if not retryable or attempt >= max_attempts:
                     break
                 delay = min(max_delay_s, base_delay_s * (2 ** (attempt - 1)))
