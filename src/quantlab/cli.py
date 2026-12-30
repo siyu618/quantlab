@@ -8105,6 +8105,13 @@ def daily_run_cmd(
 
     store = _state(ctx).store()
     do_update = bool(auto_update and not no_update and mode == "forward")
+    if not dry_run and str(date) == "auto" and mode == "forward":
+        from quantlab.paper.scheduler import scheduler_should_run
+
+        gate = scheduler_should_run(store)
+        if not gate.get("should_run"):
+            _print_json(gate) if as_json else console.print(f"daily run skipped: {gate.get('action')} ({gate.get('reason')})")
+            return
 
     def _run() -> dict[str, Any]:
         return run_daily_automation(
@@ -8383,6 +8390,33 @@ def scheduler_example_cmd(ctx: typer.Context, as_json: bool = typer.Option(False
     store = _state(ctx).store()
     res = {"cron_example": install_cron_example(), "launchd_plist_xml": plist_xml(launchd_plist(store))}
     _print_json(res) if as_json else console.print(res["cron_example"] + "\n" + res["launchd_plist_xml"])
+
+
+@scheduler_app.command("simulate")
+def scheduler_simulate_cmd(ctx: typer.Context, keep_dir: bool = typer.Option(False, "--keep-dir"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Run the isolated 13-step scheduler acceptance simulation (synthetic TEST DATA only; never production)."""
+    from quantlab.operations.scheduler_sim import simulate_scheduler_scenario, summarize
+
+    try:
+        res = simulate_scheduler_scenario(keep_dir=keep_dir)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("scheduler simulate", exc)
+        return
+    _print_json(res) if as_json else console.print(summarize(res))
+
+
+@scheduler_app.command("gate")
+def scheduler_gate_cmd(ctx: typer.Context, date: str | None = typer.Option(None, "--date"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Evaluate the scheduler gate for now CST (trading day, close time, lock, same-day success)."""
+    from quantlab.paper.scheduler import scheduler_should_run
+
+    try:
+        now = dt.datetime.combine(dt.date.fromisoformat(date), dt.time(16, 30), tzinfo=dt.timezone(dt.timedelta(hours=8))) if date else None
+        res = scheduler_should_run(_state(ctx).store(), now=now, paper_store=_paper_store(ctx))
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("scheduler gate", exc)
+        return
+    _print_json(res) if as_json else console.print(f"scheduler gate: {res['action']} should_run={res['should_run']} {res.get('reason')}")
 
 
 @attribution_app.command("daily")
