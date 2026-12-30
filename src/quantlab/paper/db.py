@@ -332,7 +332,10 @@ class PaperStore:
 
     def connect(self) -> sqlite3.Connection:
         if self.read_only:
-            con = sqlite3.connect(f"file:{self.path}?mode=ro", uri=True, timeout=30.0)
+            wal = Path(str(self.path) + "-wal")
+            wal_empty = (not wal.exists()) or wal.stat().st_size == 0
+            uri = f"file:{self.path}?mode=ro" + ("&immutable=1" if wal_empty else "")
+            con = sqlite3.connect(uri, uri=True, timeout=30.0)
         else:
             con = sqlite3.connect(str(self.path), timeout=30.0)
         con.row_factory = sqlite3.Row

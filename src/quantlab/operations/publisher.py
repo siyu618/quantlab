@@ -167,6 +167,8 @@ def classify_publication(
     target_execution_date: str | None = None,
     missing_data: str = "DATA_READY",
     has_weights: bool | None = None,
+    weights_valid: bool | None = None,
+    started_at: str | dt.datetime | None = None,
 ) -> dict[str, Any]:
     """Shared timing/open-cutoff classification.
 
@@ -177,6 +179,7 @@ def classify_publication(
     """
     reasons: list[str] = []
     sda = _parse_dt(source_data_available_at)
+    started = _parse_dt(started_at)
     comp = _parse_dt(computed_at)
     pc = _parse_dt(payload_created_at)
     ps = _parse_dt(persistence_started_at)
@@ -195,6 +198,8 @@ def classify_publication(
     if reasons:
         return {"classification": "INVALID", "proof_grade": "PERSISTENCE_CONFIRMED_V3", "reasons": reasons, "missing_data_classification": missing_cls, "prospective_accepted": False}
     assert comp is not None and pc is not None and ps is not None and sda is not None and tgt is not None
+    if started is not None and started > comp:
+        reasons.append("computed_at before started_at")
     if comp < sda:
         reasons.append("computed_at before source_data_available_at (look-ahead timing violation)")
     if comp > pc:
@@ -207,10 +212,12 @@ def classify_publication(
         reasons.append("target_execution_date is not after signal_date")
     if has_weights is False:
         reasons.append("no target weights at signal date")
+    if weights_valid is False:
+        reasons.append("target weights invalid (must be finite, non-negative and sum to 1 within 1e-6)")
     if missing_cls != "DATA_READY":
         reasons.append(f"missing-data classification={missing_cls}")
     if reasons:
-        return {"classification": "INVALID", "proof_grade": "PERSISTENCE_CONFIRMED_V3", "reasons": reasons, "missing_data_classification": missing_cls, "prospective_accepted": False}
+        return {"classification": "INVALID", "proof_grade": "INVALID", "reasons": reasons, "missing_data_classification": missing_cls, "prospective_accepted": False}
     if conf < tgt:
         return {"classification": "TRUE_PROSPECTIVE", "proof_grade": "PERSISTENCE_CONFIRMED_V3", "reasons": ["persistence confirmed strictly before target open"], "missing_data_classification": missing_cls, "prospective_accepted": True}
     return {
@@ -237,6 +244,7 @@ def publish_paper_prediction_confirmation(
     protocol_version: str = "v3",
     missing_data: str = "DATA_READY",
     has_weights: bool | None = None,
+    weights_valid: bool | None = None,
 ) -> dict[str, Any]:
     """Two-phase publication confirmation for a paper prediction already saved in ``paper.sqlite``.
 
@@ -261,6 +269,37 @@ def publish_paper_prediction_confirmation(
     payload_path = pdir / "payloads" / f"{prediction_id}.json"
     conf_path = pdir / "confirmations" / f"{prediction_id}.json"
     ch = content_hash(payload)
+    # recover an orphan confirmation file left by a crash between file write and DB insert:
+    # recover the already-recorded confirmation time (never invent/upgrade a new one).
+    if conf_path.exists():
+        try:
+            old = json.loads(conf_path.read_text(encoding="utf-8"))
+        except Exception:  # noqa: BLE001
+            old = None
+        if isinstance(old, dict) and old.get("confirmed") is True and old.get("content_hash") == ch and old.get("prediction_id") == prediction_id:
+            _insert_publisher_record(store, old, ch)
+            rec_old = dict(old)
+            rec_old["status"] = "recovered_existing_confirmation_no_retroactive_change"
+            return rec_old
+        return {"schema": "quantlab.prediction_publication_record.v1", "ledger": "paper", "prediction_id": prediction_id, "content_hash": ch, "confirmed": False, "classification": "INVALID", "proof_grade": "UNVERIFIED", "status": "existing_confirmation_unverifiable", "reasons": ["existing confirmation file does not match payload/confirmation invariants; refusing overwrite or upgrade"], "persistence_confirmed_at": None}
+    if weights_valid is None:
+        try:
+            from quantlab.forward.observation import STRATEGY_BY_ID
+
+            kind = (STRATEGY_BY_ID.get(str(payload.get("strategy_id"))) or {}).get("kind")
+        except Exception:  # noqa: BLE001
+            kind = None
+        w = payload.get("target_weights")
+        if kind in ("index", "theoretical_ew") and not w:
+            weights_valid = True
+        elif isinstance(w, dict) and w:
+            try:
+                vals = [float(v) for v in w.values()]
+                weights_valid = all(v == v and v >= 0.0 for v in vals) and abs(sum(vals) - 1.0) <= 1e-6
+            except (TypeError, ValueError):
+                weights_valid = False
+        else:
+            weights_valid = False
     reasons: list[str] = []
     confirmed = False
     confirmed_at: dt.datetime | None = None
@@ -296,12 +335,13 @@ def publish_paper_prediction_confirmation(
         persistence_confirmed_at=confirmed_at, target_execution_time=target_execution_time,
         signal_date=str(payload.get("signal_date")) if payload.get("signal_date") else None,
         target_execution_date=str(payload.get("target_execution_date")) if payload.get("target_execution_date") else None,
-        missing_data=missing_data, has_weights=has_weights,
+        missing_data=missing_data, has_weights=has_weights, weights_valid=weights_valid, started_at=started_at,
     )
     classification = cls["classification"] if confirmed else "INVALID"
-    grade = "PERSISTENCE_CONFIRMED_V3" if confirmed else "UNVERIFIED"
+    grade = cls["proof_grade"] if confirmed else "UNVERIFIED"
     if confirmed and reasons:
         classification = "INVALID"
+        grade = "INVALID"
     rec = {
         "schema": "quantlab.prediction_publication_record.v1",
         "ledger": "paper",
@@ -346,6 +386,17 @@ def publish_paper_prediction_confirmation(
         rec["classification"] = "INVALID"
         rec["proof_grade"] = "UNVERIFIED"
         rec["reasons"].append("simulated confirmation file write failure")
+    if confirmed and fault_inject == "crash_after_confirmation_file":
+        # confirmation file is durable but publisher DB row is not yet written; recovery on a
+        # later call must reuse this exact confirmation time (no retroactive upgrade)
+        rec["status"] = "crash_after_confirmation_file_db_row_pending"
+        return rec
+    _insert_publisher_record(store, rec, ch)
+    return rec
+
+
+def _insert_publisher_record(store: Any, rec: dict[str, Any], ch: str) -> None:
+    prediction_id = rec.get("prediction_id")
     con = _connect_publisher(store)
     try:
         con.execute(
@@ -357,19 +408,21 @@ def publish_paper_prediction_confirmation(
                VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
                ON CONFLICT(ledger, prediction_id) DO NOTHING""",
             (
-                f"pub_paper_{prediction_id}", "paper", prediction_id, rec["strategy_id"], rec["strategy_version"],
-                rec["signal_date"], rec["target_execution_date"], rec["target_execution_time"],
-                rec["source_data_available_at"], rec["started_at"], rec["computed_at"], rec["payload_created_at"],
-                rec["persistence_started_at"], rec["persistence_confirmed_at"], ch, str(payload_path), str(conf_path),
-                protocol_version, rec["mode"], rec["source"], rec["source_data_hash"], rec["data_version"],
-                rec["classification"], rec["proof_grade"], rec["missing_data_classification"],
-                json.dumps(rec["reasons"], ensure_ascii=False, sort_keys=True), 1 if rec["confirmed"] else 0, iso_ts(),
+                f"pub_paper_{prediction_id}", "paper", prediction_id, rec.get("strategy_id"), rec.get("strategy_version"),
+                rec.get("signal_date"), rec.get("target_execution_date"), rec.get("target_execution_time"),
+                rec.get("source_data_available_at"), rec.get("started_at"), rec.get("computed_at"), rec.get("payload_created_at"),
+                rec.get("persistence_started_at"), rec.get("persistence_confirmed_at"), ch,
+                str(rec.get("payload_path") or ""), str(rec.get("confirmation_path") or ""),
+                rec.get("protocol_version") or "v3", rec.get("mode"), rec.get("source"), rec.get("source_data_hash"),
+                rec.get("data_version"), rec.get("classification"), rec.get("proof_grade"),
+                rec.get("missing_data_classification") or "DATA_READY",
+                json.dumps(rec.get("reasons") or [], ensure_ascii=False, sort_keys=True),
+                1 if rec.get("confirmed") else 0, rec.get("recorded_at") or iso_ts(),
             ),
         )
         con.commit()
     finally:
         con.close()
-    return rec
 
 
 def _read_publisher_records(store: Any, ledger: str | None = None) -> list[dict[str, Any]]:

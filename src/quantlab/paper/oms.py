@@ -72,6 +72,7 @@ class OMS:
         reference_prices: dict[str, float] | None = None,
         trading_date: str | None = None,
         source_signal: str | None = None,
+        equity_override: float | None = None,
     ) -> dict[str, Any]:
         """Generate orders from target weights vs current holdings (idempotent)."""
         sd = signal_date.isoformat() if isinstance(signal_date, dt.date) else str(signal_date)
@@ -86,7 +87,9 @@ class OMS:
         if acc is None:
             raise KeyError(account_id)
         positions = {p["symbol"]: p for p in self.service.positions(account_id)}
-        equity = fnum(acc["total_equity"]) if td > (acc["current_trading_date"] or "") else fnum(acc["total_equity"])
+        # Sizing equity is the last marked equity (previous trading day); on an ex-dividend date the
+        # temporary cash credit before positions are re-marked must not inflate target sizing.
+        equity = fnum(equity_override) if equity_override is not None else fnum(acc["total_equity"])
         # no-churn: identical adjacent target => carry positions, generate no orders
         if acc["last_target_hash"] == target_hash and acc["last_target_json"]:
             with self.store.transaction() as con:

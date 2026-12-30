@@ -8110,6 +8110,15 @@ def daily_run_cmd(
 
         gate = scheduler_should_run(store)
         if not gate.get("should_run"):
+            if gate.get("action") == "SKIP_ALREADY_COMPLETED":
+                from quantlab.operations.automation import recover_post_run
+                from quantlab.paper.protocol import default_paper_store
+
+                ps = default_paper_store(store)
+                rec = recover_post_run(store, run_date=gate["run_date"], paper_store=ps, mode="forward")
+                if rec.get("status") == "POST_RUN_RECOVERED":
+                    _print_json(rec) if as_json else console.print(f"daily run post-run recovered for {rec['run_id']}")
+                    return
             _print_json(gate) if as_json else console.print(f"daily run skipped: {gate.get('action')} ({gate.get('reason')})")
             return
 
@@ -8654,10 +8663,16 @@ app.add_typer(prediction_app, name="prediction")
 
 def _prediction_context(ctx: typer.Context, paper_db: str | None = None):
     from quantlab.paper.db import PaperStore
-    from quantlab.paper.protocol import default_paper_store
 
     store = _state(ctx).store()
-    ps = PaperStore(paper_db) if paper_db else default_paper_store(store)
+    if paper_db:
+        p = Path(paper_db)
+        ps = PaperStore(p, read_only=True) if p.exists() else PaperStore(p)
+    else:
+        from quantlab.paper.protocol import paper_root
+
+        p = paper_root(store) / "paper.sqlite"
+        ps = PaperStore(p, read_only=True) if p.exists() else PaperStore(p)
     return store, ps
 
 

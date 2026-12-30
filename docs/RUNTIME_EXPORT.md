@@ -51,19 +51,30 @@ Only explicit aggregate/normalized fields are written. Prohibited and automatica
 * absolute local paths (`/Users`, `/home`, `/private`, `/var`, `/tmp`, ...), usernames, emails;
 * SQLite database files/names.
 
-`verify` scans JSON string values/keys, markdown and printable PNG chunks, enforces required
-files, exactly 22 items, allowed top-level keys, label validity and size limits (per file
-350 KB, total 700 KB).
+`verify` scans **all files recursively** — JSON string values/keys, markdown, printable
+PNG chunks including `screenshots/` and any extra file — enforces required files, exactly 22
+items, allowed top-level keys for `latest.json` and every `daily/*.json`, layer consistency
+between daily and latest, unexpected-file rejection, and size limits (per file 350 KB,
+total 700 KB including all files).
+
+The committed dashboard screenshot (`docs/runtime/screenshots/dashboard_overview_1440.png`)
+is generated read-only from the real production paper/warehouse store
+(`scripts/browser_check_dashboard.py --mode production`, holdings/trades/orders stripped).
+The synthetic browser-check mode now labels `SYNTHETIC_TEST` and writes only to a temp dir;
+no synthetic fixture is labelled `FORWARD_PAPER`.
 
 Layer labelling: `FORWARD_PAPER`, `HISTORICAL_REPLAY` (note: "never true prospective forward
 evidence"), `SYNTHETIC_TEST`; replay/synthetic sources are inferred from run/prediction modes,
 replay paths and synthetic data source markers; attempting to relabel a replay/synthetic
 source as `FORWARD_PAPER` raises an error. Historical replay is never presented as forward.
 
-Production export observed (read-only, 2026-12-30): layer `FORWARD_PAPER`, data version
-`dv_e724ee24c92f`, trading_day `2026-12-30`, 7 paper + 2 benchmark accounts, 9
-TRUE_PROSPECTIVE / 9 BACKFILLED observations, 9 legacy evaluations, 9 pending lifecycle,
-daily run `WAITING_FOR_DATA`, latest stock/index 2026-12-29, backup
-`phase7_1_pre_20261229T232731Z`; verify ok with 0 banned hits, total 57,974 bytes.
+Production export observed (read-only, regenerated after final code commit, 2026-12-30):
+layer `FORWARD_PAPER`, data version `dv_e724ee24c92f`, trading_day `2026-12-30`, 7 paper +
+2 benchmark accounts all PENDING_START, 9 TRUE_PROSPECTIVE / 9 BACKFILLED observations,
+9 legacy evaluations, 9 pending lifecycle, daily run `WAITING_FOR_DATA`, latest stock/index
+2026-12-29, latest backup `phase7_1_pre_20261229T232731Z` (legacy format reported as
+unverified in health_summary); verify ok with 0 banned hits; screenshot is real production
+state (2026-12-29, 0 orders/trades, PENDING_START) — see `docs/runtime/` for exact numbers
+and file sizes after regeneration.
 
 Tests: `tests/unit/test_phase7_1_runtime_export.py` (4 tests).

@@ -64,3 +64,17 @@ and expected stage order. Logging has no external service and never includes sec
 Tests: `tests/unit/test_phase7_1_observability.py` (3 tests) cover run-state fields, health
 states/metrics, blocked propagation, trace span, logs filters/errors, exporter interface and
 CLI.
+
+## Independent review fixes
+
+* `build_run_state` promotes `COMPLETED_WITH_ERRORS` steps, reports `blocked_accounts`
+  and a `blocked_reason` for reconciliation-blocked accounts; paper/overall health become
+  `BLOCKED`.
+* Health `latest_backup` includes manifest format and `verify_backup` result
+  (`verification_ok`, `legacy_format`); legacy pre-7.1 backups are reported as
+  unverified rather than healthy.
+* `daily_doctor` checks a verified valid 7.1 backup separately from the legacy pre-backup
+  note, and `scheduler doctor` uses `assess_readiness` for the latest closed day (not a
+  MAX-date comparison) plus a timezone-reliability check.
+* `stale_days` is computed from `price_as_of` trading-day distance so a step-10 crash/resume
+  does not double-increment; T+1 unsettled cash no longer includes embedded impact cost.

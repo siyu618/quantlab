@@ -277,3 +277,57 @@ def test_prediction_cli_audit_list_verify_lineage(tmp_path: Path) -> None:
     assert rg.exit_code == 0, rg.output
     assert json.loads(rg.output)["found"] is True
     assert list_predictions(store, ledger="paper", grade="PERSISTENCE_CONFIRMED_V3", paper_store=ps)
+
+
+def test_publisher_invalid_grade_invariant_weight_validation_and_crash_recovery(tmp_path: Path) -> None:
+    store, prov = seed_long_store(tmp_path)
+    ps = PaperStore(tmp_path / "art" / "paper" / "paper.sqlite")
+    # invalid timing (computed before source availability) -> INVALID grade even if persistence confirmed
+    bad = classify_publication(
+        started_at="2025-02-24T10:00:00+08:00", source_data_available_at="2025-02-24T15:00:00+08:00",
+        computed_at="2025-02-24T10:00:01+08:00", payload_created_at="2025-02-24T10:00:02+08:00",
+        persistence_started_at="2025-02-24T10:00:03+08:00", persistence_confirmed_at="2025-02-24T18:05:00+08:00",
+        target_execution_time="2025-02-25T09:30:00+08:00", signal_date="2025-02-24", target_execution_date="2025-02-25",
+        has_weights=True, weights_valid=True,
+    )
+    assert bad["classification"] == "INVALID" and bad["proof_grade"] == "INVALID"
+    # weights sum != 1 -> INVALID
+    res_w, payload_w = _save_prediction(ps, sid="low_volatility_top30", weights={"000001": 0.6, "000002": 0.6})
+    rec_w = publish_paper_prediction_confirmation(
+        store, ps, prediction_id=res_w["prediction_id"], payload=payload_w, target_execution_time=payload_w["target_execution_time"],
+        source_data_available_at=payload_w["source_data_available_at"],
+        started_at=dt.datetime(2025, 2, 24, 10, 0, tzinfo=dt.UTC), computed_at=dt.datetime(2025, 2, 24, 10, 0, 1, tzinfo=dt.UTC),
+        payload_created_at=dt.datetime(2025, 2, 24, 10, 0, 2, tzinfo=dt.UTC), persistence_started_at=dt.datetime(2025, 2, 24, 10, 0, 3, tzinfo=dt.UTC),
+        clock=_tick("2025-02-24T18:05:00+08:00"),
+    )
+    assert rec_w["confirmed"] is True and rec_w["classification"] == "INVALID" and rec_w["proof_grade"] == "INVALID"
+    # negative weights -> INVALID
+    res_n, payload_n = _save_prediction(ps, sid="ivol_proxy_top30", weights={"000001": 1.2, "000002": -0.2})
+    rec_n = publish_paper_prediction_confirmation(
+        store, ps, prediction_id=res_n["prediction_id"], payload=payload_n, target_execution_time=payload_n["target_execution_time"],
+        source_data_available_at=payload_n["source_data_available_at"],
+        started_at=dt.datetime(2025, 2, 24, 10, 0, tzinfo=dt.UTC), computed_at=dt.datetime(2025, 2, 24, 10, 0, 1, tzinfo=dt.UTC),
+        payload_created_at=dt.datetime(2025, 2, 24, 10, 0, 2, tzinfo=dt.UTC), persistence_started_at=dt.datetime(2025, 2, 24, 10, 0, 3, tzinfo=dt.UTC),
+        clock=_tick("2025-02-24T18:05:00+08:00"),
+    )
+    assert rec_n["classification"] == "INVALID" and rec_n["proof_grade"] == "INVALID"
+    # crash after confirmation file but before publisher DB row: recovery reuses exact confirmation time
+    res_c, payload_c = _save_prediction(ps, sid="max_lottery_low_top30")
+    rec_c = publish_paper_prediction_confirmation(
+        store, ps, prediction_id=res_c["prediction_id"], payload=payload_c, target_execution_time=payload_c["target_execution_time"],
+        source_data_available_at=payload_c["source_data_available_at"],
+        started_at=dt.datetime(2025, 2, 24, 10, 0, tzinfo=dt.UTC), computed_at=dt.datetime(2025, 2, 24, 10, 0, 1, tzinfo=dt.UTC),
+        payload_created_at=dt.datetime(2025, 2, 24, 10, 0, 2, tzinfo=dt.UTC), persistence_started_at=dt.datetime(2025, 2, 24, 10, 0, 3, tzinfo=dt.UTC),
+        clock=_tick("2025-02-24T18:05:00+08:00"), fault_inject="crash_after_confirmation_file",
+    )
+    assert rec_c["status"] == "crash_after_confirmation_file_db_row_pending" and rec_c["confirmed"] is True
+    assert not any(r["prediction_id"] == res_c["prediction_id"] for r in __import__("quantlab.operations.publisher", fromlist=["read_publisher_records"]).read_publisher_records(store))
+    rec_c2 = publish_paper_prediction_confirmation(
+        store, ps, prediction_id=res_c["prediction_id"], payload=payload_c, target_execution_time=payload_c["target_execution_time"],
+        source_data_available_at=payload_c["source_data_available_at"],
+        started_at=dt.datetime(2025, 2, 24, 10, 0, tzinfo=dt.UTC), computed_at=dt.datetime(2025, 2, 24, 10, 0, 1, tzinfo=dt.UTC),
+        clock=_tick("2025-02-26T18:05:00+08:00"),
+    )
+    assert rec_c2["status"] == "recovered_existing_confirmation_no_retroactive_change"
+    assert rec_c2["persistence_confirmed_at"] == rec_c["persistence_confirmed_at"]
+    assert rec_c2["classification"] == "TRUE_PROSPECTIVE" and rec_c2["proof_grade"] == "PERSISTENCE_CONFIRMED_V3"

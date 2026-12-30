@@ -489,7 +489,8 @@ class AccountService:
                 )
                 realized_new = rz_before + realized
                 if use_unsettled:
-                    net_cash = notional - fees - impact
+                    # impact is embedded in the fill price (like slippage); ledger unsettled credit is notional - fees
+                    net_cash = notional - fees
                     settle_date = (dt.date.fromisoformat(td) + dt.timedelta(days=1)).isoformat()
                     con.execute(
                         """INSERT INTO cash_settlements (settlement_id, account_id, source_date, settle_date,

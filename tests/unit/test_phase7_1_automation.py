@@ -125,7 +125,8 @@ def test_waiting_for_data_four_run_recovery_idempotent(tmp_path: Path) -> None:
     st3 = {s["step_no"]: s["status"] for s in r3["steps"]}
     assert st3[3] == "COMPLETED"
     assert st3[7] == "COMPLETED" and st3[9] == "COMPLETED" and st3[16] == "COMPLETED"
-    assert calls2 and all(ds in ("stock_bars", "index_bars") for _, ds in calls2)
+    assert calls2 and all(ds in ("stock_bars", "index_bars", "reference", "status_snapshot") for _, ds in calls2)
+    assert any(ds == "index_bars" for _, ds in calls2)
     n_orders = ps.scalar("SELECT COUNT(*) FROM orders")
     n_trades = ps.scalar("SELECT COUNT(*) FROM trades")
     n_ledger = ps.scalar("SELECT COUNT(*) FROM ledger")
@@ -336,3 +337,104 @@ def test_daily_doctor_cli(tmp_path: Path) -> None:
     # run with --no-update on missing forward paper DB continues to wait cleanly
     r3 = runner.invoke(app, [*args, "daily", "run", "--date", prov.dates[300].isoformat(), "--no-update", "--json"])
     assert r3.exit_code == 0, r3.output
+
+
+def test_production_shaped_isolated_missing_symbols_auto_recover(tmp_path: Path) -> None:
+    """P0-1 regression: isolated recently-traded missing symbols do not deadlock readiness/automation."""
+    import polars as pl
+
+    from quantlab.config import Settings
+    from quantlab.operations.readiness import assess_readiness
+    from quantlab.storage.store import DataStore, partition_key_for, write_parquet_atomic
+
+    base = dt.date(2026, 12, 29)
+    prev_days = [base - dt.timedelta(days=k) for k in range(1, 6)]
+    store = DataStore(Settings(data_dir=tmp_path / "data", artifacts_dir=tmp_path / "art"))
+    store.init()
+    n_syms = 700
+    syms = [f"{i:06d}" for i in range(1, n_syms + 1)]
+    missing = set(syms[:3])  # 3 recently-traded symbols absent on base (ratio 3/700 <= 0.005)
+    cal = sorted(prev_days + [base])
+    write_parquet_atomic(pl.DataFrame({"trade_date": cal}, schema={"trade_date": pl.Date}), store.standard_path("trade_calendar", partition_key_for("trade_calendar")))
+    write_parquet_atomic(pl.DataFrame({
+        "symbol": syms, "name": [f"SIM{s}" for s in syms], "exchange": ["SZ"] * n_syms, "board": ["main"] * n_syms,
+        "list_date": [base - dt.timedelta(days=900)] * n_syms, "as_of_date": [base] * n_syms, "source": ["synthetic_test:prod_shape"] * n_syms,
+    }), store.standard_path("stock_list", partition_key_for("stock_list")))
+    write_parquet_atomic(pl.DataFrame(schema={"symbol": pl.String, "name": pl.String, "exchange": pl.String, "list_date": pl.Date, "delist_date": pl.Date, "source": pl.String}), store.standard_path("delistings", partition_key_for("delistings")))
+    for i, s in enumerate(syms):
+        rows = []
+        for d in cal:
+            if d == base and s in missing:
+                continue
+            rows.append({"symbol": s, "date": d, "open": 10.0, "high": 10.2, "low": 9.8, "close": 10.0 + i * 0.001, "volume": 1000.0, "amount": 10000.0, "pct_chg_pct": None, "turnover_rate_pct": None, "source": "synthetic_test:prod_shape"})
+        write_parquet_atomic(pl.DataFrame(rows, schema={"symbol": pl.String, "date": pl.Date, "open": pl.Float64, "high": pl.Float64, "low": pl.Float64, "close": pl.Float64, "volume": pl.Float64, "amount": pl.Float64, "pct_chg_pct": pl.Float64, "turnover_rate_pct": pl.Float64, "source": pl.String}), store.standard_path("stock_bars", partition_key_for("stock_bars", symbol=s)))
+    for idx, s in enumerate(("000300", "000905", "000852", "932000")):
+        write_parquet_atomic(pl.DataFrame([{"symbol": s, "date": base, "open": 3000.0 + idx, "high": 3010.0, "low": 2990.0, "close": 3005.0 + idx, "volume": 1e7, "amount": 1e10, "pct_chg_pct": None, "turnover_rate_pct": None, "source": "synthetic_test:prod_shape"}], schema={"symbol": pl.String, "date": pl.Date, "open": pl.Float64, "high": pl.Float64, "low": pl.Float64, "close": pl.Float64, "volume": pl.Float64, "amount": pl.Float64, "pct_chg_pct": pl.Float64, "turnover_rate_pct": pl.Float64, "source": pl.String}), store.standard_path("index_bars", partition_key_for("index_bars", symbol=s)))
+    for s in syms[:5]:
+        write_parquet_atomic(pl.DataFrame([{"symbol": s, "effective_date": dt.date(1900, 1, 1), "hfq_factor": 1.0, "source": "synthetic_test:prod_shape"}]), store.standard_path("adj_factors", partition_key_for("adj_factors", symbol=s)))
+        write_parquet_atomic(pl.DataFrame([{"symbol": s, "ex_date": base, "cash_dividend_per_share": 0.0, "bonus_shares_per_share": 0.0, "transfer_shares_per_share": 0.0, "record_date": None, "pay_date": None, "plan_progress": "synthetic", "source": "synthetic_test:prod_shape"}]), store.standard_path("stock_dividends", partition_key_for("stock_dividends", symbol=s)))
+    rd = assess_readiness(store, base, now=dt.datetime.combine(base, dt.time(22, 0), tzinfo=CST))
+    sb = rd["datasets"]["stock_bars"]
+    assert sb["readiness_status"] == "READY", sb["reason"]
+    assert set(sb["missing_symbols"]) == missing  # missing still detected/reported
+    assert set(sb["extra"]["non_trading_candidate_symbols"]) == missing  # reported, status not fabricated
+    assert sb["extra"]["blocking_missing_symbols"] == []
+    assert sb["suspended_symbols"] == []
+    # partial provider failure affecting many recently-traded symbols still blocks (no weakening)
+    for s in syms[3:150]:
+        pth = store.standard_path("stock_bars", partition_key_for("stock_bars", symbol=s))
+        df = pl.read_parquet(pth)
+        write_parquet_atomic(df.filter(pl.col("date") != base), pth)
+    rd_bad = assess_readiness(store, base, now=dt.datetime.combine(base, dt.time(22, 0), tzinfo=CST))
+    assert rd_bad["datasets"]["stock_bars"]["readiness_status"] == "PARTIAL"
+    assert len(rd_bad["datasets"]["stock_bars"]["extra"]["blocking_missing_symbols"]) >= 100
+
+
+def test_update_result_partial_and_nonretryable_semantics_and_default_updater(monkeypatch, tmp_path: Path) -> None:
+    store, prov = seed_long_store(tmp_path)
+    day = prov.dates[300]
+    calls: list[tuple[str, float]] = []
+    sleeps: list[float] = []
+
+    def partial_then_ok(d, ds):
+        calls.append((ds, 0.0))
+        if len(calls) == 1:
+            return {"dataset": ds, "status": "partial", "counts": {"failed": 2, "partial": 1}}
+        return {"dataset": ds, "status": "succeeded", "counts": {}}
+
+    r = __import__("quantlab.operations.readiness", fromlist=["run_incremental_update"]).run_incremental_update(
+        store, day, partial_then_ok, datasets=("stock_bars",), max_attempts=3, base_delay_s=1.5, sleep_fn=sleeps.append,
+    )
+    assert r["all_ok"] is True and r["n_attempts"] == 2 and sleeps == [1.5]
+    # non-retryable result stops immediately
+    calls2 = []
+    r2 = __import__("quantlab.operations.readiness", fromlist=["run_incremental_update"]).run_incremental_update(
+        store, day, lambda d, ds: (calls2.append(ds) or {"status": "failed", "counts": {"failed": 1}, "retryable": False}),
+        datasets=("stock_bars",), max_attempts=3, sleep_fn=lambda _: None,
+    )
+    assert r2["all_ok"] is False and r2["n_attempts"] == 1 and len(calls2) == 1
+    assert r2["datasets"]["stock_bars"]["attempts"][0]["retryable"] is False
+    # real make_default_updater path: returned partial summary triggers retry with failed_only=True
+    from quantlab.operations.automation import make_default_updater
+
+    ups: list[dict] = []
+
+    def fake_run_sync_all(store_arg, provider, opts, today_fn=None):
+        ups.append({"failed_only": opts.failed_only, "datasets": list(opts.datasets), "end": str(opts.end)})
+        if len(ups) == 1:
+            return {"job_id": "j1", "status": "partial", "counts": {"failed": 2}, "finished_at": "2026-12-29T17:00:00+08:00", "state": {"elapsed_s": 1.0}}
+        return {"job_id": "j2", "status": "succeeded", "counts": {"succeeded": 3}, "finished_at": "2026-12-29T17:01:00+08:00", "state": {"elapsed_s": 0.5}}
+
+    import quantlab.data.fullmarket as fm
+
+    monkeypatch.setattr(fm, "run_sync_all", fake_run_sync_all)
+    updater = make_default_updater(store)
+    res1 = updater(day, "index_bars")
+    assert res1["status"] == "partial" and res1["failed_tasks"] == 2
+    res2 = updater(day, "index_bars")
+    assert res2["status"] == "succeeded" and ups[0]["failed_only"] is False and ups[1]["failed_only"] is True
+    # updating reference/status datasets is supported by the updater mapping
+    res3 = updater(day, "status_snapshot")
+    assert res3["dataset"] == "status_snapshot" and ups[-1]["datasets"] == ["status_snapshot"]
+    updater(day, "reference")
+    assert ups[-1]["datasets"] == ["reference"]

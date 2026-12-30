@@ -85,3 +85,20 @@ DATA only (never production, no timer installed). All 13 steps pass:
 
 Tests: `tests/unit/test_phase7_1_scheduler.py` (5), `tests/unit/test_phase7_1_automation.py`
 (7).
+
+## Independent review fixes
+
+* Real updater return-value failures (`status=partial/failed`) trigger bounded
+  retry/backoff; retries use `failed_only=True` per-symbol checkpoint recovery; config errors
+  are non-retryable (`docs/DATA_READINESS.md`).
+* Catch-up is capped (`max_catch_up_days=10` default) so a missing run history never loops
+  the whole protocol effective range.
+* Crash after a run is marked COMPLETED but before post-run artifacts: `recover_post_run`
+  regenerates dashboard/audit/summary idempotently; `daily run --date auto` invokes it when
+  the gate is `SKIP_ALREADY_COMPLETED` and the automation summary is missing.
+* Reconciliation-blocked accounts now promote the run status to `COMPLETED_WITH_ERRORS`
+  (not `COMPLETED`), so the scheduler does not safe-skip a run that needs attention.
+* Calendar expiry returns `SKIP_CALENDAR_EXPIRED` instead of a silent non-trading-day skip.
+* `shanghai_times_to_local` resolves a DST-aware host timezone (explicit, `TZ`,
+  `/etc/localtime` ZoneInfo) and reports `host_timezone_source`, `dst_checked`,
+  `timezone_reliable`; `scheduler doctor` adds an ERROR-severity reliability check.

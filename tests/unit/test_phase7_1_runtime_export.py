@@ -186,3 +186,35 @@ def test_runtime_cli_export_verify_summary_diff(tmp_path: Path) -> None:
     # conflicting explicit layer fails
     rc = runner.invoke(app, [*args, "runtime", "export", "--out-dir", str(tmp_path / "bad_cli"), "--layer", "FORWARD_PAPER", "--json"])
     assert rc.exit_code != 0
+
+
+def test_runtime_verify_scans_screenshots_extra_files_and_daily_allowlist(tmp_path: Path) -> None:
+    store, prov, ps, target = _build_forward_env(tmp_path)
+    out = tmp_path / "docs" / "runtime"
+    export_runtime(store, out_dir=out)
+    assert verify_runtime_export(out)["ok"] is True
+    # screenshots are scanned for banned content
+    shots = out / "screenshots"
+    shots.mkdir()
+    (shots / "fake.png").write_bytes(b"\x89PNG\r\n\x1a\n" + b"symbol: 600000 api_key=sk-abcdef123456 /Users/someone/x")
+    v = verify_runtime_export(out)
+    assert v["ok"] is False and v["screenshots_scanned"] == 1
+    assert any(h["file"] == "screenshots/fake.png" for h in v["banned_content_hits"])
+    (shots / "fake.png").unlink()
+    # unexpected extra file outside allowlist is rejected
+    (out / "extra.txt").write_text("hello")
+    v2 = verify_runtime_export(out)
+    assert any("unexpected extra file" in i for i in v2["issues"])
+    (out / "extra.txt").unlink()
+    # daily JSON top-level allowlist and layer consistency validated
+    daily_json = out / "daily" / f"{target.isoformat()}.json"
+    orig = daily_json.read_text()
+    d = json.loads(orig)
+    d["unexpected_field"] = 1
+    d["layer"] = "FORWARD_PAPER"  # mismatch vs SYNTHETIC_TEST latest
+    daily_json.write_text(json.dumps(d))
+    v3 = verify_runtime_export(out)
+    assert any("unallowlisted top-level fields in daily/" in i for i in v3["issues"])
+    assert any("!= latest.json layer" in i for i in v3["issues"])
+    daily_json.write_text(orig)
+    assert verify_runtime_export(out)["ok"] is True

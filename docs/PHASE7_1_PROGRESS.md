@@ -32,7 +32,7 @@ the sanitized export preview (`docs/runtime/`).
 * `tests/unit/test_phase7_1_backup.py` — 4 tests
 * `tests/unit/test_phase7_1_dashboard_webapi.py` — 3 tests
 
-Total new: 49 test functions. Baseline was 471 passed, 1 skipped.
+Total new: 64 test functions (49 initial Phase 7.1 + 15 independent-review regressions). Final full suite: 535 passed, 1 skipped; ruff clean. Baseline was 471 passed, 1 skipped.
 
 ## Notes / deliberate boundaries
 
@@ -43,3 +43,30 @@ Total new: 49 test functions. Baseline was 471 passed, 1 skipped.
   limited to the sanitized runtime export); the parity CLI and gap-analysis helper are ready
   and synthetic parity/fix evidence is complete.
 * No permanent launchd/cron job was installed; scheduler commands are dry-run/simulation only.
+
+## Independent review follow-up (after dff0e23, FIX REQUIRED)
+
+* P0-1: evidence-based readiness for isolated recently-traded missing symbols (no fabricated
+  suspension), auto-updater fetches reference/status_snapshot, corporate_actions refresh,
+  production-shaped isolated regression tests.
+* P1-1: legacy/simplified backups handled honestly (`legacy_format`, not verified, no crash),
+  backup list/status/doctor/health use format + verification, restore drill rewrites payload
+  paths and verifies payload hashes; production has no valid 7.1 backup yet (documented).
+* P1-2: real production screenshot regenerated read-only (layer FORWARD_PAPER, 2026-12-29,
+  0 orders/trades, PENDING_START); synthetic browser mode labels SYNTHETIC_TEST; runtime
+  verify scans screenshots and all extra files, daily JSON allowlist/layer consistency.
+* P1-3: real 60d/250d isolated-copy parity ran for all 7 paper accounts with clean-room
+  independent L1-L5 (`IndependentSignalBuilder`); 0 divergent days at L1-L5; pre-fix first
+  divergences L7 (cash reservation/order sequence) and L6 (ex-dividend sizing equity
+  inflation); current code fixes both; fresh after-fix 60d replay metrics recorded; pre-fix
+  L7 regression test added.
+* P1-4: updater returned partial/failed status triggers bounded retry/backoff and
+  `failed_only` per-symbol recovery; config errors non-retryable.
+* Actionable P2s: COMPLETED_WITH_ERRORS run status + blocked_reason, corporate_actions
+  gating, DST-aware host timezone detection + doctor reliability check, publisher INVALID
+  grade invariant + weights validation + crash recovery + shared v3 classifier, T+1 impact
+  residual fix, stale_days resume idempotency, doctor readiness/backup verification, tautology
+  removal, catch-up cap, post-run recovery, calendar expiry gate, restore payload checks,
+  read-only immutable WAL handling, delisting haircut disclosure.
+* `docs/PHASE7_1_REVIEW.md` updated with independent findings, resolution status and
+  PROVISIONAL label until re-review.

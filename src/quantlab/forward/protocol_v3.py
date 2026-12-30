@@ -114,30 +114,29 @@ def _classify_v3(
     has_weights: bool,
     weights_valid: bool,
 ) -> tuple[str, list[str]]:
+    """Delegate timing/open-cutoff/weight classification to the shared Prediction Publisher classifier."""
+    from quantlab.operations.publisher import classify_publication
+
     reasons: list[str] = []
     if signal_date != data_cutoff:
         reasons.append("signal_date != data_cutoff")
     if target_date != next_trading_day or target_date <= signal_date:
         reasons.append("target date is not the next legal trading day after signal date")
-    if started_at > computed_at:
-        reasons.append("computed_at before started_at")
-    if computed_at > payload_created_at:
-        reasons.append("payload_created_at before computed_at")
-    if payload_created_at > persistence_started_at:
-        reasons.append("persistence_started_at before payload_created_at")
-    if persistence_started_at > persistence_confirmed_at:
-        reasons.append("persistence_confirmed_at before persistence_started_at")
-    if computed_at < source_data_available_at:
-        reasons.append("computed_at before source data availability")
-    if persistence_confirmed_at < source_data_available_at:
-        reasons.append("persistence_confirmed_at before source data availability")
-    if not has_weights or not weights_valid:
-        reasons.append("empty/invalid weights")
+    cls = classify_publication(
+        started_at=started_at, computed_at=computed_at, payload_created_at=payload_created_at,
+        persistence_started_at=persistence_started_at, persistence_confirmed_at=persistence_confirmed_at,
+        source_data_available_at=source_data_available_at, target_execution_time=target_execution_time,
+        signal_date=signal_date.isoformat(), target_execution_date=target_date.isoformat(),
+        has_weights=has_weights, weights_valid=weights_valid,
+    )
+    if cls["classification"] == "INVALID":
+        reasons.extend(cls.get("reasons") or [])
+        return "INVALID", reasons or ["invalid publication timing/weights"]
     if reasons:
         return "INVALID", reasons
-    if persistence_confirmed_at < target_execution_time:
+    if cls["classification"] == "TRUE_PROSPECTIVE":
         return "TRUE_PROSPECTIVE", []
-    return "BACKFILLED", ["persistence_confirmed_at at/after target_execution_time (strict boundary; not prospective)"]
+    return "BACKFILLED", cls.get("reasons") or ["persistence_confirmed_at at/after target_execution_time (strict boundary; not prospective)"]
 
 
 def generate_forward_v3(

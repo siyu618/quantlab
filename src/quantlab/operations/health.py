@@ -101,7 +101,17 @@ def _latest_backup(store: Any) -> dict[str, Any] | None:
         import contextlib
 
         with contextlib.suppress(Exception):
-            info["manifest"] = json.loads(manifest.read_text(encoding="utf-8"))
+            mdata = json.loads(manifest.read_text(encoding="utf-8"))
+            info["manifest_schema"] = mdata.get("schema")
+            info["format"] = "quantlab.backup_manifest.v1" if mdata.get("schema") == "quantlab.backup_manifest.v1" else "legacy_simplified"
+        with contextlib.suppress(Exception):
+            from quantlab.operations.backup import verify_backup
+
+            v = verify_backup(latest)
+            info["verification_ok"] = bool(v.get("ok"))
+            info["verified"] = bool(v.get("ok"))
+            info["legacy_format"] = bool(v.get("legacy_format"))
+            info["verification_issues"] = v.get("issues", [])[:3]
     return info
 
 
@@ -160,7 +170,9 @@ def build_run_state(store: Any, paper_store: Any, *, run_id: str | None = None, 
         meta = {}
     first_fail = next((s for s in steps if s["status"] == "FAILED"), None)
     waiting = [s for s in steps if str(s["status"]).startswith("WAITING")]
-    blocked = [s for s in steps if s["status"] == "FAILED" and s.get("error_code") in ("RECONCILIATION_BLOCKED",) or "blocked" in str(s.get("reason") or "").lower()]
+    blocked_accounts = [a["account_id"] for a in paper_store.fetchall("SELECT account_id FROM accounts WHERE status='RECONCILIATION_BLOCKED'")]
+    err_steps = [s for s in steps if s["status"] == "COMPLETED_WITH_ERRORS"]
+    blocked = [s for s in steps if (s["status"] == "FAILED" and s.get("error_code") in ("RECONCILIATION_BLOCKED",)) or "blocked" in str(s.get("reason") or "").lower()] + err_steps
     last_success_row = paper_store.fetchone("SELECT * FROM daily_runs WHERE mode=? AND status IN ('COMPLETED','COMPLETED_WITH_WARNINGS') ORDER BY run_date DESC LIMIT 1", (row["mode"],))
     last_failure_row = paper_store.fetchone("SELECT * FROM daily_runs WHERE mode=? AND status NOT IN ('COMPLETED','COMPLETED_WITH_WARNINGS','NO_TRADING_DAY') ORDER BY run_date DESC LIMIT 1", (row["mode"],))
     status = row["status"]
@@ -184,7 +196,8 @@ def build_run_state(store: Any, paper_store: Any, *, run_id: str | None = None, 
         "error_code": (first_fail or {}).get("error_code") if first_fail else ((waiting[-1].get("error_code")) if waiting else None),
         "error_summary": ((first_fail or waiting[-1]).get("reason") if (first_fail or waiting) else None),
         "affected_accounts": accounts,
-        "blocked_reason": "; ".join(str(b.get("reason")) for b in blocked) if blocked else None,
+        "blocked_reason": ("; ".join([str(b.get("reason")) for b in blocked if b.get("reason")] + ([f"reconciliation-blocked accounts: {', '.join(blocked_accounts)}"] if blocked_accounts else [])) or None),
+        "blocked_accounts": blocked_accounts,
         "trace_id": f"tr_{row['run_id']}",
         "steps": steps,
     }

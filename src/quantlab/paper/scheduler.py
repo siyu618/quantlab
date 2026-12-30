@@ -170,9 +170,31 @@ def read_log_tail(store: Any, *, lines: int = 100) -> list[str]:
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
 
+def _resolve_host_timezone(host_tz_name: str | None = None) -> tuple[Any, str, str, bool]:
+    """Resolve the DST-aware host timezone: explicit name, TZ env, /etc/localtime ZoneInfo, or fixed fallback."""
+    if host_tz_name:
+        return ZoneInfo(host_tz_name), host_tz_name, "explicit", True
+    env_tz = os.environ.get("TZ")
+    if env_tz:
+        try:
+            return ZoneInfo(env_tz), env_tz, "env.TZ", True
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        link = os.path.realpath("/etc/localtime")
+        marker = "zoneinfo/"
+        if marker in link:
+            name = link.split(marker, 1)[1]
+            return ZoneInfo(name), name, "/etc/localtime", True
+    except Exception:  # noqa: BLE001
+        pass
+    fallback = dt.datetime.now().astimezone().tzinfo
+    return fallback, str(fallback), "fixed_offset_fallback", False
+
+
 def shanghai_times_to_local(times: list[str], host_tz_name: str | None = None, *, ref_date: dt.date | None = None) -> dict[str, Any]:
     """Explicit conversion from Asia/Shanghai trigger times to the host local timezone used by launchd."""
-    host_tz = ZoneInfo(host_tz_name) if host_tz_name else dt.datetime.now().astimezone().tzinfo
+    host_tz, host_tz_label, host_tz_source, dst_checked = _resolve_host_timezone(host_tz_name)
     ref = ref_date or dt.date(2026, 1, 15)
     local: list[tuple[int, int]] = []
     for t in times:
@@ -184,7 +206,7 @@ def shanghai_times_to_local(times: list[str], host_tz_name: str | None = None, *
         except Exception:  # noqa: BLE001
             continue
     uniq = sorted(set(local))
-    if uniq and host_tz is not None:
+    if uniq and host_tz is not None and dst_checked:
         w = dt.datetime.combine(ref, dt.time(uniq[0][0], uniq[0][1]), tzinfo=host_tz)
         w2 = dt.datetime.combine(ref + dt.timedelta(days=180), dt.time(uniq[0][0], uniq[0][1]), tzinfo=host_tz)
         dst_variable = w.utcoffset() != w2.utcoffset()
@@ -192,13 +214,16 @@ def shanghai_times_to_local(times: list[str], host_tz_name: str | None = None, *
         dst_variable = False
     return {
         "source_timezone": "Asia/Shanghai",
-        "host_timezone": str(host_tz),
+        "host_timezone": host_tz_label,
+        "host_timezone_source": host_tz_source,
         "source_times": list(times),
         "local_times": [f"{h:02d}:{m:02d}" for h, m in uniq],
         "local_start_calendar": [{"Hour": h, "Minute": m} for h, m in uniq],
         "conversion_date_reference": ref.isoformat(),
+        "dst_checked": bool(dst_checked),
         "dst_variable": bool(dst_variable),
-        "note": "launchd StartCalendarInterval fires in the system local timezone; times are converted explicitly from Asia/Shanghai",
+        "timezone_reliable": bool(dst_checked and not dst_variable),
+        "note": "launchd StartCalendarInterval fires in the system local timezone; times are converted explicitly from Asia/Shanghai; DST hosts require re-generation/wrapper (timezone_reliable=false when dst_variable)",
     }
 
 
@@ -355,6 +380,8 @@ def scheduler_should_run(store: Any, *, now: dt.datetime | None = None, paper_st
         cal = []
     base = {"now_cst": now_cst.isoformat(), "run_date": day.isoformat(), "next_trigger_date": (next_trigger_after(now_cst, cfg.get("times", DEFAULT_TIMES)) or day).isoformat()}
     if cal and day not in set(cal):
+        if max(cal) < day:
+            return {**base, "should_run": False, "action": "SKIP_CALENDAR_EXPIRED", "reason": f"trade_calendar ends at {max(cal).isoformat()} before {day.isoformat()}; refresh reference data"}
         return {**base, "should_run": False, "action": "SKIP_NOT_TRADING_DAY", "reason": f"{day.isoformat()} is not a trading day"}
     if now_cst.time() < dt.time(15, 5):
         return {**base, "should_run": False, "action": "SKIP_BEFORE_CLOSE", "reason": "before 15:05 CST market-close data check"}
@@ -552,7 +579,7 @@ def scheduler_doctor(store: Any, paper_store: Any | None = None) -> dict[str, An
         add("heartbeat_exists", False, "no heartbeat yet (no scheduled run executed)", severity="INFO")
     # data freshness via paper store / files
     try:
-        from quantlab.config import Settings  # noqa: F401
+        from quantlab.operations.readiness import assess_readiness
         from quantlab.storage.store import DataStore
 
         ds = DataStore(store.settings)
@@ -563,11 +590,14 @@ def scheduler_doctor(store: Any, paper_store: Any | None = None) -> dict[str, An
             latest[dataset] = m.isoformat() if hasattr(m, "isoformat") else str(m)[:10]
         add("warehouse_datasets_present", all(latest.values()), latest)
         today_cst = dt.datetime.now(CST).date()
-        expected = [d for d in ds.read_dataset("trade_calendar")["trade_date"].to_list() if isinstance(d, dt.date) and d < today_cst]
-        exp_day = max(expected).isoformat() if expected else None
-        add("warehouse_data_fresh", bool(exp_day and latest["stock_bars"] >= exp_day), {"latest": latest, "expected_latest_closed": exp_day}, severity="WARN")
+        cal_dates = [d for d in ds.read_dataset("trade_calendar")["trade_date"].to_list() if isinstance(d, dt.date)]
+        expected = [d for d in cal_dates if d < today_cst]
+        exp_day = max(expected) if expected else None
+        rd = assess_readiness(ds, exp_day) if exp_day is not None else None
+        stock_ok = bool(rd and rd["datasets"]["stock_bars"]["readiness_status"] == "READY" and rd["datasets"]["index_bars"]["readiness_status"] == "READY")
+        add("warehouse_readiness_ready_for_latest_closed_day", stock_ok, {"expected_closed_day": exp_day.isoformat() if exp_day else None, "overall": rd["overall_status"] if rd else None, "stock": rd["datasets"]["stock_bars"]["readiness_status"] if rd else None, "index": rd["datasets"]["index_bars"]["readiness_status"] if rd else None, "missing": len(rd["datasets"]["stock_bars"]["missing_symbols"]) if rd else None}, severity="WARN")
     except Exception as exc:  # noqa: BLE001
-        add("warehouse_data_fresh", False, f"{type(exc).__name__}: {exc}", severity="WARN")
+        add("warehouse_readiness_ready_for_latest_closed_day", False, f"{type(exc).__name__}: {exc}", severity="WARN")
     # sqlite lock / readability
     if paper_store is not None:
         try:
@@ -588,6 +618,10 @@ def scheduler_doctor(store: Any, paper_store: Any | None = None) -> dict[str, An
     add("rollback_version_recorded", bool(dep["rollback"].get("rollback_command") or dep["deployment_commit"]), dep["rollback"], severity="WARN")
     tzconv = shanghai_times_to_local(cfg.get("times", DEFAULT_TIMES), cfg.get("host_timezone"))
     add("timezone_conversion_explicit", bool(tzconv["local_start_calendar"]), tzconv, severity="WARN")
+    host_offset = dt.datetime.now().astimezone().utcoffset()
+    cst_offset = dt.datetime.now(CST).utcoffset()
+    reliable = bool(host_offset == cst_offset or tzconv.get("timezone_reliable"))
+    add("timezone_conversion_reliable", reliable, {"host_offset": str(host_offset), "cst_offset": str(cst_offset), "timezone_reliable": tzconv.get("timezone_reliable"), "dst_checked": tzconv.get("dst_checked"), "host_timezone": tzconv.get("host_timezone"), "source": tzconv.get("host_timezone_source")})
     envsim = simulate_launchd_environment(store, cfg)
     add("launchd_clean_environment", bool(envsim["ok"]), envsim["checks"], severity="WARN")
     try:

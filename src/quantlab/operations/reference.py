@@ -154,6 +154,7 @@ def ref_size_orders(
     prices: dict[str, float],
     equity: float,
     lot_size: int = 100,
+    fallback_prices: dict[str, float] | None = None,
 ) -> list[dict[str, Any]]:
     """Independent replication of target-weight -> order quantities."""
     tg = {str(k): float(v) for k, v in (targets or {}).items() if float(v) > 0}
@@ -162,7 +163,7 @@ def ref_size_orders(
     for sym in sorted(set(tg) | set(positions)):
         w_target = tg.get(sym, 0.0)
         qty_held = int(positions.get(sym, 0))
-        px_f = float(prices.get(sym) or 0.0)
+        px_f = float(prices.get(sym) or (fallback_prices or {}).get(sym) or 0.0)
         if px_f <= 0:
             continue
         px = _d(px_f)
@@ -220,6 +221,7 @@ class ReferenceExecutor:
         self.min_commission = min_commission
         self.haircut = delisted_haircut
         self.days: dict[str, dict[str, Any]] = {}
+        self.pending: list[dict[str, Any]] = []
 
     # ---------------------------------------------------------------- corporate actions
     def apply_dividends(self, day: dt.date, dividends: list[dict[str, Any]], *, tax_rate: float = 0.0) -> None:
@@ -258,22 +260,40 @@ class ReferenceExecutor:
     def start_day(self, day: dt.date) -> None:
         self.today_buy = {}
 
-    def execute_day(self, day: dt.date, orders: list[dict[str, Any]], bars: dict[str, dict[str, Any]], *, suspended: set[str] | None = None, delisted: set[str] | None = None, prev_close: dict[str, float] | None = None, st_unknown_board_band: bool = False) -> dict[str, Any]:
+    def execute_day(self, day: dt.date, orders: list[dict[str, Any]], bars: dict[str, dict[str, Any]], *, suspended: set[str] | None = None, delisted: set[str] | None = None, prev_close: dict[str, float] | None = None, st_unknown_board_band: bool = False, st_true: set[str] | None = None, listing_days: dict[str, int] | None = None, ex_rights: dict[str, dict[str, float]] | None = None, age_existing: bool = True) -> dict[str, Any]:
         """Execute one day of orders at the open with independent fee/limit/accounting logic.
 
-        ``orders`` are dicts with symbol/side/quantity (remaining requested).
+        Orders deferred (suspended/missing bar) or partially filled are carried in
+        ``self.pending`` and retried on subsequent trading days, matching the paper
+        OMS protocol (attempt once per trading date, expire after 5 trading days).
         Returns fills, rejections and fee totals; never mutates production state.
         """
         suspended = suspended or set()
         delisted = delisted or set()
         prev_close = prev_close or {}
+        st_true = st_true or set()
+        listing_days = listing_days or {}
+        ex_rights = ex_rights or {}
+        # carry pending orders (increment age; expire after >5 trading days like OMS)
+        work: list[dict[str, Any]] = []
+        for po in self.pending:
+            po2 = dict(po)
+            if age_existing:
+                po2["age"] = int(po2.get("age", 0)) + 1
+            if int(po2.get("age", 0)) <= 5:
+                work.append(po2)
+        for o in orders:
+            work.append({"symbol": str(o["symbol"]), "side": str(o["side"]), "quantity": int(o["quantity"]), "age": int(o.get("age", 0))})
+        work.sort(key=lambda x: (0 if x["side"] == "SELL" else 1, str(x["symbol"])))
+        next_pending: list[dict[str, Any]] = []
         fills: list[dict[str, Any]] = []
         rejections: list[dict[str, Any]] = []
         fees_total = {"commission": Decimal("0"), "stamp_duty": Decimal("0"), "transfer_fee": Decimal("0"), "slippage_cost": Decimal("0"), "impact_cost": Decimal("0")}
-        for o in orders:
-            sym = str(o["symbol"])
-            side = str(o["side"])
+        for o in work:
+            sym = o["symbol"]
+            side = o["side"]
             qty_req = int(o["quantity"])
+            age = int(o.get("age", 0))
             if qty_req <= 0:
                 continue
             if sym in delisted:
@@ -281,18 +301,39 @@ class ReferenceExecutor:
                 continue
             bar = bars.get(sym)
             if bar is None:
-                rejections.append({"symbol": sym, "side": side, "quantity": qty_req, "reason": "SUSPENDED" if sym in suspended else "MISSING_BAR"})
+                # paper broker returns DEFERRED for missing bar / suspension; carry order
+                next_pending.append({"symbol": sym, "side": side, "quantity": qty_req, "age": age})
+                rejections.append({"symbol": sym, "side": side, "quantity": qty_req, "reason": "DEFERRED_SUSPENDED" if sym in suspended else "DEFERRED_MISSING_BAR"})
                 continue
             open_px = float(bar.get("open") or 0.0)
+            susp = sym in suspended
             if open_px <= 0:
-                rejections.append({"symbol": sym, "side": side, "quantity": qty_req, "reason": "INVALID_PRICE"})
+                if susp:
+                    next_pending.append({"symbol": sym, "side": side, "quantity": qty_req, "age": age})
+                    rejections.append({"symbol": sym, "side": side, "quantity": qty_req, "reason": "DEFERRED_SUSPENDED"})
+                else:
+                    rejections.append({"symbol": sym, "side": side, "quantity": qty_req, "reason": "INVALID_PRICE"})
                 continue
-            # theoretical limit check (skip IPO < 10 days is caller's concern; synthetic has long history)
+            # theoretical limit check (board band; ST 5%; exempt if listing_days < 10)
             pc = float(prev_close.get(sym) or 0.0)
-            if pc > 0 and not st_unknown_board_band:
-                pct = 0.20 if ref_board(sym) in ("star", "chinext") else (0.30 if ref_board(sym) == "bse" else 0.10)
-                up = round(pc * (1.0 + pct) + 1e-9, 2)
-                down = round(pc * (1.0 - pct) + 1e-9, 2)
+            if pc > 0 and not st_unknown_board_band and int(listing_days.get(sym, 999)) >= 10:
+                exr = ex_rights.get(sym)
+                if exr:
+                    denom = 1.0 + float(exr.get("bonus", 0.0)) + float(exr.get("transfer", 0.0))
+                    ref_px = max(0.01, (pc - float(exr.get("cash", 0.0))) / denom) if denom > 0 else pc
+                else:
+                    ref_px = pc
+                b = ref_board(sym)
+                if b == "bse":
+                    pct = 0.30
+                elif b == "star":
+                    pct = 0.20
+                elif b == "chinext":
+                    pct = 0.20 if day >= dt.date(2020, 8, 24) else 0.10
+                else:
+                    pct = 0.05 if sym in st_true else 0.10
+                up = round(ref_px * (1.0 + pct) + 1e-9, 2)
+                down = round(ref_px * (1.0 - pct) + 1e-9, 2)
                 if side == "BUY" and open_px >= up - 1e-6:
                     rejections.append({"symbol": sym, "side": side, "quantity": qty_req, "reason": "LIMIT_UP"})
                     continue
@@ -320,7 +361,6 @@ class ReferenceExecutor:
             if side == "BUY":
                 all_in = float(f["notional"] + f["commission"] + f["transfer_fee"])
                 if all_in > float(self.cash) + 1e-6:
-                    # largest aligned qty affordable
                     mn, step, _, _ = ref_lot_rule(sym)
                     aligned = ref_align_buy(qty, sym)
                     max_k = max(0, (aligned - mn) // step)
@@ -339,7 +379,6 @@ class ReferenceExecutor:
                         continue
                     qty = mn + best * step
                     f = ref_fees(day, side, open_px, qty, commission_rate=self.commission_rate, min_commission=self.min_commission, slippage_bps=self.slippage_bps)
-            # apply
             if side == "BUY":
                 total = f["notional"] + f["commission"] + f["transfer_fee"]
                 self.cash -= total
@@ -361,6 +400,11 @@ class ReferenceExecutor:
             })
             self.last_price[sym] = float(bar.get("close") or open_px)
             self.last_valid_price[sym] = self.last_price[sym]
+            # paper order stays open when partially filled; remaining quantity retried next trading day
+            remaining = qty_req - qty
+            if remaining > 0:
+                next_pending.append({"symbol": sym, "side": side, "quantity": int(remaining), "age": age})
+        self.pending = next_pending
         return {
             "fills": fills,
             "rejections": rejections,
@@ -373,6 +417,10 @@ class ReferenceExecutor:
                 "total": float(_money(fees_total["commission"] + fees_total["stamp_duty"] + fees_total["transfer_fee"] + fees_total["impact_cost"])),
             },
         }
+
+    def cancel_pending(self) -> None:
+        """Drop open pending orders (paper step6 cancels open orders superseded by a new prediction)."""
+        self.pending = []
 
     # ---------------------------------------------------------------- valuation
     def mark_to_market(self, day: dt.date, bars: dict[str, dict[str, Any]]) -> dict[str, Any]:

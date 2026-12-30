@@ -71,3 +71,34 @@ same run; the next trigger resumes the same run.
 
 Tests: `tests/unit/test_phase7_1_readiness.py` (7 tests), automation recovery tests in
 `test_phase7_1_automation.py`.
+
+## P0-1 fix: expected-symbol evidence and updater completeness (independent review)
+
+The production 2026-12-29 readiness was `PARTIAL` because three symbols
+(`000679`, `000826`, `688076`) had recent bars but no bar on 2026-12-29 and were not in
+the incomplete `suspensions` snapshot. Missing-data detection is not weakened and no
+suspension status is fabricated:
+
+* Suspension evidence now comes from both `suspensions` and `trading_status_history`
+  (`event_type='suspension'` covering the day) — only actual recorded evidence is used.
+* Absent symbols with a bar in the prior 14 calendar days are reported as
+  `missing_symbols` **and** in `extra.non_trading_candidate_symbols` (trading status unknown).
+  If their count ratio is ≤ 0.5 % of tradeable expected symbols and there are no unexplained
+  absences, stock_bars is `READY` with an explicit reason; above that threshold (or with
+  unexplained/new-listing/stale absences) it stays `PARTIAL` with
+  `extra.blocking_missing_symbols`. A partial provider outage or full missing day still
+  blocks (`PARTIAL`/`WAITING_FOR_PROVIDER`/`STALE`).
+* The auto updater now fetches `reference` (trade_calendar/stock_list/delistings) and
+  `status_snapshot` (st_status/suspensions) alongside stock/index when updating, and step 3
+  refreshes `corporate_actions` even when core datasets are already READY (warning if the
+  corporate-action refresh fails, rather than deadlocking trading).
+* Updater result semantics: returned `partial`/`failed` status (or `failed_tasks>0`) is a
+  failure, not ok; `run_incremental_update` retries with bounded exponential backoff and
+  honours `retryable=false`; `make_default_updater` retries with `failed_only=True` for
+  per-symbol checkpoint recovery and raises `NonRetryableUpdateError` for configuration
+  errors.
+
+Regression tests: `test_production_shaped_isolated_missing_symbols_auto_recover` (700-symbol
+isolated fixture: 3 recently-traded absent symbols → READY with missing reported; 147 absent
+→ PARTIAL), `test_update_result_partial_and_nonretryable_semantics_and_default_updater`,
+`test_corporate_actions_refreshed_when_core_ready`.

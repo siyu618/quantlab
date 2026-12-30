@@ -543,53 +543,90 @@ def export_runtime(
 
 
 def verify_runtime_export(out_dir: Path | str = "docs/runtime") -> dict[str, Any]:
-    """Scan exported artifacts for banned content and validate structure/size."""
+    """Scan ALL exported artifacts (including screenshots/extra files) for banned content and validate structure/size."""
     out = Path(out_dir)
     issues: list[str] = []
     hits: list[dict[str, Any]] = []
     files: list[dict[str, Any]] = []
     required_files = ["latest.json", "latest.md", "forward_summary.json", "account_summary.json", "health_summary.json", "dashboard_preview.png"]
+    allowed_top = {"schema", "generated_at", "layer", "layer_evidence", "layer_note", "data_version", "trading_day", "n_summary_items", "items", "account_aggregate", "forward_headline", "health_headline", "scheduler_headline", "note", "daily_date"}
+    allowed_names = set(required_files)
     for name in required_files:
         p = out / name
         if not p.exists():
             issues.append(f"missing required file {name}")
             continue
-        sz = p.stat().st_size
-        files.append({"name": name, "bytes": sz})
-        if sz > MAX_FILE_BYTES:
-            issues.append(f"{name} exceeds size limit ({sz} > {MAX_FILE_BYTES})")
-        hits.extend([{**h, "file": name} for h in _scan_banned_file(p)])
-    daily = sorted((out / "daily").glob("*")) if (out / "daily").exists() else []
-    if not daily:
+    if (out / "daily").exists():
+        daily_files = sorted(x for x in (out / "daily").rglob("*") if x.is_file())
+        if not daily_files:
+            issues.append("missing daily/ exports")
+        for p in daily_files:
+            rel = str(p.relative_to(out))
+            if not (p.name.endswith(".json") or p.name.endswith(".md")):
+                issues.append(f"unexpected non-json/md file in daily/: {rel}")
+            allowed_names.add(rel)
+    else:
         issues.append("missing daily/ exports")
-    for p in daily:
+    # screenshots/ is allowed (png only) and scanned like every other file
+    if (out / "screenshots").exists():
+        for p in (out / "screenshots").rglob("*"):
+            if p.is_file():
+                rel = str(p.relative_to(out))
+                if p.suffix.lower() != ".png":
+                    issues.append(f"unexpected non-png file in screenshots/: {rel}")
+                allowed_names.add(rel)
+    # collect all files recursively (including extra/unknown files)
+    all_files = sorted(p for p in out.rglob("*") if p.is_file())
+    for p in all_files:
+        rel = str(p.relative_to(out))
         sz = p.stat().st_size
-        files.append({"name": str(p.relative_to(out)), "bytes": sz})
+        files.append({"name": rel, "bytes": sz})
+        if rel not in allowed_names:
+            issues.append(f"unexpected extra file outside allowlist: {rel}")
         if sz > MAX_FILE_BYTES:
-            issues.append(f"{p.name} exceeds size limit")
-        hits.extend([{**h, "file": str(p.relative_to(out))} for h in _scan_banned_file(p)])
+            issues.append(f"{rel} exceeds size limit ({sz} > {MAX_FILE_BYTES})")
+        hits.extend([{**h, "file": rel} for h in _scan_banned_file(p)])
     total = sum(f["bytes"] for f in files)
     if total > MAX_TOTAL_BYTES:
         issues.append(f"total export size exceeds limit ({total} > {MAX_TOTAL_BYTES})")
     if hits:
         issues.append(f"banned content detected in {len(hits)} places")
-    # structure / allowlist checks
+    # structure / allowlist checks for latest and every daily json
+    latest_layer = None
     if (out / "latest.json").exists():
         try:
             summary = json.loads((out / "latest.json").read_text(encoding="utf-8"))
-            if summary.get("layer") not in LAYERS:
+            latest_layer = summary.get("layer")
+            if latest_layer not in LAYERS:
                 issues.append("latest.json layer label invalid")
             missing = [k for k in REQUIRED_ITEMS if k not in (summary.get("items") or {})]
             if missing:
                 issues.append(f"missing summary items: {missing}")
             if len(summary.get("items") or {}) != 22:
                 issues.append("summary items must be exactly 22")
-            allowed_top = {"schema", "generated_at", "layer", "layer_evidence", "layer_note", "data_version", "trading_day", "n_summary_items", "items", "account_aggregate", "forward_headline", "health_headline", "scheduler_headline", "note", "daily_date"}
             extra = sorted(set(summary) - allowed_top)
             if extra:
                 issues.append(f"unallowlisted top-level fields in latest.json: {extra}")
         except Exception as exc:  # noqa: BLE001
             issues.append(f"latest.json invalid JSON: {type(exc).__name__}: {exc}")
+    daily_dir = out / "daily"
+    if daily_dir.exists():
+        for p in sorted(daily_dir.glob("*.json")):
+            try:
+                ddata = json.loads(p.read_text(encoding="utf-8"))
+                rel = str(p.relative_to(out))
+                extra_d = sorted(set(ddata) - allowed_top)
+                if extra_d:
+                    issues.append(f"unallowlisted top-level fields in {rel}: {extra_d}")
+                if ddata.get("layer") not in LAYERS:
+                    issues.append(f"{rel} layer label invalid")
+                if latest_layer is not None and ddata.get("layer") != latest_layer:
+                    issues.append(f"{rel} layer {ddata.get('layer')!r} != latest.json layer {latest_layer!r}")
+                missing_d = [k for k in REQUIRED_ITEMS if k not in (ddata.get("items") or {})]
+                if missing_d:
+                    issues.append(f"{rel} missing summary items: {missing_d}")
+            except Exception as exc:  # noqa: BLE001
+                issues.append(f"{p.name} invalid JSON: {type(exc).__name__}: {exc}")
     return {
         "schema": "quantlab.runtime_verify.v1",
         "ok": not issues,
@@ -597,8 +634,10 @@ def verify_runtime_export(out_dir: Path | str = "docs/runtime") -> dict[str, Any
         "banned_content_hits": hits[:50],
         "n_banned_hits": len(hits),
         "files": files,
+        "n_files": len(files),
         "total_bytes": total,
         "size_limits": {"per_file": MAX_FILE_BYTES, "total": MAX_TOTAL_BYTES},
+        "screenshots_scanned": sum(1 for f in files if f["name"].startswith("screenshots/")),
     }
 
 

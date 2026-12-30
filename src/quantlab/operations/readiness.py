@@ -200,21 +200,36 @@ def _stock_universe(store: Any, day: dt.date) -> tuple[set[str], set[str], set[s
 
 
 def _suspended_on(store: Any, day: dt.date, symbols: set[str]) -> set[str]:
+    """Suspension evidence from ``suspensions`` and ``trading_status_history`` (actual recorded evidence only)."""
     out: set[str] = set()
-    df = store.read_dataset("suspensions")
-    if df.height == 0:
-        return out
-    cols = set(df.columns)
-    if "suspend_start" not in cols:
-        return out
-    for r in df.iter_rows(named=True):
-        sym = str(r.get("symbol") or "")
-        if not sym or (symbols and sym not in symbols):
-            continue
-        start = r.get("suspend_start")
-        end = r.get("suspend_end") or r.get("resume_date")
-        if isinstance(start, dt.date) and start <= day and (not isinstance(end, dt.date) or end >= day):
-            out.add(sym)
+    try:
+        df = store.read_dataset("suspensions")
+        if df.height and {"symbol", "suspend_start"} <= set(df.columns):
+            for r in df.iter_rows(named=True):
+                sym = str(r.get("symbol") or "")
+                if not sym or (symbols and sym not in symbols):
+                    continue
+                start = r.get("suspend_start")
+                end = r.get("suspend_end") or r.get("resume_date")
+                if isinstance(start, dt.date) and start <= day and (not isinstance(end, dt.date) or end >= day):
+                    out.add(sym)
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        tsh = store.read_dataset("trading_status_history")
+        if tsh.height and {"symbol", "event_type", "start_date"} <= set(tsh.columns):
+            for r in tsh.iter_rows(named=True):
+                if str(r.get("event_type") or "").lower() != "suspension":
+                    continue
+                sym = str(r.get("symbol") or "")
+                if not sym or (symbols and sym not in symbols):
+                    continue
+                start = r.get("start_date")
+                end = r.get("end_date")
+                if isinstance(start, dt.date) and start <= day and (not isinstance(end, dt.date) or end >= day):
+                    out.add(sym)
+    except Exception:  # noqa: BLE001
+        pass
     return out
 
 
@@ -231,7 +246,8 @@ def _latest_mtime(store: Any, dataset: str) -> str | None:
 def assess_stock_bars(
     store: Any,
     day: dt.date,
-    *, now: dt.datetime | None = None, data_version: str | None = None, calendar: list[dt.date] | None = None
+    *, now: dt.datetime | None = None, data_version: str | None = None, calendar: list[dt.date] | None = None,
+    max_isolated_non_trading_ratio: float = 0.005,
 ) -> DatasetReadiness:
     cal = calendar if calendar is not None else _calendar_dates(store)
     base = dict(expected_trading_date=day.isoformat(), dataset_name="stock_bars", provider="warehouse", data_version=data_version, ingested_at=_latest_mtime(store, "stock_bars"))
@@ -260,7 +276,20 @@ def assess_stock_bars(
         expected = set(received)
     suspended = _suspended_on(store, day, expected)
     tradeable_expected = expected - suspended
-    missing = sorted(tradeable_expected - received)
+    absent = tradeable_expected - received
+    # Evidence-based classification for absent symbols (never fabricate suspension status):
+    # * absent but had a bar in the prior 14 calendar days -> recently-traded absence with unknown
+    #   trading status (candidate suspended/halted/not-trading, status not fabricated);
+    # * absent with no recent bar -> unexplained missing (new listing / stale history / outage).
+    recent = store.read_dataset("stock_bars", start=day - dt.timedelta(days=14), end=day - dt.timedelta(days=1))
+    recent_symbols = {str(x) for x in recent["symbol"].to_list() if x} if recent.height and "symbol" in recent.columns else set()
+    absent_sorted = sorted(absent)
+    non_trading_candidates = [x for x in absent_sorted if x in recent_symbols]
+    unexplained_missing = [x for x in absent_sorted if x not in recent_symbols]
+    ratio = len(non_trading_candidates) / max(len(tradeable_expected), 1)
+    isolated_ok = bool(non_trading_candidates) and ratio <= float(max_isolated_non_trading_ratio)
+    blocking_missing = list(unexplained_missing) + ([] if isolated_ok else list(non_trading_candidates))
+    missing = absent_sorted
     cov = len(received & tradeable_expected) / max(len(tradeable_expected), 1) if tradeable_expected else (1.0 if received else 0.0)
     now_c = _now_cst(now)
     if not received:
@@ -269,9 +298,12 @@ def assess_stock_bars(
     elif invalid > 0 or duplicates > 0:
         status = "DEGRADED"
         reason = f"invalid_rows={invalid}, duplicate_rows={duplicates}"
-    elif missing:
+    elif blocking_missing:
         status = "PARTIAL"
-        reason = f"{len(missing)} expected symbols missing on {day.isoformat()}"
+        reason = f"{len(blocking_missing)} expected symbols missing on {day.isoformat()} (unexplained={len(unexplained_missing)}, non_trading_candidates={len(non_trading_candidates)} of {len(tradeable_expected)}, ratio={ratio:.5f} > {max_isolated_non_trading_ratio})"
+    elif missing:
+        status = "READY"
+        reason = f"all trading symbols present; {len(non_trading_candidates)} recently-traded symbols absent on {day.isoformat()} (isolated non-trading/status-unknown candidates, reported in missing_symbols; status not fabricated)"
     else:
         status = "READY"
         reason = "all expected non-suspended symbols present"
@@ -280,7 +312,15 @@ def assess_stock_bars(
         missing_symbols=missing, suspended_symbols=sorted(suspended), newly_listed_symbols=sorted(newly),
         delisted_symbols=sorted(delisted), invalid_rows=invalid, duplicate_rows=duplicates,
         coverage_ratio=round(cov, 6), readiness_status=status, reason=reason,
-        extra={"tradeable_expected": len(tradeable_expected), "n_rows_for_date": int(df.height)},
+        extra={
+            "tradeable_expected": len(tradeable_expected), "n_rows_for_date": int(df.height),
+            "non_trading_candidate_symbols": non_trading_candidates,
+            "unexplained_missing_symbols": unexplained_missing,
+            "blocking_missing_symbols": blocking_missing,
+            "isolated_non_trading_ratio": round(ratio, 6),
+            "max_isolated_non_trading_ratio": float(max_isolated_non_trading_ratio),
+            "suspension_evidence_symbols": sorted(suspended),
+        },
     )
 
 
@@ -411,6 +451,7 @@ def assess_readiness(
     datasets: tuple[str, ...] = REQUIRED_DATASETS,
     required_index_symbols: tuple[str, ...] = REQUIRED_INDEX_SYMBOLS,
     data_version: str | None = None,
+    max_isolated_non_trading_ratio: float = 0.005,
 ) -> dict[str, Any]:
     day = trading_date if isinstance(trading_date, dt.date) else dt.date.fromisoformat(str(trading_date)[:10])
     cal = _calendar_dates(store)
@@ -422,6 +463,8 @@ def assess_readiness(
         fn = ASSESSORS[name]
         if name == "index_bars":
             out[name] = fn(store, day, now=now, data_version=dv, calendar=cal, required_symbols=required_index_symbols)
+        elif name == "stock_bars":
+            out[name] = fn(store, day, now=now, data_version=dv, calendar=cal, max_isolated_non_trading_ratio=max_isolated_non_trading_ratio)
         else:
             out[name] = fn(store, day, now=now, data_version=dv, calendar=cal)
     statuses = [r.readiness_status for r in out.values()]
@@ -467,7 +510,7 @@ class NonRetryableUpdateError(RuntimeError):
 
 def classify_update_error(exc: Exception) -> tuple[bool, str]:
     """Return (retryable, error_code)."""
-    if isinstance(exc, (NonRetryableUpdateError, ValueError)):
+    if isinstance(exc, (NonRetryableUpdateError, ValueError, KeyError)):
         return False, type(exc).__name__
     if isinstance(exc, (TimeoutError, ConnectionError, OSError, RetryableUpdateError)):
         return True, type(exc).__name__
@@ -475,6 +518,30 @@ def classify_update_error(exc: Exception) -> tuple[bool, str]:
     if type(exc).__name__ in ("QuantlabError", "ProviderError", "UpstreamError", "OperationalError"):
         return True, type(exc).__name__
     return True, type(exc).__name__
+
+
+def _update_result_failure(res: Any) -> dict[str, Any] | None:
+    """Classify a returned updater result. Returned partial/failed status is a failure, not ok."""
+    if not isinstance(res, dict):
+        return None
+    status = str(res.get("status") or "").lower()
+    counts = res.get("counts") or {}
+    failed = 0
+    if isinstance(counts, dict):
+        failed += int(counts.get("failed") or 0) + int(counts.get("partial") or 0)
+    failed = max(failed, int(res.get("failed_tasks") or 0))
+    if status in ("failed", "partial") and failed == 0:
+        failed = 1
+    if status not in ("failed", "partial") and failed == 0:
+        return None
+    retryable = res.get("retryable")
+    if retryable is None:
+        retryable = True
+    return {
+        "retryable": bool(retryable),
+        "error_code": f"UPDATE_RESULT_{status.upper() or 'FAILED'}",
+        "error": f"updater returned status={status or 'unknown'} failed_tasks={failed} counts={counts}",
+    }
 
 
 def run_incremental_update(
@@ -521,10 +588,20 @@ def run_incremental_update(
             try:
                 res = updater(day, ds)
                 elapsed = round(time.monotonic() - started, 4)
-                attempts.append({"attempt": attempt, "status": "ok", "elapsed_s": elapsed, "result": res if isinstance(res, dict) else {"raw": str(res)[:200]}})
-                ok = True
-                logger.info("dataset_updated", dataset=ds, date=day.isoformat(), attempt=attempt, elapsed_s=elapsed, stage="data_update", trace_id=current_trace())
-                break
+                failure = _update_result_failure(res)
+                if failure is None:
+                    attempts.append({"attempt": attempt, "status": "ok", "elapsed_s": elapsed, "result": res if isinstance(res, dict) else {"raw": str(res)[:200]}})
+                    ok = True
+                    logger.info("dataset_updated", dataset=ds, date=day.isoformat(), attempt=attempt, elapsed_s=elapsed, stage="data_update", trace_id=current_trace())
+                    break
+                retryable = bool(failure["retryable"] and attempt < max_attempts)
+                attempts.append({"attempt": attempt, "status": "failed", "error": failure["error"], "error_code": failure["error_code"], "retryable": failure["retryable"], "partial_result": res if isinstance(res, dict) else None, "elapsed_s": elapsed})
+                logger.warning("update_failed", dataset=ds, attempt=attempt, retryable=failure["retryable"], error=failure["error"], stage="data_update", trace_id=current_trace())
+                if not retryable:
+                    break
+                delay = min(max_delay_s, base_delay_s * (2 ** (attempt - 1)))
+                sleep(delay)
+                continue
             except Exception as exc:  # noqa: BLE001
                 retryable, code = classify_update_error(exc)
                 elapsed = round(time.monotonic() - started, 4)

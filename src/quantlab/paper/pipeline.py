@@ -93,6 +93,7 @@ class PipelineConfig:
     update_base_delay_s: float = 1.0
     update_max_delay_s: float = 30.0
     update_sleep_fn: Any = None
+    min_stock_coverage: float = 0.98
 
 
 class DailyPipeline:
@@ -195,7 +196,13 @@ class DailyPipeline:
 
     def _core_ready(self, readiness: dict[str, Any]) -> bool:
         ds = readiness.get("datasets", {})
-        return all(ds.get(k, {}).get("readiness_status") == "READY" for k in ("stock_bars", "index_bars", "trade_calendar"))
+        stock = ds.get("stock_bars", {})
+        stock_ok = stock.get("readiness_status") == "READY" or (
+            stock.get("readiness_status") == "PARTIAL" and float(stock.get("coverage_ratio") or 0.0) >= float(self.config.min_stock_coverage)
+        )
+        # a small number of missing/suspended symbols is recorded as a warning in step 4; missing
+        # required indices or an incomplete calendar still block the daily chain.
+        return stock_ok and all(ds.get(k, {}).get("readiness_status") == "READY" for k in ("index_bars", "trade_calendar"))
 
 
     def _dataset_freshness(self) -> dict[str, Any]:
@@ -438,7 +445,7 @@ class DailyPipeline:
         # determine final status from step states
         steps = self.paper_store.fetchall("SELECT * FROM run_steps WHERE run_id=? ORDER BY step_no", (run_id,))
         statuses = [s["status"] for s in steps]
-        if any(s == "FAILED" for s in steps) and final_status == "COMPLETED":
+        if any(st in ("FAILED", "COMPLETED_WITH_ERRORS") for st in statuses) and final_status == "COMPLETED":
             final_status = "COMPLETED_WITH_ERRORS"
         if any(s == "COMPLETED_WITH_WARNINGS" for s in statuses) and final_status == "COMPLETED":
             final_status = "COMPLETED_WITH_WARNINGS"
@@ -558,26 +565,37 @@ class DailyPipeline:
         if self.mode == MODE_REPLAY:
             return {"status": "SKIPPED", "gate": True, "reason": "HISTORICAL_REPLAY uses existing warehouse snapshot; no network update"}
         readiness = self._readiness(day)
-        if self._core_ready(readiness):
+        core_ready = self._core_ready(readiness)
+        ds = readiness["datasets"]
+        ca_status = ds.get("corporate_actions", {}).get("readiness_status")
+        if core_ready and ca_status in (None, "READY"):
             return {"status": "SKIPPED_DATA_PRESENT", "gate": True, "reason": "required datasets ready; no update needed", "readiness": readiness, "stage": "data_update"}
         if not self.config.auto_update or self.updater is None:
+            if core_ready:
+                return {
+                    "status": "SKIPPED_DATA_PRESENT", "gate": True,
+                    "reason": "core datasets ready; corporate_actions not ready and auto update disabled",
+                    "corporate_actions_status": ca_status, "readiness": readiness, "stage": "data_update",
+                }
             return {
                 "status": "WAITING_FOR_DATA", "gate": False, "retryable": True,
                 "reason": "data missing for run date and auto update disabled; run `quantlab data update` manually or enable auto-update",
                 "readiness": readiness, "stage": "data_update",
             }
-        ds = readiness["datasets"]
         needed: list[str] = []
-        if ds["stock_bars"]["readiness_status"] != "READY":
-            needed.append("stock_bars")
-        if ds["index_bars"]["readiness_status"] != "READY":
-            needed.append("index_bars")
-        if ds["trade_calendar"]["readiness_status"] != "READY":
-            needed.append("reference")
-        if ds.get("corporate_actions", {}).get("readiness_status") not in (None, "READY"):
+        if not core_ready:
+            if ds["stock_bars"]["readiness_status"] != "READY":
+                needed.append("stock_bars")
+            if ds["index_bars"]["readiness_status"] != "READY":
+                needed.append("index_bars")
+            # refresh reference snapshots and suspension/status evidence alongside market data
+            needed.extend(["reference", "status_snapshot"])
+        if ca_status not in (None, "READY"):
             needed.append("corporate_actions")
         if not needed:
-            needed = ["stock_bars", "index_bars"]
+            needed = ["stock_bars", "index_bars", "reference", "status_snapshot"]
+        seen: set[str] = set()
+        needed = [x for x in needed if not (x in seen or seen.add(x))]
         updater = self.updater
 
         def _up(d: dt.date, dataset: str) -> Any:
@@ -594,11 +612,18 @@ class DailyPipeline:
         self.data_version = self.store.compute_data_version(record=False)
         self.svc.data_version = self.data_version
         readiness_after = self._readiness(day)
-        if self._core_ready(readiness_after):
+        core_after = self._core_ready(readiness_after)
+        ca_after = readiness_after.get("datasets", {}).get("corporate_actions", {}).get("readiness_status")
+        if core_after:
+            warnings = []
+            if not update_result.get("all_ok"):
+                warnings.append("some update datasets failed: " + ", ".join(k for k, v in update_result.get("datasets", {}).items() if not v.get("ok")))
+            if ca_after not in (None, "READY"):
+                warnings.append(f"corporate_actions readiness={ca_after} (missing adj factors understate value; core trading proceeds)")
             return {
-                "status": "COMPLETED", "gate": True, "updated_datasets": needed,
-                "update_result": update_result, "readiness": readiness_after,
-                "data_version": self.data_version, "stage": "data_update",
+                "status": "COMPLETED_WITH_WARNINGS" if warnings else "COMPLETED", "gate": True,
+                "updated_datasets": needed, "update_result": update_result, "readiness": readiness_after,
+                "data_version": self.data_version, "warnings": warnings, "stage": "data_update",
             }
         non_retryable = any(
             a.get("retryable") is False and a.get("status") == "failed"
@@ -779,10 +804,15 @@ class DailyPipeline:
                 symbol_list = sorted(set(targets) | {p["symbol"] for p in self.svc.positions(aid)})
                 ref_bars = self.data.stock_day(dt.date.fromisoformat(pred["signal_date"][:10]), symbol_list)
                 ref_prices = {s: fnum(b.get("close")) for s, b in ref_bars.items() if fnum(b.get("close")) > 0}
+                prev_equity = self.paper_store.scalar(
+                    "SELECT total_equity FROM nav_history WHERE account_id=? AND trading_date<? ORDER BY trading_date DESC LIMIT 1",
+                    (aid, day_s),
+                )
                 res = self.oms.apply_targets(
                     account_id=aid, targets=targets, signal_date=pred["signal_date"], target_date=day_s,
                     prediction_id=pred["prediction_id"], reference_prices=ref_prices,
                     source_signal=f"{self.mode}:{pred['source']}",
+                    equity_override=(fnum(prev_equity) if prev_equity is not None else None),
                 )
                 results.append({
                     "account_id": aid, "status": res["status"], "prediction_id": pred["prediction_id"],
@@ -961,7 +991,11 @@ class DailyPipeline:
                     }
                 else:
                     last_valid = fnum(p.get("last_valid_price")) or fnum(p.get("last_price"))
-                    stale_days = int(p.get("stale_days") or 0) + 1
+                    pa = p.get("price_as_of") or p.get("last_trade_date")
+                    if pa:
+                        stale_days = max(1, int(self.data.trading_days_since(str(pa)[:10], day_s)))
+                    else:
+                        stale_days = int(p.get("stale_days") or 0) + 1
                     market[sym] = {
                         "price": last_valid, "valuation_status": "STALE_PRICE" if last_valid > 0 else "MISSING_PRICE",
                         "stale_days": stale_days, "price_as_of": p.get("price_as_of") or p.get("last_trade_date") or acc.get("inception_date"),

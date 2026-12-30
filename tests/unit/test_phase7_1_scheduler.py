@@ -30,7 +30,7 @@ def test_timezone_conversion_and_deployment_root(tmp_path: Path) -> None:
     assert "daily" in cmd and "run" in cmd and "--date" in cmd and "auto" in cmd
 
 
-def test_launchd_plist_dry_run_never_installs(tmp_path: Path) -> None:
+def test_launchd_plist_dry_run_never_installs(tmp_path: Path, monkeypatch) -> None:
     store, _ = seed_long_store(tmp_path)
     inst = sched.install_scheduler(store, dry_run=True)
     assert inst["status"] == "DRY_RUN_NOT_INSTALLED" and inst["system_modified"] is False
@@ -41,7 +41,10 @@ def test_launchd_plist_dry_run_never_installs(tmp_path: Path) -> None:
     assert "/orca/workspaces/" not in xml
     assert inst["timezone_conversion"]["source_times"] == sched.DEFAULT_TIMES
     assert inst["deployment"]["deployment_root"] and "rollback" in inst["deployment"]
-    assert not sched.plist_install_path(inst["label"]).exists() or True  # dry-run must not create; do not assert owner machine state
+    # dry-run must not create the plist: redirect the install path into tmp_path so the check is real
+    fake_target = tmp_path / "LaunchAgents" / f"{inst['label']}.plist"
+    monkeypatch.setattr(sched, "plist_install_path", lambda label="com.quantlab.paper.daily": fake_target)
+    assert not fake_target.exists()
     un = sched.uninstall_scheduler(store, dry_run=True)
     assert un["status"] == "DRY_RUN_NOT_INSTALLED" and un["system_modified"] is False
     plist = sched.launchd_plist(store)
@@ -128,4 +131,29 @@ def test_scheduler_simulate_cli_13_steps(tmp_path: Path) -> None:
     rg = runner.invoke(app, ["--data-dir", str(store.settings.data_dir), "--artifacts-dir", str(store.settings.artifacts_dir), "daily", "run", "--date", "auto", "--json"])
     assert rg.exit_code == 0, rg.output
     g = json.loads(rg.output)
-    assert g["should_run"] is False and g["action"] in ("SKIP_NOT_TRADING_DAY", "SKIP_BEFORE_CLOSE")
+    assert g["should_run"] is False and g["action"] in ("SKIP_NOT_TRADING_DAY", "SKIP_BEFORE_CLOSE", "SKIP_CALENDAR_EXPIRED")
+
+
+def test_timezone_default_host_detection_uses_dst_aware_zoneinfo(monkeypatch) -> None:
+    monkeypatch.setenv("TZ", "America/New_York")
+    conv = sched.shanghai_times_to_local(["16:30", "17:00"])
+    assert conv["host_timezone"] == "America/New_York"
+    assert conv["host_timezone_source"] == "env.TZ"
+    assert conv["dst_checked"] is True and conv["dst_variable"] is True
+    assert conv["timezone_reliable"] is False
+    assert conv["local_times"] == ["03:30", "04:00"]
+    # a DST-free zone is detected as reliable
+    monkeypatch.setenv("TZ", "Asia/Shanghai")
+    conv2 = sched.shanghai_times_to_local(["16:30"])
+    assert conv2["dst_checked"] is True and conv2["dst_variable"] is False and conv2["timezone_reliable"] is True
+    assert conv2["local_times"] == ["16:30"]
+
+
+def test_scheduler_gate_calendar_expired(tmp_path: Path) -> None:
+
+    store, prov = seed_long_store(tmp_path)
+    ps = __import__("quantlab.paper.db", fromlist=["PaperStore"]).PaperStore(tmp_path / "art" / "paper" / "paper.sqlite")
+    future = max(prov.dates).year + 2
+    g = sched.scheduler_should_run(store, now=dt.datetime(future, 1, 15, 16, 30, tzinfo=CST), paper_store=ps)
+    assert g["should_run"] is False and g["action"] == "SKIP_CALENDAR_EXPIRED"
+    assert "trade_calendar ends" in g["reason"]

@@ -119,12 +119,22 @@ def test_backup_isolated_restore_drill_comparisons(tmp_path: Path) -> None:
     assert drill["daily_run_status_source"] == drill["daily_run_status_restored"]
     assert res["production_untouched"] is True
     assert (isolated / "paper" / "paper.sqlite").exists() and (isolated / "forward" / "forward.sqlite").exists()
-    # refusing to restore into production artifacts dir
-    with pytest.raises(ValueError):
-        restore_to_isolated(bdir, store.settings.artifacts_dir, production_artifacts_dir=store.settings.artifacts_dir)
+    assert drill["comparisons"]["forward_payload_files"] is True
+    # restored DB payload_path was rewritten to the isolated restored payload file
+    con = sqlite3.connect(str(isolated / "forward" / "forward.sqlite"))
+    restored_path = con.execute("SELECT payload_path FROM observations WHERE observation_id='obs_test_001'").fetchone()[0]
+    con.close()
+    assert Path(restored_path).exists() and str(isolated) in restored_path
     # direct drill against isolated path matches
     again = restore_drill(backup_dir=bdir, restored_root=isolated)
     assert again["ok"] is True
+    # tampering with a restored payload file is detected by the drill
+    Path(restored_path).write_text("tampered")
+    tampered = restore_drill(backup_dir=bdir, restored_root=isolated)
+    assert tampered["comparisons"]["forward_payload_files"] is False and tampered["ok"] is False
+    # refusing to restore into production artifacts dir
+    with pytest.raises(ValueError):
+        restore_to_isolated(bdir, store.settings.artifacts_dir, production_artifacts_dir=store.settings.artifacts_dir)
 
 
 def test_backup_corruption_detection_and_recovery_refusal(tmp_path: Path) -> None:
@@ -199,3 +209,49 @@ def test_backup_cli_commands(tmp_path: Path) -> None:
     assert ra.exit_code == 0, ra.output
     assert json.loads(ra.output)["drill"]["ok"] is True
     assert (isolated / "paper" / "paper.sqlite").exists()
+
+
+def test_legacy_simplified_backup_manifest_handled_honestly(tmp_path: Path) -> None:
+    store, ps, target = _build_env(tmp_path)
+    root = store.settings.artifacts_dir / "backups"
+    legacy = root / "phase7_1_pre_20261229T232731Z"
+    legacy.mkdir(parents=True)
+    shutil.copy2(ps.path, legacy / "paper.sqlite")
+    fwd = tmp_path / "art" / "forward" / "forward.sqlite"
+    shutil.copy2(fwd, legacy / "forward.sqlite")
+    import hashlib
+
+    def _sha(p):
+        return hashlib.sha256(p.read_bytes()).hexdigest()
+
+    legacy_manifest = {
+        "created_at": "20261229T232731Z",
+        "files": {
+            "forward": {"source": "artifacts/forward/forward.sqlite", "backup": f"artifacts/backups/{legacy.name}/forward.sqlite", "bytes": (legacy / "forward.sqlite").stat().st_size, "sha256": _sha(legacy / "forward.sqlite"), "integrity_check": "ok"},
+            "paper": {"source": "artifacts/paper/paper.sqlite", "backup": f"artifacts/backups/{legacy.name}/paper.sqlite", "bytes": (legacy / "paper.sqlite").stat().st_size, "sha256": _sha(legacy / "paper.sqlite"), "integrity_check": "ok"},
+        },
+    }
+    (legacy / "manifest.json").write_text(json.dumps(legacy_manifest))
+    ver = verify_backup(legacy)
+    assert ver["ok"] is False and ver["legacy_format"] is True and ver["valid_phase7_1_backup"] is False and ver["recovery_ready"] is False
+    assert any("legacy/simplified manifest format" in i for i in ver["issues"])
+    # file hashes/integrity are still checked where possible
+    assert any(c.get("file") == "paper" and c.get("ok") is True for c in ver["checks"])
+    listing = list_backups(store)
+    entry = next(e for e in listing["backups"] if e["backup_id"] == legacy.name)
+    assert entry["format"] == "legacy_simplified" and entry["valid_7_1_format"] is False
+    st = backup_status(store)
+    assert st["n_backups"] == 1 and st["valid_phase7_1_backup"] is False
+    assert st["latest_verification"]["ok"] is False and st["latest_verification"]["legacy_format"] is True
+    # corrupt legacy file is detected but never crashes
+    (legacy / "paper.sqlite").write_text("corrupt")
+    ver_bad = verify_backup(legacy)
+    assert ver_bad["ok"] is False and any("sha256" in i or "integrity" in i for i in ver_bad["issues"])
+    # restore refuses legacy/unverified backup
+    with pytest.raises(RuntimeError):
+        restore_to_isolated(legacy, tmp_path / "legacy_isolated")
+    # creating a real 7.1 backup alongside never deletes the legacy backup
+    created = create_backup(store, label="v71")
+    assert created["verification"]["ok"] is True and (legacy / "manifest.json").exists()
+    st2 = backup_status(store)
+    assert st2["n_backups"] == 2 and st2["valid_phase7_1_backup"] is True

@@ -64,3 +64,19 @@ engine are confirmed via the publisher; historical replay predictions are graded
 Tests: `tests/unit/test_phase7_1_publisher.py` (4 tests) covering prospective/backfilled
 cutoff, fault injection, no-retroactive-upgrade, legacy grade preservation, imported paper
 lineage, and CLI.
+
+## Independent review fixes
+
+* Classification `INVALID` now implies `proof_grade=INVALID` when persistence was
+  confirmed but timing/structure/weights violate rules; unconfirmed publication remains
+  `UNVERIFIED` (never overclaimed).
+* Paper publication validates target weights (finite, non-negative, sum within 1e-6 of 1;
+  empty weights allowed only for index/theoretical benchmark strategies) and checks
+  `started_at <= computed_at`.
+* Forward v3 classification delegates timing/open-cutoff/weight rules to the shared
+  `classify_publication` classifier (plus next-trading-day/cutoff checks).
+* Crash between writing the confirmation file and inserting the publisher DB row is
+  recovered idempotently with the *same* original confirmation time; mismatched existing
+  confirmation files are refused (no overwrite, no upgrade).
+* Read-only prediction CLI commands open the paper DB read-only (`immutable=1` when WAL is
+  absent/empty) rather than creating/modifying a writable store.

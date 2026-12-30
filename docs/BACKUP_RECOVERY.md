@@ -48,7 +48,16 @@ Tests: `tests/unit/test_phase7_1_backup.py` (4 tests) cover snapshot creation/ma
 verification, list/status/retention, isolated restore drill comparisons, all corruption cases
 including restore refusal, and CLI dry-run/apply.
 
-The production pre-Phase-7.1 backups (`artifacts/backups/phase7_1_pre_20261229T232731Z/` and
-`artifacts/forward/backups/pre_phase7_20261229T232723Z/`) were created by the coordinator
-before this work and were not modified; the coordinator may run this module's restore drill
-on copies.
+## Production backup status (honest)
+
+The existing production pre-Phase-7.1 backup
+(`artifacts/backups/phase7_1_pre_20261229T232731Z/`) is a **legacy simplified manifest**
+(`created_at` + `files` dict for forward.sqlite/paper.sqlite only; no publisher.sqlite,
+no per-table hashes, no forward payload files). `verify_backup` now detects this format
+and returns `ok=false`, `legacy_format=true`, `valid_phase7_1_backup=false`,
+`recovery_ready=false` while still checking available file hashes and SQLite integrity
+(never crashing). `list_backups`/`backup_status` report format and validity. It is **not**
+a valid Phase 7.1 backup; the coordinator should run `quantlab backup create`, verify, and
+an isolated restore drill on production. Historical backups are never deleted
+automatically. The synthetic isolated drill passes (including payload hash verification and
+restored payload_path rewriting); the legacy backup was not modified.

@@ -1,11 +1,16 @@
 """Isolated headless-browser acceptance check for the sanitized dashboard overview.
 
-Builds a synthetic isolated environment (never production), renders the
-dashboard with holdings/trades/orders stripped (sanitized view), opens it in
-headless Chrome if available, verifies the overview headings in the rendered
-DOM, and optionally writes a sanitized screenshot under docs/runtime/screenshots/.
+Two modes:
+* ``--mode synthetic`` (default): synthetic TEST DATA in a temporary directory,
+  clearly labelled SYNTHETIC_TEST (never labelled FORWARD_PAPER); output stays in
+  the temporary directory unless an explicit path is given.
+* ``--mode production``: read-only render of the real production paper store and
+  warehouse (DataStore without init, PaperStore read_only) with holdings/trades/
+  orders/attribution stripped; writes the committed sanitized production
+  screenshot to docs/runtime/screenshots/dashboard_overview_1440.png.
 
-Usage: uv run python scripts/browser_check_dashboard.py [--screenshot PATH] [--json]
+Usage: uv run python scripts/browser_check_dashboard.py [--mode synthetic|production]
+       [--screenshot PATH] [--json]
 """
 
 from __future__ import annotations
@@ -38,6 +43,41 @@ CHROME_CANDIDATES = [
 ]
 
 
+def sanitize_data(data: dict, layer: str) -> dict:
+    import copy
+
+    out = copy.deepcopy(data)
+    out["mode"] = layer
+    out["sanitized_preview"] = True
+    if layer == "SYNTHETIC_TEST":
+        out["demo_tag"] = False
+        out["synthetic_tag"] = True
+    for a in out.get("accounts", []):
+        a["positions"] = []
+        a["today_trades"] = []
+        a["open_orders"] = []
+        a["attribution"] = {}
+        a["n_positions"] = 0
+    return out
+
+
+def build_production_sanitized_html(tmp: Path) -> tuple[Path, dict]:
+    """Read-only production dashboard render (no writes to production artifacts/data)."""
+    from quantlab.config import Settings
+    from quantlab.storage.store import DataStore
+
+    arts = Path("/Users/zhiyutian/quantlab/artifacts")
+    data_dir = Path("/Users/zhiyutian/quantlab/data")
+    store = DataStore(Settings(data_dir=data_dir, artifacts_dir=arts))
+    ps = PaperStore(arts / "paper" / "paper.sqlite", read_only=True)
+    data = dash.build_dashboard_data(ps, store, mode="FORWARD_PAPER")
+    data = sanitize_data(data, "FORWARD_PAPER")
+    html = dash.render_dashboard_html(data)
+    html_path = tmp / "dashboard_production_sanitized.html"
+    html_path.write_text(html, encoding="utf-8")
+    return html_path, data
+
+
 def build_sanitized_html(tmp: Path) -> tuple[Path, dict]:
     store, dates, _symbols, _indices = make_simulation_store(tmp)
     target = dates[274]
@@ -59,16 +99,8 @@ def build_sanitized_html(tmp: Path) -> tuple[Path, dict]:
     res = run_daily_automation(store, run_date=target, mode="forward", paper_store=ps, auto_update=False, compute_signals=False, now_fn=lambda: now, allow_before_close=False, auto_catch_up=False, post_run=True)
     assert res["status"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS"), res["status"]
     data = dash.build_dashboard_data(ps, store, mode="FORWARD_PAPER")
-    # sanitize: remove holdings / individual trades / orders / attribution before browser screenshot
-    data = json.loads(json.dumps(data, default=str))
-    data["mode"] = "FORWARD_PAPER"
-    data["sanitized_preview"] = True
-    for a in data["accounts"]:
-        a["positions"] = []
-        a["today_trades"] = []
-        a["open_orders"] = []
-        a["attribution"] = {}
-        a["n_positions"] = 0
+    # synthetic fixture must never be labelled FORWARD_PAPER
+    data = sanitize_data(json.loads(json.dumps(data, default=str)), "SYNTHETIC_TEST")
     html = dash.render_dashboard_html(data)
     html_path = tmp / "dashboard_sanitized.html"
     html_path.write_text(html, encoding="utf-8")
@@ -84,14 +116,18 @@ def find_chrome() -> str | None:
 
 def main() -> None:
     ap = argparse.ArgumentParser()
+    ap.add_argument("--mode", choices=("synthetic", "production"), default="synthetic")
     ap.add_argument("--screenshot", default=None)
     ap.add_argument("--json", action="store_true")
     args = ap.parse_args()
     tmp = Path(tempfile.mkdtemp(prefix="quantlab_browser_check_"))
     try:
-        html_path, data = build_sanitized_html(tmp)
+        if args.mode == "production":
+            html_path, data = build_production_sanitized_html(tmp)
+        else:
+            html_path, data = build_sanitized_html(tmp)
         chrome = find_chrome()
-        out = {"html": str(html_path), "chrome": chrome, "sanitized": True, "headings": {}}
+        out = {"html": str(html_path), "chrome": chrome, "sanitized": True, "mode": args.mode, "layer": data.get("mode"), "headings": {}}
         required = ["Daily Overview", "Pipeline Timeline", "Data Freshness", "Forward Observation Timeline", "Broker Execution", "Account Reconciliation", "Scheduler Status", "Backup Status", "Execution Parity", "Risk Alerts"]
         if chrome:
             dom = subprocess.run([chrome, "--headless=new", "--disable-gpu", "--no-sandbox", "--virtual-time-budget=3000", "--dump-dom", f"file://{html_path}"], capture_output=True, text=True, timeout=60)

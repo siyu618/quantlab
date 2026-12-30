@@ -185,6 +185,63 @@ def create_backup(store: Any, *, label: str | None = None, backup_id: str | None
     }
 
 
+def _verify_legacy_manifest(bdir: Path, manifest: dict[str, Any], manifest_path: Path) -> dict[str, Any]:
+    """Handle legacy/simplified pre-7.1 backup manifests without crashing and without claiming verification."""
+    checks: list[dict[str, Any]] = []
+    issues: list[str] = [
+        "legacy/simplified manifest format (not quantlab.backup_manifest.v1): cannot prove publisher DB, forward payload files, per-table counts/hashes; NOT a valid Phase 7.1 backup and verification is not claimed"
+    ]
+    files = manifest.get("files")
+    entries: list[tuple[str, dict[str, Any]]] = []
+    if isinstance(files, dict):
+        entries = [(str(k), v if isinstance(v, dict) else {}) for k, v in files.items()]
+    elif isinstance(files, list):
+        entries = [(str(i), v if isinstance(v, dict) else {}) for i, v in enumerate(files)]
+    for key, fe in entries:
+        candidates = [bdir / f"{key}.sqlite"]
+        if fe.get("backup"):
+            candidates.append(bdir / Path(str(fe["backup"])).name)
+        path = next((p for p in candidates if p.exists()), candidates[0])
+        if not path.exists():
+            checks.append({"file": key, "path": str(path), "ok": False, "reason": "missing"})
+            issues.append(f"missing file for legacy backup entry {key}")
+            continue
+        sha = sha256_file(path)
+        bytes_ok = fe.get("bytes") is None or path.stat().st_size == int(fe["bytes"])
+        sha_ok = fe.get("sha256") is None or sha == fe.get("sha256")
+        integrity = None
+        if path.suffix == ".sqlite":
+            try:
+                con = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True, timeout=10.0)
+                integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
+                con.close()
+            except Exception as exc:  # noqa: BLE001
+                integrity = f"error:{type(exc).__name__}"
+        ok = bytes_ok and sha_ok and (integrity in (None, "ok"))
+        checks.append({"file": key, "path": str(path), "ok": ok, "sha256": sha, "expected_sha256": fe.get("sha256"), "bytes": path.stat().st_size, "integrity_check": integrity})
+        if not sha_ok:
+            issues.append(f"legacy backup file {key} sha256 does not match manifest")
+        if not bytes_ok:
+            issues.append(f"legacy backup file {key} size does not match manifest")
+        if integrity not in (None, "ok"):
+            issues.append(f"legacy backup file {key} sqlite integrity_check failed: {integrity}")
+    return {
+        "schema": "quantlab.backup_verify.v1",
+        "ok": False,
+        "legacy_format": True,
+        "valid_phase7_1_backup": False,
+        "backup_id": manifest.get("backup_id") or bdir.name,
+        "path": str(bdir),
+        "created_at": manifest.get("created_at"),
+        "data_version": manifest.get("data_version"),
+        "code_version": manifest.get("code_version"),
+        "issues": issues,
+        "checks": checks,
+        "recovery_ready": False,
+        "note": "legacy pre-7.1 backup: file hashes/integrity checked where possible, but no table hashes, publisher DB or forward payload files are present; create a new 7.1 backup and run an isolated restore drill",
+    }
+
+
 def verify_backup(backup_dir: Path | str) -> dict[str, Any]:
     """Verify manifest hashes, SQLite integrity, and recovery readiness of a backup."""
     bdir = Path(backup_dir)
@@ -197,6 +254,8 @@ def verify_backup(backup_dir: Path | str) -> dict[str, Any]:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     except Exception as exc:  # noqa: BLE001
         return {"schema": "quantlab.backup_verify.v1", "ok": False, "issues": [f"manifest invalid JSON: {type(exc).__name__}: {exc}"], "checks": [], "backup_id": None}
+    if manifest.get("schema") != BACKUP_SCHEMA:
+        return _verify_legacy_manifest(bdir, manifest, manifest_path)
     for fe in manifest.get("files", []):
         p = bdir / fe["path"]
         if not p.exists():
@@ -266,17 +325,33 @@ def list_backups(store: Any, *, retention_days: int = 30, keep_latest: int = 5) 
                 manifest = json.loads(manifest_p.read_text(encoding="utf-8"))
         size = sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
         age_days = (now - dt.datetime.fromtimestamp(p.stat().st_mtime, tz=dt.UTC)).total_seconds() / 86400.0
+        files_field = manifest.get("files")
+        n_files = len(files_field) if isinstance(files_field, (list, dict)) else 0
+        is_v1 = manifest.get("schema") == BACKUP_SCHEMA
+        created_raw = manifest.get("created_at")
+        created_norm = None
+        if isinstance(created_raw, str):
+            try:
+                created_norm = iso_ts(dt.datetime.strptime(created_raw, "%Y%m%dT%H%M%SZ").replace(tzinfo=dt.UTC))
+            except ValueError:
+                try:
+                    created_norm = iso_ts(dt.datetime.fromisoformat(created_raw.replace("Z", "+00:00")))
+                except ValueError:
+                    created_norm = created_raw
         entries.append({
             "backup_id": p.name,
             "path": str(p),
-            "created_at": manifest.get("created_at") or iso_ts(dt.datetime.fromtimestamp(p.stat().st_mtime, tz=dt.UTC)),
+            "created_at": created_norm or iso_ts(dt.datetime.fromtimestamp(p.stat().st_mtime, tz=dt.UTC)),
             "label": manifest.get("label"),
             "data_version": manifest.get("data_version"),
             "code_version": manifest.get("code_version"),
             "bytes": size,
             "age_days": round(age_days, 2),
             "has_manifest": manifest_p.exists(),
-            "n_files": len(manifest.get("files", [])),
+            "manifest_schema": manifest.get("schema"),
+            "format": "quantlab.backup_manifest.v1" if is_v1 else ("legacy_simplified" if manifest_p.exists() else "missing_manifest"),
+            "valid_7_1_format": is_v1,
+            "n_files": n_files,
             "integrity_check": manifest.get("integrity_check"),
         })
     entries.sort(key=lambda e: e["created_at"], reverse=True)
@@ -325,13 +400,15 @@ def restore_to_isolated(backup_dir: Path | str, target_root: Path | str, *, prod
     """Restore a backup into an isolated directory tree (never production) and run a comparison drill."""
     bdir = Path(backup_dir)
     troot = Path(target_root)
-    if production_artifacts_dir is not None:
-        prod = Path(production_artifacts_dir).resolve()
+    prod_candidate = Path(production_artifacts_dir) if production_artifacts_dir is not None else (Path.home() / "quantlab" / "artifacts")
+    if prod_candidate.exists() or production_artifacts_dir is not None:
+        prod = prod_candidate.resolve()
         if prod == troot.resolve() or prod in troot.resolve().parents:
             raise ValueError("refusing to restore into the production artifacts directory; use an isolated target")
     ver = verify_backup(bdir)
     if not ver["ok"]:
         raise RuntimeError(f"backup verification failed; refusing restore: {ver['issues']}")
+    manifest = json.loads((bdir / "manifest.json").read_text(encoding="utf-8"))
     troot.mkdir(parents=True, exist_ok=True)
     restored = []
     for name, rel in (("forward.sqlite", "forward/forward.sqlite"), ("paper.sqlite", "paper/paper.sqlite"), ("publisher.sqlite", "predictions/publisher.sqlite")):
@@ -341,13 +418,36 @@ def restore_to_isolated(backup_dir: Path | str, target_root: Path | str, *, prod
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(src, dst)
             restored.append({"source": name, "target": str(dst), "sha256": sha256_file(dst)})
+    restored_payload_map: dict[str, str] = {}
     if (bdir / "forward_payloads").exists():
         dst_dir = troot / "forward" / "restored_payloads"
         dst_dir.mkdir(parents=True, exist_ok=True)
         for f in (bdir / "forward_payloads").iterdir():
             if f.is_file():
                 shutil.copy2(f, dst_dir / f.name)
+                restored_payload_map[f.name] = str(dst_dir / f.name)
         restored.append({"target": str(dst_dir), "n_files": len(list(dst_dir.iterdir()))})
+    # rewrite restored forward DB payload/confirmation paths to the restored files (isolated copy only)
+    frest = troot / "forward" / "forward.sqlite"
+    if frest.exists() and restored_payload_map:
+        by_name = {p["original_name"]: restored_payload_map.get(Path(p["backup_path"]).name) for p in manifest.get("forward_payload_manifest", [])}
+        con = sqlite3.connect(str(frest))
+        try:
+            for oid, ppath in con.execute("SELECT observation_id, payload_path FROM observations").fetchall():
+                newp = by_name.get(Path(str(ppath)).name) or restored_payload_map.get(Path(str(ppath)).name)
+                if newp:
+                    con.execute("UPDATE observations SET payload_path=? WHERE observation_id=?", (newp, oid))
+            try:
+                for oid, cpath in con.execute("SELECT observation_id, confirmation_path FROM publication_confirmations").fetchall():
+                    if cpath:
+                        newp = by_name.get(Path(str(cpath)).name) or restored_payload_map.get(Path(str(cpath)).name)
+                        if newp:
+                            con.execute("UPDATE publication_confirmations SET confirmation_path=? WHERE observation_id=?", (newp, oid))
+            except sqlite3.OperationalError:
+                pass
+            con.commit()
+        finally:
+            con.close()
     drill = restore_drill(backup_dir=bdir, restored_root=troot)
     return {"schema": "quantlab.backup_restore_result.v1", "target_root": str(troot), "restored": restored, "drill": drill, "production_untouched": True}
 
@@ -400,7 +500,20 @@ def restore_drill(*, backup_dir: Path | str, restored_root: Path | str) -> dict[
     dst_paper = _paper_fingerprint(troot / "paper" / "paper.sqlite")
     src_forward = _forward_fingerprint(bdir / "forward.sqlite")
     dst_forward = _forward_fingerprint(troot / "forward" / "forward.sqlite")
+    payload_checks: list[dict[str, Any]] = []
+    payload_ok = True
+    try:
+        manifest = json.loads((bdir / "manifest.json").read_text(encoding="utf-8"))
+        restored_dir = troot / "forward" / "restored_payloads"
+        for pm in manifest.get("forward_payload_manifest", []):
+            p = restored_dir / Path(pm["backup_path"]).name
+            ok = p.exists() and sha256_file(p) == pm.get("sha256") and p.stat().st_size == pm.get("bytes")
+            payload_checks.append({"original_name": pm.get("original_name"), "restored": str(p), "ok": bool(ok), "expected_sha256": pm.get("sha256")})
+            payload_ok = payload_ok and ok
+    except Exception:  # noqa: BLE001
+        payload_ok = False
     comparisons = {
+        "forward_payload_files": payload_ok,
         "paper_accounts": src_paper.get("accounts_hash") == dst_paper.get("accounts_hash"),
         "paper_cash_positions": src_paper.get("positions_hash") == dst_paper.get("positions_hash"),
         "paper_orders": src_paper.get("orders") == dst_paper.get("orders"),
@@ -420,6 +533,7 @@ def restore_drill(*, backup_dir: Path | str, restored_root: Path | str) -> dict[
         "paper_restored": {k: v for k, v in dst_paper.items() if k.endswith("_hash") or k in ("orders", "trades", "ledger", "nav_rows", "present")},
         "forward_source": {k: v for k, v in src_forward.items() if k in ("n_observations", "observations_hash", "n_evaluations", "present")},
         "forward_restored": {k: v for k, v in dst_forward.items() if k in ("n_observations", "observations_hash", "n_evaluations", "present")},
+        "forward_payload_checks": payload_checks,
         "daily_run_status_source": src_paper.get("daily_runs"),
         "daily_run_status_restored": dst_paper.get("daily_runs"),
         "note": "comparison drill on isolated restored copies; production untouched",
@@ -431,12 +545,14 @@ def backup_status(store: Any) -> dict[str, Any]:
     latest = listing["backups"][0] if listing["backups"] else None
     root = backup_root(store)
     pre = sorted(root.glob("phase7_1_pre_*")) if root.exists() else []
+    latest_ver = verify_backup(latest["path"]) if latest else None
     return {
         "schema": "quantlab.backup_status.v1",
         "backup_root": str(root),
         "n_backups": listing["n_backups"],
         "latest_backup": latest,
-        "latest_verification": verify_backup(latest["path"]) if latest else None,
+        "latest_verification": latest_ver,
+        "valid_phase7_1_backup": bool(latest and latest_ver and latest_ver.get("ok") and latest_ver.get("valid_phase7_1_backup", not latest_ver.get("legacy_format", False))),
         "pre_phase7_1_backups_present": [p.name for p in pre],
         "space": listing["space"],
         "retention": listing["retention"],

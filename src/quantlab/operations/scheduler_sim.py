@@ -160,9 +160,14 @@ def simulate_scheduler_scenario(*, keep_dir: bool = False) -> dict[str, Any]:
         n_orders = ps.scalar("SELECT COUNT(*) FROM orders")
         step(8, "fills_executed_at_open", n_trades > 0, {"n_trades": n_trades, "n_orders": n_orders})
 
+        from quantlab.paper.account import AccountService
+
         audit = r2.get("post_run", {}).get("audit") or {}
-        recon_ok = all(ps.fetchone("SELECT 1") is not None for _ in [0]) and audit.get("ok") is True
-        step(9, "settlement_and_reconciliation_pass", recon_ok, {"audit": audit, "nav_rows": ps.scalar("SELECT COUNT(*) FROM nav_history")})
+        svc_chk = AccountService(ps)
+        paper_ids = [x["account_id"] for x in ps.fetchall("SELECT account_id FROM accounts WHERE account_type='PAPER' ORDER BY account_id")]
+        recon_all = {aid: bool(svc_chk.reconcile(aid, block_on_failure=False)["ok"]) for aid in paper_ids}
+        recon_ok = audit.get("ok") is True and bool(recon_all) and all(recon_all.values())
+        step(9, "settlement_and_reconciliation_pass", recon_ok, {"audit": audit, "paper_reconciliations": recon_all, "nav_rows": ps.scalar("SELECT COUNT(*) FROM nav_history")})
         next_day = dates[275]
         new_preds = ps.scalar("SELECT COUNT(*) FROM paper_predictions WHERE target_execution_date=?", (next_day.isoformat(),))
         manifest = ps.path.parent / "freeze" / "FORWARD_PAPER" / f"{next_day.isoformat()}.json"

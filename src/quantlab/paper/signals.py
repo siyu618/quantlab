@@ -42,12 +42,33 @@ ALL_STRATEGY_IDS = [s["strategy_id"] for s in STRATEGIES]
 
 
 def protocol_rebalance_config(protocol: dict[str, Any] | None) -> dict[str, Any]:
-    """Return the frozen protocol rebalance frequency configuration (backward compatible defaults)."""
+    """Return the frozen protocol rebalance frequency configuration.
+
+    Older frozen protocols predate top-level frequency fields; in that case the
+    per-account frozen spec is used if all accounts agree (production legacy
+    protocol accounts are weekly/5), otherwise the documented weekly default.
+    """
     p = protocol or {}
+    freq = p.get("rebalance_frequency")
+    every = p.get("rebalance_every_n")
+    source = "protocol_top_level"
+    if freq is None or every is None:
+        acc_specs = p.get("accounts") or []
+        freqs = {str(a.get("rebalance_frequency")) for a in acc_specs if a.get("rebalance_frequency")}
+        evs = {int(a.get("rebalance_every_n")) for a in acc_specs if a.get("rebalance_every_n") is not None}
+        if len(freqs) == 1 and len(evs) == 1:
+            freq = freq or next(iter(freqs))
+            every = every if every is not None else next(iter(evs))
+            source = "account_specs_fallback"
+        else:
+            freq = freq or "weekly"
+            every = every or 5
+            source = "default_fallback"
     return {
-        "frequency": str(p.get("rebalance_frequency") or "weekly"),
-        "every_n": int(p.get("rebalance_every_n") or 5),
+        "frequency": str(freq),
+        "every_n": int(every),
         "custom_dates": [str(d) for d in (p.get("custom_rebalance_dates") or [])],
+        "source": source,
     }
 
 

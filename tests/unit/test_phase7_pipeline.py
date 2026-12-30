@@ -213,12 +213,12 @@ def test_pipeline_blocked_reconciliation_rejects_further_settlement(tmp_path: Pa
     assert acc["status"] == "RECONCILIATION_BLOCKED"
     steps = {s["step_no"]: s for s in r2["steps"]}
     assert steps[11]["status"] == "COMPLETED_WITH_ERRORS"
+    assert r2["status"] == "COMPLETED_WITH_ERRORS"
     assert ps.scalar("SELECT COUNT(*) FROM trades WHERE account_id='P001'") == trades_before
-    # diagnostics retained
-    recon = ps.fetchall("SELECT * FROM risk_alerts")
-    assert any((a["account_id"] or "") == "P001" for a in recon) or True  # diagnostics in run step outputs
+    # diagnostics retained in run step outputs
     out11 = json.loads(ps.fetchone("SELECT outputs_json FROM run_steps WHERE run_id=? AND step_no=11", (r2["run_id"],))["outputs_json"])
     assert out11["blocked_accounts"] == ["P001"]
+    assert out11["all_ok"] is False
 
 
 def test_pipeline_catch_up_multi_day_and_replay_isolation(tmp_path: Path) -> None:

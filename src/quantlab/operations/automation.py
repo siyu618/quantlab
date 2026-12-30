@@ -24,6 +24,7 @@ from typing import Any
 from quantlab.operations.logs import get_logger, set_current_trace
 from quantlab.operations.readiness import (
     REQUIRED_INDEX_SYMBOLS,
+    NonRetryableUpdateError,
     assess_readiness,
     validate_calendar,
 )
@@ -45,8 +46,14 @@ def make_default_updater(store: Any, *, concurrency: int = 4, rate_limit_s: floa
     """Build the real incremental updater used in FORWARD_PAPER automation.
 
     The provider is imported lazily so offline tests never touch the network
-    unless an update is actually required.
+    unless an update is actually required.  Returned ``partial``/``failed``
+    sync summaries are converted into explicit failures so bounded retries,
+    exponential backoff and per-symbol failed-only recovery actually run; the
+    first attempt fetches the normal incremental window, retries set
+    ``failed_only=True`` to refetch only failed/partial tasks from checkpoints.
     """
+
+    attempts: dict[str, int] = {}
 
     def updater(day: dt.date, dataset: str) -> dict[str, Any]:
         from quantlab.data.fullmarket import FullMarketOptions, run_sync_all
@@ -57,31 +64,46 @@ def make_default_updater(store: Any, *, concurrency: int = 4, rate_limit_s: floa
             "stock_bars": (["stock_bars"], {}),
             "index_bars": (["index_bars"], {"index_symbols": list(REQUIRED_INDEX_SYMBOLS)}),
             "reference": (["reference"], {}),
+            "status_snapshot": (["status_snapshot"], {}),
             "corporate_actions": (["adj_factors", "stock_dividends"], {}),
         }
         if dataset not in mapping:
-            raise ValueError(f"unsupported update dataset {dataset!r}")
+            raise NonRetryableUpdateError(f"unsupported update dataset {dataset!r}")
         tokens, extra = mapping[dataset]
+        attempt_no = attempts.get(dataset, 0) + 1
+        attempts[dataset] = attempt_no
         provider = AKShareProvider(retry=RetryConfig(), limiter=RateLimiter(rate_limit_s))
         opts = FullMarketOptions(
             update_mode=True, datasets=tokens, start=dt.date(2015, 1, 1), end=day,
-            refresh_days=5, concurrency=concurrency, resume=True, failed_only=False,
+            refresh_days=5, concurrency=concurrency, resume=True,
+            failed_only=(attempt_no > 1),
             refresh_factors=(dataset in ("corporate_actions", "reference")), **extra,
         )
-        summary = run_sync_all(store, provider, opts, today_fn=lambda: day)
-        counts = summary.get("counts", {})
-        failed = int(counts.get("failed", 0)) + int(counts.get("partial", 0))
-        return {
+        try:
+            summary = run_sync_all(store, provider, opts, today_fn=lambda: day)
+        except (ValueError, KeyError) as exc:
+            raise NonRetryableUpdateError(f"non-retryable update configuration error: {exc}") from exc
+        counts = dict(summary.get("counts") or {})
+        status = str(summary.get("status") or "unknown").lower()
+        failed = int(counts.get("failed") or 0) + int(counts.get("partial") or 0)
+        result = {
             "dataset": dataset,
-            "status": summary.get("status"),
+            "status": status,
             "job_id": summary.get("job_id"),
             "data_version": summary.get("data_version"),
             "counts": counts,
+            "failed_tasks": failed,
             "finished_at": summary.get("finished_at"),
             "provider_publish_time": summary.get("finished_at"),
             "latency_s": (summary.get("state") or {}).get("elapsed_s"),
-            "n_failed_tasks": failed,
+            "attempt": attempt_no,
+            "failed_only_recovery": attempt_no > 1,
+            "retryable": status not in ("failed", "partial") or failed > 0 or status in ("failed", "partial"),
         }
+        if status in ("failed", "partial") or failed > 0:
+            result["status"] = "failed" if status == "failed" else "partial"
+            result["failed_tasks"] = failed or 1
+        return result
 
     return updater
 
@@ -130,6 +152,7 @@ def _days_to_run(
     auto_catch_up: bool,
     catch_up: bool,
     catch_up_from: str | None,
+    max_catch_up_days: int = 10,
 ) -> list[dt.date]:
     calendar = pipe.data.calendar()
     records = pipe._open_run_records(target_day, calendar)
@@ -139,9 +162,14 @@ def _days_to_run(
         if earliest <= target_day:
             days.append(earliest)
     if catch_up:
-        days.extend(pipe._missed_days(target_day, catch_up_from))
+        missed = pipe._missed_days(target_day, catch_up_from)
     elif auto_catch_up:
-        days.extend(dt.date.fromisoformat(x) for x in records["missing_trading_days"])
+        missed = [dt.date.fromisoformat(x) for x in records["missing_trading_days"]]
+    else:
+        missed = []
+    if max_catch_up_days and max_catch_up_days > 0 and len(missed) > max_catch_up_days:
+        missed = missed[-max_catch_up_days:]
+    days.extend(missed)
     days.append(target_day)
     out: list[dt.date] = []
     for d in days:
@@ -214,6 +242,7 @@ def run_daily_automation(
     update_max_delay_s: float = 30.0,
     update_sleep_fn: Any = None,
     post_run: bool = True,
+    max_catch_up_days: int = 10,
 ) -> dict[str, Any]:
     """Run the full daily automation loop (resume unfinished, catch up, post-run artifacts)."""
     pipe = build_pipeline(
@@ -226,7 +255,7 @@ def run_daily_automation(
     target = pipe._resolve_date(run_date)
     if dry_run:
         return {"status": "DRY_RUN", "plan": pipe.plan(target.isoformat())}
-    days = _days_to_run(pipe, target, auto_catch_up=auto_catch_up, catch_up=catch_up, catch_up_from=catch_up_from) if (resume_unfinished or auto_catch_up or catch_up) else [target]
+    days = _days_to_run(pipe, target, auto_catch_up=auto_catch_up, catch_up=catch_up, catch_up_from=catch_up_from, max_catch_up_days=max_catch_up_days) if (resume_unfinished or auto_catch_up or catch_up) else [target]
     results: list[dict[str, Any]] = []
     for day in days:
         res = pipe.run(run_date=day)
@@ -246,6 +275,7 @@ def run_daily_automation(
             "days_run": [r.get("run_date") for r in results],
             "auto_update": bool(pipe.config.auto_update),
             "resumed_unfinished": len(days) > 1 and str(final.get("run_date")) != target.isoformat(),
+            "max_catch_up_days": max_catch_up_days,
         }
         if post_run and pipe.mode == MODE_FORWARD:
             out["post_run"] = _post_run(pipe, final, trace_id=trace)
@@ -291,6 +321,25 @@ def run_with_lock(store: Any, fn: Any, *, trigger: str, detail: dict[str, Any] |
         lock.release()
 
 
+def recover_post_run(store: Any, *, run_date: str | dt.date, paper_store: PaperStore, mode: str = "forward") -> dict[str, Any]:
+    """Idempotently regenerate dashboard/audit/automation summary for a completed run (crash after COMPLETED)."""
+    day = run_date if isinstance(run_date, dt.date) else dt.date.fromisoformat(str(run_date)[:10])
+    day_s = day.isoformat()
+    path = paper_store.path.parent / "runs" / f"automation_{day_s}.json"
+    run_mode = "FORWARD_PAPER" if mode == "forward" else "HISTORICAL_REPLAY"
+    run_id = f"day_{run_mode.lower()}_{day_s.replace('-', '')}"
+    if path.exists():
+        return {"status": "POST_RUN_PRESENT", "run_id": run_id, "path": str(path), "recovered": False}
+    run = paper_store.fetchone("SELECT * FROM daily_runs WHERE run_id=?", (run_id,))
+    if run is None or run["status"] not in ("COMPLETED", "COMPLETED_WITH_WARNINGS"):
+        return {"status": "NOT_RECOVERABLE", "run_id": run_id, "reason": "run not completed"}
+    pipe = build_pipeline(store, mode=mode, paper_store=paper_store, auto_update=False, compute_signals=False)
+    res = {"run_id": run_id, "run_date": day_s, "status": run["status"], "mode": run_mode}
+    post = _post_run(pipe, res, trace_id=f"tr_{run_id}")
+    post["run_id"] = run_id
+    return {"status": "POST_RUN_RECOVERED", "run_id": run_id, "path": str(path), "recovered": True, "post_run": post}
+
+
 def daily_doctor(store: Any, *, paper_store: PaperStore | None = None, now: dt.datetime | None = None) -> dict[str, Any]:
     """Pre-flight diagnostics for the daily automation loop."""
     from quantlab.operations.readiness import write_readiness_report
@@ -329,8 +378,19 @@ def daily_doctor(store: Any, *, paper_store: PaperStore | None = None, now: dt.d
         add("paper_db_readable", False, f"{type(exc).__name__}: {exc}")
     fdb = Path(store.settings.artifacts_dir) / "forward" / "forward.sqlite"
     add("forward_ledger_present", fdb.exists(), str(fdb), severity="WARN")
-    backups = sorted((Path(store.settings.artifacts_dir) / "backups").glob("phase7_1_pre_*")) if (Path(store.settings.artifacts_dir) / "backups").exists() else []
-    add("pre_phase7_1_backup_present", bool(backups), [b.name for b in backups][-3:], severity="WARN")
+    from quantlab.operations.backup import backup_status
+
+    bstat = backup_status(store)
+    latest_b = bstat.get("latest_backup")
+    latest_v = bstat.get("latest_verification") or {}
+    add(
+        "valid_phase7_1_backup_verified",
+        bool(bstat.get("valid_phase7_1_backup")),
+        {"latest_backup": (latest_b or {}).get("backup_id"), "format": (latest_b or {}).get("format"), "verification_ok": latest_v.get("ok"), "issues": (latest_v.get("issues") or [])[:2]},
+        severity="WARN",
+    )
+    pre = sorted((Path(store.settings.artifacts_dir) / "backups").glob("phase7_1_pre_*")) if (Path(store.settings.artifacts_dir) / "backups").exists() else []
+    add("legacy_pre_phase7_1_backup_present", bool(pre), {"names": [b.name for b in pre][-3:], "note": "legacy simplified manifest is not a verified 7.1 backup"}, severity="INFO")
     try:
         sch = scheduler_doctor(store, ps)
         add("scheduler_doctor_ok", bool(sch.get("ok")), {"n_checks": sch.get("n_checks"), "n_failed": sch.get("n_failed")}, severity="WARN")
