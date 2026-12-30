@@ -137,6 +137,21 @@ def test_synthetic_workspace_contracts(tmp_path: Path) -> None:
     recon_p1 = next(r for r in ledger["reconciliation"] if r["account_id"] == "P001")
     assert any(c["name"] == "ledger_cash_vs_available_cash" for c in recon_p1["checks"])
 
+    # accounts: PENDING_START accounts expose no generated performance/risk ratios (null, not 100%)
+    accs = c.get("/api/v1/accounts?limit=50", headers=MODE_H).json()
+    a_p1 = next(x for x in accs["items"] if x["account_id"] == "P001")
+    a_p2 = next(x for x in accs["items"] if x["account_id"] == "P002")
+    assert a_p1["cash_ratio"] is not None and a_p1["metrics_pending"] is False
+    assert a_p2["status"] == "PENDING_START" and a_p2["metrics_pending"] is True
+    assert a_p2["cash_ratio"] is None and a_p2["turnover"] is None and a_p2["max_drawdown"] is None
+    assert a_p2["daily_return"] is None and a_p2["cumulative_return"] is None
+    # factual initial-state values remain real numbers (available cash / equity / 0 holdings)
+    assert a_p2["available_cash_cny"] == 1000000.0 and a_p2["total_equity_cny"] == 1000000.0
+    assert a_p2["holdings_count"] == 0
+    p2_acc_detail = c.get("/api/v1/accounts/P002", headers=MODE_H).json()["account"]
+    assert p2_acc_detail["cash_ratio"] is None and p2_acc_detail["max_drawdown"] is None
+    assert p2_acc_detail["metrics_pending"] is True
+
     # risk / attribution
     risk = c.get("/api/v1/risk?latest_only=true", headers=MODE_H).json()
     p1_risk = next(i for i in risk["items"] if i["account_id"] == "P001")

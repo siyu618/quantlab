@@ -92,7 +92,7 @@ in-memory synthetic dataset (`src/quantlab/web/services/demo.py`), never product
 | NO_PRIOR_DAY | first day under protocol: components empty, residual = daily PnL; UI shows explanatory note and `—` for missing components |
 
 ### Risk (`/risk`)
-Source: `risk_snapshots.payload_json.metrics` (latest per account; optional date range) + `risk_alerts`. Fields: current/max drawdown, max single-name weight, position count, cash ratio, gross exposure, turnover, frozen cash, suspended exposure, stale valuation count/ratio, industry exposure, liquidity exposure, rolling vol 20d annualized, annualized Sharpe, transaction cost today, total equity, daily/cumulative return, `unavailable_fields` list. Annualized vol/Sharpe are null when <20 daily observations (`INSUFFICIENT_HISTORY`) and displayed `—` with explicit note; industry exposure absent → N/A; liquidity `UNKNOWN` shown as-is (localized label). PENDING_START/no-NAV accounts: all metric values null, `pending_start=true`, `metrics_status=PENDING_START_NOT_GENERATED`, no alerts.
+Source: `risk_snapshots.payload_json.metrics` (latest per account; optional date range) + `risk_alerts`. Fields: current/max drawdown, max single-name weight, position count, cash ratio, gross exposure, turnover, frozen cash, suspended exposure, stale valuation count/ratio, industry exposure, liquidity exposure, rolling vol 20d annualized, annualized Sharpe, transaction cost today, total equity, daily/cumulative return, `unavailable_fields` list. Annualized vol/Sharpe are null when <20 daily observations (`INSUFFICIENT_HISTORY`) and displayed `—` with explicit note; industry exposure absent → N/A; liquidity `UNKNOWN` shown as-is (localized label). PENDING_START/no-NAV accounts: all metric values null, `pending_start=true`, `metrics_status=PENDING_START_NOT_GENERATED`, no alerts. Account summaries/detail likewise return `cash_ratio`, `turnover`, `max_drawdown`, `daily_return`, `cumulative_return` null with `metrics_pending=true` (never placeholder 100%); factual initial cash/total equity/holdings remain real numbers. Accounts and Risk therefore agree on `—` for pending accounts.
 
 ## Forward Validation (`/forward`, `/forward/observations`, `/forward/performance`)
 
@@ -193,6 +193,9 @@ All research is EXPLORATORY (2016–2025 history already viewed).
   while the range context is honest about the dataset span.
 * **Error envelope:** unknown `/api/*` paths return 404 `{error:{code:
   "not_found",...}}` with `data_mode`, `replay_window` (replay) like other errors.
+* **Experiment compare parameters:** `parameter_all` lists every config key with
+  `differs` bool and per-run values; `parameter_diff` remains the filtered subset.
+  UI defaults to differences only and exposes a show-all toggle.
 
 ## Explicit N/A / unavailable catalogue
 

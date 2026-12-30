@@ -419,12 +419,16 @@ def compare_experiments(ctx: Any, ids: list[str], *, max_ids: int = 6) -> dict[s
         raise ValueError(f"unknown run id(s): {missing}")
     # parameter diff
     config_keys = sorted({k for r in rows for k in (r.get("config") or {})})
-    param_diff = []
+    param_all = []
     for k in config_keys:
         vals = [(r.get("config") or {}).get(k) for r in rows]
         distinct = {json.dumps(v, sort_keys=True, default=str) for v in vals}
-        if len(distinct) > 1:
-            param_diff.append({"key": k, "values": {r["run_id"]: sanitize_deep((r.get("config") or {}).get(k)) for r in rows}, "differs": True})
+        param_all.append({
+            "key": k,
+            "values": {r["run_id"]: sanitize_deep((r.get("config") or {}).get(k)) for r in rows},
+            "differs": len(distinct) > 1,
+        })
+    param_diff = [p for p in param_all if p["differs"]]
     metric_keys = ["cumulative_return", "annualized_return", "annualized_volatility", "sharpe", "max_drawdown", "final_nav", "turnover", "turnover_annualized", "trade_count", "total_costs", "avg_position_count", "avg_cash_weight", "benchmark_equal_weight_return", "benchmark_index_return"]
     metric_diff = [{"metric": k, "values": {r["run_id"]: (r.get("metrics") or {}).get(k) for r in rows}} for k in metric_keys]
     windows = {r["run_id"]: {"start_date": r.get("start_date"), "end_date": r.get("end_date")} for r in rows}
@@ -454,6 +458,7 @@ def compare_experiments(ctx: Any, ids: list[str], *, max_ids: int = 6) -> dict[s
         "comparable": len(warnings) == 0,
         "warnings": warnings,
         "parameter_diff": param_diff,
+        "parameter_all": param_all,
         "metric_diff": metric_diff,
         "window_diff": {"windows": windows, "same_window": len({(w["start_date"], w["end_date"]) for w in windows.values()}) == 1},
         "definition_diff": {"definitions": definitions, "layers": layers, "same_strategy": len({d["strategy"] for d in definitions.values()}) == 1, "same_data_version": len({d["data_version"] for d in definitions.values()}) == 1},

@@ -186,6 +186,60 @@ Independent visual review reported P0=0, P1=9, P2=19 (all fixed; see
     sanitised), and some tables' inner horizontal scroll at 1280 px; Chrome-only
     E2E; 69 lint warnings (0 errors).
 
+## Round 4 — final polish batch (round-2 review P2-R1..R9, 2026-12-30)
+
+Round-2 independent review returned PASS (P0=0, remaining P1=0, 9/9 prior P1
+fixed) with 13 residual P2 nits. Final polish batch implemented:
+
+1. **Experiments table fit at 1440 and 1280 (R1):** compact headers/columns with
+   combined window+data-version cell, short layered badges (`历史探索`/`Exploratory`,
+   full label in title), middle-ellipsis run IDs; `table-fixed` layout. Measured
+   inner scroll 0 at 1440/1280 in zh and en; last column 产物/成交数 visible.
+2. **Data Center › Datasets fit (R2):** combined rows/files and date-range cells,
+   localized short headers (`行 / 文件`, `日期范围`, `状态`, `覆盖`), localized group
+   badges and Chinese dataset names in zh; 更新时间 visible at 1440/1280 zh/en,
+   inner scroll 0.
+3. **Research Trial Ledger + EN Papers fit (R3):** family table reduced to 2
+   columns with trials/hypotheses/used/limit in a description subline and readable
+   middle-ellipsis family IDs; Papers headers shortened in EN/zh with `table-fixed`
+   so all 9 columns fit at 1440 and 1280 in both locales.
+4. **Papers readability (R4):** middle-ellipsis paper IDs preserving prefixes and
+   suffixes (`ang_hodrick_xi…ang_2006`, `jegadeesh_1990`), compact sample period
+   `1963-07→2000-12` (no end-year loss), 2-line journal, localized short extraction
+   badges (`已提取`/`无文件`/`需 OCR`) with raw enum in title.
+5. **Research KPI sublabels (R5):** zh sublabels restored to `已支持` / `已证伪` /
+   `证据不足`; EN keeps canonical codes.
+6. **Experiment compare (R6):** localized normalization subtitle; backend returns
+   `parameter_all` with `differs` flags; UI defaults to `仅显示差异 (N)` and offers
+   `显示全部 (M)` toggle (e.g. similar run pair: 1 vs 100 params; baseline vs
+   variant: 46 vs 100).
+7. **Paper detail capability gaps (R7):** structured rendering `缺失能力: … / 说明: …`
+   with localized field labels and flattened values — no raw Python dict/JSON.
+8. **Risk replay industry exposure (R8):** % scale moved to top axis with 3 ticks
+   (no bottom tick overlap), truncated industry labels, compact self-start cards
+   (no ~450 px blank stretch), alert scroll fade/relative wrapper; pending accounts
+   show DASH in liquidity/cards.
+9. **Pending account cash ratio semantics (R9):** `list_accounts`/`get_account`
+   return `cash_ratio`, `turnover`, `max_drawdown`, `daily_return`,
+   `cumulative_return` as null with `metrics_pending=true` for `PENDING_START` (or
+   no-NAV) accounts; Accounts and Risk now agree on `—`; factual initial cash/equity
+   (real amounts) and 0 holdings remain real numbers; pending hint updated; unit
+   and real-integration tests assert this.
+10. **Extra quick fixes:** mobile panel header min-width lets chart titles stay on
+    one line and actions wrap; Factor detail rolling-IC N/A compacted (`!py-4`);
+    Data Quality validation badges localized with raw enum title; dataset logical
+    group filter chips localized.
+11. **Not changed (disclosed remaining P2s):** Backups page whitespace below its
+    2-row table (P2-R10); Accounts table at 1280 still uses inner horizontal scroll
+    for its 13 columns (fits 1440); source-language research/paper/factor data text,
+    raw vendor gap messages and raw scheduler log lines; Chrome-only E2E; 70
+    non-blocking lint warnings (0 errors).
+12. **Verification:** targeted DOM measurements show 0 inner scroll for
+    Experiments/Datasets/Papers/Research-ledger at 1440 and 1280 zh+en; final scans
+    no global overflow; E2E 13/13; Vitest 31; pytest full suite and ruff re-run;
+    screenshots regenerated after the final code commit (code_version in
+    `operations.png`/`system-health.png` matches that commit).
+
 ## Sanitised committed screenshots
 
 All screenshots in `docs/screenshots/phase8/` are either:

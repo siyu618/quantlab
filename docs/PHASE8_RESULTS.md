@@ -321,7 +321,7 @@ from real forward ledger (currently no matured outcomes); **[Real fills]** none
 19. **Are backend/frontend tests complete and passing?**
     **Yes — [Synthetic test] [Real read for optional test]**. `ruff check .` clean;
     pytest 562 passed / 2 skipped (564 collected; real-gated test passes separately with env:
-    1 passed); frontend typecheck clean; ESLint 0 errors (69 warnings); Vitest 31
+    1 passed); frontend typecheck clean; ESLint 0 errors (70 warnings); Vitest 31
     passed; Vite production build ok; Playwright 13/13 passed. Existing tests not
     weakened; runtime export tests updated for 26 items and new counting test added;
     round-3 added unit tests for pending risk/attribution, quantile mapping,
@@ -380,7 +380,7 @@ from real forward ledger (currently no matured outcomes); **[Real fills]** none
   raw parity JSONs not committed (transcribed summary from `docs/EXECUTION_PARITY.md`);
   restore drill not re-executed by web server.
 * **Factor table:** lifecycle column may require horizontal scroll at 1440.
-* **ESLint warnings:** 69 non-blocking unused-variable/hook-dependency warnings
+* **ESLint warnings:** 70 non-blocking unused-variable/hook-dependency warnings
   remain in frontend; 0 errors.
 * **Localized data prose:** study/paper titles and evidence text, factor registry
   English descriptions and raw scheduler log lines remain source-language data;

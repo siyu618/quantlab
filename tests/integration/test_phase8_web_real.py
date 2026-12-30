@@ -67,8 +67,25 @@ def test_real_production_read_only() -> None:
     assert ov["series"]["available"] is False
     accs = c.get("/api/v1/accounts", headers=h).json()
     assert accs["total"] == 9 and accs["summary"]["n_tradable"] == 7 and accs["summary"]["n_benchmark"] == 2
+    # PENDING_START accounts expose no generated performance/risk ratios (null, never 100% placeholder)
+    for a in accs["items"]:
+        if a["status"] == "PENDING_START":
+            assert a["metrics_pending"] is True
+            assert a["cash_ratio"] is None and a["turnover"] is None and a["max_drawdown"] is None
+            assert a["daily_return"] is None and a["cumulative_return"] is None
+        else:
+            assert a["metrics_pending"] is False
+    p2_detail = c.get("/api/v1/accounts/P002", headers=h).json()["account"]
+    assert p2_detail["metrics_pending"] is True and p2_detail["cash_ratio"] is None
     assert c.get("/api/v1/positions", headers=h).json()["total"] == 0
     assert c.get("/api/v1/orders", headers=h).json()["total"] == 0
+    exp_list = c.get("/api/v1/experiments?limit=2", headers=h).json()
+    assert exp_list["total"] >= 2
+    eids = [r["run_id"] for r in exp_list["items"]]
+    cmp_runs = c.get(f"/api/v1/experiments/compare?ids={eids[0]},{eids[1]}", headers=h).json()
+    assert isinstance(cmp_runs.get("parameter_all"), list) and cmp_runs["parameter_all"]
+    assert all(isinstance(p.get("differs"), bool) for p in cmp_runs["parameter_all"])
+    assert [p["key"] for p in cmp_runs["parameter_diff"]] == [p["key"] for p in cmp_runs["parameter_all"] if p["differs"]]
     fac = c.get("/api/v1/factors", headers=h).json()
     assert fac["summary"]["n_registered"] == 64 and fac["summary"]["n_with_research_metrics"] == 64
     alphas = c.get("/api/v1/alphas", headers=h).json()

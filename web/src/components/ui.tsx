@@ -134,7 +134,7 @@ export function Panel({
     <section className={clsx('panel flex flex-col min-w-0', className)}>
       {(title || actions) && (
         <header className="panel-header flex-wrap items-start">
-          <div className="min-w-0 flex-1">
+          <div className="min-w-[160px] flex-1">
             <div className="panel-title">{title}</div>
             {subtitle && <div className="text-[11.5px] text-muted mt-0.5 truncate" title={typeof subtitle === 'string' ? subtitle : undefined}>{subtitle}</div>}
           </div>

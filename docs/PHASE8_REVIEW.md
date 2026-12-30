@@ -73,6 +73,33 @@ re-tested and all 39 screenshots regenerated.
 | **P1-9** Trades/Accounts/Experiments table clipping/density | Trades: 2-line compact ID/order + date/time cells, single-line date, all 13 columns incl. 总费用 fit at 1440 (~44px rows); Accounts: removed non-required cash/market-value columns, tightened widths incl. 现金比例 visible; Experiments: middle-truncated run IDs + all columns fit; long names tooltips | Screenshots `paper-trades`, `paper-accounts`, `experiments`; resp scan |
 | **P2** 19 visual polish items | KPI sub-copy/locale compact money; ledger diff formatting; attribution `-0`/table fit; account preview compact; order status `REJECTED`→已拒绝 separate from 已证伪; factor detail dedupe/raw-JSON disclosure/p-values/drawdown; compare heatmap NaN fix/contrast/labels/tooltips/compact N/A panels/distinct colors; experiment compare metric formatting/null/params/breadcrumb; Settings preview; scheduler log tail scroll; backups summary + wording; data failures compact list/dedupe/status localization; research KPI sub-captions/ledger/budget self-start; command-palette zh ranking (reversal factors first) + group labels; overview replay range disable/hint; mobile overflow fixes; papers detail capability-gap dash + formula scroll; forward replay note | Verified in final scans: 4 responsive breakpoints overflow 0, no KPI overlap/truncation, no console errors on functional pages; E2E 13/13; screenshots 39/39 overflow 0 |
 
+## 1c. Round-2 independent visual review (PASS, 13 residual P2s) — final polish
+
+Round-2 review of `25a78b2` returned PASS (P0=0, remaining P1=0, prior P1 9/9
+fixed; 13 residual P2s). Final polish batch fixed R1–R9 (plus small R11/R12/R13
+items):
+
+| Item | Fix | Verification |
+|---|---|---|
+| **R1** Experiments 成交量 clipped at 1440/1280 | Compact headers/combined window+data-version cell, short layer badges (full in title), shorter run-ID middle ellipsis, `table-fixed` layout | DOM: inner scroll 0 at 1440 and 1280 zh/en; screenshot `experiments.png` shows 产物/成交数 and all metrics |
+| **R2** Data Center Datasets 更新时间 clipped | Combined rows/files + date-range cells, short localized headers, localized group badges and zh dataset names; fixed layout | DOM scroll 0 at 1440/1280 zh/en; screenshot `data-center.png` |
+| **R3** Research ledger last col + EN Papers clipped | Ledger family table → 2 columns with stats subline; Papers shortened headers both locales + fixed layout | DOM scroll 0 at 1440/1280 zh/en for both |
+| **R4** Papers ID/样本期 over-truncated | Middle-ellipsis IDs keeping start/end, compact period `1963-07→2000-12`, 2-line journal, localized short extraction badges | Screenshot `papers.png`; readable IDs/periods |
+| **R5** Research KPI subs English in zh | zh `已支持/已证伪/证据不足`; EN keeps codes | Screenshot `research-studies.png`/`research.png` |
+| **R6** Compare subtitle EN + 51-row page | `localizeKnown` subtitle; backend `parameter_all` + `differs`; default `仅显示差异 (N)` / `显示全部 (M)` toggle | Similar-run pair default 1 row (h 1979) vs 100 all; E2E asserts both buttons; screenshot |
+| **R7** Paper detail capability gaps raw dict | `GapList` renders localized field labels (`缺失能力/说明/...`) + flattened values, no JSON braces | Screenshot `paper-detail.png` |
+| **R8** Risk industry axis overlap/blank cards | Top % axis (3 ticks), truncated y labels, self-start compact cards, alert scroll fade | Screenshot `risk-replay.png`; no label overlap |
+| **R9** Accounts cash_ratio 100% vs Risk — | PENDING_START/no-NAV accounts return null cash_ratio/turnover/max_drawdown/returns with `metrics_pending=true`; factual cash/equity/holdings stay real; hint updated | Unit + real integration assertions; screenshot `accounts-fwd` shows `—` for pending ratios (consistent with Risk); documented in `PHASE8_DATA_MAPPING.md` |
+| **Extras** | Mobile panel headers stack cleanly; Factor detail rolling-IC N/A compact; Data Quality validation badges localized (`通过（有警告）`/`失败`, raw enum title); dataset group chips localized | Scans/screenshot `mobile-overview.png` |
+
+**Remaining disclosed P2s (not blocking):** Backups page whitespace below its
+2-row table (P2-R10); Accounts table at 1280 uses inner horizontal scroll for 13
+columns (all visible at 1440); source-language research/paper/factor data text,
+vendor gap messages and raw scheduler log lines; Chrome-only E2E; 70
+non-blocking lint warnings (0 errors). Screenshots were recaptured after the final
+code commit so `operations.png`/`system-health.png` show the matching
+`code_version`; all 39 embedded in `PHASE8_GALLERY.md`.
+
 ## 2. Requirements self-audit
 
 | Requirement | Status | Evidence |
@@ -113,7 +140,7 @@ re-tested and all 39 screenshots regenerated.
    evidence is referenced from docs and not re-executed by the web server.
 7. **DEMO dataset** is synthetic and deterministic in-memory; it is not a test of
    real market data correctness.
-8. **Frontend lint warnings** (69) are unused-variable/hook-dependency warnings;
+8. **Frontend lint warnings** (70) are unused-variable/hook-dependency warnings;
    zero errors; no runtime impact identified in the tested pages.
 9. **Review independence / cross-browser testing:** an independent technical
    review and an independent visual review of 5278b22 both reported findings

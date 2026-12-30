@@ -133,6 +133,7 @@ html.dark[data-color-convention='green_up'] {
     @apply px-2.5 py-[7px] border-b border-border/70 text-[12.5px] align-middle;
   }
   .table-dense tbody tr:hover { @apply bg-surface2/60; }
+  .table-fixed th, .table-fixed td { overflow: hidden; }
   .link { @apply text-brand hover:underline cursor-pointer; }
   .section-label { @apply text-[11px] font-semibold uppercase tracking-wider text-muted; }
   .kv-label { @apply text-[11.5px] text-muted; }

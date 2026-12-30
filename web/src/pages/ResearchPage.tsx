@@ -7,7 +7,7 @@ import { PageBody, PageHeader } from '../components/PageHeader';
 import { Badge, Button, Drawer, EmptyState, ErrorState, InfoNote, Input, JsonBlock, KeyValue, Kpi, LoadingPanel, Panel, Pagination, Select, StatusBadge, Tabs } from '../components/ui';
 import { useI18n, useT } from '../i18n';
 import { useUrlParams } from '../hooks/useUrlState';
-import { DASH, fmtDate, fmtDateTime, fmtNum, fmtPct, fmtSignedMoney } from '../lib/format';
+import { DASH, fmtDate, fmtDateTime, fmtNum, fmtPct, fmtSignedMoney, shortRunId } from '../lib/format';
 import { localizeKnown } from '../lib/localize';
 
 const TABS = ['studies', 'hypotheses', 'gaps', 'memory', 'review', 'ledger'];
@@ -81,7 +81,7 @@ function StudiesTab({ filters, update }: { filters: Record<string, string>; upda
         </div>
         {error ? <ErrorState error={error} onRetry={() => refetch()} /> : data && data.total === 0 && !isLoading ? <EmptyState title={t('common.noResults')} /> : (
           <>
-            <DataTable columns={cols} rows={data?.items || []} rowKey={(r) => r.study_id} onRowClick={(r) => update({ id: r.study_id })} loading={isLoading} maxHeight={580} />
+            <DataTable fixed columns={cols} rows={data?.items || []} rowKey={(r) => r.study_id} onRowClick={(r) => update({ id: r.study_id })} loading={isLoading} maxHeight={580} />
             <Pagination page={data?.page} onChange={(o) => update({ offset: o ? String(o) : null })} />
           </>
         )}
@@ -486,10 +486,21 @@ function LedgerTab() {
         </Panel>
         <Panel title={t('research.ledgerFamilies')} noPadding>
           <div className="overflow-auto">
-          <table className="table-dense w-full">
-            <thead><tr><th>{t('research.familyId')}</th><th>{t('research.descriptionCol')}</th><th className="text-right">{t('research.trials')}</th><th className="text-right">{t('research.hypothesesCol')}</th><th className="text-right">{t('research.used')}</th><th className="text-right">{t('research.limit')}</th></tr></thead>
+          <table className="table-dense w-full table-fixed">
+            <colgroup><col style={{ width: 184 }} /><col /></colgroup>
+            <thead><tr><th>{t('research.familyId')}</th><th>{t('research.descriptionCol')}</th></tr></thead>
             <tbody>{(data?.families || []).map((f: any) => (
-              <tr key={f.family_id}><td className="mono whitespace-nowrap">{f.family_id}</td><td className="text-[11.5px] text-muted"><span className="block truncate max-w-[180px]" title={f.description || ''}>{f.description || DASH}</span></td><td className="num">{f.trial_count ?? DASH}</td><td className="num">{f.hypothesis_count ?? DASH}</td><td className="num">{f.used ?? DASH}</td><td className="num">{f.budget_limit ?? DASH}</td></tr>
+              <tr key={f.family_id}>
+                <td className="mono whitespace-nowrap align-top text-[9.5px]"><span className="block truncate max-w-[164px]" title={f.family_id}>{shortRunId(f.family_id, 11, 12)}</span></td>
+                <td className="text-[11.5px] text-muted">
+                  <div className="truncate" title={f.description || ''}>{f.description || DASH}</div>
+                  <div className="text-[10.5px] text-muted mt-0.5 flex flex-wrap gap-x-3 gap-y-0.5">
+                    <span>{t('research.trials')}: <span className="mono text-ink">{f.trial_count ?? DASH}</span></span>
+                    <span>{t('research.hypothesesCol')}: <span className="mono text-ink">{f.hypothesis_count ?? DASH}</span></span>
+                    <span>{t('research.used')}/{t('research.limit')}: <span className="mono text-ink">{f.used ?? DASH}/{f.budget_limit ?? DASH}</span></span>
+                  </div>
+                </td>
+              </tr>
             ))}</tbody>
           </table>
           </div>

@@ -158,7 +158,7 @@ export default function FactorDetailPage() {
           </div>
         ))}
         {sec(t('alpha.sectionRolling'), <BarChart3 size={14} />, (
-          <EmptyState title={t('common.notAvailable')} hint={localizeKnown(s.rolling_ic?.reason, lang) || ''} />
+          <EmptyState className="!py-4" title={t('common.notAvailable')} hint={localizeKnown(s.rolling_ic?.reason, lang) || ''} />
         ))}
         {sec(t('alpha.sectionQuantile'), <BarChart3 size={14} />, (
           <div className="space-y-2">

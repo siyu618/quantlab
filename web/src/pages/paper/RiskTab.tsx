@@ -41,11 +41,18 @@ export default function RiskTab({ filters, update }: { filters: Record<string, s
     if (!entries.length) return null;
     return {
       animation: false,
-      grid: { left: 10, right: 16, top: 8, bottom: 8, containLabel: true },
+      grid: { left: 8, right: 26, top: 28, bottom: 2, containLabel: true },
       tooltip: { ...baseTooltip(theme), valueFormatter: (v: any) => (isNum(v) ? fmtWeight(v) : DASH) },
-      xAxis: { type: 'value', ...baseAxis(theme), axisLabel: { ...baseAxis(theme).axisLabel, formatter: (v: number) => `${(v * 100).toFixed(0)}%` } },
-      yAxis: { type: 'category', data: entries.map(([k]) => k), ...baseAxis(theme), splitLine: { show: false } },
-      series: [{ type: 'bar', barMaxWidth: 14, data: entries.map(([, v]) => v), itemStyle: { color: theme.brand } }],
+      xAxis: {
+        type: 'value', position: 'top', splitNumber: 3, ...baseAxis(theme),
+        axisLabel: { ...baseAxis(theme).axisLabel, formatter: (v: number) => `${Math.round(v * 100)}%`, hideOverlap: true, showMinLabel: false, showMaxLabel: false, fontSize: 10 },
+        splitLine: { lineStyle: { color: theme.grid, type: 'dashed' } },
+      },
+      yAxis: {
+        type: 'category', data: entries.map(([k]) => k), ...baseAxis(theme), splitLine: { show: false },
+        axisLabel: { ...baseAxis(theme).axisLabel, width: 96, overflow: 'truncate', fontSize: 10, interval: 0 },
+      },
+      series: [{ type: 'bar', barMaxWidth: 12, data: entries.map(([, v]) => v), itemStyle: { color: theme.brand }, label: { show: false } }],
     };
   }, [selected, theme]);
 
@@ -104,18 +111,19 @@ export default function RiskTab({ filters, update }: { filters: Record<string, s
             </div>
             {(selected.pending_start || selected.metrics?.pending_start) && <InfoNote tone="muted">{t('paper.rkPending')}</InfoNote>}
             {!selected.pending_start && !selected.metrics?.pending_start && selected.metrics.annualized_sharpe === null && <InfoNote tone="muted">{t('paper.annualizedUnavailable')} {lang === 'zh' ? '' : (selected.metrics.note ? `· ${selected.metrics.note}` : '')}</InfoNote>}
-            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-              <div className="panel p-3">
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 items-start">
+              <div className="panel p-3 self-start">
                 <div className="section-label mb-2">{t('paper.liquidity')}</div>
+                {Object.keys(selected.metrics.liquidity_exposure || {}).length === 0 && <span className="text-[12px] text-muted">—</span>}
                 {Object.entries(selected.metrics.liquidity_exposure || {}).map(([k, v]) => (
                   <div key={k} className="flex justify-between text-[12px] py-0.5"><span className="text-muted">{({ high: t('paper.rkLiquidityHigh'), mid: t('paper.rkLiquidityMid'), low: t('paper.rkLiquidityLow') } as Record<string, string>)[String(k).toLowerCase()] || (String(k).toUpperCase() === 'UNKNOWN' ? t('paper.rkLiquidityUnknown') : k)}</span><span className="mono">{fmtWeight(v)}</span></div>
                 ))}
               </div>
-              <div className="panel p-3">
+              <div className="panel p-3 self-start">
                 <div className="section-label mb-2">{t('paper.industryExposure')}</div>
-                {industryOption ? <LazyChart option={industryOption} height={Math.max(120, Object.keys(selected.metrics.industry_exposure || {}).length * 22 + 20)} /> : <div className="text-[12px] text-muted">{DASH} (N/A)</div>}
+                {industryOption ? <LazyChart option={industryOption} height={Math.max(130, Object.keys(selected.metrics.industry_exposure || {}).length * 24 + 44)} /> : <div className="text-[12px] text-muted">{DASH} (N/A)</div>}
               </div>
-              <div className="panel p-3">
+              <div className="panel p-3 self-start">
                 <div className="section-label mb-2">{t('paper.rkUnavailable')}</div>
                 <div className="flex flex-wrap gap-1">
                   {(selected.unavailable_fields || []).map((f: string) => <Badge key={f} variant="neutral" className="mono">{f}</Badge>)}
@@ -129,7 +137,10 @@ export default function RiskTab({ filters, update }: { filters: Record<string, s
       </Panel>
       <Panel title={<><AlertTriangle size={14} /> {t('paper.alerts')} ({data?.n_alerts ?? 0})</>} noPadding>
         {!data?.alerts?.length ? <EmptyState title={t('paper.noAlerts')} icon={<AlertTriangle size={18} />} /> : (
-          <DataTable columns={alertCols} rows={(data.alerts || []).filter((a: any) => !account || a.account_id === account)} rowKey={(r) => r.alert_id} maxHeight={360} />
+          <div className="relative">
+            <DataTable columns={alertCols} rows={(data.alerts || []).filter((a: any) => !account || a.account_id === account)} rowKey={(r) => r.alert_id} maxHeight={360} />
+            <div className="pointer-events-none absolute bottom-0 left-0 right-0 h-6 bg-gradient-to-t from-surface to-transparent rounded-b" />
+          </div>
         )}
       </Panel>
       <InfoNote>{lang === 'zh' ? t('paper.rkMethodology') : (data?.methodology?.annualization || t('common.nullHint'))} · {t('common.readOnly')}</InfoNote>

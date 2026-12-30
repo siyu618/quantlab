@@ -2,6 +2,32 @@
 
 Status: **COMPLETE** (2026-12-30). Latest entry at top.
 
+## Round 4 — final polish batch after round-2 PASS (2026-12-30)
+
+- **DONE** Fixed residual P2-R1..R9 from the round-2 visual re-review (PASS, P0=0, P1=0):
+  Experiments table fit at 1440/1280 zh+en (compact combined window/version column,
+  short layer badges, middle-ellipsis run IDs, `table-fixed`); Data Center Datasets
+  fit with combined rows/files + dates and localized groups/headers; Research
+  ledger compact 2-column family table with readable IDs; Papers EN/zh fit at 1440
+  and 1280 with readable middle-ellipsis IDs, compact sample periods, 2-line
+  journal and localized short extraction badges; Research KPI sublabels zh
+  (`已支持/已证伪/证据不足`); experiment compare localized normalization subtitle +
+  `parameter_all`/`differs` backend with default `仅显示差异` and `显示全部` toggle;
+  paper detail capability gaps rendered as localized `缺失能力/说明` fields (no raw
+  dict); Risk industry exposure top-axis ticks/compact self-start cards/alert fade;
+  pending account cash ratio semantics unified to `—` (backend `metrics_pending`,
+  null cash_ratio/turnover/max_drawdown/returns for PENDING_START/no-NAV; factual
+  cash/equity/holdings kept; unit + real tests). Quick extras: mobile panel headers,
+  compact rolling-IC N/A, localized validation badges and dataset group chips.
+- **VERIFIED** Target table DOM measurements: inner scroll 0 for Experiments,
+  Datasets, Papers, Research ledger at 1440 and 1280 zh+en; page overflow 0.
+  Frontend typecheck clean, lint 0 errors (70 warnings), Vitest 31 passed, build OK;
+  Playwright 13/13; ruff clean; pytest 562 passed / 2 skipped (564 collected); real
+  production integration passes (incl. pending account null metrics and compare
+  parameter_all). Screenshots regenerated after final code commit (matching
+  code_version) and all 39 embedded in `PHASE8_GALLERY.md`. Remaining disclosed
+  P2s are in `docs/PHASE8_REVIEW.md` §1c.
+
 ## Round 3 — independent technical + visual review fixes (2026-12-30)
 
 - **DONE** Independent technical review of `5278b22` (P0=0, P1=2, P2=14) — all fixed:
@@ -34,7 +60,7 @@ Status: **COMPLETE** (2026-12-30). Latest entry at top.
   51×2 / responsive 51×3 viewports show no global overflow, no KPI overlap/
   truncation, no console errors on functional pages (remaining long English strings
   are source data titles/text or one demo synthetic note).
-- **VERIFIED** Frontend: typecheck clean, lint 0 errors (69 warnings), Vitest
+- **VERIFIED** Frontend: typecheck clean, lint 0 errors (70 warnings), Vitest
   **31 passed** (7 files), build OK, Playwright **13/13 passed** (adds CSV download,
   URL persistence, local docs, Settings preview).
 - **VERIFIED** Backend: ruff clean; full pytest **564 collected → 562 passed, 2
@@ -65,7 +91,7 @@ Status: **COMPLETE** (2026-12-30). Latest entry at top.
   red-up/green-down switch; 18 routes; command palette; skeleton/empty/error/retry;
   URL-persisted filters/tabs/detail IDs; CSV export; responsive topbar/sidebar.
 - **DONE** Frontend tests: Vitest/RTL **31 passed** (7 files); typecheck clean;
-  ESLint 0 errors (69 warnings); production build served by FastAPI.
+  ESLint 0 errors (70 warnings); production build served by FastAPI.
 - **DONE** Backend tests: pytest full suite **562 passed / 2 skipped** (564 collected;
   baseline 541 passed + 1 skipped); real-gated integration test passes with
   `QUANTLAB_PHASE8_REAL_ROOT` (1 passed); ruff clean.

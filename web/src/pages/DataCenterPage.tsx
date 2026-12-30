@@ -56,18 +56,29 @@ function DatasetsTab({ filters, update, overview }: { filters: Record<string, st
   const detailQ = useApiQuery<any>(`dataset-${filters.dataset}`, `/datasets/${filters.dataset}`, undefined, { enabled: !!filters.dataset });
   const covQ = useApiQuery<any>(`dataset-cov-${filters.dataset}`, `/datasets/${filters.dataset}/coverage`, undefined, { enabled: !!filters.dataset });
   const cols = useMemo<DataColumn<any>[]>(() => [
-    { key: 'dataset', header: t('data.dataset'), cell: (r) => <span className="mono link">{r.dataset}</span>, accessor: (r) => r.dataset },
-    { key: 'label', header: t('common.name'), width: 230, cell: (r) => <span className="text-[11.5px] block truncate max-w-[220px]" title={r.label}>{r.label}</span>, accessor: (r) => r.label },
-    { key: 'logical_group', header: t('data.logicalGroup'), cell: (r) => <Badge variant="neutral">{r.logical_group}</Badge>, accessor: (r) => r.logical_group },
-    { key: 'rows', header: t('data.rows'), align: 'right', cell: (r) => <span className="num">{fmtInt(r.rows)}</span>, accessor: (r) => r.rows },
-    { key: 'files', header: t('data.files'), align: 'right', cell: (r) => <span className="num">{fmtInt(r.files)}</span>, accessor: (r) => r.files },
-    { key: 'min_date', header: t('data.minDate'), cell: (r) => <span className="mono text-[11px] whitespace-nowrap">{r.min_date || DASH}</span>, accessor: (r) => r.min_date, width: 96 },
-    { key: 'max_date', header: t('data.maxDate'), cell: (r) => <span className="mono text-[11px] whitespace-nowrap">{r.max_date || DASH}</span>, accessor: (r) => r.max_date, width: 96 },
-    { key: 'readiness_status', header: t('data.readiness'), cell: (r) => r.readiness_status ? <StatusBadge status={r.readiness_status} /> : <span className="text-muted">{DASH}</span>, accessor: (r) => r.readiness_status },
-    { key: 'coverage_ratio', header: t('data.coverage'), align: 'right', cell: (r) => <span className="num">{fmtPct(r.coverage_ratio, 1, false)}</span>, accessor: (r) => r.coverage_ratio },
-    { key: 'gaps_count', header: t('data.gaps'), align: 'right', cell: (r) => <span className="num">{r.gaps_count}</span>, accessor: (r) => r.gaps_count },
-    { key: 'updated_at', header: t('data.updated'), cell: (r) => <span className="mono text-[11px] whitespace-nowrap">{fmtDateTime(r.updated_at).slice(0, 16)}</span>, accessor: (r) => r.updated_at, width: 120 },
-  ], [t]);
+    { key: 'dataset', header: t('data.dataset'), width: 138, cell: (r) => <span className="mono link block truncate max-w-[118px] text-[11px]" title={r.dataset}>{r.dataset}</span>, accessor: (r) => r.dataset },
+    { key: 'label', header: t('common.name'), width: 176, cell: (r) => {
+      const txt = lang === 'zh' && typeof r.label === 'string' && r.label.includes(' / ') ? r.label.split(' / ').pop() : r.label;
+      return <span className="text-[11.5px] block truncate max-w-[156px]" title={r.label}>{txt || DASH}</span>;
+    }, accessor: (r) => r.label },
+    { key: 'logical_group', header: t('data.logicalGroup'), width: 104, cell: (r) => <Badge variant="neutral" className="max-w-[84px] block truncate" ><span className="truncate" title={r.logical_group}>{lang === 'zh' ? localizeKnown(r.logical_group, lang) : r.logical_group}</span></Badge>, accessor: (r) => r.logical_group },
+    { key: 'rows', header: t('data.rowsFilesCol'), align: 'right', width: 104, cell: (r) => (
+      <div className="min-w-0">
+        <div className="num">{fmtInt(r.rows)}</div>
+        <div className="text-[10px] text-muted whitespace-nowrap">{fmtInt(r.files)} {t('data.files')}</div>
+      </div>
+    ), accessor: (r) => r.rows },
+    { key: 'min_date', header: t('data.datesCol'), width: 100, cell: (r) => (
+      <div className="mono text-[10px] leading-4 whitespace-nowrap" title={`${r.min_date || DASH} → ${r.max_date || DASH}`}>
+        <div>{r.min_date || DASH}</div>
+        <div className="text-muted">{r.max_date || DASH}</div>
+      </div>
+    ), accessor: (r) => r.min_date },
+    { key: 'readiness_status', header: t('data.stateCol'), width: 76, cell: (r) => r.readiness_status ? <StatusBadge status={r.readiness_status} /> : <span className="text-muted">{DASH}</span>, accessor: (r) => r.readiness_status },
+    { key: 'coverage_ratio', header: t('data.covCol'), align: 'right', width: 72, cell: (r) => <span className="num">{fmtPct(r.coverage_ratio, 1, false)}</span>, accessor: (r) => r.coverage_ratio },
+    { key: 'gaps_count', header: t('data.gaps'), align: 'right', width: 64, cell: (r) => <span className="num">{r.gaps_count}</span>, accessor: (r) => r.gaps_count },
+    { key: 'updated_at', header: t('data.updated'), width: 124, cell: (r) => <span className="mono text-[10px] whitespace-nowrap">{fmtDateTime(r.updated_at).slice(0, 16)}</span>, accessor: (r) => r.updated_at },
+  ], [t, lang]);
   const d = detailQ.data?.dataset;
   const cov = covQ.data;
   return (
@@ -77,12 +88,12 @@ function DatasetsTab({ filters, update, overview }: { filters: Record<string, st
           <Search size={13} className="text-muted" />
           <Input className="!h-7 !text-[12px] w-[240px]" placeholder={`${t('data.dataset')} / group`} value={qInput} onChange={(e) => { setQInput(e.target.value); update({ q: e.target.value || null, offset: null }); }} />
           <div className="flex items-center gap-1 flex-wrap ml-2">
-            {Object.entries(data?.facets?.groups || {}).map(([g, n]) => <span key={g} className="badge badge-neutral">{g} <span className="mono opacity-70">{String(n)}</span></span>)}
+            {Object.entries(data?.facets?.groups || {}).map(([g, n]) => <span key={g} className="badge badge-neutral" title={g}>{lang === 'zh' ? localizeKnown(g, lang) : g} <span className="mono opacity-70">{String(n)}</span></span>)}
           </div>
         </div>
         {error ? <ErrorState error={error} onRetry={() => refetch()} /> : data && data.total === 0 && !isLoading ? <EmptyState title={t('common.noResults')} /> : (
           <>
-            <DataTable columns={cols} rows={data?.items || []} rowKey={(r) => r.dataset} onRowClick={(r) => update({ dataset: r.dataset })} loading={isLoading} maxHeight={560} />
+            <DataTable columns={cols} rows={data?.items || []} rowKey={(r) => r.dataset} onRowClick={(r) => update({ dataset: r.dataset })} loading={isLoading} maxHeight={560} fixed />
             <Pagination page={data?.page} onChange={(o) => update({ offset: o ? String(o) : null })} />
           </>
         )}
@@ -289,7 +300,7 @@ function QualityTab() {
           <table className="table-dense w-full">
             <thead><tr><th>{t('data.validationCol')}</th><th>{t('data.createdCol')}</th><th>{t('data.validationStatus')}</th><th className="text-right">{t('data.errors')}</th><th className="text-right">{t('data.warnings')}</th></tr></thead>
             <tbody>{(data?.validation_reports || []).map((v: any) => (
-              <tr key={v.validation_id}><td className="mono text-[11px] whitespace-nowrap">{v.validation_id}</td><td className="mono text-[11px] whitespace-nowrap">{fmtDateTime(v.created_at)}</td><td><StatusBadge status={v.status === 'passed' ? 'PASS' : v.status === 'failed' ? 'FAIL' : 'WARNING'} label={v.status} /></td><td className="num">{v.errors}</td><td className="num">{v.warnings}</td></tr>
+              <tr key={v.validation_id}><td className="mono text-[11px] whitespace-nowrap">{v.validation_id}</td><td className="mono text-[11px] whitespace-nowrap">{fmtDateTime(v.created_at)}</td><td><span title={v.status}><StatusBadge status={v.status === 'passed' ? 'PASS' : v.status === 'failed' ? 'FAIL' : 'WARNING'} label={t(`status.${v.status}`)} /></span></td><td className="num">{v.errors}</td><td className="num">{v.warnings}</td></tr>
             ))}</tbody>
           </table>
         </div>

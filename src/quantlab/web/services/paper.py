@@ -200,9 +200,12 @@ def _map_account(a: dict[str, Any], *, latest_nav: dict[str, Any] | None, risk: 
     market_value = clean_number(a.get("market_value"))
     has_history = latest_nav is not None
     status = str(a.get("status") or "UNKNOWN")
+    not_started = status == "PENDING_START" or not has_history
     risk_metrics = (risk or {}).get("metrics") or {}
     cash_ratio = None
-    if total_equity is not None and total_equity > 0 and available_cash is not None:
+    # Pending / not-started accounts have no generated performance or risk metrics;
+    # expose cash_ratio as null (consistent with Risk tab `—`), never a misleading 100%.
+    if not not_started and total_equity is not None and total_equity > 0 and available_cash is not None:
         cash_ratio = available_cash / total_equity
     if status == "RECONCILIATION_BLOCKED":
         risk_state = "BLOCKED"
@@ -240,6 +243,7 @@ def _map_account(a: dict[str, Any], *, latest_nav: dict[str, Any] | None, risk: 
         "daily_return": (clean_number(latest_nav.get("daily_return")) if latest_nav is not None else None),
         "cumulative_return": (round(nav - 1.0, 8) if has_history and nav is not None else None),
         "cash_ratio": cash_ratio,
+        "metrics_pending": not_started,
         "holdings_count": int(n_positions),
         "turnover": clean_number(risk_metrics.get("turnover")) if (risk is not None and status != "PENDING_START") else None,
         "max_drawdown": None,
@@ -295,7 +299,7 @@ def list_accounts(
             if st is None:
                 st = _nav_stats(con, aid)
                 stats_cache[aid] = st
-            item["max_drawdown"] = st["max_drawdown"]
+            item["max_drawdown"] = None if item.get("metrics_pending") else st["max_drawdown"]
             item["nav_points"] = st["n_points"]
             if account_type and item["account_type"] != account_type:
                 continue
@@ -365,7 +369,7 @@ def get_account(ctx: Any, account_id: str) -> dict[str, Any] | None:
             recon = _reconcile_account(con, a)
             track_a = int(con.execute("SELECT COUNT(*) FROM track_a_eval").fetchone()[0]) if table_exists(con, "track_a_eval") else 0
         item = _map_account(a, latest_nav=latest_nav.get(account_id), risk=risks.get(account_id), n_positions=n_pos, n_alerts=len(alerts.get(account_id, [])), layer=_layer(ctx))
-        item["max_drawdown"] = stats["max_drawdown"]
+        item["max_drawdown"] = None if item.get("metrics_pending") else stats["max_drawdown"]
         item["nav_points"] = stats["n_points"]
         item["performance_start"] = stats["start_date"]
         item["performance_end"] = stats["end_date"]

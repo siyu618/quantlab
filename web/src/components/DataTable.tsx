@@ -36,11 +36,12 @@ interface DataTableProps<T> {
   maxHeight?: number | string;
   className?: string;
   dense?: boolean;
+  fixed?: boolean;
   footer?: ReactNode;
 }
 
 export function DataTable<T extends Record<string, any>>({
-  columns, rows, rowKey, onRowClick, initialSort, loading, loadingRows = 8, empty, maxHeight, className, dense = true, footer,
+  columns, rows, rowKey, onRowClick, initialSort, loading, loadingRows = 8, empty, maxHeight, className, dense = true, fixed = false, footer,
 }: DataTableProps<T>) {
   const t = useT();
   const [sorting, setSorting] = useState<SortingState>(initialSort ? [{ id: initialSort.key, desc: initialSort.desc }] : []);
@@ -70,7 +71,7 @@ export function DataTable<T extends Record<string, any>>({
   return (
     <div className={clsx('min-w-0', className)}>
       <div className="overflow-auto" style={maxHeight ? { maxHeight } : undefined}>
-        <table className={clsx('table-dense w-full border-collapse', dense && 'text-[12.5px]')}>
+        <table className={clsx('table-dense w-full border-collapse', dense && 'text-[12.5px]', fixed && 'table-fixed')}>
           <thead>
             {table.getHeaderGroups().map((hg) => (
               <tr key={hg.id}>

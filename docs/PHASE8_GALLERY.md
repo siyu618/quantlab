@@ -2,8 +2,10 @@
 
 All **39** images live in `docs/screenshots/phase8/` and were regenerated with real headless
 Google Chrome against the running read-only server (`127.0.0.1:8787`) on **2026-12-30**
-(round-3 build after technical + visual review fixes). Every one of the 39 files is
-embedded below — there are no un-embedded images.
+(final round-4 polish build after technical + visual review fixes; screenshots
+were recaptured after the final code commit so `operations.png`/`system-health.png`
+show the matching `code_version`). Every one of the 39 files is embedded below —
+there are no un-embedded images.
 
 **Provenance labels are visible inside every screenshot** via the top-bar data-mode strip:
 
@@ -39,7 +41,7 @@ Capture log: all 39 images reported `overflowX=0` and no console/page errors.
 
 ![Data Center — real warehouse metadata](screenshots/phase8/data-center.png)
 
-*`data-center.png` — Warehouse KPIs (5,584 stocks, 12,059,594 rows, 19 datasets, 2.31 GB/17.29 GB, dv_e724ee24c92f), dataset list with readiness and localized labels.*
+*`data-center.png` — Warehouse KPIs (5,584 stocks, 12,059,594 rows, 19 datasets, 2.31 GB/17.29 GB, dv_e724ee24c92f); datasets table fits at 1440/1280 with 更新时间 visible, combined rows/files and date-range cells, localized groups.*
 
 ### DEMO Account detail (synthetic)
 
@@ -75,7 +77,7 @@ Capture log: all 39 images reported `overflowX=0` and no console/page errors.
 
 ![Experiments — real historical backtests](screenshots/phase8/experiments.png)
 
-*`experiments.png` — 84 historical exploratory + 4 historical validation runs; distinct middle-truncated run IDs; layer/strategy/window/metrics/artifact columns.*
+*`experiments.png` — 84 historical exploratory + 4 historical validation runs; all columns including 成交数/产物 fit at 1440 and 1280; readable run IDs and short layer badges.*
 
 ### Factor compare — reversal_20 vs momentum_20
 
@@ -105,7 +107,7 @@ Capture log: all 39 images reported `overflowX=0` and no console/page errors.
 
 ![Mobile 390×844 — Overview (HISTORICAL_REPLAY)](screenshots/phase8/mobile-overview.png)
 
-*`mobile-overview.png` — Responsive layout; KPI strips collapse; zero horizontal overflow.*
+*`mobile-overview.png` — Responsive layout; chart title stays on one line with controls wrapping; KPI strips collapse; zero horizontal overflow.*
 
 ### Mobile 390×844 — Paper positions
 
@@ -225,13 +227,13 @@ Capture log: all 39 images reported `overflowX=0` and no console/page errors.
 
 ![Papers — real registry](screenshots/phase8/papers.png)
 
-*`papers.png` — 6 registered papers; combined author/title and journal/year/market cells; replication status visible; comparison + linked studies column visible at 1440 with tooltips.*
+*`papers.png` — 6 registered papers; readable middle-ellipsis IDs, compact sample periods (`1963-07→2000-12`), localized extraction badges, 2-line journal, all 9 columns fit at 1440/1280 zh+en.*
 
 ### Research — Studies list (real)
 
 ![Research — Studies list (real)](screenshots/phase8/research-studies.png)
 
-*`research-studies.png` — Compact studies table with visible updated timestamp (MM-DD HH:mm, full value in tooltip), all columns fit at 1440.*
+*`research-studies.png` — Compact studies table with visible updated timestamp (MM-DD HH:mm, full value in tooltip) and localized zh KPI sublabels (已支持/已证伪/证据不足).*
 
 ### Research Center — Hypotheses (real)
 

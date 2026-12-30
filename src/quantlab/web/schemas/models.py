@@ -180,6 +180,7 @@ class ExperimentCompareResponse(Envelope):
     comparable: bool = True
     warnings: list[str] = Field(default_factory=list)
     parameter_diff: list[dict[str, Any]] = Field(default_factory=list)
+    parameter_all: list[dict[str, Any]] = Field(default_factory=list)
     metric_diff: list[dict[str, Any]] = Field(default_factory=list)
     window_diff: dict[str, Any] | None = None
     definition_diff: dict[str, Any] | None = None

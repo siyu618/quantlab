@@ -87,6 +87,8 @@ const ZH_MAP: Record<string, string> = {
   'Runs span different experiment layers (exploratory vs validation).': '运行跨越不同实验层级（探索 vs 验证）。',
   'each series normalized to its first day = 1.0': '每条序列以其首日归一化为 1.0',
   'Historical backtests only. Never present as forward evidence or simulated paper account returns.': '仅为历史回测；绝不可作为前向证据或模拟纸面账户收益展示。',
+  'Market Prices': '行情价格', 'Reference': '参考数据', 'Market Cap': '市值 / 股本',
+  'Industry': '行业', 'Trading Status': '交易状态', 'Other': '其他',
   // scheduler doctor checks
   'system_timezone_is_asia_shanghai': '系统时区为 Asia/Shanghai',
   'writable_data_dir': '数据目录可写',

@@ -128,6 +128,8 @@ test('research detail drawers and experiments comparison', async ({ page }) => {
   await expect(page.locator('h1')).toHaveText('实验对比');
   await expect(page.locator('text=可比性警告')).toBeVisible();
   await expect(page.locator('text=配置 / 参数差异')).toBeVisible();
+  await expect(page.getByRole('button', { name: /仅显示差异/ })).toBeVisible();
+  await expect(page.getByRole('button', { name: /显示全部/ })).toBeVisible();
   await expect(page.locator('text=不可直接对比')).toBeVisible();
   await page.goto('/experiments/demo_momentum_baseline?mode=DEMO');
   await expect(page.locator('h1')).toContainText('demo_momentum_baseline');
