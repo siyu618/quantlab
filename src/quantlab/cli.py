@@ -8887,6 +8887,95 @@ def trace_show_cmd(ctx: typer.Context, trace_id: str | None = typer.Option(None,
             console.print(f"  {e.get('ts')} {e.get('level')} {e.get('component')}/{e.get('event')} stage={e.get('stage')} status={e.get('status')} step={e.get('step_no')}")
 
 
+# ------------------------------------------------------- Phase 7.1 runtime export CLI
+runtime_app = typer.Typer(help="Phase 7.1 sanitized runtime export (export/verify/summary/diff); read-only on sources.", no_args_is_help=True)
+app.add_typer(runtime_app, name="runtime")
+
+
+def _runtime_store_readonly(ctx: typer.Context):
+    """Construct a DataStore WITHOUT init() so production metadata/views are never written."""
+    from quantlab.storage.store import DataStore
+
+    return DataStore(_state(ctx).settings)
+
+
+@runtime_app.command("export")
+def runtime_export_cmd(
+    ctx: typer.Context,
+    out_dir: Path = typer.Option(Path("docs/runtime"), "--out-dir"),
+    layer: str | None = typer.Option(None, "--layer", help="FORWARD_PAPER | HISTORICAL_REPLAY | SYNTHETIC_TEST (auto-inferred if omitted; conflicts refused)."),
+    paper_db: Path | None = typer.Option(None, "--paper-db"),
+    forward_db: Path | None = typer.Option(None, "--forward-db"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Write sanitized runtime previews (allowlist fields only) into docs/runtime."""
+    from quantlab.operations.runtime_export import export_runtime
+
+    try:
+        store = _runtime_store_readonly(ctx)
+        res = export_runtime(store, out_dir=out_dir, layer=layer, paper_db=paper_db, forward_db=forward_db)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("runtime export", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"runtime export: layer={res['layer']} items={res['n_items']} files={len(res['files'])} total_bytes={res['total_bytes']} -> {res['out_dir']}")
+
+
+@runtime_app.command("verify")
+def runtime_verify_cmd(ctx: typer.Context, dir: Path = typer.Option(Path("docs/runtime"), "--dir"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Verify sanitized export has required files/items and no banned content or oversized files."""
+    from quantlab.operations.runtime_export import verify_runtime_export
+
+    try:
+        res = verify_runtime_export(dir)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("runtime verify", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"runtime verify: ok={res['ok']} files={len(res['files'])} bytes={res['total_bytes']} banned_hits={res['n_banned_hits']} issues={res['issues']}")
+
+
+@runtime_app.command("summary")
+def runtime_summary_cmd(ctx: typer.Context, dir: Path = typer.Option(Path("docs/runtime"), "--dir"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Print the sanitized runtime summary."""
+    from quantlab.operations.runtime_export import summary_runtime_export
+
+    try:
+        res = summary_runtime_export(dir)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("runtime summary", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"runtime summary: available={res.get('available')} layer={res.get('layer')} health={res.get('health_overall')} trading_day={res.get('trading_day')}")
+
+
+@runtime_app.command("diff")
+def runtime_diff_cmd(
+    ctx: typer.Context,
+    left: Path = typer.Option(..., "--left"),
+    right: Path = typer.Option(..., "--right"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Diff two sanitized runtime export directories/files."""
+    from quantlab.operations.runtime_export import diff_runtime_exports
+
+    try:
+        res = diff_runtime_exports(left, right)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("runtime diff", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"runtime diff: identical={res['identical']} changed_items={res['n_item_changes']}")
+
+
 __all__ = ["app"]
 
 
