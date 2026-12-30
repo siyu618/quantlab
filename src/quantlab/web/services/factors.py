@@ -142,6 +142,13 @@ def _screen_primary_metric(metric: dict[str, Any] | None) -> dict[str, Any]:
     }
 
 
+CATEGORY_FAMILY = {
+    "liquidity": "Liquidity", "market_cap": "Size", "momentum_reversal": "Momentum",
+    "price": "Price", "price_volume": "Price-Volume", "risk": "Risk Filter",
+    "share_structure": "Share Structure", "technical": "Technical", "volatility": "Volatility", "volume": "Volume",
+}
+
+
 def _factor_row(fid: str, reg: dict[str, Any], bundle: dict[str, Any]) -> dict[str, Any]:
     metric = bundle["metrics"].get(fid)
     lib = bundle["library"].get(fid)
@@ -162,7 +169,7 @@ def _factor_row(fid: str, reg: dict[str, Any], bundle: dict[str, Any]) -> dict[s
         "name": reg.get("display_name") or reg.get("name") or fid,
         "display_name": reg.get("display_name") or reg.get("name"),
         "identifier": reg.get("name"),
-        "family": reg.get("category") or (metric or {}).get("family") or "Uncategorized",
+        "family": (metric or {}).get("family") or CATEGORY_FAMILY.get(str(reg.get("category") or ""), reg.get("category") or "Uncategorized"),
         "category": reg.get("category"),
         "expression": reg.get("formula"),
         "formula": reg.get("formula"),

@@ -103,9 +103,12 @@ def overview(ctx: Any) -> dict[str, Any]:
     runs = daily_runs(ctx, limit=5)
     logs = logs_list(ctx, limit=5)
     parity_data = parity(ctx)
+    health_sections = {}
+    for k, v in (health.get("sections") or {}).items():
+        health_sections[k] = v.get("state") if isinstance(v, dict) else v
     return envelope(ctx, {
         "available": True,
-        "health": {"overall_state": health.get("overall_state"), "sections": health.get("sections"), "run_state": health.get("run_state"), "code_version": health.get("code_version")},
+        "health": {"overall_state": health.get("overall_state"), "sections": health_sections, "run_state": health.get("run_state"), "code_version": health.get("code_version")},
         "daily_runs": {"recent": runs.get("items", []), "total": runs.get("total"), "latest": runs.get("latest")},
         "scheduler": {"installed": sched.get("installed"), "installed_state": sched.get("installed_state"), "heartbeat": sched.get("heartbeat"), "last_run": sched.get("last_run"), "next_plan": sched.get("next_plan"), "consecutive_failures": sched.get("consecutive_failures")},
         "backups": {"n_backups": backups.get("n_backups"), "latest": (backups.get("items") or [None])[0] if backups.get("items") else None},
@@ -706,10 +709,13 @@ def backup_list(ctx: Any) -> dict[str, Any]:
                 for kind, stats in ((manifest or {}).get("databases") or {}).items():
                     dbs[kind] = {"present": stats.get("present"), "integrity_check": stats.get("integrity_check"), "size_bytes": stats.get("size_bytes"), "table_counts": stats.get("table_counts")}
                 restored = _read_json(d / "restore_drill.json") if (d / "restore_drill.json").exists() else None
+                raw_created = (manifest or {}).get("created_at")
+                if isinstance(raw_created, str) and len(raw_created) == 16 and raw_created[8] == "T" and raw_created.endswith("Z"):
+                    raw_created = f"{raw_created[0:4]}-{raw_created[4:6]}-{raw_created[6:8]}T{raw_created[9:11]}:{raw_created[11:13]}:{raw_created[13:15]}Z"
                 items.append({
                     "backup_id": d.name,
                     "path_name": d.name,
-                    "created_at": (manifest or {}).get("created_at") or dt.datetime.fromtimestamp(d.stat().st_mtime, dt.UTC).isoformat().replace("+00:00", "Z"),
+                    "created_at": raw_created or dt.datetime.fromtimestamp(d.stat().st_mtime, dt.UTC).isoformat().replace("+00:00", "Z"),
                     "label": (manifest or {}).get("label"),
                     "data_version": (manifest or {}).get("data_version"),
                     "code_version": sanitize_deep((manifest or {}).get("code_version")),

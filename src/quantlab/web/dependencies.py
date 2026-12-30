@@ -14,7 +14,7 @@ def resolve_mode(request: Request) -> tuple[str, str]:
     mode = str(mode).strip().upper()
     if mode not in MODES:
         raise ValueError(f"invalid data mode {mode!r}; expected one of {MODES}")
-    window = request.headers.get("X-Replay-Window") or request.query_params.get("replay_window") or cfg.replay_window
+    window = request.headers.get("X-QuantLab-Replay-Window") or request.headers.get("X-Replay-Window") or request.query_params.get("replay_window") or cfg.replay_window
     window = str(window).strip().lower()
     if window not in REPLAY_WINDOWS:
         raise ValueError(f"invalid replay window {window!r}; expected one of {REPLAY_WINDOWS}")

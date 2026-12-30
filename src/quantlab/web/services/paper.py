@@ -938,7 +938,8 @@ def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = N
     try:
         with con:
             accs = [dict(a) for a in con.execute("SELECT account_id, strategy_id, account_type, status FROM accounts ORDER BY account_id").fetchall()]
-            target_account = account_id or (accs[0]["account_id"] if accs else None)
+            tradable_first = next((a["account_id"] for a in accs if a.get("account_type") == "PAPER"), None)
+            target_account = account_id or tradable_first or (accs[0]["account_id"] if accs else None)
             if target_account is None:
                 return envelope(ctx, {"available": True, "accounts": [], "latest": None, "items": [], "n_items": 0, "total": 0, "page": page_meta(0, limit, offset)}, source=SOURCE)
             rows = [dict(r) for r in con.execute(

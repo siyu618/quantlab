@@ -65,6 +65,9 @@ def envelope(ctx: Any, payload: dict[str, Any], *, source: str, as_of: str | Non
     out["source"] = source
     if as_of is not None:
         out["as_of"] = as_of
+    if getattr(ctx, "mode", None) == "DEMO":
+        out["synthetic_demo"] = True
+        out["demo_label"] = "SYNTHETIC DEMO DATA — not real market data, not forward evidence, not real fills"
     return out
 
 

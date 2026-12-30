@@ -1,15 +1,15 @@
 {
   "code_version": {
-    "code_version": "0.1.0+a7ec1c5c0814",
-    "git_commit": "a7ec1c5c081404a2295f36399c89db84c23a43c6",
+    "code_version": "0.1.0+3f04dc6444ca",
+    "git_commit": "3f04dc6444ca53fc7feab29b010d618593aabd75",
     "package_version": "0.1.0"
   },
-  "generated_at": "2026-12-30T03:23:39.750216Z",
+  "generated_at": "2026-12-30T06:40:23.792344Z",
   "metrics": {
     "consecutive_failures": 0,
     "consecutive_success_days": 0,
-    "db_size_bytes": 319176290,
-    "disk_free_bytes": 457514156032,
+    "db_size_bytes": 319290422,
+    "disk_free_bytes": 457299173376,
     "duplicate_orders": 0,
     "duplicate_trades": 0,
     "latest_backup": {
@@ -21,7 +21,7 @@
     "latest_trading_day": null,
     "long_suspended_holdings": 0,
     "missing_count": 5584,
-    "peak_memory_mb": 5099.94,
+    "peak_memory_mb": 4178.45,
     "prediction_latency_s": null,
     "reconciliation_anomalies": 0,
     "task_duration_s": 0.888,
@@ -44,7 +44,7 @@
     ],
     "blocked_accounts": [],
     "blocked_reason": null,
-    "code_version": "0.1.0+a7ec1c5c0814",
+    "code_version": "0.1.0+3f04dc6444ca",
     "completed_at": "2026-12-29T14:27:13.858018Z",
     "data_version": "dv_e724ee24c92f",
     "duration": 0.913,

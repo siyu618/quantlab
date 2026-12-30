@@ -17,23 +17,30 @@
       "BACKFILLED": 9,
       "TRUE_PROSPECTIVE": 9
     },
+    "evaluation_records": 9,
+    "failed": 0,
+    "insufficient_data": 9,
     "latest_signal_date": "2026-12-29",
+    "legacy_insufficient_data_evaluations": 9,
+    "missed": 0,
     "n_backfilled": 9,
-    "n_evaluations": 9,
+    "n_invalid": 0,
     "n_observations": 18,
     "n_true_prospective": 9,
-    "pending_lifecycle": 9,
+    "pending": 9,
     "prediction_latency_s": null,
     "proof_grade_counts": {
       "LEGACY_V1": 9,
       "LEGACY_V2": 9
-    }
+    },
+    "valid_realized_returns": 0,
+    "waiting_for_data": 0
   },
-  "generated_at": "2026-12-30T03:23:39.943654Z",
+  "generated_at": "2026-12-30T06:40:23.935842Z",
   "health_headline": {
     "code_version": {
-      "code_version": "0.1.0+a7ec1c5c0814",
-      "git_commit": "a7ec1c5c081404a2295f36399c89db84c23a43c6",
+      "code_version": "0.1.0+3f04dc6444ca",
+      "git_commit": "3f04dc6444ca53fc7feab29b010d618593aabd75",
       "package_version": "0.1.0"
     },
     "overall_state": "WAITING",
@@ -68,17 +75,29 @@
     "forward_backfilled": {
       "value": 9
     },
-    "forward_evaluations": {
+    "forward_evaluation_records": {
       "value": 9
     },
-    "forward_observations_total": {
+    "forward_failed": {
+      "value": 0
+    },
+    "forward_invalid": {
+      "value": 0
+    },
+    "forward_pending": {
+      "value": 9
+    },
+    "forward_predictions_total": {
       "value": 18
-    },
-    "forward_pending_lifecycle": {
-      "value": 9
     },
     "forward_true_prospective": {
       "value": 9
+    },
+    "forward_valid_realized_returns": {
+      "value": 0
+    },
+    "forward_waiting_for_data": {
+      "value": 0
     },
     "health_overall": {
       "value": "WAITING"
@@ -135,7 +154,7 @@
     ]
   },
   "layer_note": "real local paper-trading simulation state (not a broker, no real money)",
-  "n_summary_items": 22,
+  "n_summary_items": 26,
   "note": "field-allowlist export; no holdings, prediction tickers, target weights, raw bars, secrets, env vars, absolute paths or local database files",
   "scheduler_headline": {
     "gate_action": "SKIP_BEFORE_CLOSE",

@@ -15,21 +15,35 @@
     "reversal20_negative_control": 2,
     "theoretical_ew_market": 2
   },
+  "duplicate_conflicts": [],
   "earliest_target_date": "2026-12-29",
-  "generated_at": "2026-12-30T03:23:39.756635Z",
+  "evaluation_records": 9,
+  "failed": 0,
+  "generated_at": "2026-12-30T06:40:23.798284Z",
+  "insufficient_data": 9,
   "latest_signal_date": "2026-12-29",
   "latest_target_date": "2026-12-30",
   "layer": "FORWARD_PAPER",
+  "legacy_insufficient_data_evaluations": 9,
+  "lifecycle_counts": {
+    "INSUFFICIENT_DATA": 9,
+    "PENDING": 9
+  },
+  "missed": 0,
   "n_backfilled": 9,
   "n_evaluations": 9,
+  "n_invalid": 0,
   "n_observations": 18,
   "n_true_prospective": 9,
   "note": "historical replay / paper labels are never presented as true forward evidence",
+  "pending": 9,
   "pending_lifecycle": 9,
   "prediction_latency_s": null,
   "proof_grade_counts": {
     "LEGACY_V1": 9,
     "LEGACY_V2": 9
   },
-  "schema": "quantlab.runtime_forward_summary.v1"
+  "schema": "quantlab.runtime_forward_summary.v1",
+  "valid_realized_returns": 0,
+  "waiting_for_data": 0
 }

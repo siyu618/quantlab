@@ -149,8 +149,14 @@ def _build(ctx: Any, range_: str = "3M", account_ids: list[str] | None = None) -
     # latest values
     latest_dates = [d for d in dates if any(d in acc_map.get(aid, {}) for aid in tradable_ids)]
     latest_date = latest_dates[-1] if latest_dates else None
-    latest_equity = [acc_map[aid][latest_date]["total_equity"] for aid in tradable_ids if latest_date and latest_date in acc_map.get(aid, {}) and acc_map[aid][latest_date]["total_equity"] is not None]
-    total_assets = sum(latest_equity) if latest_equity else sum((a["total_equity_cny"] or 0.0) for a in tradable if a["status"] == "PENDING_START")
+    acct_by_id = {a["account_id"]: a for a in tradable}
+    total_assets = 0.0
+    for aid in tradable_ids:
+        if latest_date and latest_date in acc_map.get(aid, {}) and acc_map[aid][latest_date]["total_equity"] is not None:
+            total_assets += acc_map[aid][latest_date]["total_equity"] or 0.0
+        else:
+            # accounts with no NAV history yet contribute their current recorded equity (initial capital)
+            total_assets += acct_by_id[aid]["total_equity_cny"] or 0.0
     today_pnl_vals = [acc_map[aid][latest_date]["daily_pnl"] for aid in tradable_ids if latest_date and latest_date in acc_map.get(aid, {}) and acc_map[aid][latest_date]["daily_pnl"] is not None]
     today_pnl = sum(today_pnl_vals) if today_pnl_vals else None
     cum_returns = [a["cumulative_return"] for a in tradable if a.get("cumulative_return") is not None]

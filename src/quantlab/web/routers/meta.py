@@ -65,6 +65,17 @@ def meta_schemas(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
     return envelope(ctx, {"domains": DOMAIN_SCHEMAS, "null_semantics": NULL_SEMANTICS, "units": {"money": "CNY", "ratios": "decimal fraction (0.01 = 1%)", "dates": "YYYY-MM-DD", "timestamps": "UTC ISO-8601 Z", "market_timezone": "Asia/Shanghai"}}, source="quantlab.operations.webapi")
 
 
+@router.get("/meta/cache", response_model=Envelope)
+def meta_cache(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
+    return envelope(ctx, {
+        "stats": ctx.cache.snapshot_stats(),
+        "ttl_s": ctx.mode_ctx.config.cache_ttl_s,
+        "maxsize": ctx.cache.maxsize,
+        "key_dimensions": ["data_mode", "replay_window", "warehouse_data_version/data_signature", "paper_db_signature", "forward_db_signature", "artifact_signature", "endpoint", "query_params (time_range/filters/pagination)"],
+        "invalidation": "source DB/artifact signature (mtime/size incl. -wal/-shm) and data version are part of every cache key; writes to sources invalidate cached responses automatically",
+    }, source="in-process TTL cache")
+
+
 @router.get("/overview", response_model=OverviewResponse)
 def get_overview(
     range: str = Query("3M", pattern="^(1M|3M|6M|1Y|YTD|ALL)$"),
