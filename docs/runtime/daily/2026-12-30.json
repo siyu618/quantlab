@@ -1,16 +1,16 @@
 {
   "account_aggregate": {
     "latest_run": {
-      "status": "WAITING_FOR_DATA"
+      "status": "COMPLETED_WITH_WARNINGS"
     },
-    "paper_max_nav": 1.0,
-    "paper_mean_cumulative_return": 0.0,
-    "paper_mean_nav": 1.0,
-    "paper_min_nav": 1.0,
-    "risk_alerts_total": 0
+    "paper_max_nav": 1.005611,
+    "paper_mean_cumulative_return": -0.005462,
+    "paper_mean_nav": 0.994538,
+    "paper_min_nav": 0.983841,
+    "risk_alerts_total": 2
   },
   "daily_date": "2026-12-30",
-  "data_version": "dv_e724ee24c92f",
+  "data_version": "dv_5d0a2d11d41b",
   "forward_headline": {
     "available": true,
     "by_provenance": {
@@ -19,7 +19,7 @@
     },
     "evaluation_records": 9,
     "failed": 0,
-    "insufficient_data": 9,
+    "insufficient_data": 0,
     "latest_signal_date": "2026-12-29",
     "legacy_insufficient_data_evaluations": 9,
     "missed": 0,
@@ -36,41 +36,41 @@
     "valid_realized_returns": 0,
     "waiting_for_data": 0
   },
-  "generated_at": "2026-12-30T06:40:23.935842Z",
+  "generated_at": "2026-12-30T23:56:41.255528Z",
   "health_headline": {
     "code_version": {
-      "code_version": "0.1.0+3f04dc6444ca",
-      "git_commit": "3f04dc6444ca53fc7feab29b010d618593aabd75",
+      "code_version": "0.1.0+25c14d519c9a",
+      "git_commit": "25c14d519c9a67bcf286007fe9a338cf257af767",
       "package_version": "0.1.0"
     },
     "overall_state": "WAITING",
     "states": {
-      "account": "WAITING",
+      "account": "HEALTHY",
       "data": "WAITING",
       "forward": "HEALTHY",
-      "paper": "WAITING",
+      "paper": "HEALTHY",
       "scheduler": "WAITING"
     }
   },
   "items": {
     "backup_latest": {
       "value": {
-        "mtime": "2026-12-30T03:23:17.089420Z",
-        "name": "backup_20261230T032316Z_phase7_1_pre_real_run"
+        "mtime": "2026-12-30T23:56:28.693144Z",
+        "name": "backup_20261230T235628Z_after_1230_real_run"
       }
     },
     "daily_run_last_success": {
-      "value": "2026-12-29"
+      "value": "2026-12-30"
     },
     "daily_run_status": {
       "trading_date": "2026-12-30",
-      "value": "WAITING_FOR_DATA"
+      "value": "COMPLETED_WITH_WARNINGS"
     },
     "data_readiness": {
       "value": "WAITING_FOR_PROVIDER"
     },
     "data_version": {
-      "value": "dv_e724ee24c92f"
+      "value": "dv_5d0a2d11d41b"
     },
     "forward_backfilled": {
       "value": 9
@@ -103,13 +103,13 @@
       "value": "WAITING"
     },
     "latest_index_date": {
-      "value": "2026-12-29"
+      "value": "2026-12-30"
     },
     "latest_stock_date": {
-      "value": "2026-12-29"
+      "value": "2026-12-30"
     },
     "latest_trading_day": {
-      "value": null
+      "value": "2026-12-30"
     },
     "layer": {
       "value": "FORWARD_PAPER"
@@ -119,15 +119,15 @@
     },
     "paper_account_status_counts": {
       "value": {
-        "PENDING_START": 9
+        "ACTIVE": 9
       }
     },
     "paper_aggregate_nav": {
       "value": {
-        "max_nav": 1.0,
-        "mean_cumulative_return": 0.0,
-        "mean_nav": 1.0,
-        "min_nav": 1.0
+        "max_nav": 1.005611,
+        "mean_cumulative_return": -0.005462,
+        "mean_nav": 0.994538,
+        "min_nav": 0.983841
       }
     },
     "paper_benchmark_account_count": {

@@ -19,15 +19,16 @@
   "earliest_target_date": "2026-12-29",
   "evaluation_records": 9,
   "failed": 0,
-  "generated_at": "2026-12-30T06:40:23.798284Z",
-  "insufficient_data": 9,
+  "generated_at": "2026-12-30T23:56:41.117821Z",
+  "insufficient_data": 0,
   "latest_signal_date": "2026-12-29",
   "latest_target_date": "2026-12-30",
   "layer": "FORWARD_PAPER",
   "legacy_insufficient_data_evaluations": 9,
   "lifecycle_counts": {
-    "INSUFFICIENT_DATA": 9,
-    "PENDING": 9
+    "EVALUATED": 8,
+    "PARTIALLY_EVALUATED": 1,
+    "WAITING_FOR_EXIT": 9
   },
   "missed": 0,
   "n_backfilled": 9,
