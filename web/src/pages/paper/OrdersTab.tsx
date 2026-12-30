@@ -3,13 +3,15 @@ import { Filter, Search } from 'lucide-react';
 import { useApiQuery, useDebounced } from '../../api/hooks';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { Badge, Button, Drawer, EmptyState, ErrorState, InfoNote, Input, KeyValue, JsonBlock, Panel, Pagination, Select, StatusBadge } from '../../components/ui';
-import { useT } from '../../i18n';
+import { useI18n, useT } from '../../i18n';
 import { DASH, fmtDateTime, fmtInt, fmtMoney, fmtPct, fmtWeight } from '../../lib/format';
+import { localizeKnown } from '../../lib/localize';
 
 const ORDER_STATUSES = ['FILLED', 'PARTIALLY_FILLED', 'REJECTED', 'DEFERRED', 'CANCELLED'];
+const orderStatusLabel = (t: (k: string) => string, s: string) => t(`paper.orderStatus.${s}`) || s;
 
 export default function OrdersTab({ filters, update }: { filters: Record<string, string>; update: (p: Record<string, string | null>) => void }) {
-  const t = useT();
+  const { lang, t } = useI18n();
   const [qInput, setQInput] = useState(filters.q || '');
   const qDeb = useDebounced(qInput, 300);
   const [orderId, setOrderId] = useState<string | null>(null);
@@ -29,7 +31,7 @@ export default function OrdersTab({ filters, update }: { filters: Record<string,
     { key: 'remaining_quantity', header: t('paper.remaining'), align: 'right', cell: (r) => <span className="num">{fmtInt(r.remaining_quantity)}</span>, accessor: (r) => r.remaining_quantity },
     { key: 'average_fill_price_cny', header: t('paper.fillPrice'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.average_fill_price_cny)}</span>, accessor: (r) => r.average_fill_price_cny },
     { key: 'target_weight', header: t('paper.targetWeight'), align: 'right', cell: (r) => <span className="num">{fmtWeight(r.target_weight)}</span>, accessor: (r) => r.target_weight },
-    { key: 'status', header: t('common.status'), cell: (r) => <StatusBadge status={r.status} />, accessor: (r) => r.status },
+    { key: 'status', header: t('common.status'), width: 88, cell: (r) => <StatusBadge status={r.status} label={orderStatusLabel(t, r.status)} />, accessor: (r) => r.status },
     { key: 'reject_reason', header: t('paper.rejectReason'), cell: (r) => <span className="text-muted text-[11.5px] truncate max-w-[120px] inline-block" title={r.reject_reason || ''}>{r.reject_reason || DASH}</span>, accessor: (r) => r.reject_reason },
     { key: 'trading_date', header: t('common.date'), cell: (r) => <span className="mono">{r.trading_date || DASH}</span>, accessor: (r) => r.trading_date },
   ], [t]);
@@ -45,7 +47,7 @@ export default function OrdersTab({ filters, update }: { filters: Record<string,
           </Select>
           <Select className="!h-7 !text-[12px]" value={filters.status || ''} onChange={(e) => update({ status: e.target.value || null, offset: null })} aria-label={t('common.status')}>
             <option value="">{t('common.status')}: {t('common.all')}</option>
-            {ORDER_STATUSES.map((s) => <option key={s} value={s}>{t(`status.${s}`)} ({s})</option>)}
+            {ORDER_STATUSES.map((s) => <option key={s} value={s}>{orderStatusLabel(t, s)} ({s})</option>)}
           </Select>
           <Select className="!h-7 !text-[12px]" value={filters.side || ''} onChange={(e) => update({ side: e.target.value || null, offset: null })} aria-label={t('paper.side')}>
             <option value="">{t('paper.allSides')}</option>
@@ -60,7 +62,7 @@ export default function OrdersTab({ filters, update }: { filters: Record<string,
           <div className="flex items-center gap-1.5 flex-wrap">
             {Object.entries(data?.status_counts || {}).map(([s, n]) => (
               <button key={s} type="button" onClick={() => update({ status: filters.status === s ? null : s, offset: null })} className="cursor-pointer">
-                <StatusBadge status={s} label={`${t(`status.${s}`)} ${n}`} className={filters.status === s ? 'ring-1 ring-brand' : ''} />
+                <StatusBadge status={s} label={`${orderStatusLabel(t, s)} ${n}`} className={filters.status === s ? 'ring-1 ring-brand' : ''} />
               </button>
             ))}
           </div>
@@ -74,7 +76,7 @@ export default function OrdersTab({ filters, update }: { filters: Record<string,
           </>
         )}
       </Panel>
-      <InfoNote>{data?.note || t('common.readOnly')}</InfoNote>
+      <InfoNote>{data?.note ? localizeKnown(data.note, lang) : t('common.readOnly')}</InfoNote>
       <OrderDrawer orderId={orderId} onClose={() => setOrderId(null)} />
     </div>
   );
@@ -92,7 +94,7 @@ function OrderDrawer({ orderId, onClose }: { orderId: string | null; onClose: ()
       {data && order && (
         <div className="space-y-4">
           <div className="flex items-center gap-2 flex-wrap">
-            <StatusBadge status={order.status} />
+            <StatusBadge status={order.status} label={orderStatusLabel(t, order.status)} />
             <Badge variant={order.side === 'BUY' ? 'up' : 'down'}>{order.side === 'BUY' ? `${t('status.BUY')} BUY` : `${t('status.SELL')} SELL`}</Badge>
             <span className="text-[11.5px] text-muted">{t('paper.brokerModel')}: <span className="mono">{order.broker_model}</span></span>
           </div>
@@ -111,7 +113,7 @@ function OrderDrawer({ orderId, onClose }: { orderId: string | null; onClose: ()
             <KeyValue label={t('paper.fees')}>{fmtMoney(order.cost_cny)}</KeyValue>
             <KeyValue label={t('paper.rejectReason')}>{order.reject_reason || DASH}</KeyValue>
             <KeyValue label={t('paper.sourceSignal')}>{order.source_signal || DASH}</KeyValue>
-            <KeyValue label="Submitted">{fmtDateTime(order.submitted_at)}</KeyValue>
+            <KeyValue label={t('paper.submittedAt')}>{fmtDateTime(order.submitted_at)}</KeyValue>
           </div>
           {order.reject_reason && <InfoNote tone="warn">{t('paper.rejectReason')}: {order.reject_reason}</InfoNote>}
           {signal && (
@@ -159,7 +161,7 @@ function OrderDrawer({ orderId, onClose }: { orderId: string | null; onClose: ()
             )}
           </div>
           {order.meta && Object.keys(order.meta).length > 0 && (
-            <div><div className="section-label mb-1.5">Meta</div><JsonBlock value={order.meta} /></div>
+            <div><div className="section-label mb-1.5">{t('paper.meta')}</div><JsonBlock value={order.meta} /></div>
           )}
         </div>
       )}

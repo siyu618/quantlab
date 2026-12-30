@@ -1,16 +1,18 @@
-import { useMemo } from 'react';
+import { useMemo, useState } from 'react';
 import { useNavigate, useParams, Link } from 'react-router-dom';
 import { ArrowLeft, BarChart3, BookOpenText, ExternalLink, Info } from 'lucide-react';
 import { useApiQuery } from '../api/hooks';
 import LazyChart from '../charts/LazyChart';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Badge, Button, EmptyState, ErrorState, InfoNote, JsonBlock, KeyValue, LoadingPanel, Panel, StatusBadge } from '../components/ui';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
 import { baseAxis, baseTooltip, useChartTheme } from '../lib/chartTheme';
-import { DASH, fmtNum, fmtPct, fmtWeight, toneClass } from '../lib/format';
+import { DASH, fmtNum, fmtP, fmtPct, toneClass, quantileLabel } from '../lib/format';
+import { localizeKnown, localizeKnownList } from '../lib/localize';
 
 export default function FactorDetailPage() {
-  const t = useT();
+  const { lang, t } = useI18n();
+  const [quantileKey, setQuantileKey] = useState<string>('');
   const navigate = useNavigate();
   const { factorId = '' } = useParams();
   const theme = useChartTheme();
@@ -42,18 +44,24 @@ export default function FactorDetailPage() {
     };
   }, [data, theme]);
 
+  const quantileGroups: any[] = data?.sections?.quantile_returns?.groups || [];
+  const qSelected = quantileGroups.find((g) => g.key === quantileKey)
+    || quantileGroups.find((g) => g.n_groups === 10)
+    || quantileGroups[0];
+
   const quantileOption = useMemo(() => {
-    const q = data?.sections?.quantile_returns?.groups?.[0];
+    const q = qSelected;
     if (!q?.groups?.length) return null;
+    const labels = q.groups.map((g: any) => quantileLabel(g.group ?? g.label));
     return {
       animation: false,
-      grid: { left: 52, right: 12, top: 16, bottom: 24 },
+      grid: { left: 56, right: 12, top: 16, bottom: 24 },
       tooltip: { ...baseTooltip(theme), valueFormatter: (v: any) => (v == null ? DASH : fmtPct(v)) },
-      xAxis: { type: 'category', data: q.groups.map((g: any) => `Q${g.group}`), ...baseAxis(theme), splitLine: { show: false } },
+      xAxis: { type: 'category', data: labels, ...baseAxis(theme), splitLine: { show: false }, axisLabel: { ...baseAxis(theme).axisLabel, interval: 0 } },
       yAxis: { type: 'value', ...baseAxis(theme), axisLabel: { ...baseAxis(theme).axisLabel, formatter: (v: number) => `${(v * 100).toFixed(2)}%` } },
-      series: [{ type: 'bar', barMaxWidth: 26, data: q.groups.map((g: any) => ({ value: g.mean_forward_return, itemStyle: { color: (g.mean_forward_return ?? 0) >= 0 ? theme.up : theme.down } })) }],
+      series: [{ type: 'bar', barMaxWidth: 30, data: q.groups.map((g: any) => ({ value: g.mean_forward_return, itemStyle: { color: (g.mean_forward_return ?? 0) >= 0 ? theme.up : theme.down } })) }],
     };
-  }, [data, theme]);
+  }, [qSelected, theme]);
 
   const corrOption = useMemo(() => {
     const rows = (data?.sections?.correlation?.top_correlations || []).slice(0, 10);
@@ -82,29 +90,26 @@ export default function FactorDetailPage() {
       <PageHeader
         title={<span className="flex items-center gap-2 flex-wrap"><span className="mono">{f.factor_id}</span><span>{f.name}</span><Badge variant="neutral">{f.family}</Badge><span className="mono text-[11px] text-muted">{f.lifecycle}</span></span>}
         subtitle={f.description}
-        meta={<><span>{t('alpha.researchSource')}: <span className="mono text-ink">{f.research_source}</span></span><span>·</span><span>{t('alpha.research_data_version' in {} ? 'alpha.researchSource' : 'common.dataVersion')}: <span className="mono text-ink">{f.research_data_version || DASH}</span></span><span>·</span><span>{f.research_layer}</span></>}
+        meta={<><span>{t('alpha.researchSource')}: <span className="mono text-ink">{f.research_source}</span></span><span>·</span><span>{t('common.dataVersion')}: <span className="mono text-ink">{f.research_data_version || DASH}</span></span><span>·</span><span>{f.research_layer}</span></>}
         actions={<Button onClick={() => navigate('/alpha-library')}><ArrowLeft size={13} /> {t('alpha.backToList')}</Button>}
       />
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
         {sec(t('alpha.sectionDefinition'), <Info size={14} />, (
           <div className="space-y-3">
-            <div className="mono text-[12px] bg-surface2 border border-border rounded px-2.5 py-2 break-words">{f.formula || DASH}</div>
+            <div className="text-[12px] text-muted">{f.description || DASH}</div>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
               <KeyValue label={t('alpha.direction')}>{f.direction || DASH}</KeyValue>
               <KeyValue label={t('alpha.frequency')}>{f.frequency || DASH}</KeyValue>
               <KeyValue label={t('alpha.lookback')}>{f.lookback ?? DASH}</KeyValue>
               <KeyValue label={t('alpha.minObs')}>{f.min_observations ?? DASH}</KeyValue>
-              <KeyValue label={t('research.version')} mono>{f.version || DASH}</KeyValue>
-              <KeyValue label={t('alpha.implHash')} mono>{f.implementation_hash || DASH}</KeyValue>
               <KeyValue label={t('alpha.dataAvailability')}>{f.data_availability || DASH}</KeyValue>
-              <KeyValue label={t('alpha.parameters')} mono>{JSON.stringify(f.parameters || {})}</KeyValue>
               <KeyValue label={t('alpha.rationale')} className="col-span-2 md:col-span-3">{f.rationale || DASH}</KeyValue>
             </div>
           </div>
         ))}
         {sec(t('alpha.sectionPaper'), <BookOpenText size={14} />, (
           <div className="space-y-2">
-            <div className="text-[12px] text-muted">{s.source_paper?.note}</div>
+            <div className="text-[12px] text-muted">{localizeKnown(s.source_paper?.note, lang)}</div>
             <div className="flex flex-wrap gap-1.5">
               {(s.source_paper?.paper_ids || []).map((pid: string) => (
                 <Link key={pid} to={`/papers/${pid}`} className="badge badge-blue mono">{pid} <ExternalLink size={10} /></Link>
@@ -115,20 +120,18 @@ export default function FactorDetailPage() {
           </div>
         ))}
         {sec(t('alpha.sectionDeps'), <Info size={14} />, (
-          <div className="grid grid-cols-2 gap-2.5">
-            <KeyValue label="Required fields">{Array.isArray(f.required_fields) ? f.required_fields.join(', ') : DASH}</KeyValue>
-            <KeyValue label={t('alpha.lookback')}>{f.lookback ?? DASH}</KeyValue>
-            <KeyValue label={t('alpha.minObs')}>{f.min_observations ?? DASH}</KeyValue>
-            <KeyValue label={t('alpha.dataAvailability')}>{f.data_availability || DASH}</KeyValue>
+          <div className="grid grid-cols-1 gap-2.5">
+            <KeyValue label={t('alpha.requiredFields')}>{Array.isArray(f.required_fields) ? f.required_fields.join(', ') : DASH}</KeyValue>
           </div>
         ))}
         {sec(t('alpha.sectionExpression'), <Info size={14} />, (
           <div className="space-y-2">
             <div className="section-label">{t('alpha.formula')}</div>
-            <div className="mono text-[12px] bg-surface2 border border-border rounded px-2.5 py-2 break-words">{f.formula || DASH}</div>
-            <div className="grid grid-cols-2 gap-2.5">
+            <div className="mono text-[12px] bg-surface2 border border-border rounded px-2.5 py-2 break-words whitespace-pre-wrap">{f.formula || DASH}</div>
+            <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
               <KeyValue label={t('alpha.implHash')} mono>{f.implementation_hash || DASH}</KeyValue>
-              <KeyValue label="Parameters" mono>{JSON.stringify(f.parameters || {})}</KeyValue>
+              <KeyValue label={t('alpha.parameters')} mono>{JSON.stringify(f.parameters || {})}</KeyValue>
+              <KeyValue label={t('research.version')} mono>{f.version || DASH}</KeyValue>
             </div>
           </div>
         ))}
@@ -136,8 +139,8 @@ export default function FactorDetailPage() {
           <div className="space-y-2 text-[12px]">
             <div className="flex items-center gap-2"><StatusBadge status={f.quality_gate?.screening_status === 'valid' ? 'PASS' : f.quality_gate?.screening_status === 'invalid' ? 'FAIL' : f.quality_gate?.screening_status === 'warning' ? 'WARNING' : 'UNKNOWN'} label={`screening: ${f.quality_gate?.screening_status || 'N/A'}`} /><Badge variant="neutral" className="mono">data {s.research_history?.screening_data_version || DASH}</Badge></div>
             <div className="text-muted">{s.research_history?.layer}</div>
-            <div className="text-muted">{t('alpha.screening_factors' in {} ? 'alpha.families' : 'alpha.family')}: {s.research_history?.screening_factors ?? DASH} · registered: {s.research_history?.screening_factors ?? DASH}</div>
-            {(s.research_history?.notes || []).map((n: string, i: number) => <div key={i} className="text-[11.5px] text-muted">• {n}</div>)}
+            <div className="text-muted">{t('alpha.registered')}: {s.research_history?.screening_factors ?? DASH}</div>
+            {localizeKnownList(s.research_history?.notes, lang).map((n: string, i: number) => <div key={i} className="text-[11.5px] text-muted">• {n}</div>)}
           </div>
         ))}
         {sec(t('alpha.sectionIc'), <BarChart3 size={14} />, (
@@ -146,28 +149,40 @@ export default function FactorDetailPage() {
               <KeyValue label={t('alpha.rankIc')}>{fmtNum(f.rank_ic, 4)}</KeyValue>
               <KeyValue label={t('alpha.icir')}>{fmtNum(f.icir, 3)}</KeyValue>
               <KeyValue label={t('alpha.hacT')}>{fmtNum(f.hac_t, 2)}</KeyValue>
-              <KeyValue label={t('alpha.hacP')}>{fmtNum(f.hac_p, 6)}</KeyValue>
-              <KeyValue label={t('alpha.qValue')}>{fmtNum(f.q_value_bh, 6)}</KeyValue>
+              <KeyValue label={t('alpha.hacP')}>{fmtP(f.hac_p)}</KeyValue>
+              <KeyValue label={t('alpha.qValue')}>{fmtP(f.q_value_bh)}</KeyValue>
             </div>
             {icOption ? <LazyChart option={icOption} height={180} ariaLabel="yearly rank ic" /> : <EmptyState title={t('common.noData')} />}
-            <div className="text-[11px] text-muted">{s.ic_series?.granularity} · {s.ic_series?.monthly_granularity_note}</div>
+            <div className="text-[11px] text-muted">{s.ic_series?.granularity === 'yearly' ? t('alpha.granularityYearly') : s.ic_series?.granularity} · {localizeKnown(s.ic_series?.monthly_granularity_note, lang)}</div>
             {monthlyOption && <LazyChart option={monthlyOption} height={170} ariaLabel="monthly rank ic" />}
           </div>
         ))}
         {sec(t('alpha.sectionRolling'), <BarChart3 size={14} />, (
-          <EmptyState title={t('common.notAvailable')} hint={s.rolling_ic?.reason} />
+          <EmptyState title={t('common.notAvailable')} hint={localizeKnown(s.rolling_ic?.reason, lang) || ''} />
         ))}
         {sec(t('alpha.sectionQuantile'), <BarChart3 size={14} />, (
           <div className="space-y-2">
-            {quantileOption ? <LazyChart option={quantileOption} height={190} ariaLabel="quantile returns" /> : <EmptyState title={t('common.notAvailable')} hint={s.quantile_returns?.note} />}
-            {s.quantile_returns?.groups?.length > 0 ? (
+            {quantileGroups.length > 1 && (
+              <div className="flex items-center gap-1.5 flex-wrap text-[11.5px] text-muted">
+                <span>{t('alpha.quantileToggle')}:</span>
+                {quantileGroups.map((g) => (
+                  <button key={g.key || g.n_groups} type="button" onClick={() => setQuantileKey(g.key)} className={`badge ${qSelected?.key === g.key ? 'badge-blue' : 'badge-neutral'} mono cursor-pointer`}>
+                    {g.n_groups || g.groups?.length} {lang === 'zh' ? '组' : 'groups'}
+                  </button>
+                ))}
+                <span className="ml-1">{t('alpha.quantileSelected')}: {qSelected?.n_groups || qSelected?.groups?.length || DASH}</span>
+              </div>
+            )}
+            {quantileOption ? <LazyChart option={quantileOption} height={200} ariaLabel="quantile returns" /> : <EmptyState title={t('common.notAvailable')} hint={localizeKnown(s.quantile_returns?.note, lang) || ''} />}
+            {qSelected?.groups?.length > 0 ? (
               <table className="table-dense w-full">
-                <thead><tr><th>Group</th><th className="text-right">Mean fwd return</th><th className="text-right">Win rate</th><th className="text-right">Turnover</th></tr></thead>
-                <tbody>{s.quantile_returns.groups.flatMap((q: any) => q.groups || []).slice(0, 10).map((g: any, i: number) => (
-                  <tr key={i}><td className="mono">Q{g.group}</td><td className={`num ${toneClass(g.mean_forward_return)}`}>{fmtPct(g.mean_forward_return)}</td><td className="num">{fmtPct(g.win_rate, 1, false)}</td><td className="num">{fmtNum(g.turnover, 2)}</td></tr>
+                <thead><tr><th>{t('alpha.groupCol')}</th><th className="text-right">{t('alpha.meanFwdReturnCol')}</th><th className="text-right">{t('alpha.winRate')}</th><th className="text-right">{t('alpha.turnoverCol')}</th></tr></thead>
+                <tbody>{qSelected.groups.map((g: any, i: number) => (
+                  <tr key={i}><td className="mono">{quantileLabel(g.group ?? g.label)}</td><td className={`num ${toneClass(g.mean_forward_return)}`}>{fmtPct(g.mean_forward_return)}</td><td className="num">{fmtPct(g.win_rate, 1, false)}</td><td className="num">{fmtNum(g.turnover, 2)}</td></tr>
                 ))}</tbody>
               </table>
-            ) : <div className="text-[11.5px] text-muted">{s.quantile_returns?.note}</div>}
+            ) : <div className="text-[11.5px] text-muted">{localizeKnown(s.quantile_returns?.note, lang)}</div>}
+            <div className="text-[11px] text-muted">{localizeKnown(s.quantile_returns?.note, lang)}</div>
           </div>
         ))}
         {sec(t('alpha.sectionMono'), <Info size={14} />, (
@@ -179,7 +194,7 @@ export default function FactorDetailPage() {
         ))}
         {sec(t('alpha.sectionStyle'), <Info size={14} />, (
           <div className="space-y-2">
-            <div className="text-[11.5px] text-muted">{s.style_exposure?.note}</div>
+            <div className="text-[11.5px] text-muted">{localizeKnown(s.style_exposure?.note, lang)}</div>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-2">
               {Object.entries(s.style_exposure?.style_rank_corr || {}).map(([k, v]) => (
                 <KeyValue key={k} label={k}><span className={`mono ${toneClass(v)}`}>{fmtNum(v, 3)}</span></KeyValue>
@@ -191,16 +206,16 @@ export default function FactorDetailPage() {
         {sec(t('alpha.sectionCost'), <Info size={14} />, (
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
             <KeyValue label={t('alpha.costBps')}>{fmtNum(s.cost_sensitivity?.estimated_roundtrip_cost_bps, 1)}</KeyValue>
-            <KeyValue label="Top decile turnover (weekly)">{fmtNum(s.cost_sensitivity?.top_decile_turnover_weekly, 3)}</KeyValue>
-            <KeyValue label="Bottom decile turnover">{fmtNum(s.cost_sensitivity?.bottom_decile_turnover_weekly, 3)}</KeyValue>
-            <KeyValue label="Annualized cost drag">{fmtNum(s.cost_sensitivity?.annualized_cost_drag, 3)}</KeyValue>
-            <div className="text-[11px] text-muted col-span-2 md:col-span-4">{s.cost_sensitivity?.note}</div>
+            <KeyValue label={t('alpha.topDecileTurnover')}>{fmtNum(s.cost_sensitivity?.top_decile_turnover_weekly, 3)}</KeyValue>
+            <KeyValue label={t('alpha.bottomDecileTurnover')}>{fmtNum(s.cost_sensitivity?.bottom_decile_turnover_weekly, 3)}</KeyValue>
+            <KeyValue label={t('alpha.annualizedCostDrag')}>{fmtNum(s.cost_sensitivity?.annualized_cost_drag, 3)}</KeyValue>
+            <div className="text-[11px] text-muted col-span-2 md:col-span-4">{localizeKnown(s.cost_sensitivity?.note, lang)}</div>
           </div>
         ))}
         {sec(t('alpha.sectionCorr'), <BarChart3 size={14} />, (
           <div className="space-y-2">
             {corrOption ? <LazyChart option={corrOption} height={210} ariaLabel="factor correlations" /> : <EmptyState title={t('common.noData')} />}
-            <div className="text-[11px] text-muted">{s.correlation?.note}</div>
+            <div className="text-[11px] text-muted">{localizeKnown(s.correlation?.note, lang)}</div>
             <div className="flex flex-wrap gap-1.5">{(s.correlation?.high_corr_pairs || []).slice(0, 8).map((p: any, i: number) => <Badge key={i} variant="neutral" className="mono">{JSON.stringify(p)}</Badge>)}</div>
           </div>
         ))}
@@ -208,25 +223,25 @@ export default function FactorDetailPage() {
           <div className="space-y-2">
             <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
               <KeyValue label={t('alpha.incrementalIc')}>{fmtNum(s.independent_predictive?.incremental_ic_approx, 5)}</KeyValue>
-              <KeyValue label={t('alpha.qValue')}>{fmtNum(s.independent_predictive?.q_value_bh_5d, 6)}</KeyValue>
+              <KeyValue label={t('alpha.qValue')}>{fmtP(s.independent_predictive?.q_value_bh_5d)}</KeyValue>
               <KeyValue label={t('alpha.hacT')}>{fmtNum(s.independent_predictive?.hac_t, 2)}</KeyValue>
-              <KeyValue label="Same formula/window group">{(s.independent_predictive?.same_formula_window_group || []).join(', ') || DASH}</KeyValue>
+              <KeyValue label={t('alpha.sameFormulaGroup')}>{(s.independent_predictive?.same_formula_window_group || []).join(', ') || DASH}</KeyValue>
             </div>
-            <div className="text-[11.5px] text-muted">{s.independent_predictive?.note}</div>
+            <div className="text-[11.5px] text-muted">{localizeKnown(s.independent_predictive?.note, lang)}</div>
           </div>
         ))}
         {sec(t('alpha.sectionForward'), <Info size={14} />, (
           <div className="space-y-2">
-            <div className="flex items-center gap-2"><StatusBadge status={s.forward_validation?.status || 'NOT_VALIDATED'} /><span className="mono text-[11px] text-muted">true_prospective: {s.forward_validation?.true_prospective_records ?? 0}</span></div>
-            <div className="text-[12px] text-muted">{s.forward_validation?.note}</div>
+            <div className="flex items-center gap-2"><StatusBadge status={s.forward_validation?.status || 'NOT_VALIDATED'} /><span className="mono text-[11px] text-muted">{t('alpha.trueProspective')}: {s.forward_validation?.true_prospective_records ?? 0}</span></div>
+            <div className="text-[12px] text-muted">{localizeKnown(s.forward_validation?.note, lang)}</div>
             <Button size="sm" onClick={() => navigate('/forward')}>{t('nav.forward')}</Button>
           </div>
         ))}
         {sec(t('alpha.sectionLimits'), <Info size={14} />, (
           <div className="space-y-2">
-            <div className="flex flex-wrap gap-1">{(s.limitations?.notes || []).map((n: string, i: number) => <div key={i} className="text-[11.5px] text-muted w-full">• {n}</div>)}</div>
-            {(s.limitations?.reasons || []).length > 0 && <KeyValue label="Reasons">{JSON.stringify(s.limitations.reasons)}</KeyValue>}
-            {(s.limitations?.barred_reasons || []).length > 0 && <InfoNote tone="danger">{JSON.stringify(s.limitations.barred_reasons)}</InfoNote>}
+            <div className="flex flex-wrap gap-1">{localizeKnownList(s.limitations?.notes, lang).map((n: string, i: number) => <div key={i} className="text-[11.5px] text-muted w-full">• {n}</div>)}</div>
+            {(s.limitations?.reasons || []).length > 0 && <KeyValue label={t('alpha.reasons')}>{typeof s.limitations.reasons[0] === 'string' ? localizeKnownList(s.limitations.reasons, lang).join('；') : JSON.stringify(s.limitations.reasons)}</KeyValue>}
+            {(s.limitations?.barred_reasons || []).length > 0 && <InfoNote tone="danger">{t('alpha.barredReasons')}: {s.limitations.barred_reasons.join('；')}</InfoNote>}
             {s.limitations?.bias_checks && <div className="flex flex-wrap gap-1.5">{Object.entries(s.limitations.bias_checks).map(([k, v]) => <Badge key={k} variant={v === 'FAIL' ? 'danger' : v === 'WARNING' ? 'warn' : 'ok'} className="mono">{k}: {String(v)}</Badge>)}</div>}
           </div>
         ))}
@@ -242,7 +257,12 @@ export default function FactorDetailPage() {
         ))}
       </div>
       <div className="mt-3.5">
-        <Panel title="Raw screening metrics (exploratory)"><JsonBlock value={data.metrics || {}} maxHeight={220} /></Panel>
+        <Panel title={t('alpha.rawMetrics')}>
+          <details>
+            <summary className="cursor-pointer text-[12px] text-muted hover:text-ink">{t('alpha.rawMetrics')}</summary>
+            <div className="mt-2"><JsonBlock value={data.metrics || {}} maxHeight={220} /></div>
+          </details>
+        </Panel>
       </div>
     </PageBody>
   );

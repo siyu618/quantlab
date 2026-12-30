@@ -64,8 +64,13 @@ def _load_runs(ctx: Any) -> dict[str, Any]:
         known = {str(r["run_id"]) for r in out["runs"]}
         bdir = ctx.artifacts_dir / "backtests"
         if bdir.exists():
+            base_r = bdir.resolve()
             for d in sorted(bdir.iterdir()):
                 if not d.is_dir() or d.name in known or d.name.startswith("backtests_pre_fix"):
+                    continue
+                try:
+                    d.resolve().relative_to(base_r)
+                except (OSError, ValueError):
                     continue
                 mp = d / "metrics.json"
                 cp = d / "config.json"
@@ -131,14 +136,46 @@ def _metrics_summary(metrics: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _safe_backtest_dir(ctx: Any, run_id: str) -> Path | None:
+    """Resolve ``artifacts/backtests/<run_id>`` and require containment under ``artifacts/backtests``."""
+    if not run_id or any(ch in run_id for ch in ("/", "\\", "..", "\x00")):
+        return None
+    try:
+        base = (ctx.artifacts_dir / "backtests").resolve()
+        cand = (base / run_id).resolve()
+        cand.relative_to(base)
+    except (OSError, ValueError):
+        return None
+    return cand
+
+
+def _contained_file(base: Path | None, *parts: str) -> Path | None:
+    if base is None:
+        return None
+    try:
+        base_r = base.resolve()
+        cand = (base_r / Path(*parts)).resolve()
+        cand.relative_to(base_r)
+    except (OSError, ValueError):
+        return None
+    return cand
+
+
 def _run_row(raw: dict[str, Any], ctx: Any) -> dict[str, Any]:
     cfg = _safe_dict(raw.get("config_json"))
     metrics = _safe_dict(raw.get("metrics_json"))
     run_id = str(raw.get("run_id"))
     adir = Path(str(raw.get("artifacts_dir") or ""))
-    artifact_dir = ctx.artifacts_dir / "backtests" / run_id
-    # never trust an absolute path in the DB; only look under our artifacts dir
-    target = artifact_dir if artifact_dir.exists() else (adir if adir.exists() and ctx.artifacts_dir in adir.parents else None)
+    artifact_dir = _safe_backtest_dir(ctx, run_id)
+    # never trust an absolute path in the DB; only look under our artifacts dir (resolved containment)
+    adir_ok = False
+    if adir.exists():
+        try:
+            adir.resolve().relative_to(ctx.artifacts_dir.resolve())
+            adir_ok = True
+        except (OSError, ValueError):
+            adir_ok = False
+    target = artifact_dir if artifact_dir is not None and artifact_dir.exists() else (adir if adir_ok else None)
     present = []
     if isinstance(raw.get("_artifacts"), list):
         present = sanitize_deep(raw.get("_artifacts"))
@@ -284,7 +321,10 @@ def _nav_series(ctx: Any, run_id: str, max_points: int = 300) -> dict[str, Any]:
     if ctx.mode == "DEMO":
         from quantlab.web.services import demo
         return demo.demo_experiment_nav(run_id)
-    p = ctx.artifacts_dir / "backtests" / run_id / "nav.parquet"
+    base_dir = _safe_backtest_dir(ctx, run_id)
+    p = _contained_file(base_dir, "nav.parquet")
+    if p is None:
+        return {"available": False, "points": [], "reason": "invalid run id / path outside backtests dir"}
     if not p.exists():
         return {"available": False, "points": [], "reason": "nav.parquet not present"}
     try:
@@ -325,17 +365,17 @@ def get_experiment(ctx: Any, run_id: str) -> dict[str, Any] | None:
         return None
     raw = next((r for r in _load_runs(ctx).get("runs", []) if str(r.get("run_id")) == run_id), None)
     metrics_full = _safe_dict((raw or {}).get("metrics_json"))
-    artifact_dir = ctx.artifacts_dir / "backtests" / run_id
+    artifact_dir = _safe_backtest_dir(ctx, run_id)
     data_quality = None
-    dq_path = artifact_dir / "data_quality.json"
-    if dq_path.exists():
+    dq_path = _contained_file(artifact_dir, "data_quality.json")
+    if dq_path is not None and dq_path.exists():
         try:
             data_quality = sanitize_deep(json.loads(dq_path.read_text(encoding="utf-8")))
         except Exception:  # noqa: BLE001
             data_quality = None
     summary_md = None
-    sp = artifact_dir / "summary.md"
-    if sp.exists():
+    sp = _contained_file(artifact_dir, "summary.md")
+    if sp is not None and sp.exists():
         try:
             summary_md = sanitize_text(sp.read_text(encoding="utf-8"), max_len=12000)
         except Exception:  # noqa: BLE001

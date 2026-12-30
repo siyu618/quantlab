@@ -89,6 +89,9 @@ html.dark[data-color-convention='green_up'] {
   }
   .kpi-value {
     @apply text-[22px] leading-7 font-semibold tracking-tight num text-left font-mono;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .btn {
     @apply inline-flex items-center gap-1.5 rounded-md border border-border bg-surface px-2.5 h-8 text-[12.5px] font-medium text-ink hover:bg-surface2 disabled:opacity-50 disabled:pointer-events-none transition-colors whitespace-nowrap;
@@ -135,4 +138,14 @@ html.dark[data-color-convention='green_up'] {
   .kv-label { @apply text-[11.5px] text-muted; }
   .kv-value { @apply text-[12.5px] text-ink; }
   .skeleton { @apply animate-pulse bg-surface2 rounded; }
+}
+
+@media (max-width: 1600px) {
+  .kpi-value { font-size: 15.5px; line-height: 1.45rem; }
+}
+@media (max-width: 1400px) {
+  .kpi-value { font-size: 14px; line-height: 1.35rem; }
+}
+@media (max-width: 1320px) {
+  .kpi-value { font-size: 19px; line-height: 1.6rem; }
 }

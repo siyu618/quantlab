@@ -78,7 +78,12 @@ def _evaluation_map(evals: list[dict[str, Any]]) -> dict[str, list[dict[str, Any
 
 
 def _last_eval_state(o: dict[str, Any], evs: list[dict[str, Any]], attempt: dict[str, Any] | None) -> tuple[str | None, float | None, str | None, str | None]:
-    """Return (state, realized_return, evaluated_at, status_detail)."""
+    """Return (state, realized_return, evaluated_at, status_detail).
+
+    Falls back to the observation ``lifecycle_status`` when no evaluation attempt
+    or legacy evaluation row exists yet (so pending/waiting/failed/insufficient
+    observations report a consistent state instead of null).
+    """
     if attempt is not None and attempt.get("lifecycle_state"):
         state = str(attempt.get("lifecycle_state"))
         rv = clean_number(attempt.get("realized_return"))
@@ -88,7 +93,8 @@ def _last_eval_state(o: dict[str, Any], evs: list[dict[str, Any]], attempt: dict
         state = str(e.get("status") or "UNKNOWN")
         rv = clean_number(e.get("realized_return"))
         return state, rv, e.get("evaluated_at"), None
-    return None, None, None, None
+    ls = o.get("lifecycle_status")
+    return (str(ls) if ls else None), None, None, None
 
 
 def _observation_row(o: dict[str, Any], evs: list[dict[str, Any]], attempt: dict[str, Any] | None, conf: dict[str, Any] | None, events: list[dict[str, Any]], *, detail: bool = False) -> dict[str, Any]:

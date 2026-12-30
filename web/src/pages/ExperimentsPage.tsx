@@ -6,13 +6,21 @@ import LazyChart from '../charts/LazyChart';
 import { DataTable, type DataColumn } from '../components/DataTable';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Badge, Button, EmptyState, ErrorState, InfoNote, Input, JsonBlock, KeyValue, LoadingPanel, Panel, Pagination, Select, StatusBadge } from '../components/ui';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
 import { useUrlParams } from '../hooks/useUrlState';
 import { baseAxis, baseTooltip, useChartTheme } from '../lib/chartTheme';
-import { DASH, fmtDateTime, fmtNav, fmtNum, fmtPct, toneClass } from '../lib/format';
+import { DASH, fmtDateTime, fmtInt, fmtNav, fmtNum, fmtPct, fmtPctAbs, shortRunId, toneClass } from '../lib/format';
+import { localizeKnown } from '../lib/localize';
+
+function formatMetricValue(key: string, v: unknown): string {
+  if (typeof v !== 'number' || !Number.isFinite(v)) return DASH;
+  if (/count|trades|days|n_|orders|holdings/i.test(key) || (Number.isInteger(v) && Math.abs(v) >= 1000)) return fmtInt(v);
+  if (/turnover/i.test(key)) return fmtNum(v, 4);
+  return fmtNum(v, 4);
+}
 
 export default function ExperimentsPage() {
-  const t = useT();
+  const { lang, t } = useI18n();
   const navigate = useNavigate();
   const [params, update] = useUrlParams(['q', 'layer', 'strategy', 'data_version', 'offset']);
   const [qInput, setQInput] = useState(params.q || '');
@@ -26,14 +34,14 @@ export default function ExperimentsPage() {
   const toggle = (id: string) => setSelected((cur) => cur.includes(id) ? cur.filter((x) => x !== id) : cur.length >= 6 ? cur : [...cur, id]);
   const cols = useMemo<DataColumn<any>[]>(() => [
     { key: 'select', header: '', width: 30, sortable: false, cell: (r) => <input type="checkbox" checked={selected.includes(r.run_id)} onChange={() => toggle(r.run_id)} onClick={(e) => e.stopPropagation()} aria-label={`select ${r.run_id}`} /> },
-    { key: 'run_id', header: t('experiments.runId'), cell: (r) => <span className="mono link block truncate max-w-[210px]" title={r.run_id}>{r.run_id}</span>, accessor: (r) => r.run_id, width: 220 },
+    { key: 'run_id', header: t('experiments.runId'), cell: (r) => <span className="mono link block truncate max-w-[206px]" title={r.run_id}>{shortRunId(r.run_id, 22, 10)}</span>, accessor: (r) => r.run_id, width: 216 },
     { key: 'layer', header: t('experiments.layer'), cell: (r) => <Badge variant={r.layer === 'HISTORICAL_VALIDATION' ? 'warn' : 'neutral'} className="mono text-[10px] whitespace-nowrap">{r.layer === 'HISTORICAL_VALIDATION' ? t('experiments.layerHistoricalValidation') : t('experiments.layerHistoricalExploratory')}</Badge>, accessor: (r) => r.layer, width: 88 },
     { key: 'strategy', header: t('experiments.strategy'), cell: (r) => <span className="block truncate max-w-[140px]" title={r.strategy || ''}>{r.strategy || DASH}{r.top_n ? ` · top${r.top_n}` : ''}</span>, accessor: (r) => r.strategy, width: 150 },
     { key: 'window', header: t('experiments.window'), cell: (r) => <span className="mono text-[10.5px] whitespace-nowrap">{r.start_date || DASH} → {r.end_date || DASH}</span>, accessor: (r) => `${r.start_date}-${r.end_date}`, width: 176 },
     { key: 'data_version', header: t('experiments.dataVersion'), cell: (r) => <span className="mono text-[10.5px] text-muted whitespace-nowrap">{r.data_version || DASH}</span>, accessor: (r) => r.data_version, width: 112 },
     { key: 'cum', header: t('experiments.cumReturn'), align: 'right', cell: (r) => <span className={`num ${toneClass(r.metrics?.cumulative_return)}`}>{fmtPct(r.metrics?.cumulative_return)}</span>, accessor: (r) => r.metrics?.cumulative_return, width: 86 },
     { key: 'sharpe', header: t('experiments.sharpe'), align: 'right', cell: (r) => <span className="num">{fmtNum(r.metrics?.sharpe, 2)}</span>, accessor: (r) => r.metrics?.sharpe, width: 58 },
-    { key: 'mdd', header: t('experiments.maxDrawdown'), align: 'right', cell: (r) => <span className="num text-muted">{fmtPct(r.metrics?.max_drawdown)}</span>, accessor: (r) => r.metrics?.max_drawdown, width: 88 },
+    { key: 'mdd', header: t('experiments.maxDrawdown'), align: 'right', cell: (r) => <span className="num text-muted">{fmtPctAbs(r.metrics?.max_drawdown)}</span>, accessor: (r) => r.metrics?.max_drawdown, width: 88 },
     { key: 'turnover', header: t('experiments.turnover'), align: 'right', cell: (r) => <span className="num">{fmtNum(r.metrics?.turnover, 1)}</span>, accessor: (r) => r.metrics?.turnover, width: 64 },
     { key: 'trades', header: t('experiments.trades'), align: 'right', cell: (r) => <span className="num">{r.metrics?.trade_count ?? DASH}</span>, accessor: (r) => r.metrics?.trade_count, width: 64 },
     { key: 'artifacts', header: t('experiments.nArtifacts'), align: 'right', cell: (r) => <span className="num">{r.n_artifacts ?? 0}</span>, accessor: (r) => r.n_artifacts, width: 60 },
@@ -41,9 +49,9 @@ export default function ExperimentsPage() {
 
   const layerCards = [
     { key: 'historical_exploratory', label: t('experiments.layerHistoricalExploratory'), count: counts.historical_exploratory, icon: History, desc: t('experiments.historicalOnly'), onClick: () => update({ layer: 'HISTORICAL_EXPLORATORY', offset: null }) },
-    { key: 'historical_validation', label: t('experiments.layerHistoricalValidation'), count: counts.historical_validation, icon: ShieldCheck, desc: 'Reference/reproduction runs; still historical, never forward evidence.', onClick: () => update({ layer: 'HISTORICAL_VALIDATION', offset: null }) },
-    { key: 'real_forward', label: t('experiments.layerRealForward'), count: DASH, icon: ArrowUpRight, desc: groups.real_forward?.description || t('experiments.groupRealForwardDesc'), onClick: () => navigate('/forward') },
-    { key: 'simulated_accounts', label: t('experiments.layerSimulatedAccounts'), count: DASH, icon: Wallet, desc: groups.simulated_accounts?.description || t('experiments.groupSimulatedDesc'), onClick: () => navigate('/paper?tab=accounts&mode=HISTORICAL_REPLAY') },
+    { key: 'historical_validation', label: t('experiments.layerHistoricalValidation'), count: counts.historical_validation, icon: ShieldCheck, desc: t('experiments.layerValidationDesc'), onClick: () => update({ layer: 'HISTORICAL_VALIDATION', offset: null }) },
+    { key: 'real_forward', label: t('experiments.layerRealForward'), count: DASH, icon: ArrowUpRight, desc: lang === 'zh' ? t('experiments.groupRealForwardDesc') : (groups.real_forward?.description || t('experiments.groupRealForwardDesc')), onClick: () => navigate('/forward') },
+    { key: 'simulated_accounts', label: t('experiments.layerSimulatedAccounts'), count: DASH, icon: Wallet, desc: lang === 'zh' ? t('experiments.groupSimulatedDesc') : (groups.simulated_accounts?.description || t('experiments.groupSimulatedDesc')), onClick: () => navigate('/paper?tab=accounts&mode=HISTORICAL_REPLAY') },
   ];
   return (
     <PageBody>
@@ -93,13 +101,13 @@ export default function ExperimentsPage() {
           </>
         )}
       </Panel>
-      <div className="mt-3"><InfoNote>{data?.note} · {t('experiments.historicalOnly')}</InfoNote></div>
+      <div className="mt-3"><InfoNote>{localizeKnown(data?.note, lang)} · {t('experiments.historicalOnly')}</InfoNote></div>
     </PageBody>
   );
 }
 
 export function ExperimentComparePage() {
-  const t = useT();
+  const { lang, t } = useI18n();
   const navigate = useNavigate();
   const theme = useChartTheme();
   const sp = new URLSearchParams(window.location.search);
@@ -109,9 +117,11 @@ export function ExperimentComparePage() {
     if (!data?.nav) return null;
     const series: any[] = [];
     const runs = data.ids || [];
+    const colorOrder = [0, 3, 2, 4, 5, 7, 8, 9];
     runs.forEach((rid: string, i: number) => {
       const pts = data.nav?.[rid]?.points || [];
-      if (pts.length) series.push({ name: rid, type: 'line', showSymbol: false, data: pts.map((p: any) => p.nav), lineStyle: { width: 1.6, color: theme.palette[i % theme.palette.length] }, itemStyle: { color: theme.palette[i % theme.palette.length] } });
+      const color = theme.palette[colorOrder[i % colorOrder.length]];
+      if (pts.length) series.push({ name: shortRunId(rid, 24, 8), type: 'line', showSymbol: false, data: pts.map((p: any) => p.nav), lineStyle: { width: 1.8, color }, itemStyle: { color } });
     });
     if (!series.length) return null;
     const first = runs[0];
@@ -146,12 +156,12 @@ export function ExperimentComparePage() {
         actions={<Button onClick={() => navigate('/experiments')}>{t('common.back')}</Button>}
       />
       <div className="space-y-3.5">
-        {(data?.warnings || []).length > 0 && <InfoNote tone="warn"><div className="font-semibold mb-0.5">{t('experiments.warnings')}</div>{data.warnings.map((w: string) => <div key={w}>• {w}</div>)}</InfoNote>}
+        {(data?.warnings || []).length > 0 && <InfoNote tone="warn"><div className="font-semibold mb-0.5">{t('experiments.warnings')}</div>{data.warnings.map((w: string) => <div key={w}>• {localizeKnown(w, lang)}</div>)}</InfoNote>}
         {navOption ? <Panel title={t('experiments.navCompare')} subtitle={data?.nav?.[ids[0]]?.normalization}><LazyChart option={navOption} height={300} /></Panel> : <Panel title={t('experiments.navCompare')}><EmptyState title={t('common.noData')} /></Panel>}
         <Panel title={t('experiments.definitionDiff')} noPadding>
           <div className="overflow-auto">
             <table className="table-dense w-full">
-              <thead><tr><th>{t('alpha.metric')}</th>{runs.map((r: any) => <th key={r.run_id} className="text-right mono">{r.run_id}</th>)}</tr></thead>
+              <thead><tr><th>{t('alpha.metric')}</th>{runs.map((r: any) => <th key={r.run_id} className="text-right mono" title={r.run_id}>{shortRunId(r.run_id, 22, 8)}</th>)}</tr></thead>
               <tbody>
                 <tr><td className="text-muted">{t('experiments.layer')}</td>{runs.map((r: any) => <td key={r.run_id} className="num"><Badge variant={r.layer === 'HISTORICAL_VALIDATION' ? 'warn' : 'neutral'}>{r.layer}</Badge></td>)}</tr>
                 <tr><td className="text-muted">{t('experiments.window')}</td>{runs.map((r: any) => <td key={r.run_id} className="num mono text-[11px]">{r.start_date} → {r.end_date}</td>)}</tr>
@@ -165,10 +175,10 @@ export function ExperimentComparePage() {
         <Panel title={t('experiments.metricDiff')} noPadding>
           <div className="overflow-auto">
             <table className="table-dense w-full">
-              <thead><tr><th>{t('alpha.metric')}</th>{runs.map((r: any) => <th key={r.run_id} className="text-right mono">{r.run_id}</th>)}</tr></thead>
+              <thead><tr><th>{t('alpha.metric')}</th>{runs.map((r: any) => <th key={r.run_id} className="text-right mono" title={r.run_id}>{shortRunId(r.run_id, 22, 8)}</th>)}</tr></thead>
               <tbody>
                 {(data?.metric_diff || []).map((m: any) => (
-                  <tr key={m.metric}><td className="text-muted mono">{m.metric}</td>{runs.map((r: any) => <td key={r.run_id} className={`num mono ${toneClass(m.values?.[r.run_id])}`}>{typeof m.values?.[r.run_id] === 'number' ? fmtNum(m.values[r.run_id], 4) : DASH}</td>)}</tr>
+                  <tr key={m.metric}><td className="text-muted mono">{m.metric}</td>{runs.map((r: any) => <td key={r.run_id} className={`num mono ${toneClass(typeof m.values?.[r.run_id] === 'number' ? m.values[r.run_id] : null)}`}>{formatMetricValue(m.metric, m.values?.[r.run_id])}</td>)}</tr>
                 ))}
               </tbody>
             </table>
@@ -176,12 +186,12 @@ export function ExperimentComparePage() {
         </Panel>
         <Panel title={t('experiments.paramDiff')} noPadding>
           {(data?.parameter_diff || []).length === 0 ? <EmptyState title={t('common.noData')} /> : (
-            <div className="overflow-auto max-h-[320px]">
+            <div className="overflow-auto">
               <table className="table-dense w-full">
-                <thead><tr><th>Parameter</th>{runs.map((r: any) => <th key={r.run_id} className="text-right mono">{r.run_id}</th>)}</tr></thead>
+                <thead><tr><th>{t('alpha.parameters')}</th>{runs.map((r: any) => <th key={r.run_id} className="text-right mono">{r.run_id}</th>)}</tr></thead>
                 <tbody>
                   {data.parameter_diff.map((p: any) => (
-                    <tr key={p.key}><td className="mono">{p.key}</td>{runs.map((r: any) => <td key={r.run_id} className="num mono text-[11px]">{JSON.stringify(p.values?.[r.run_id])}</td>)}</tr>
+                    <tr key={p.key}><td className="mono">{p.key}</td>{runs.map((r: any) => <td key={r.run_id} className="num mono text-[11px]">{p.values?.[r.run_id] === null || p.values?.[r.run_id] === undefined ? DASH : typeof p.values?.[r.run_id] === 'object' ? JSON.stringify(p.values[r.run_id]) : String(p.values[r.run_id])}</td>)}</tr>
                   ))}
                 </tbody>
               </table>
@@ -191,7 +201,7 @@ export function ExperimentComparePage() {
         <Panel title={t('experiments.artifactList')} noPadding>
           <div className="overflow-auto">
             <table className="table-dense w-full">
-              <thead><tr><th>{t('alpha.metric')}</th>{runs.map((r: any) => <th key={r.run_id}>{r.run_id}</th>)}</tr></thead>
+              <thead><tr><th>{t('alpha.metric')}</th>{runs.map((r: any) => <th key={r.run_id} title={r.run_id}>{shortRunId(r.run_id, 22, 8)}</th>)}</tr></thead>
               <tbody>
                 {['metrics.json', 'config.json', 'nav.parquet', 'orders.parquet', 'trades.parquet', 'summary.md', 'report.html', 'data_quality.json'].map((fn) => (
                   <tr key={fn}><td className="mono text-[11px]">{fn}</td>
@@ -205,14 +215,14 @@ export function ExperimentComparePage() {
             </table>
           </div>
         </Panel>
-        <InfoNote>{data?.note}</InfoNote>
+        <InfoNote>{localizeKnown(data?.note, lang)}</InfoNote>
       </div>
     </PageBody>
   );
 }
 
 export function ExperimentDetailPage() {
-  const t = useT();
+  const { lang, t } = useI18n();
   const navigate = useNavigate();
   const theme = useChartTheme();
   const runId = window.location.pathname.split('/').filter(Boolean).pop() || '';
@@ -231,9 +241,9 @@ export function ExperimentDetailPage() {
       yAxis: { type: 'value', scale: true, ...baseAxis(theme) },
       dataZoom: [{ type: 'inside' }, { type: 'slider', height: 12, bottom: 2, textStyle: { color: theme.text, fontSize: 10 } }],
       series: [
-        { name: 'NAV', type: 'line', showSymbol: false, data: pts.map((p: any) => p.nav), lineStyle: { width: 2, color: theme.brand }, itemStyle: { color: theme.brand } },
-        { name: 'EW benchmark', type: 'line', showSymbol: false, data: pts.map((p: any) => p.benchmark_ew_nav), lineStyle: { width: 1.3, type: 'dashed', color: theme.palette[4] }, itemStyle: { color: theme.palette[4] } },
-        { name: 'Index benchmark', type: 'line', showSymbol: false, data: pts.map((p: any) => p.benchmark_index_nav), lineStyle: { width: 1.3, type: 'dashed', color: theme.palette[5] }, itemStyle: { color: theme.palette[5] } },
+        { name: t('experiments.navSeries'), type: 'line', showSymbol: false, data: pts.map((p: any) => p.nav), lineStyle: { width: 2, color: theme.brand }, itemStyle: { color: theme.brand } },
+        { name: t('experiments.ewBenchmark'), type: 'line', showSymbol: false, data: pts.map((p: any) => p.benchmark_ew_nav), lineStyle: { width: 1.3, type: 'dashed', color: theme.palette[4] }, itemStyle: { color: theme.palette[4] } },
+        { name: t('experiments.indexBenchmark'), type: 'line', showSymbol: false, data: pts.map((p: any) => p.benchmark_index_nav), lineStyle: { width: 1.3, type: 'dashed', color: theme.palette[5] }, itemStyle: { color: theme.palette[5] } },
       ],
     };
   }, [nav, theme]);
@@ -246,16 +256,16 @@ export function ExperimentDetailPage() {
     <PageBody>
       <PageHeader
         title={<span className="flex items-center gap-2 flex-wrap"><span className="mono">{e.run_id}</span><Badge variant={e.layer === 'HISTORICAL_VALIDATION' ? 'warn' : 'neutral'}>{e.layer}</Badge><Badge variant="neutral">{e.strategy || DASH}{e.top_n ? ` · top${e.top_n}` : ''}</Badge></span>}
-        subtitle={`${e.start_date || DASH} → ${e.end_date || DASH} · ${t('experiments.dataVersion')} ${e.data_version || DASH} · ${e.layer_note || ''}`}
+        subtitle={`${e.start_date || DASH} → ${e.end_date || DASH} · ${t('experiments.dataVersion')} ${e.data_version || DASH} · ${localizeKnown(e.layer_note, lang) || ''}`}
         actions={<Button onClick={() => navigate('/experiments')}>{t('common.back')}</Button>}
       />
       <div className="space-y-3.5">
         {e.layer === 'HISTORICAL_EXPLORATORY' && <InfoNote tone="muted">{t('experiments.historicalOnly')}</InfoNote>}
-        <section className="panel grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 divide-x divide-y xl:divide-y-0 divide-border">
+        <section className="panel grid grid-cols-2 md:grid-cols-4 min-[1321px]:grid-cols-8 divide-x divide-y min-[1321px]:divide-y-0 divide-border">
           <KeyValue label={t('experiments.cumReturn')} className="p-3"><span className={`num text-[16px] font-semibold ${toneClass(m.cumulative_return)}`}>{fmtPct(m.cumulative_return)}</span></KeyValue>
           <KeyValue label={t('experiments.annualReturn')} className="p-3"><span className={`mono text-[13px] ${toneClass(m.annualized_return)}`}>{fmtPct(m.annualized_return)}</span></KeyValue>
           <KeyValue label={t('experiments.sharpe')} className="p-3"><span className="mono">{fmtNum(m.sharpe, 2)}</span></KeyValue>
-          <KeyValue label={t('experiments.maxDrawdown')} className="p-3"><span className="mono">{fmtPct(m.max_drawdown)}</span></KeyValue>
+          <KeyValue label={t('experiments.maxDrawdown')} className="p-3"><span className="mono">{fmtPctAbs(m.max_drawdown)}</span></KeyValue>
           <KeyValue label={t('common.nav')} className="p-3"><span className="mono">{fmtNum(m.final_nav, 4)}</span></KeyValue>
           <KeyValue label={t('experiments.turnover')} className="p-3"><span className="mono">{fmtNum(m.turnover, 1)}</span></KeyValue>
           <KeyValue label={t('experiments.trades')} className="p-3"><span className="mono">{m.trade_count ?? DASH}</span></KeyValue>
@@ -268,17 +278,17 @@ export function ExperimentDetailPage() {
           <Panel title={t('experiments.fullMetrics')}>
             <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
               {Object.entries(full.strategy || {}).map(([k, v]) => (
-                <KeyValue key={k} label={k}><span className="mono text-[11.5px]">{typeof v === 'number' ? fmtNum(v, 4) : typeof v === 'object' && v !== null ? JSON.stringify(v).slice(0, 60) : String(v ?? DASH)}</span></KeyValue>
+                <KeyValue key={k} label={k}><span className="mono text-[11.5px] break-all">{typeof v === 'number' ? formatMetricValue(k, v) : typeof v === 'object' && v !== null ? JSON.stringify(v).slice(0, 90) : (v === null || v === undefined ? DASH : String(v))}</span></KeyValue>
               ))}
             </div>
           </Panel>
           <div className="space-y-3.5">
-            <Panel title="Benchmark & comparison">
+            <Panel title={t('experiments.benchmarkComparison')}>
               <JsonBlock value={{ benchmark_metrics: full.benchmark_metrics, comparison: full.comparison }} maxHeight={240} />
             </Panel>
             <Panel title={t('experiments.artifacts')} noPadding>
               <table className="table-dense w-full">
-                <thead><tr><th>File</th><th className="text-right">{t('operations.size')}</th></tr></thead>
+                <thead><tr><th>{t('experiments.fileCol')}</th><th className="text-right">{t('operations.size')}</th></tr></thead>
                 <tbody>{(e.artifacts || []).map((a: any) => <tr key={a.name}><td className="mono">{a.name}</td><td className="num">{a.size_bytes ? `${Math.round(a.size_bytes / 1024)} KB` : DASH}</td></tr>)}</tbody>
               </table>
             </Panel>
@@ -289,11 +299,11 @@ export function ExperimentDetailPage() {
           <Panel title={t('experiments.dataQuality')}>{data.data_quality ? <JsonBlock value={data.data_quality} maxHeight={320} /> : <EmptyState title={t('common.noData')} />}</Panel>
         </div>
         {data.summary_markdown && <Panel title={t('experiments.summaryMd')}><pre className="whitespace-pre-wrap text-[11.5px] leading-5 text-muted font-sans">{data.summary_markdown}</pre></Panel>}
-        <Panel title="Hashes & lineage"><div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-          <KeyValue label="Config hash" mono>{e.config_hash || DASH}</KeyValue>
-          <KeyValue label="Input hash" mono>{e.input_hash || DASH}</KeyValue>
-          <KeyValue label="Created" mono>{fmtDateTime(e.created_at)}</KeyValue>
-          <KeyValue label="Artifacts available">{String(e.artifacts_available)}</KeyValue>
+        <Panel title={t('experiments.hashesLineage')}><div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+          <KeyValue label={t('experiments.configHash')} mono>{e.config_hash || DASH}</KeyValue>
+          <KeyValue label={t('experiments.inputHash')} mono>{e.input_hash || DASH}</KeyValue>
+          <KeyValue label={t('experiments.createdAt')} mono>{fmtDateTime(e.created_at)}</KeyValue>
+          <KeyValue label={t('experiments.artifactsAvailable')}>{String(e.artifacts_available)}</KeyValue>
         </div></Panel>
       </div>
     </PageBody>

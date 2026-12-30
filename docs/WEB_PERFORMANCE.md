@@ -1,8 +1,8 @@
 # Web Performance — Measured Results
 
 All numbers below are real measurements against the running read-only server
-(`uv run quantlab --data-dir /Users/zhiyutian/quantlab/data --artifacts-dir
-/Users/zhiyutian/quantlab/artifacts web --port 8787`) on 2026-12-30, using real
+(`uv run quantlab --data-dir $HOME/quantlab/data --artifacts-dir
+$HOME/quantlab/artifacts web --port 8787`) on 2026-12-30, using real
 production read-only artifacts and real headless Google Chrome (Playwright). No
 numbers are estimated or synthetic.
 
@@ -190,8 +190,8 @@ meeting the < 2 s target. Cold `operations_overview` (4.16 s) and `data_center`
 
 ```bash
 # 1. fresh server
-uv run quantlab --data-dir /Users/zhiyutian/quantlab/data \
-  --artifacts-dir /Users/zhiyutian/quantlab/artifacts web --port 8787 &
+uv run quantlab --data-dir $HOME/quantlab/data \
+  --artifacts-dir $HOME/quantlab/artifacts web --port 8787 &
 
 # 2. API benchmark (fresh server state = cold first call)
 NO_PROXY=127.0.0.1,localhost uv run python scripts/benchmark_phase8_web.py \

@@ -2,6 +2,50 @@
 
 Status: **COMPLETE** (2026-12-30). Latest entry at top.
 
+## Round 3 — independent technical + visual review fixes (2026-12-30)
+
+- **DONE** Independent technical review of `5278b22` (P0=0, P1=2, P2=14) — all fixed:
+  backup verification is hash-only from web health/overviews/backups
+  (`verify_backup(verify_sqlite=False)`, `verification_mode=hash_only_manifest`;
+  WAL-aware `_ro_connect`; file/sidecar mtime invariance tests + real integration);
+  positions CSV UTF-8 BOM + formula-injection guard + 10k cap headers; self-hosted
+  CSP-safe `/api/docs` + `/api/redoc` redirect; i18n missing keys/dead branches +
+  used-key parity test; RUNTIME_EXPORT 26 items; corrected 2026-12-29 daily run
+  `COMPLETED`; URL persistence for Forward/AccountDetail/Operations logs;
+  `QUANTLAB_WEB_DEV_ORIGINS` env CORS; mode-scoped logs; eval-state lifecycle
+  fallback; bars `available_range` vs `filtered_range`; mode-aware 404 unknown API;
+  absolute path sanitization; paper/backtest path containment; Settings preview
+  colours; gallery all 39 embedded; quantile `quantile` field → `Q1..Q10` mapping
+  (10 bars, toggle), Chinese factor-search ranking; pending risk/attribution null
+  semantics with tests.
+- **DONE** Independent visual review of `5278b22` (P0=0, P1=9, P2=19) — all fixed:
+  CSV export real download (no 422, BOM verified in Playwright) + inline
+  errors/truncation; pending accounts show `—` (risk/attribution, no placeholder
+  zeros, unsigned drawdowns, `-¥0.00` normalized); KPI typography/responsive
+  collapse (no overlap/truncation at 1440/1280/1920); Papers/Research Studies/
+  Parity regression/Trades/Accounts/Experiments table density and clipping fixes;
+  Factor quantile 10 bars/Q1..Q10; pervasive zh localization (Risk/Attribution/
+  Scheduler/Parity/Backups/Data Center/Health/Forward/Factor notes, canonical codes
+  kept) via i18n + `lib/localize.ts`; 19 P2 polish items incl. heatmap NaN fix,
+  compare colors/formatting, command-palette zh ranking, replay range hint, mobile
+  overflow fixes, papers detail layout.
+- **VERIFIED** Round-3 screenshots: all **39** regenerated (`overflowX=0`, no errors)
+  and all 39 embedded in `PHASE8_GALLERY.md`; final scans zh 51 routes / en+dark
+  51×2 / responsive 51×3 viewports show no global overflow, no KPI overlap/
+  truncation, no console errors on functional pages (remaining long English strings
+  are source data titles/text or one demo synthetic note).
+- **VERIFIED** Frontend: typecheck clean, lint 0 errors (69 warnings), Vitest
+  **31 passed** (7 files), build OK, Playwright **13/13 passed** (adds CSV download,
+  URL persistence, local docs, Settings preview).
+- **VERIFIED** Backend: ruff clean; full pytest **564 collected → 562 passed, 2
+  skipped**; real production integration passes with `QUANTLAB_PHASE8_REAL_ROOT`
+  (run statuses, forward eval fallback, mode-filtered logs, backup dir invariants);
+  production DB SHA-256 unchanged; production backup files/sidecars unchanged by
+  post-fix health/backup calls.
+- **NOTE** Pre-fix build had touched a production backup `-shm` mtime via `/health`
+  (technical review finding); fixed to hash-only verification and covered by
+  regression + real tests. No production data/artifacts were modified by this task.
+
 ## Final status
 
 - **DONE** Runtime-export forward counting fix (`src/quantlab/operations/runtime_export.py`):
@@ -20,18 +64,21 @@ Status: **COMPLETE** (2026-12-30). Latest entry at top.
   Query/Table + ECharts (lazy) + KaTeX + Lucide; complete zh/en; light/dark/system;
   red-up/green-down switch; 18 routes; command palette; skeleton/empty/error/retry;
   URL-persisted filters/tabs/detail IDs; CSV export; responsive topbar/sidebar.
-- **DONE** Frontend tests: Vitest/RTL 24 passed; typecheck clean; ESLint 0 errors
-  (67 warnings); production build served by FastAPI.
-- **DONE** Backend tests: pytest full suite 554 passed / 2 skipped (556 collected;
+- **DONE** Frontend tests: Vitest/RTL **31 passed** (7 files); typecheck clean;
+  ESLint 0 errors (69 warnings); production build served by FastAPI.
+- **DONE** Backend tests: pytest full suite **562 passed / 2 skipped** (564 collected;
   baseline 541 passed + 1 skipped); real-gated integration test passes with
   `QUANTLAB_PHASE8_REAL_ROOT` (1 passed); ruff clean.
-- **DONE** Playwright E2E: 9/9 passed (real Chrome; navigation, mode switch,
+- **DONE** Playwright E2E: **13/13 passed** (real Chrome; navigation, mode switch,
   command palette search, account/strategy detail, factor search/detail/compare,
   research drawers, KaTeX paper, experiments compare, loading/error/retry/empty,
-  theme/language/convention).
-- **DONE** Visual QA two rounds (real Chrome): 13 pages × 1440/1920/1280 + dark +
-  en + mobile 390 + replay 60d/250d + demo + empty/error states; 26 issues fixed;
-  final overflow scan 0; 39 sanitized screenshots under `docs/screenshots/phase8/`.
+  theme/language/convention, CSV download, URL persistence, local docs, Settings
+  preview).
+- **DONE** Visual QA three rounds (real Chrome; round 3 after independent
+  technical/visual reviews): 13+ pages × 1440/1920/1280 + dark + en + mobile 390 +
+  replay 60d/250d + demo + empty/error states; final scans 51 routes × viewports
+  no overflow/KPI issues; 39 sanitized screenshots regenerated and all embedded
+  under `docs/PHASE8_GALLERY.md`.
 - **DONE** Performance measured (real HTTP + real Chrome): warm API P95 max
   90.72 ms (<300 ms target), complex aggregate P95 max 48.58 ms (<2 s), homepage
   ready 1.41 s cold / ~0.60 s warm (<2 s target); cold slow paths disclosed

@@ -6,10 +6,11 @@ import LazyChart from '../charts/LazyChart';
 import { DataTable, type DataColumn } from '../components/DataTable';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Badge, Button, Drawer, EmptyState, ErrorState, InfoNote, Input, JsonBlock, KeyValue, LoadingPanel, Panel, Pagination, Select, StatusBadge, Tabs } from '../components/ui';
-import { useT } from '../i18n';
+import { useI18n, useT } from '../i18n';
 import { useUrlParams } from '../hooks/useUrlState';
 import { baseAxis, baseTooltip, useChartTheme } from '../lib/chartTheme';
 import { DASH, fmtNum, toneClass, fmtPct, fmtRatio } from '../lib/format';
+import { localizeKnown, localizeKnownList } from '../lib/localize';
 
 export default function AlphaLibraryPage() {
   const t = useT();
@@ -30,7 +31,7 @@ export default function AlphaLibraryPage() {
 }
 
 function FactorsTab({ filters, update }: { filters: Record<string, string>; update: (p: Record<string, string | null>) => void }) {
-  const t = useT();
+  const { lang, t } = useI18n();
   const navigate = useNavigate();
   const [qInput, setQInput] = useState(filters.q || '');
   const qDeb = useDebounced(qInput, 250);
@@ -106,7 +107,7 @@ function FactorsTab({ filters, update }: { filters: Record<string, string>; upda
           </>
         )}
       </Panel>
-      <InfoNote>{data?.summary?.n_registered ?? DASH} registered factors · {data?.summary?.n_with_research_metrics ?? DASH} with 2016–2025 screening metrics · {data?.summary?.n_with_detail ?? DASH} with detailed library · {t('alpha.forwardPerf')}: {t('alpha.notForwardValidated')} · {(data?.notes || []).join(' ')}</InfoNote>
+      <InfoNote>{t('alpha.factorSummary', { registered: data?.summary?.n_registered ?? DASH, metrics: data?.summary?.n_with_research_metrics ?? DASH, detail: data?.summary?.n_with_detail ?? DASH, notValidated: t('alpha.notForwardValidated') })} · {localizeKnownList(data?.notes, lang).join(' ')}</InfoNote>
     </div>
   );
 }
@@ -128,8 +129,8 @@ function AlphasTab({ filters, update }: { filters: Record<string, string>; updat
     { key: 'rank_ic', header: t('alpha.rankIc'), align: 'right', cell: (r) => <span className={`num ${toneClass(r.rank_ic)}`}>{fmtNum(r.rank_ic, 4)}</span>, accessor: (r) => r.rank_ic },
     { key: 'icir', header: t('alpha.icir'), align: 'right', cell: (r) => <span className="num">{fmtNum(r.icir, 3)}</span>, accessor: (r) => r.icir },
     { key: 'hac_t', header: t('alpha.hacT'), align: 'right', cell: (r) => <span className="num">{fmtNum(r.hac_t, 2)}</span>, accessor: (r) => r.hac_t },
-    { key: 'sharpe', header: 'Sharpe', align: 'right', cell: (r) => <span className="num">{fmtNum(r.sharpe, 2)}</span>, accessor: (r) => r.sharpe },
-    { key: 'annual_return', header: 'Ann. return', align: 'right', cell: (r) => <span className={`num ${toneClass(r.annual_return)}`}>{fmtPct(r.annual_return)}</span>, accessor: (r) => r.annual_return },
+    { key: 'sharpe', header: t('alpha.sharpe'), align: 'right', cell: (r) => <span className="num">{fmtNum(r.sharpe, 2)}</span>, accessor: (r) => r.sharpe },
+    { key: 'annual_return', header: t('alpha.annualReturn'), align: 'right', cell: (r) => <span className={`num ${toneClass(r.annual_return)}`}>{fmtPct(r.annual_return)}</span>, accessor: (r) => r.annual_return },
     { key: 'max_drawdown', header: t('common.maxDrawdown'), align: 'right', cell: (r) => <span className="num text-muted">{fmtPct(r.max_drawdown)}</span>, accessor: (r) => r.max_drawdown },
     { key: 'forward', header: t('alpha.forwardPerf'), cell: (r) => <Badge variant="neutral">{r.forward_validation?.status || 'NOT_VALIDATED'} · {r.forward_validation?.true_prospective_count ?? 0}</Badge>, accessor: (r) => r.forward_validation?.status },
   ], [t]);
@@ -170,14 +171,14 @@ function AlphasTab({ filters, update }: { filters: Record<string, string>; updat
               <KeyValue label={t('alpha.alphaId')} mono>{item.alpha_id}</KeyValue>
               <KeyValue label={t('research.version')} mono>{item.version}</KeyValue>
               <KeyValue label={t('alpha.primary')}>{item.primary_metric_status}</KeyValue>
-              <KeyValue label="Primary signal id" mono>{item.primary_signal_id || DASH}</KeyValue>
-              <KeyValue label="Primary metric" mono>{item.primary_metric_selection?.primary_metric || DASH}</KeyValue>
-              <KeyValue label="Primary horizon">{item.primary_metric_selection?.primary_horizon ?? DASH}</KeyValue>
+              <KeyValue label={t('alpha.primarySignalId')} mono>{item.primary_signal_id || DASH}</KeyValue>
+              <KeyValue label={t('alpha.primaryMetric')} mono>{item.primary_metric_selection?.primary_metric || DASH}</KeyValue>
+              <KeyValue label={t('alpha.primaryHorizon')}>{item.primary_metric_selection?.primary_horizon ?? DASH}</KeyValue>
               <KeyValue label={t('alpha.rankIc')}>{fmtNum(item.rank_ic, 4)}</KeyValue>
               <KeyValue label={t('alpha.icir')}>{fmtNum(item.icir, 3)}</KeyValue>
               <KeyValue label={t('alpha.hacT')}>{fmtNum(item.hac_t, 2)}</KeyValue>
-              <KeyValue label="Annual return">{fmtPct(item.annual_return)}</KeyValue>
-              <KeyValue label="Sharpe">{fmtNum(item.sharpe, 2)}</KeyValue>
+              <KeyValue label={t('alpha.annualReturn')}>{fmtPct(item.annual_return)}</KeyValue>
+              <KeyValue label={t('alpha.sharpe')}>{fmtNum(item.sharpe, 2)}</KeyValue>
               <KeyValue label={t('common.maxDrawdown')}>{fmtPct(item.max_drawdown)}</KeyValue>
               <KeyValue label={t('alpha.expression')} className="col-span-2 md:col-span-3" mono>{item.factor_expression || DASH}</KeyValue>
               <KeyValue label={t('alpha.rationale')} className="col-span-2 md:col-span-3">{item.economic_rationale || DASH}</KeyValue>
@@ -185,7 +186,7 @@ function AlphasTab({ filters, update }: { filters: Record<string, string>; updat
               <KeyValue label={t('alpha.qualityGate')} className="col-span-2 md:col-span-3">{JSON.stringify(item.quality_gate)}</KeyValue>
               <KeyValue label={t('alpha.forwardPerf')} className="col-span-2 md:col-span-3">{JSON.stringify(item.forward_validation)}</KeyValue>
             </div>
-            {item.events?.length > 0 && <div><div className="section-label mb-1">Events</div>{item.events.map((e: any, i: number) => <div key={i} className="text-[11.5px] flex gap-2 py-0.5"><span className="mono text-muted">{e.ts}</span><span className="mono">{e.event}</span><span className="text-muted">{e.from_status} → {e.to_status}</span></div>)}</div>}
+            {item.events?.length > 0 && <div><div className="section-label mb-1">{t('alpha.events')}</div>{item.events.map((e: any, i: number) => <div key={i} className="text-[11.5px] flex gap-2 py-0.5"><span className="mono text-muted">{e.ts}</span><span className="mono">{e.event}</span><span className="text-muted">{e.from_status} → {e.to_status}</span></div>)}</div>}
             <JsonBlock value={item} maxHeight={240} />
           </div>
         )}
@@ -195,7 +196,7 @@ function AlphasTab({ filters, update }: { filters: Record<string, string>; updat
 }
 
 export function FactorComparePage() {
-  const t = useT();
+  const { lang, t } = useI18n();
   const theme = useChartTheme();
   const [sp] = [new URLSearchParams(window.location.search)];
   const ids = (sp.get('ids') || '').split(',').map((x) => x.trim()).filter(Boolean);
@@ -207,15 +208,16 @@ export function FactorComparePage() {
     const labels: string[] = data.correlation.labels;
     const matrix: (number | null)[][] = data.correlation.matrix;
     const values: [number, number, number][] = [];
-    matrix.forEach((row, x) => row.forEach((v, y) => { if (v !== null) values.push([y, x, Number(v.toFixed(3))]); }));
+    matrix.forEach((row, x) => row.forEach((v, y) => { if (typeof v === 'number' && Number.isFinite(v)) values.push([y, x, Number(v.toFixed(3))]); }));
+    const items = values.map(([x, y, v]) => ({ value: [x, y, v], label: { color: Math.abs(v) > 0.55 ? '#ffffff' : '#0f172a' } }));
     return {
       animation: false,
-      grid: { left: 130, right: 20, top: 20, bottom: 60 },
-      tooltip: { ...baseTooltip(theme), formatter: (p: any) => `${labels[p.data[1]]} × ${labels[p.data[0]]}: ${Number(p.data[2]).toFixed(3)}` },
-      xAxis: { type: 'category', data: labels, ...baseAxis(theme), splitLine: { show: false }, axisLabel: { ...baseAxis(theme).axisLabel, rotate: 30 } },
+      grid: { left: 132, right: 20, top: 20, bottom: 74 },
+      tooltip: { ...baseTooltip(theme), formatter: (p: any) => { const val = Array.isArray(p.value) ? p.value : (p.value?.value || []); return `${labels[val[1]]} × ${labels[val[0]]}: ${Number(val[2]).toFixed(3)}`; } },
+      xAxis: { type: 'category', data: labels, ...baseAxis(theme), splitLine: { show: false }, axisLabel: { ...baseAxis(theme).axisLabel, rotate: 30, interval: 0, hideOverlap: true } },
       yAxis: { type: 'category', data: labels, ...baseAxis(theme), splitLine: { show: false } },
-      visualMap: { min: -1, max: 1, calculable: false, orient: 'horizontal', left: 'center', bottom: 0, textStyle: { color: theme.text, fontSize: 10 }, inRange: { color: [theme.palette[0], '#f8fafc', theme.palette[5]] }, text: ['+1', '-1'] },
-      series: [{ type: 'heatmap', data: values, label: { show: true, color: theme.tooltipText, fontSize: 10, formatter: (p: any) => Number(p.data[2]).toFixed(2) }, emphasis: { itemStyle: { borderColor: theme.tooltipText, borderWidth: 1 } } }],
+      visualMap: { min: -1, max: 1, calculable: false, orient: 'horizontal', left: 'center', bottom: 4, itemWidth: 10, itemHeight: 120, textStyle: { color: theme.text, fontSize: 10 }, inRange: { color: [theme.palette[0], theme.surface, theme.palette[5]] }, text: ['+1', '-1'] },
+      series: [{ type: 'heatmap', data: items, label: { show: true, fontSize: 10, formatter: (p: any) => { const val = Array.isArray(p.value) ? p.value : (p.value?.value || []); return Number(val[2]).toFixed(2); } }, emphasis: { itemStyle: { borderColor: theme.tooltipText, borderWidth: 1 } } }],
     };
   }, [data, theme]);
 
@@ -229,7 +231,7 @@ export function FactorComparePage() {
       tooltip: { ...baseTooltip(theme), valueFormatter: (v: any) => (v == null ? DASH : Number(v).toFixed(4)) },
       xAxis: { type: 'category', data: rows.map((r: any) => r.year), ...baseAxis(theme), splitLine: { show: false } },
       yAxis: { type: 'value', ...baseAxis(theme) },
-      series: (data?.ids || []).map((id: string, i: number) => ({ name: id, type: 'line', showSymbol: true, symbolSize: 4, data: rows.map((r: any) => r[id]), lineStyle: { width: 1.6, color: theme.palette[i % theme.palette.length] }, itemStyle: { color: theme.palette[i % theme.palette.length] } })),
+      series: (data?.ids || []).map((id: string, i: number) => { const color = theme.palette[[0, 3, 2, 4, 5, 7, 8, 9][i % 8]]; return { name: id, type: 'line', showSymbol: true, symbolSize: 4, data: rows.map((r: any) => r[id]), lineStyle: { width: 1.8, color }, itemStyle: { color } }; }),
     };
   }, [data, theme]);
 
@@ -254,7 +256,7 @@ export function FactorComparePage() {
     <PageBody>
       <PageHeader
         title={t('alpha.compareTitle')}
-        subtitle={`${data?.ids?.join(' · ')} · ${t('alpha.layer' in {} ? 'alpha.compareTitle' : 'alpha.compareTitle')}`}
+        subtitle={`${data?.ids?.join(' · ')} · ${t('alpha.layer')}`}
         actions={<Button onClick={() => navigate('/alpha-library')}><Sigma size={13} /> {t('alpha.backToList')}</Button>}
       />
       <div className="space-y-3.5">
@@ -270,9 +272,9 @@ export function FactorComparePage() {
             </table>
           </div>
         </Panel>
-        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
-          <Panel title={t('alpha.correlationHeatmap')} subtitle={data?.correlation?.note}>
-            {heatmapOption ? <LazyChart option={heatmapOption} height={Math.max(260, ids.length * 46 + 100)} /> : <EmptyState title={t('common.noData')} />}
+        <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
+          <Panel title={t('alpha.correlationHeatmap')} subtitle={localizeKnown(data?.correlation?.note, lang)} className="self-start">
+            {heatmapOption ? <LazyChart option={heatmapOption} height={Math.max(280, ids.length * 46 + 124)} /> : <EmptyState title={t('common.noData')} />}
           </Panel>
           <div className="space-y-3.5">
             <Panel title={t('alpha.pairwise')} noPadding>
@@ -284,17 +286,17 @@ export function FactorComparePage() {
               </table>
             </Panel>
             <Panel title={t('alpha.factorReturnCorr')}>
-              <EmptyState title={t('alpha.unavailable')} hint={data?.factor_return_correlation?.reason} />
+              <div className="py-1 text-center"><div className="text-[12px] font-medium text-ink">{t('alpha.unavailable')}</div><div className="text-[11px] text-muted mt-1 leading-4">{localizeKnown(data?.factor_return_correlation?.reason, lang)}</div></div>
             </Panel>
             <Panel title={t('alpha.topNOverlap')}>
-              <EmptyState title={t('alpha.unavailable')} hint={data?.top_n_overlap?.reason} />
+              <div className="py-1 text-center"><div className="text-[12px] font-medium text-ink">{t('alpha.unavailable')}</div><div className="text-[11px] text-muted mt-1 leading-4">{localizeKnown(data?.top_n_overlap?.reason, lang)}</div></div>
             </Panel>
           </div>
         </div>
         <Panel title={t('alpha.yearlyIcOverlay')} subtitle={t('alpha.layer')}>
           {icOption ? <LazyChart option={icOption} height={240} /> : <EmptyState title={t('common.noData')} />}
         </Panel>
-        <InfoNote>{t('alpha.signalSimilarity')}: {data?.signal_similarity?.basis} · {t('alpha.correlation')}: {data?.correlation?.kind} · {t('alpha.notForwardValidated')}</InfoNote>
+        <InfoNote>{t('alpha.signalSimilarity')}: {localizeKnown(data?.signal_similarity?.basis, lang)} · {t('alpha.correlation')}: {localizeKnown(data?.correlation?.kind, lang)} · {t('alpha.notForwardValidated')}</InfoNote>
       </div>
     </PageBody>
   );

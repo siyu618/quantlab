@@ -5,9 +5,10 @@ import { useApiQuery, useDebounced } from '../api/hooks';
 import { DataTable, type DataColumn } from '../components/DataTable';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Badge, Button, Drawer, EmptyState, ErrorState, InfoNote, Input, JsonBlock, KeyValue, Kpi, LoadingPanel, Panel, Pagination, Select, StatusBadge, Tabs } from '../components/ui';
-import { useT } from '../i18n';
+import { useI18n, useT } from '../i18n';
 import { useUrlParams } from '../hooks/useUrlState';
 import { DASH, fmtDate, fmtDateTime, fmtNum, fmtPct, fmtSignedMoney } from '../lib/format';
+import { localizeKnown } from '../lib/localize';
 
 const TABS = ['studies', 'hypotheses', 'gaps', 'memory', 'review', 'ledger'];
 
@@ -21,14 +22,14 @@ export default function ResearchPage() {
   return (
     <PageBody>
       <PageHeader title={t('research.title')} subtitle={t('research.subtitle')} meta={<span>{t('common.readOnly')} · {t('common.nullHint')}</span>} />
-      <section className="panel grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 divide-x divide-y xl:divide-y-0 divide-border mb-3.5">
+      <section className="panel grid grid-cols-2 md:grid-cols-4 min-[1321px]:grid-cols-8 divide-x divide-y min-[1321px]:divide-y-0 divide-border mb-3.5">
         <Kpi label={t('research.completedStudies')} value={<span className="text-left">{k.completed_studies ?? DASH}<span className="text-[14px] text-muted font-normal"> / {k.total_studies ?? DASH}</span></span>} />
         <Kpi label={t('research.discoveredGaps')} value={<span className="text-left">{k.discovered_gaps ?? DASH}</span>} sub={`${t('status.OPEN')}: ${k.open_gaps ?? DASH}`} />
         <Kpi label={t('research.hypothesesProposed')} value={<span className="text-left">{k.hypotheses_proposed ?? DASH}</span>} sub={`${t('status.DRAFT')}: ${k.hypotheses_draft ?? DASH}`} />
-        <Kpi label={t('research.passed')} value={<span className="text-left text-ok">{k.hypotheses_passed ?? DASH}</span>} sub={t('status.SUPPORTED')} />
-        <Kpi label={t('research.refuted')} value={<span className="text-left text-danger">{k.hypotheses_refuted ?? DASH}</span>} sub={t('status.REJECTED')} />
-        <Kpi label={t('research.insufficient')} value={<span className="text-left text-warn">{k.insufficient_evidence ?? DASH}</span>} sub={t('status.INCONCLUSIVE')} />
-        <Kpi label={t('research.pendingForward')} value={<span className="text-left">{k.pending_forward_validation ?? DASH}</span>} sub={`forward pending · ${k.pending_forward_validation_detail?.true_forward_validated_alphas ?? 0} validated alphas`} />
+        <Kpi label={t('research.passed')} value={<span className="text-left text-ok">{k.hypotheses_passed ?? DASH}</span>} sub={t('research.passedSub')} />
+        <Kpi label={t('research.refuted')} value={<span className="text-left text-danger">{k.hypotheses_refuted ?? DASH}</span>} sub={t('research.refutedSub')} />
+        <Kpi label={t('research.insufficient')} value={<span className="text-left text-warn">{k.insufficient_evidence ?? DASH}</span>} sub={t('research.insufficientSub')} />
+        <Kpi label={t('research.pendingForward')} value={<span className="text-left">{k.pending_forward_validation ?? DASH}</span>} sub={t('research.pendingForwardSub', { n: k.pending_forward_validation_detail?.true_forward_validated_alphas ?? 0 })} />
         <Kpi label={t('research.budgetUsage')} value={<span className="text-left">{budget.used_experiments ?? DASH}<span className="text-[14px] text-muted font-normal"> / {budget.max_experiments ?? DASH}</span></span>} sub={`H ${budget.used_hypotheses ?? DASH}/${budget.max_hypotheses ?? DASH} · C ${budget.used_configs ?? DASH}/${budget.max_configs ?? DASH}`} />
       </section>
       <Tabs className="mb-3.5" value={tab} onChange={(v) => update({ tab: v === 'studies' ? null : v, id: null, offset: null })} items={TABS.map((x) => ({ key: x, label: t(`research.tabs.${x}`) }))} />
@@ -51,15 +52,15 @@ function StudiesTab({ filters, update }: { filters: Record<string, string>; upda
   const { data, isLoading, error, refetch } = useApiQuery<any>('research-studies', '/research/studies', { q: qDeb || undefined, status: filters.status || undefined, origin: filters.origin || undefined, limit: 30, offset }, { keepPrevious: true });
   const detailQ = useApiQuery<any>(`study-${filters.id}`, `/research/studies/${filters.id}`, undefined, { enabled: !!filters.id });
   const cols = useMemo<DataColumn<any>[]>(() => [
-    { key: 'study_id', header: t('research.studyId'), cell: (r) => <span className="mono link">{r.study_id}</span>, accessor: (r) => r.study_id },
-    { key: 'title', header: t('research.titleCol'), cell: (r) => <span className="truncate max-w-[300px] inline-block align-bottom" title={r.title}>{r.title}</span>, accessor: (r) => r.title },
-    { key: 'origin', header: t('research.origin'), cell: (r) => <Badge variant="neutral" className="mono text-[10.5px]">{r.origin}</Badge>, accessor: (r) => r.origin },
-    { key: 'status', header: t('common.status'), cell: (r) => <StatusBadge status={r.status} />, accessor: (r) => r.status },
-    { key: 'acceptance', header: t('research.acceptance'), cell: (r) => r.acceptance_status ? <StatusBadge status={r.acceptance_status} /> : <span className="text-muted">{DASH}</span>, accessor: (r) => r.acceptance_status },
-    { key: 'quality_gate_status', header: t('research.qualityGate'), cell: (r) => r.quality_gate_status ? <StatusBadge status={r.quality_gate_status} /> : <span className="text-muted">{DASH}</span>, accessor: (r) => r.quality_gate_status },
-    { key: 'latest_run', header: t('research.latestRun'), cell: (r) => r.latest_run ? <StatusBadge status={r.latest_run.status} /> : <span className="text-muted">{DASH}</span>, accessor: (r) => r.latest_run?.status },
-    { key: 'n_runs', header: t('research.runs'), align: 'right', cell: (r) => <span className="num">{r.n_runs ?? DASH}</span>, accessor: (r) => r.n_runs },
-    { key: 'updated_at', header: t('research.updated'), cell: (r) => <span className="mono text-[11px]">{fmtDateTime(r.updated_at)}</span>, accessor: (r) => r.updated_at },
+    { key: 'study_id', header: t('research.studyId'), width: 150, cell: (r) => <span className="mono link block truncate max-w-[146px]" title={r.study_id}>{r.study_id}</span>, accessor: (r) => r.study_id },
+    { key: 'title', header: t('research.titleCol'), width: 270, cell: (r) => <span className="truncate block max-w-[266px]" title={r.title}>{r.title}</span>, accessor: (r) => r.title },
+    { key: 'origin', header: t('research.origin'), width: 88, cell: (r) => <Badge variant="neutral" className="mono text-[10.5px]">{r.origin}</Badge>, accessor: (r) => r.origin },
+    { key: 'status', header: t('common.status'), width: 84, cell: (r) => <StatusBadge status={r.status} />, accessor: (r) => r.status },
+    { key: 'acceptance', header: t('research.acceptance'), width: 80, cell: (r) => r.acceptance_status ? <StatusBadge status={r.acceptance_status} /> : <span className="text-muted">{DASH}</span>, accessor: (r) => r.acceptance_status },
+    { key: 'quality_gate_status', header: t('research.qualityGate'), width: 80, cell: (r) => r.quality_gate_status ? <StatusBadge status={r.quality_gate_status} /> : <span className="text-muted">{DASH}</span>, accessor: (r) => r.quality_gate_status },
+    { key: 'latest_run', header: t('research.latestRun'), width: 84, cell: (r) => r.latest_run ? <StatusBadge status={r.latest_run.status} /> : <span className="text-muted">{DASH}</span>, accessor: (r) => r.latest_run?.status },
+    { key: 'n_runs', header: t('research.runs'), align: 'right', width: 48, cell: (r) => <span className="num">{r.n_runs ?? DASH}</span>, accessor: (r) => r.n_runs },
+    { key: 'updated_at', header: t('research.updated'), width: 108, cell: (r) => <span className="mono text-[11px] whitespace-nowrap" title={fmtDateTime(r.updated_at)}>{fmtDateTime(r.updated_at).slice(5, 16)}</span>, accessor: (r) => r.updated_at },
   ], [t]);
   const st = detailQ.data?.study;
   const lr = detailQ.data?.latest_results;
@@ -463,21 +464,21 @@ function ReviewTab({ filters, update }: { filters: Record<string, string>; updat
 }
 
 function LedgerTab() {
-  const t = useT();
+  const { lang, t } = useI18n();
   const { data, isLoading, error, refetch } = useApiQuery<any>('research-ledger', '/research/ledger', { limit: 100, offset: 0 });
   if (isLoading) return <LoadingPanel rows={7} />;
   if (error) return <Panel><ErrorState error={error} onRetry={() => refetch()} /></Panel>;
   return (
     <div className="space-y-3.5">
-      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
-        <Panel title={t('research.ledgerBudgets')}>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
+        <Panel title={t('research.ledgerBudgets')} className="self-start">
           {(data?.budgets || []).map((b: any) => (
             <div key={`${b.scope}-${b.scope_id}`} className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-              <KeyValue label="Scope" mono>{b.scope} / {b.scope_id}</KeyValue>
-              <KeyValue label="Hypotheses">{b.used_hypotheses ?? DASH}/{b.max_hypotheses ?? DASH}</KeyValue>
-              <KeyValue label="Experiments">{b.used_experiments ?? DASH}/{b.max_experiments ?? DASH}</KeyValue>
-              <KeyValue label="Configs">{b.used_configs ?? DASH}/{b.max_configs ?? DASH}</KeyValue>
-              <KeyValue label="Approved by" className="col-span-2">{b.approved_by || DASH}</KeyValue>
+              <KeyValue label={t('research.scope')} mono>{b.scope} / {b.scope_id}</KeyValue>
+              <KeyValue label={t('research.hypothesesCol')}>{b.used_hypotheses ?? DASH}/{b.max_hypotheses ?? DASH}</KeyValue>
+              <KeyValue label={t('research.experimentsCol')}>{b.used_experiments ?? DASH}/{b.max_experiments ?? DASH}</KeyValue>
+              <KeyValue label={t('research.configsCol')}>{b.used_configs ?? DASH}/{b.max_configs ?? DASH}</KeyValue>
+              <KeyValue label={t('research.approvedBy')} className="col-span-2">{b.approved_by || DASH}</KeyValue>
               <KeyValue label={t('research.note')} className="col-span-2">{b.note || DASH}</KeyValue>
             </div>
           ))}
@@ -486,9 +487,9 @@ function LedgerTab() {
         <Panel title={t('research.ledgerFamilies')} noPadding>
           <div className="overflow-auto">
           <table className="table-dense w-full">
-            <thead><tr><th>{t('research.familyId')}</th><th>Description</th><th className="text-right">{t('research.trials')}</th><th className="text-right">Hypotheses</th><th className="text-right">{t('research.used')}</th><th className="text-right">{t('research.limit')}</th></tr></thead>
+            <thead><tr><th>{t('research.familyId')}</th><th>{t('research.descriptionCol')}</th><th className="text-right">{t('research.trials')}</th><th className="text-right">{t('research.hypothesesCol')}</th><th className="text-right">{t('research.used')}</th><th className="text-right">{t('research.limit')}</th></tr></thead>
             <tbody>{(data?.families || []).map((f: any) => (
-              <tr key={f.family_id}><td className="mono">{f.family_id}</td><td className="text-[11.5px] text-muted">{f.description}</td><td className="num">{f.trial_count ?? DASH}</td><td className="num">{f.hypothesis_count ?? DASH}</td><td className="num">{f.used ?? DASH}</td><td className="num">{f.budget_limit ?? DASH}</td></tr>
+              <tr key={f.family_id}><td className="mono whitespace-nowrap">{f.family_id}</td><td className="text-[11.5px] text-muted"><span className="block truncate max-w-[180px]" title={f.description || ''}>{f.description || DASH}</span></td><td className="num">{f.trial_count ?? DASH}</td><td className="num">{f.hypothesis_count ?? DASH}</td><td className="num">{f.used ?? DASH}</td><td className="num">{f.budget_limit ?? DASH}</td></tr>
             ))}</tbody>
           </table>
           </div>
@@ -497,7 +498,7 @@ function LedgerTab() {
       <Panel title={`${t('research.ledgerEvents')} (${data?.summary?.n_events ?? 0})`} noPadding>
         <div className="overflow-auto max-h-[360px]">
           <table className="table-dense w-full">
-            <thead><tr><th>{t('research.ts')}</th><th>{t('research.eventKind')}</th><th>Hypothesis</th><th>Research / Family</th><th>Payload</th></tr></thead>
+            <thead><tr><th>{t('research.ts')}</th><th>{t('research.eventKind')}</th><th>{t('research.hypothesesCol')}</th><th>{t('research.researchFamily')}</th><th>{t('research.payloadCol')}</th></tr></thead>
             <tbody>{(data?.events || []).map((e: any) => (
               <tr key={e.event_id}><td className="mono text-[11px]">{fmtDateTime(e.ts)}</td><td><Badge variant={e.kind === 'failure' ? 'danger' : e.kind === 'conclusion_change' ? 'warn' : 'neutral'} className="mono">{e.kind}</Badge></td><td className="mono text-[11px]">{e.hypothesis_id || DASH}</td><td className="mono text-[11px] text-muted">{e.research_id || e.family_id || DASH}</td><td className="mono text-[10.5px] text-muted truncate max-w-[420px]">{JSON.stringify(e.payload || {}).slice(0, 200)}</td></tr>
             ))}</tbody>
@@ -507,14 +508,14 @@ function LedgerTab() {
       <Panel title={`${t('research.ledgerAttempts')} (${data?.experiment_attempts?.length ?? 0})`} noPadding>
         <div className="overflow-auto max-h-[320px]">
           <table className="table-dense w-full">
-            <thead><tr><th>{t('research.studyId')}</th><th>{t('research.attemptKey')}</th><th>{t('research.label')}</th><th>Status</th><th>Started</th><th className="text-right">{t('research.elapsed')}</th></tr></thead>
+            <thead><tr><th>{t('research.studyId')}</th><th>{t('research.attemptKey')}</th><th>{t('research.label')}</th><th>{t('research.statusCol')}</th><th>{t('research.startedCol')}</th><th className="text-right">{t('research.elapsed')}</th></tr></thead>
             <tbody>{(data?.experiment_attempts || []).map((a: any) => (
               <tr key={a.id}><td className="mono">{a.research_id}</td><td className="mono text-[11px]">{a.attempt_key}</td><td>{a.label || DASH}</td><td><StatusBadge status={a.status} /></td><td className="mono text-[11px]">{fmtDateTime(a.started_at)}</td><td className="num">{a.elapsed_seconds != null ? `${fmtNum(a.elapsed_seconds, 1)}s` : DASH}</td></tr>
             ))}</tbody>
           </table>
         </div>
       </Panel>
-      <InfoNote>{data?.note}</InfoNote>
+      <InfoNote>{localizeKnown(data?.note, lang)}</InfoNote>
     </div>
   );
 }

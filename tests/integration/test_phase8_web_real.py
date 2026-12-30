@@ -1,6 +1,6 @@
 """Optional real production read-only verification (skipped unless QUANTLAB_PHASE8_REAL_ROOT is set).
 
-Run with:  QUANTLAB_PHASE8_REAL_ROOT=/Users/zhiyutian/quantlab uv run pytest tests/integration/test_phase8_web_real.py -q
+Run with:  QUANTLAB_PHASE8_REAL_ROOT="$HOME/quantlab" uv run pytest tests/integration/test_phase8_web_real.py -q
 This test opens production DBs strictly read-only and verifies byte-identical hashes before/after.
 """
 
@@ -41,6 +41,13 @@ def test_real_production_read_only() -> None:
         root / "data" / "quantlab.duckdb",
     ]
     before = {str(p): _sha(p) for p in dbs if p.exists()}
+    # snapshot backup directory files (including any WAL/SHM sidecars) for mtime/hash invariance
+    backup_root = root / "artifacts" / "backups"
+    backup_before: dict[str, tuple[int, int, str]] = {}
+    for p in sorted(backup_root.rglob("*")) if backup_root.exists() else []:
+        if p.is_file():
+            st = p.stat()
+            backup_before[str(p.relative_to(backup_root))] = (st.st_size, st.st_mtime_ns, _sha(p))
     cfg = WebConfig(settings=Settings(data_dir=root / "data", artifacts_dir=root / "artifacts"), default_mode="FORWARD_PAPER", replay_window="60d")
     c = TestClient(create_app(cfg))
     h = {"X-QuantLab-Mode": "FORWARD_PAPER"}
@@ -82,5 +89,34 @@ def test_real_production_read_only() -> None:
     # demo mode isolated
     demo = c.get("/api/v1/overview", headers={"X-QuantLab-Mode": "DEMO"}).json()
     assert demo["data_mode"] == "DEMO" and demo["synthetic_demo"] is True
+    # health / operations overview / backups must not open backup SQLite or touch backup sidecars
+    health = c.get("/api/v1/health", headers=h).json()
+    assert health.get("available") is not False, health.get("error")
+    lb = (health.get("metrics") or {}).get("latest_backup") or {}
+    assert lb.get("verification_ok") is True and lb.get("verification_mode") == "hash_only_manifest"
+    for url in ("/api/v1/operations/overview", "/api/v1/backups", "/api/v1/operations/backups"):
+        assert c.get(url, headers=h).status_code == 200, url
+    # real production daily run status (actual DB truth: COMPLETED, not COMPLETED_WITH_WARNINGS)
+    run_prev = c.get("/api/v1/operations/daily-runs/day_forward_paper_20261229", headers=h).json()["run"]
+    assert run_prev["status"] == "COMPLETED" and run_prev["ui_status"] == "SUCCESS" and len(run_prev["steps"]) == 17
+    run_cur = c.get("/api/v1/operations/daily-runs/day_forward_paper_20261230", headers=h).json()["run"]
+    assert run_cur["status"] == "WAITING_FOR_DATA" and run_cur["ui_status"] == "WAITING"
+    # forward latest evaluation state fallback (pending observations report PENDING, not null)
+    fwd_raw = c.get("/api/v1/forward", headers=h).json()["metrics"]
+    assert all(v == "PENDING" for v in fwd_raw["latest_evaluation_state_by_strategy"].values())
+    # trading logs are mode-filtered: all production log rows are HISTORICAL_REPLAY so FORWARD_PAPER shows none
+    fwd_logs = c.get("/api/v1/operations/logs?limit=10", headers=h).json()
+    assert fwd_logs["mode_filter"]["active_mode"] == "FORWARD_PAPER"
+    assert all(i.get("record_mode") in ("FORWARD_PAPER", "UNKNOWN") for i in fwd_logs["items"])
+    rep_logs = c.get("/api/v1/operations/logs?limit=10", headers={"X-QuantLab-Mode": "HISTORICAL_REPLAY"}).json()
+    assert rep_logs["total"] > 0 and all(i.get("record_mode") in ("HISTORICAL_REPLAY", "UNKNOWN") for i in rep_logs["items"])
     after = {str(p): _sha(p) for p in dbs if p.exists()}
     assert after == before, "production database bytes changed during read-only web API access"
+    backup_after: dict[str, tuple[int, int, str]] = {}
+    for p in sorted(backup_root.rglob("*")) if backup_root.exists() else []:
+        if p.is_file():
+            st = p.stat()
+            backup_after[str(p.relative_to(backup_root))] = (st.st_size, st.st_mtime_ns, _sha(p))
+    assert set(backup_after) == set(backup_before), "production backup directory file set changed"
+    for rel, (size, mtime_ns, sha) in backup_before.items():
+        assert backup_after[rel] == (size, mtime_ns, sha), f"production backup file/sidecar changed: {rel}"

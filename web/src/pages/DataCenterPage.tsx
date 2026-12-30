@@ -5,10 +5,11 @@ import LazyChart from '../charts/LazyChart';
 import { DataTable, type DataColumn } from '../components/DataTable';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Badge, Button, Drawer, EmptyState, ErrorState, InfoNote, Input, JsonBlock, KeyValue, Kpi, LoadingPanel, Panel, Pagination, Select, StatusBadge, Tabs } from '../components/ui';
-import { useT } from '../i18n';
+import { useI18n, useT } from '../i18n';
 import { useUrlParams } from '../hooks/useUrlState';
 import { baseAxis, baseTooltip, useChartTheme } from '../lib/chartTheme';
-import { DASH, fmtBytes, fmtDate, fmtDateTime, fmtInt, fmtMoney, fmtNum, fmtPct, fmtSeconds, isNum, toneClass } from '../lib/format';
+import { DASH, fmtBytes, fmtDate, fmtDateTime, fmtInt, fmtMoney, fmtNum, fmtPct, fmtSeconds, isNum, shortRunId, toneClass } from '../lib/format';
+import { localizeKnown, localizeReason } from '../lib/localize';
 
 const TABS = ['datasets', 'coverage', 'updates', 'gaps', 'quality', 'failures', 'suspension', 'market'];
 
@@ -22,18 +23,18 @@ export default function DataCenterPage() {
     <PageBody>
       <PageHeader title={t('data.title')} subtitle={t('data.subtitle')} meta={<><span>{t('common.dataVersion')}: <span className="mono text-ink">{k.data_version || DASH}</span></span><span>·</span><span>{t('common.latestTradingDay')}: <span className="mono text-ink">{k.latest_date || DASH}</span></span><span>·</span><span>{t('common.readOnly')}</span></>} />
       {ovQ.isLoading ? <LoadingPanel rows={5} /> : ovQ.error ? <Panel><ErrorState error={ovQ.error} onRetry={() => ovQ.refetch()} /></Panel> : (
-        <section className="panel grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 divide-x divide-y xl:divide-y-0 divide-border mb-3.5">
+        <section className="panel grid grid-cols-2 md:grid-cols-4 min-[1321px]:grid-cols-8 divide-x divide-y min-[1321px]:divide-y-0 divide-border mb-3.5">
           <Kpi label={t('data.stockCount')} value={<span className="text-left">{fmtInt(k.stock_count)}</span>} />
-          <Kpi label={t('data.historyRows')} value={<span className="text-left">{fmtInt(k.history_rows)}</span>} sub={`total all datasets: ${fmtInt(k.total_dataset_rows)}`} />
+          <Kpi label={t('data.historyRows')} value={<span className="text-left">{fmtInt(k.history_rows)}</span>} sub={t('data.totalRowsSub', { n: fmtInt(k.total_dataset_rows) })} />
           <Kpi label={t('data.dateRange')} value={<span className="text-left mono text-[11.5px] leading-5 whitespace-normal">{k.earliest_date || DASH}<br/>→ {k.latest_date || DASH}</span>} />
-          <Kpi label={t('data.indexCount')} value={<span className="text-left">{fmtInt(k.index_count)}</span>} sub={`${t('data.indexBars')} latest: ${k.latest_index_date || DASH}`} />
+          <Kpi label={t('data.indexCount')} value={<span className="text-left">{fmtInt(k.index_count)}</span>} sub={t('data.latestIndexSub', { name: t('data.indexBars'), date: k.latest_index_date || DASH })} />
           <Kpi label={t('data.datasetCount')} value={<span className="text-left">{fmtInt(k.dataset_count)}</span>} sub={`${t('data.gaps')}: ${k.gaps_total ?? DASH}`} />
-          <Kpi label={t('data.dataVersion')} value={<span className="text-left mono text-[12px] break-all">{k.data_version || DASH}</span>} sub={fmtDateTime(k.data_version_created_at)} />
-          <Kpi label={t('data.storage')} value={<span className="text-left">{fmtBytes(k.storage?.data_dir_bytes)}</span>} sub={`artifacts: ${fmtBytes(k.storage?.artifacts_dir_bytes)}`} hint={k.storage?.note} />
-          <Kpi label={t('data.lastUpdate')} value={<span className="text-left mono text-[14px]">{fmtDateTime(k.last_update_at).slice(5, 16)}</span>} sub={`${t('data.readiness')}: ${k.readiness_overall || DASH} · ${fmtDate(k.readiness_expected_trading_date)}`} />
+          <Kpi className="[&_.kpi-value]:whitespace-normal [&_.kpi-value]:overflow-visible [&_.kpi-value]:text-[11.5px] [&_.kpi-value]:leading-4" label={t('data.dataVersion')} value={<span className="text-left mono break-all">{k.data_version || DASH}</span>} sub={fmtDateTime(k.data_version_created_at)} />
+          <Kpi label={t('data.storage')} value={<span className="text-left">{fmtBytes(k.storage?.data_dir_bytes)}</span>} sub={`${t('data.artifacts')}: ${fmtBytes(k.storage?.artifacts_dir_bytes)}`} hint={k.storage?.note} />
+          <Kpi label={t('data.lastUpdate')} value={<span className="text-left mono text-[14px]">{fmtDateTime(k.last_update_at).slice(5, 16)}</span>} sub={`${t('data.readiness')}: ${k.readiness_overall ? t(`status.${k.readiness_overall}`) : DASH} · ${fmtDate(k.readiness_expected_trading_date)}`} />
         </section>
       )}
-      <Tabs className="mb-3.5" value={tab} onChange={(v) => update({ tab: v === 'datasets' ? null : v, offset: null })} items={TABS.map((x) => ({ key: x, label: t(`data.tabs.${x}`) }))} />
+      <Tabs className="mb-3.5 min-w-0 max-w-full" value={tab} onChange={(v) => update({ tab: v === 'datasets' ? null : v, offset: null })} items={TABS.map((x) => ({ key: x, label: t(`data.tabs.${x}`) }))} />
       {tab === 'datasets' && <DatasetsTab filters={params} update={update} overview={ovQ.data} />}
       {tab === 'coverage' && <CoverageTab filters={params} update={update} />}
       {tab === 'updates' && <UpdatesTab overview={ovQ.data} />}
@@ -47,7 +48,7 @@ export default function DataCenterPage() {
 }
 
 function DatasetsTab({ filters, update, overview }: { filters: Record<string, string>; update: (p: Record<string, string | null>) => void; overview: any }) {
-  const t = useT();
+  const { lang, t } = useI18n();
   const [qInput, setQInput] = useState(filters.q || '');
   const qDeb = useDebounced(qInput, 250);
   const offset = Number(filters.offset || 0) || 0;
@@ -56,7 +57,7 @@ function DatasetsTab({ filters, update, overview }: { filters: Record<string, st
   const covQ = useApiQuery<any>(`dataset-cov-${filters.dataset}`, `/datasets/${filters.dataset}/coverage`, undefined, { enabled: !!filters.dataset });
   const cols = useMemo<DataColumn<any>[]>(() => [
     { key: 'dataset', header: t('data.dataset'), cell: (r) => <span className="mono link">{r.dataset}</span>, accessor: (r) => r.dataset },
-    { key: 'label', header: t('common.name'), cell: (r) => <span className="text-[11.5px]">{r.label}</span>, accessor: (r) => r.label },
+    { key: 'label', header: t('common.name'), width: 230, cell: (r) => <span className="text-[11.5px] block truncate max-w-[220px]" title={r.label}>{r.label}</span>, accessor: (r) => r.label },
     { key: 'logical_group', header: t('data.logicalGroup'), cell: (r) => <Badge variant="neutral">{r.logical_group}</Badge>, accessor: (r) => r.logical_group },
     { key: 'rows', header: t('data.rows'), align: 'right', cell: (r) => <span className="num">{fmtInt(r.rows)}</span>, accessor: (r) => r.rows },
     { key: 'files', header: t('data.files'), align: 'right', cell: (r) => <span className="num">{fmtInt(r.files)}</span>, accessor: (r) => r.files },
@@ -101,18 +102,18 @@ function DatasetsTab({ filters, update, overview }: { filters: Record<string, st
               <KeyValue label={t('data.gaps')}>{d.gaps_count}</KeyValue>
               <KeyValue label={t('data.coverage')}>{fmtPct(d.coverage_ratio, 1, false)}</KeyValue>
               <KeyValue label={t('data.expectedDate')} mono>{d.readiness?.expected_trading_date || DASH}</KeyValue>
-              <KeyValue label={t('data.reason')} className="col-span-2 md:col-span-4">{d.readiness?.reason || DASH}</KeyValue>
+              <KeyValue label={t('data.reason')} className="col-span-2 md:col-span-4">{lang === 'zh' ? (d.readiness?.reason_zh || localizeReason(d.readiness?.reason, lang)) : (d.readiness?.reason || DASH)}</KeyValue>
             </div>
             {cov && (
               <div>
                 <div className="section-label mb-1">{t('data.partitionsSample')} ({cov.n_partitions_sampled})</div>
                 <div className="overflow-auto max-h-[180px] border border-border rounded">
-                  <table className="table-dense w-full"><thead><tr><th>Partition</th><th className="text-right">{t('data.rows')}</th><th>{t('data.minDate')}</th><th>{t('data.maxDate')}</th></tr></thead>
+                  <table className="table-dense w-full"><thead><tr><th>{t('data.partitionCol')}</th><th className="text-right">{t('data.rows')}</th><th>{t('data.minDate')}</th><th>{t('data.maxDate')}</th></tr></thead>
                     <tbody>{(cov.partitions_sample || []).map((p: any) => <tr key={p.partition_key}><td className="mono">{p.partition_key}</td><td className="num">{fmtInt(p.rows)}</td><td className="mono text-[11px]">{p.min_date || DASH}</td><td className="mono text-[11px]">{p.max_date || DASH}</td></tr>)}</tbody></table>
                 </div>
               </div>
             )}
-            {(d.gaps || []).length > 0 && <div><div className="section-label mb-1.5">{t('data.gaps')} ({d.gaps.length})</div>{d.gaps.map((g: any, i: number) => <div key={i} className="panel p-2 mb-1.5"><div className="flex items-center gap-2"><Badge variant="warn" className="mono">{g.code}</Badge><span className="text-[11px] text-muted">{fmtDateTime(g.recorded_at)}</span></div><div className="text-[11.5px] text-muted mt-1 leading-[17px]">{g.message}</div></div>)}</div>}
+            {(d.gaps || []).length > 0 && <div><div className="section-label mb-1.5">{t('data.gaps')} ({d.gaps.length})</div>{d.gaps.map((g: any, i: number) => <div key={i} className="panel p-2 mb-1.5"><div className="flex items-center gap-2"><Badge variant="warn" className="mono">{g.code}</Badge><span className="text-[11px] text-muted">{fmtDateTime(g.recorded_at)}</span></div><div className="text-[11.5px] text-muted mt-1 leading-[17px]">{localizeReason(g.message, lang)}</div></div>)}</div>}
             <div className="text-[11px] text-muted">{t('data.coverageNote')}</div>
           </div>
         )}
@@ -122,7 +123,7 @@ function DatasetsTab({ filters, update, overview }: { filters: Record<string, st
 }
 
 function CoverageTab({ filters, update }: { filters: Record<string, string>; update: (p: Record<string, string | null>) => void }) {
-  const t = useT();
+  const { lang, t } = useI18n();
   const { data, isLoading, error, refetch } = useApiQuery<any>('data-quality', '/datasets/quality');
   if (isLoading) return <LoadingPanel rows={6} />;
   if (error) return <Panel><ErrorState error={error} onRetry={() => refetch()} /></Panel>;
@@ -133,27 +134,27 @@ function CoverageTab({ filters, update }: { filters: Record<string, string>; upd
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3.5">
         <Panel><KeyValue label={t('data.readiness')}><StatusBadge status={r.overall_status} /></KeyValue></Panel>
         <Panel><KeyValue label={t('data.expectedDate')} mono>{r.expected_trading_date || DASH}</KeyValue></Panel>
-        <Panel><KeyValue label="Assessed at" mono>{fmtDateTime(r.assessed_at)}</KeyValue></Panel>
-        <Panel><KeyValue label="Publication cutoff (CST)" mono>{fmtDateTime(r.publication_cutoff_cst)}</KeyValue></Panel>
+        <Panel><KeyValue label={t('data.assessedAt')} mono>{fmtDateTime(r.assessed_at)}</KeyValue></Panel>
+        <Panel><KeyValue label={t('data.publicationCutoff')} mono>{fmtDateTime(r.publication_cutoff_cst)}</KeyValue></Panel>
       </div>
       <Panel title={t('data.readiness')} subtitle={t('data.coverageNote')} noPadding>
         <div className="overflow-auto">
           <table className="table-dense w-full">
-            <thead><tr><th>{t('data.dataset')}</th><th>{t('data.readiness')}</th><th>{t('data.expectedDate')}</th><th>{t('data.latestDate')}</th><th className="text-right">{t('data.coverage')}</th><th className="text-right">Expected</th><th className="text-right">Received</th><th className="text-right">{t('data.missingCount')}</th><th className="text-right">Suspended</th><th className="text-right">Delisted</th><th>{t('data.reason')}</th></tr></thead>
+            <thead><tr><th>{t('data.dataset')}</th><th>{t('data.readiness')}</th><th>{t('data.expectedDate')}</th><th>{t('data.latestDate')}</th><th className="text-right">{t('data.coverage')}</th><th className="text-right">{t('data.expectedSymbols')}</th><th className="text-right">{t('data.receivedSymbols')}</th><th className="text-right">{t('data.missingCount')}</th><th className="text-right">{t('data.suspendedSymbols')}</th><th className="text-right">{t('data.delistedSymbols')}</th><th>{t('data.reason')}</th></tr></thead>
             <tbody>
               {(r.datasets || []).map((d: any) => (
                 <tr key={d.dataset_name}>
                   <td className="mono font-medium">{d.dataset_name}</td>
                   <td><StatusBadge status={d.readiness_status} /></td>
-                  <td className="mono text-[11px]">{d.expected_trading_date || DASH}</td>
-                  <td className="mono text-[11px]">{d.latest_date || DASH}</td>
+                  <td className="mono text-[11px] whitespace-nowrap">{d.expected_trading_date || DASH}</td>
+                  <td className="mono text-[11px] whitespace-nowrap">{d.latest_date || DASH}</td>
                   <td className="num">{fmtPct(d.coverage_ratio, 1, false)}</td>
                   <td className="num">{d.expected_symbols ?? DASH}</td>
                   <td className="num">{d.received_symbols ?? DASH}</td>
                   <td className="num">{d.missing_symbols_count ?? DASH}</td>
                   <td className="num">{d.suspended_symbols_count ?? DASH}</td>
                   <td className="num">{d.delisted_symbols_count ?? DASH}</td>
-                  <td className="text-[11px] text-muted max-w-[280px]">{d.reason || DASH}</td>
+                  <td className="text-[11px] text-muted max-w-[300px]" title={d.reason || ''}>{lang === 'zh' ? (d.reason_zh || localizeReason(d.reason, lang)) : (localizeReason(d.reason, lang) || DASH)}</td>
                 </tr>
               ))}
             </tbody>
@@ -162,29 +163,29 @@ function CoverageTab({ filters, update }: { filters: Record<string, string>; upd
       </Panel>
       <Panel title={t('data.calendar')}>
         <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-2.5">
-          <KeyValue label="OK"><StatusBadge status={cal.ok ? 'PASS' : 'FAIL'} /></KeyValue>
-          <KeyValue label="Trading dates">{cal.n_dates ?? DASH}</KeyValue>
+          <KeyValue label={t('data.calendarOk')}><StatusBadge status={cal.ok ? 'PASS' : 'FAIL'} /></KeyValue>
+          <KeyValue label={t('data.tradingDates')}>{cal.n_dates ?? DASH}</KeyValue>
           <KeyValue label={t('data.minDate')} mono>{cal.min_date || DASH}</KeyValue>
           <KeyValue label={t('data.maxDate')} mono>{cal.max_date || DASH}</KeyValue>
-          <KeyValue label="Last trading day 2026" mono>{cal.last_trading_day_2026 || DASH}</KeyValue>
-          <KeyValue label="First trading day 2027" mono>{cal.first_trading_day_2027 || DASH}</KeyValue>
-          <KeyValue label="Duplicate dates">{cal.duplicate_dates ?? DASH}</KeyValue>
-          <KeyValue label="Cross-year continuous">{String(cal.cross_year_continuous ?? DASH)}</KeyValue>
-          <KeyValue label="Holiday gaps">{cal.holiday_gaps_count ?? DASH}</KeyValue>
-          <KeyValue label="Large gaps">{cal.large_gaps_count ?? DASH}</KeyValue>
-          <KeyValue label="Issues">{(cal.issues || []).length}</KeyValue>
-          <KeyValue label={t('data.quality')}>{data?.validation_summary ? JSON.stringify(data.validation_summary) : DASH}</KeyValue>
+          <KeyValue label={t('data.lastTradingDay2026')} mono>{cal.last_trading_day_2026 || DASH}</KeyValue>
+          <KeyValue label={t('data.firstTradingDay2027')} mono>{cal.first_trading_day_2027 || DASH}</KeyValue>
+          <KeyValue label={t('data.duplicateDates')}>{cal.duplicate_dates ?? DASH}</KeyValue>
+          <KeyValue label={t('data.crossYearContinuous')}>{String(cal.cross_year_continuous ?? DASH)}</KeyValue>
+          <KeyValue label={t('data.holidayGaps')}>{cal.holiday_gaps_count ?? DASH}</KeyValue>
+          <KeyValue label={t('data.largeGaps')}>{cal.large_gaps_count ?? DASH}</KeyValue>
+          <KeyValue label={t('data.issues')}>{(cal.issues || []).length}</KeyValue>
+          <KeyValue label={t('data.validationSummary')}>{data?.validation_summary ? <span className="flex flex-wrap gap-1">{Object.entries(data.validation_summary).map(([k, v]) => <span key={k} className="badge badge-neutral mono">{localizeKnown(k, lang)} {String(v)}</span>)}</span> : DASH}</KeyValue>
         </div>
-        {cal.note && <div className="text-[11px] text-muted mt-2">{cal.note}</div>}
+        {cal.note && <div className="text-[11px] text-muted mt-2">{localizeKnown(cal.note, lang)}</div>}
       </Panel>
-      <InfoNote>{t('data.coverageNote')}</InfoNote>
+      <InfoNote>{t('data.coverageNote')}{r.note_zh && lang === 'zh' ? ` ${r.note_zh}` : ''}</InfoNote>
       <Button size="sm" onClick={() => update({ tab: 'quality' })}>{t('data.quality')}</Button>
     </div>
   );
 }
 
 function UpdatesTab({ overview }: { overview: any }) {
-  const t = useT();
+  const { lang, t } = useI18n();
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const versQ = useApiQuery<any>('data-versions', '/datasets/versions', { limit: 50 });
@@ -196,7 +197,7 @@ function UpdatesTab({ overview }: { overview: any }) {
     { key: 'note', header: t('data.versionNote'), cell: (r) => <span className="text-muted">{r.note || DASH}</span>, accessor: (r) => r.note },
     { key: 'n_datasets', header: t('data.manifestDatasets'), align: 'right', cell: (r) => <span className="num">{r.n_datasets}</span>, accessor: (r) => r.n_datasets },
     { key: 'total_rows', header: t('data.rows'), align: 'right', cell: (r) => <span className="num">{fmtInt(r.total_rows)}</span>, accessor: (r) => r.total_rows },
-    { key: 'run_id', header: 'Run', cell: (r) => <span className="mono text-[10.5px] text-muted">{r.run_id || DASH}</span>, accessor: (r) => r.run_id },
+    { key: 'run_id', header: t('data.runCol'), cell: (r) => <span className="mono text-[10.5px] text-muted">{r.run_id || DASH}</span>, accessor: (r) => r.run_id },
   ], [t]);
   return (
     <div className="space-y-3.5">
@@ -222,7 +223,7 @@ function UpdatesTab({ overview }: { overview: any }) {
               </div>
               <div className="overflow-auto max-h-[360px]">
                 <table className="table-dense w-full">
-                  <thead><tr><th>{t('data.dataset')}</th><th>{t('data.change')}</th><th className="text-right">{t('data.rowsDelta')}</th><th className="text-right">From rows</th><th className="text-right">To rows</th><th>From max</th><th>To max</th></tr></thead>
+                  <thead><tr><th>{t('data.dataset')}</th><th>{t('data.change')}</th><th className="text-right">{t('data.rowsDelta')}</th><th className="text-right">{t('data.fromRows')}</th><th className="text-right">{t('data.toRows')}</th><th>{t('data.fromMax')}</th><th>{t('data.toMax')}</th></tr></thead>
                   <tbody>{diffQ.data.datasets.filter((d: any) => d.change !== 'UNCHANGED').map((d: any) => (
                     <tr key={d.dataset}><td className="mono">{d.dataset}</td><td><Badge variant={d.change === 'ADDED' ? 'ok' : d.change === 'REMOVED' ? 'danger' : 'warn'}>{d.change}</Badge></td><td className="num">{d.rows_delta ?? DASH}</td><td className="num">{fmtInt(d.from?.rows)}</td><td className="num">{fmtInt(d.to?.rows)}</td><td className="mono text-[11px]">{d.from?.max_date || DASH}</td><td className="mono text-[11px]">{d.to?.max_date || DASH}</td></tr>
                   ))}</tbody>
@@ -233,27 +234,29 @@ function UpdatesTab({ overview }: { overview: any }) {
         </Panel>
       )}
       <Panel title={t('data.updates')} noPadding>
-        <table className="table-dense w-full">
-          <thead><tr><th>{t('common.date')}</th><th>Command</th><th>Status</th><th>{t('common.dataVersion')}</th><th>Error</th></tr></thead>
-          <tbody>{(overview?.recent_runs || []).map((r: any) => (
-            <tr key={r.run_id}><td className="mono text-[11px]">{fmtDateTime(r.started_at)}</td><td className="mono text-[11px]">{r.command}</td><td><StatusBadge status={r.status === 'succeeded' ? 'SUCCESS' : r.status === 'failed' ? 'FAILED' : 'WAITING'} label={r.status} /></td><td className="mono text-[11px]">{r.data_version || DASH}</td><td className="text-[11px] text-danger">{r.error || DASH}</td></tr>
-          ))}</tbody>
-        </table>
+        <div className="overflow-auto">
+          <table className="table-dense w-full">
+            <thead><tr><th>{t('common.date')}</th><th>{t('data.commandCol')}</th><th>{t('common.status')}</th><th>{t('common.dataVersion')}</th><th>{t('data.errorCol')}</th></tr></thead>
+            <tbody>{(overview?.recent_runs || []).map((r: any) => (
+              <tr key={r.run_id}><td className="mono text-[11px] whitespace-nowrap">{fmtDateTime(r.started_at)}</td><td className="mono text-[11px]">{r.command}</td><td><StatusBadge status={r.status === 'succeeded' ? 'SUCCESS' : r.status === 'failed' ? 'FAILED' : 'WAITING'} label={r.status} /></td><td className="mono text-[11px] whitespace-nowrap">{r.data_version || DASH}</td><td className="text-[11px] text-danger">{r.error ? localizeKnown(r.error, lang) : DASH}</td></tr>
+            ))}</tbody>
+          </table>
+        </div>
       </Panel>
     </div>
   );
 }
 
 function GapsTab({ filters, update }: { filters: Record<string, string>; update: (p: Record<string, string | null>) => void }) {
-  const t = useT();
+  const { lang, t } = useI18n();
   const [qInput, setQInput] = useState(filters.q || '');
   const qDeb = useDebounced(qInput, 250);
   const offset = Number(filters.offset || 0) || 0;
   const { data, isLoading, error, refetch } = useApiQuery<any>('data-gaps', '/datasets/gaps', { q: qDeb || undefined, limit: 50, offset }, { keepPrevious: true });
   const cols = useMemo<DataColumn<any>[]>(() => [
     { key: 'dataset', header: t('data.dataset'), cell: (r) => <span className="mono">{r.dataset}</span>, accessor: (r) => r.dataset },
-    { key: 'code', header: 'Code', cell: (r) => <Badge variant="warn" className="mono">{r.code}</Badge>, accessor: (r) => r.code },
-    { key: 'message', header: t('operations.message'), cell: (r) => <span className="text-[11.5px]">{r.message}</span>, accessor: (r) => r.message },
+    { key: 'code', header: t('data.codeCol'), cell: (r) => <Badge variant="warn" className="mono">{r.code}</Badge>, accessor: (r) => r.code },
+    { key: 'message', header: t('operations.message'), cell: (r) => <span className="text-[11.5px]">{localizeReason(r.message, lang)}</span>, accessor: (r) => r.message },
     { key: 'recorded_at', header: t('data.updated'), cell: (r) => <span className="mono text-[11px]">{fmtDateTime(r.recorded_at)}</span>, accessor: (r) => r.recorded_at },
   ], [t]);
   return (
@@ -269,43 +272,45 @@ function GapsTab({ filters, update }: { filters: Record<string, string>; update:
           <Pagination page={data?.page} onChange={(o) => update({ offset: o ? String(o) : null })} />
         </>
       )}
-      <div className="px-3.5 py-2 text-[11px] text-muted border-t border-border">{data?.note}</div>
+      <div className="px-3.5 py-2 text-[11px] text-muted border-t border-border">{localizeKnown(data?.note, lang)}</div>
     </Panel>
   );
 }
 
 function QualityTab() {
-  const t = useT();
+  const { lang, t } = useI18n();
   const { data, isLoading, error, refetch } = useApiQuery<any>('data-quality', '/datasets/quality');
   if (isLoading) return <LoadingPanel rows={7} />;
   if (error) return <Panel><ErrorState error={error} onRetry={() => refetch()} /></Panel>;
   return (
     <div className="space-y-3.5">
       <Panel title={t('data.validationReports')} noPadding>
-        <table className="table-dense w-full">
-          <thead><tr><th>Validation</th><th>Created</th><th>{t('data.validationStatus')}</th><th className="text-right">Errors</th><th className="text-right">Warnings</th></tr></thead>
-          <tbody>{(data?.validation_reports || []).map((v: any) => (
-            <tr key={v.validation_id}><td className="mono text-[11px]">{v.validation_id}</td><td className="mono text-[11px]">{fmtDateTime(v.created_at)}</td><td><StatusBadge status={v.status === 'passed' ? 'PASS' : v.status === 'failed' ? 'FAIL' : 'WARNING'} label={v.status} /></td><td className="num">{v.errors}</td><td className="num">{v.warnings}</td></tr>
-          ))}</tbody>
-        </table>
+        <div className="overflow-auto">
+          <table className="table-dense w-full">
+            <thead><tr><th>{t('data.validationCol')}</th><th>{t('data.createdCol')}</th><th>{t('data.validationStatus')}</th><th className="text-right">{t('data.errors')}</th><th className="text-right">{t('data.warnings')}</th></tr></thead>
+            <tbody>{(data?.validation_reports || []).map((v: any) => (
+              <tr key={v.validation_id}><td className="mono text-[11px] whitespace-nowrap">{v.validation_id}</td><td className="mono text-[11px] whitespace-nowrap">{fmtDateTime(v.created_at)}</td><td><StatusBadge status={v.status === 'passed' ? 'PASS' : v.status === 'failed' ? 'FAIL' : 'WARNING'} label={v.status} /></td><td className="num">{v.errors}</td><td className="num">{v.warnings}</td></tr>
+            ))}</tbody>
+          </table>
+        </div>
       </Panel>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
         <Panel title={t('data.dataQualityFlags')}>
-          <ul className="space-y-1.5">{(data?.data_quality_flags || []).map((f: string, i: number) => <li key={i} className="text-[12px] text-muted flex gap-2"><span>•</span><span>{f}</span></li>)}</ul>
+          <ul className="space-y-1.5">{(data?.data_quality_flags || []).map((f: string, i: number) => <li key={i} className="text-[12px] text-muted flex gap-2"><span>•</span><span>{localizeKnown(f, lang)}</span></li>)}</ul>
         </Panel>
         <Panel title={t('data.knownGaps')} subtitle={`${t('data.gaps')}: ${data?.gaps_summary?.n_gaps ?? DASH}`} noPadding>
           <div className="max-h-[300px] overflow-auto divide-y divide-border">
             {(data?.gaps_summary?.top || []).map((g: any, i: number) => (
-              <div key={i} className="px-3.5 py-2"><div className="flex items-center gap-2"><span className="mono text-[11px]">{g.dataset}</span><Badge variant="warn" className="mono">{g.code}</Badge></div><div className="text-[11.5px] text-muted mt-1">{g.message}</div></div>
+              <div key={i} className="px-3.5 py-2"><div className="flex items-center gap-2"><span className="mono text-[11px]">{g.dataset}</span><Badge variant="warn" className="mono">{g.code}</Badge></div><div className="text-[11.5px] text-muted mt-1">{localizeReason(g.message, lang)}</div></div>
             ))}
           </div>
         </Panel>
       </div>
       <Panel title={t('data.calendar')}>
-        <div className="text-[12px] text-muted">{data?.readiness?.calendar?.note}</div>
+        <div className="text-[12px] text-muted">{localizeKnown(data?.readiness?.calendar?.note, lang)}</div>
         <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5 mt-2">
-          <KeyValue label="OK"><StatusBadge status={data?.readiness?.calendar?.ok ? 'PASS' : 'FAIL'} /></KeyValue>
-          <KeyValue label="Trading dates">{data?.readiness?.calendar?.n_dates ?? DASH}</KeyValue>
+          <KeyValue label={t('data.calendarOk')}><StatusBadge status={data?.readiness?.calendar?.ok ? 'PASS' : 'FAIL'} /></KeyValue>
+          <KeyValue label={t('data.tradingDates')}>{data?.readiness?.calendar?.n_dates ?? DASH}</KeyValue>
           <KeyValue label={t('data.minDate')} mono>{data?.readiness?.calendar?.min_date || DASH}</KeyValue>
           <KeyValue label={t('data.maxDate')} mono>{data?.readiness?.calendar?.max_date || DASH}</KeyValue>
         </div>
@@ -315,7 +320,7 @@ function QualityTab() {
 }
 
 function FailuresTab() {
-  const t = useT();
+  const { lang, t } = useI18n();
   const failQ = useApiQuery<any>('data-failures', '/datasets/failures');
   const latQ = useApiQuery<any>('data-latency', '/datasets/provider-latency');
   if (failQ.isLoading) return <LoadingPanel rows={7} />;
@@ -327,56 +332,71 @@ function FailuresTab() {
         <Panel title={`${t('data.partialJobs')} (${f.n_partial_or_failed_jobs ?? 0})`} noPadding>
           <div className="overflow-auto max-h-[300px]">
             <table className="table-dense w-full">
-              <thead><tr><th>Job</th><th>Command</th><th>Status</th><th>Started</th><th>{t('data.failureReasons')}</th></tr></thead>
+              <thead><tr><th>{t('data.jobCol')}</th><th>{t('data.commandCol')}</th><th>{t('common.status')}</th><th>{t('data.startedCol')}</th><th>{t('data.failureReasons')}</th></tr></thead>
               <tbody>{(f.partial_or_failed_jobs || []).map((j: any) => (
-                <tr key={j.job_id}><td className="mono text-[11px]">{j.job_id}</td><td className="mono text-[11px]">{j.command}</td><td><StatusBadge status={j.status === 'partial' ? 'PARTIAL' : j.status === 'failed' ? 'FAILED' : 'WAITING'} label={j.status} /></td><td className="mono text-[11px]">{fmtDateTime(j.started_at)}</td><td className="text-[11px] text-danger">{j.error || DASH}</td></tr>
+                <tr key={j.job_id}>
+                  <td className="mono text-[11px]"><span className="block truncate max-w-[124px] whitespace-nowrap" title={j.job_id}>{shortRunId(j.job_id, 14, 9)}</span></td>
+                  <td className="mono text-[11px] whitespace-nowrap">{j.command}</td>
+                  <td><StatusBadge status={j.status === 'partial' ? 'PARTIAL' : j.status === 'failed' ? 'FAILED' : 'WAITING'} label={t(`status.${j.status}`)} /></td>
+                  <td className="mono text-[11px] whitespace-nowrap">{fmtDateTime(j.started_at)}</td>
+                  <td className="text-[11px] text-danger">{j.error ? localizeKnown(j.error, lang) : DASH}</td>
+                </tr>
               ))}</tbody>
             </table>
           </div>
         </Panel>
-        <Panel title={t('data.readiness')} subtitle={t('data.expectedDate')} noPadding>
-          <div className="overflow-auto max-h-[300px]">
-            <table className="table-dense w-full">
-              <thead><tr><th>{t('data.dataset')}</th><th>Status</th><th>{t('data.expectedDate')}</th><th>{t('data.latestDate')}</th><th>{t('data.reason')}</th></tr></thead>
-              <tbody>{(f.readiness_issues || []).map((r: any) => (
-                <tr key={r.dataset}><td className="mono">{r.dataset}</td><td><StatusBadge status={r.status} /></td><td className="mono text-[11px]">{r.expected_trading_date || DASH}</td><td className="mono text-[11px]">{r.latest_date || DASH}</td><td className="text-[11px] text-muted">{r.reason || DASH}</td></tr>
-              ))}</tbody>
-            </table>
+        <Panel title={t('data.readinessIssues')} subtitle={t('data.expectedDate')} noPadding>
+          <div className="max-h-[300px] overflow-auto divide-y divide-border">
+            {(f.readiness_issues || []).length === 0 ? <EmptyState title={t('data.calendarOk')} /> : (f.readiness_issues || []).map((r: any) => (
+              <div key={r.dataset} className="px-3.5 py-2.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <span className="mono text-[12px] font-medium">{r.dataset}</span>
+                  <StatusBadge status={r.status} />
+                  <span className="text-[11px] text-muted mono ml-auto">{t('data.expectedDate')} {r.expected_trading_date || DASH} · {t('data.latestDate')} {r.latest_date || DASH}</span>
+                </div>
+                <div className="text-[11.5px] text-muted mt-1 leading-[17px]">{lang === 'zh' ? (r.reason_zh || localizeReason(r.reason, lang)) : localizeReason(r.reason, lang)}</div>
+              </div>
+            ))}
           </div>
         </Panel>
       </div>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
-        <Panel title="Run errors" noPadding>
-          {(f.run_errors || []).length === 0 ? <EmptyState title={t('common.empty')} /> : (
-            <table className="table-dense w-full"><thead><tr><th>Run</th><th>Command</th><th>Started</th><th>Error</th></tr></thead>
-              <tbody>{f.run_errors.map((r: any) => <tr key={r.run_id}><td className="mono text-[11px]">{r.run_id}</td><td className="mono text-[11px]">{r.command}</td><td className="mono text-[11px]">{fmtDateTime(r.started_at)}</td><td className="text-[11px] text-danger">{r.error}</td></tr>)}</tbody></table>
+        <Panel title={t('data.runErrors')} noPadding>
+          {(f.run_errors || []).length === 0 ? <EmptyState title={t('data.noValidationErrors')} /> : (
+            <div className="overflow-auto"><table className="table-dense w-full"><thead><tr><th>{t('data.runCol')}</th><th>{t('data.commandCol')}</th><th>{t('data.startedCol')}</th><th>{t('data.errorCol')}</th></tr></thead>
+              <tbody>{f.run_errors.map((r: any) => <tr key={r.run_id}><td className="mono text-[11px]">{r.run_id}</td><td className="mono text-[11px]">{r.command}</td><td className="mono text-[11px]">{fmtDateTime(r.started_at)}</td><td className="text-[11px] text-danger">{localizeKnown(r.error, lang)}</td></tr>)}</tbody></table></div>
           )}
         </Panel>
-        <Panel title="Checkpoints & validation">
+        <Panel title={t('data.checksValidation')}>
           <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
-            {Object.entries(f.checkpoint_status || {}).map(([k, v]) => <KeyValue key={k} label={k}>{fmtInt(v)}</KeyValue>)}
+            {Object.entries(f.checkpoint_status || {}).map(([k, v]) => <KeyValue key={k} label={localizeKnown(k, lang)}><span title={k}>{fmtInt(v)}</span></KeyValue>)}
           </div>
           <div className="mt-3 space-y-1">
-            {(f.failed_or_warning_validation || []).map((v: any) => <div key={v.validation_id} className="flex items-center gap-2 text-[11.5px]"><StatusBadge status={v.status === 'failed' ? 'FAIL' : 'WARNING'} label={v.status} /><span className="mono text-muted">{v.validation_id}</span><span>E {v.errors} · W {v.warnings}</span><span className="mono text-muted ml-auto">{fmtDateTime(v.created_at)}</span></div>)}
+            {(f.failed_or_warning_validation || []).length === 0 && <div className="text-[12px] text-muted">{DASH}</div>}
+            {(f.failed_or_warning_validation || []).map((v: any) => <div key={v.validation_id} className="flex items-center gap-2 text-[11.5px] flex-wrap"><StatusBadge status={v.status === 'failed' ? 'FAIL' : 'WARNING'} label={v.status} /><span className="mono text-muted">{v.validation_id}</span><span>{t('data.pageErrors', { e: v.errors, w: v.warnings })}</span><span className="mono text-muted ml-auto">{fmtDateTime(v.created_at)}</span></div>)}
           </div>
-          <div className="mt-2 text-[11px] text-muted">{(f.notes || []).join(' ')}</div>
+          <div className="mt-2 text-[11px] text-muted">{lang === 'zh' ? (f.notes_zh || []).join(' ') : (f.notes || []).join(' ')}</div>
         </Panel>
       </div>
-      <Panel title={t('data.providerLatency')} subtitle={latQ.data?.note}>
+      <Panel title={t('data.providerLatency')} subtitle={localizeKnown(latQ.data?.note, lang)}>
         {latQ.error ? <ErrorState error={latQ.error} onRetry={() => latQ.refetch()} /> : (
           <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
-            <table className="table-dense w-full">
-              <thead><tr><th>{t('data.provider')}</th><th className="text-right">{t('data.records')}</th><th className="text-right">{t('data.avgLatency')}</th><th className="text-right">{t('data.maxLatency')}</th><th className="text-right">Errors</th></tr></thead>
-              <tbody>{(latQ.data?.by_provider || []).map((p: any) => (
-                <tr key={p.provider}><td className="mono">{p.provider}</td><td className="num">{fmtInt(p.n_records)}</td><td className="num">{fmtNum(p.avg_latency_s, 3)}s</td><td className="num">{fmtNum(p.max_latency_s, 2)}s</td><td className="num">{p.n_errors}</td></tr>
-              ))}</tbody>
-            </table>
-            <table className="table-dense w-full">
-              <thead><tr><th>{t('data.slowestSources')}</th><th>{t('data.provider')}</th><th className="text-right">{t('data.avgLatency')}</th><th className="text-right">{t('data.maxLatency')}</th><th className="text-right">n</th></tr></thead>
-              <tbody>{(latQ.data?.slowest_sources || []).map((p: any, i: number) => (
-                <tr key={i}><td className="mono text-[11px]">{p.source_function}</td><td className="text-[11px] text-muted">{p.provider}</td><td className="num">{fmtNum(p.avg_latency_s, 2)}s</td><td className="num">{fmtNum(p.max_latency_s, 2)}s</td><td className="num">{p.n_records}</td></tr>
-              ))}</tbody>
-            </table>
+            <div className="overflow-auto min-w-0 max-w-full">
+              <table className="table-dense w-full">
+                <thead><tr><th>{t('data.provider')}</th><th className="text-right">{t('data.records')}</th><th className="text-right">{t('data.avgLatency')}</th><th className="text-right">{t('data.maxLatency')}</th><th className="text-right">{t('data.errors')}</th></tr></thead>
+                <tbody>{(latQ.data?.by_provider || []).map((p: any) => (
+                  <tr key={p.provider}><td className="mono">{p.provider}</td><td className="num">{fmtInt(p.n_records)}</td><td className="num">{fmtNum(p.avg_latency_s, 3)}s</td><td className="num">{fmtNum(p.max_latency_s, 2)}s</td><td className="num">{p.n_errors}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
+            <div className="overflow-auto min-w-0 max-w-full">
+              <table className="table-dense w-full">
+                <thead><tr><th>{t('data.slowestSources')}</th><th>{t('data.provider')}</th><th className="text-right">{t('data.avgLatency')}</th><th className="text-right">{t('data.maxLatency')}</th><th className="text-right">{t('data.nCol')}</th></tr></thead>
+                <tbody>{(latQ.data?.slowest_sources || []).map((p: any, i: number) => (
+                  <tr key={i}><td className="mono text-[11px]">{p.source_function}</td><td className="text-[11px] text-muted">{p.provider}</td><td className="num">{fmtNum(p.avg_latency_s, 2)}s</td><td className="num">{fmtNum(p.max_latency_s, 2)}s</td><td className="num">{p.n_records}</td></tr>
+                ))}</tbody>
+              </table>
+            </div>
           </div>
         )}
       </Panel>
@@ -385,49 +405,51 @@ function FailuresTab() {
 }
 
 function SuspensionTab() {
-  const t = useT();
+  const { lang, t } = useI18n();
   const { data, isLoading, error, refetch } = useApiQuery<any>('data-suspension', '/datasets/suspension-classification');
   if (isLoading) return <LoadingPanel rows={6} />;
   if (error) return <Panel><ErrorState error={error} onRetry={() => refetch()} /></Panel>;
   const u = data?.stock_universe || {};
   return (
     <div className="space-y-3.5">
-      <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-3.5">
+      <div className="grid grid-cols-2 md:grid-cols-4 min-[1321px]:grid-cols-8 gap-3.5">
         <Panel><KeyValue label={t('data.expectedDate')} mono>{data?.expected_trading_date || DASH}</KeyValue></Panel>
-        <Panel><KeyValue label="Stock universe status"><StatusBadge status={u.readiness_status} /></KeyValue></Panel>
-        <Panel><KeyValue label="Expected symbols">{u.expected_symbols ?? DASH}</KeyValue></Panel>
-        <Panel><KeyValue label="Received symbols">{u.received_symbols ?? DASH}</KeyValue></Panel>
-        <Panel><KeyValue label="Missing symbols">{u.missing_symbols_count ?? DASH}</KeyValue></Panel>
-        <Panel><KeyValue label="Suspended">{u.suspended_symbols_count ?? DASH}</KeyValue></Panel>
-        <Panel><KeyValue label="Delisted">{u.delisted_symbols_count ?? DASH}</KeyValue></Panel>
-        <Panel><KeyValue label="Newly listed">{u.newly_listed_symbols_count ?? DASH}</KeyValue></Panel>
+        <Panel><KeyValue label={t('data.stockUniverseStatus')}><StatusBadge status={u.readiness_status} /></KeyValue></Panel>
+        <Panel><KeyValue label={t('data.expectedSymbols')}>{u.expected_symbols ?? DASH}</KeyValue></Panel>
+        <Panel><KeyValue label={t('data.receivedSymbols')}>{u.received_symbols ?? DASH}</KeyValue></Panel>
+        <Panel><KeyValue label={t('data.missingSymbols')}>{u.missing_symbols_count ?? DASH}</KeyValue></Panel>
+        <Panel><KeyValue label={t('data.suspendedSymbols')}>{u.suspended_symbols_count ?? DASH}</KeyValue></Panel>
+        <Panel><KeyValue label={t('data.delistedSymbols')}>{u.delisted_symbols_count ?? DASH}</KeyValue></Panel>
+        <Panel><KeyValue label={t('data.newlyListed')}>{u.newly_listed_symbols_count ?? DASH}</KeyValue></Panel>
       </div>
-      <InfoNote tone="warn">{t('data.stNote')} {t('data.limitNote')}</InfoNote>
+      <InfoNote tone="warn">{lang === 'zh' ? (data?.st_note_zh || t('data.stNote')) : t('data.stNote')} {lang === 'zh' ? (data?.limit_status_note_zh || t('data.limitNote')) : t('data.limitNote')}</InfoNote>
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
         <Panel title={t('data.classificationRules')} noPadding>
-          <table className="table-dense w-full">
-            <thead><tr><th>Class</th><th>Meaning</th></tr></thead>
-            <tbody>{(data?.classification_rules || []).map((r: any) => <tr key={r.class}><td><Badge variant={r.class === 'SUSPENDED' ? 'warn' : r.class === 'MISSING_BAR' ? 'danger' : 'neutral'} className="mono">{r.class}</Badge></td><td className="text-[11.5px] text-muted">{r.meaning}</td></tr>)}</tbody>
-          </table>
+          <div className="overflow-auto">
+            <table className="table-dense w-full">
+              <thead><tr><th>{t('data.classCol')}</th><th>{t('data.meaningCol')}</th></tr></thead>
+              <tbody>{(data?.classification_rules || []).map((r: any) => <tr key={r.class}><td><Badge variant={r.class === 'SUSPENDED' ? 'warn' : r.class === 'MISSING_BAR' ? 'danger' : 'neutral'} className="mono">{r.class}</Badge></td><td className="text-[11.5px] text-muted">{lang === 'zh' ? (r.meaning_zh || r.meaning) : r.meaning}</td></tr>)}</tbody>
+            </table>
+          </div>
         </Panel>
         <Panel title={t('data.suspensionRecords')} subtitle={`${t('data.records')}: ${data?.n_suspension_records ?? DASH}`} noPadding>
           <div className="overflow-auto max-h-[300px]">
             <table className="table-dense w-full">
-              <thead><tr><th>{t('common.symbol')}</th><th>{t('common.name')}</th><th>{t('data.exchange')}</th><th>Start</th><th>End</th><th>Resume</th><th>{t('data.reason')}</th></tr></thead>
+              <thead><tr><th>{t('common.symbol')}</th><th>{t('common.name')}</th><th>{t('data.exchange')}</th><th>{t('data.startCol')}</th><th>{t('data.endCol')}</th><th>{t('data.resumeCol')}</th><th>{t('data.reason')}</th></tr></thead>
               <tbody>{(data?.suspension_records_sample || []).map((r: any, i: number) => (
-                <tr key={i}><td className="mono">{r.symbol}</td><td>{r.name}</td><td>{r.exchange}</td><td className="mono text-[11px]">{r.suspend_start || DASH}</td><td className="mono text-[11px]">{r.suspend_end || DASH}</td><td className="mono text-[11px]">{r.resume_date || DASH}</td><td className="text-[11px] text-muted">{r.reason || DASH}</td></tr>
+                <tr key={i}><td className="mono">{r.symbol}</td><td>{r.name}</td><td>{r.exchange}</td><td className="mono text-[11px] whitespace-nowrap">{r.suspend_start || DASH}</td><td className="mono text-[11px] whitespace-nowrap">{r.suspend_end || DASH}</td><td className="mono text-[11px] whitespace-nowrap">{r.resume_date || DASH}</td><td className="text-[11px] text-muted">{localizeReason(r.reason, lang) || DASH}</td></tr>
               ))}</tbody>
             </table>
           </div>
         </Panel>
       </div>
-      <Panel title="Index symbols readiness">
+      <Panel title={t('data.indexReadiness')}>
         <div className="grid grid-cols-2 md:grid-cols-5 gap-2.5">
           <KeyValue label={t('data.readiness')}><StatusBadge status={data?.index_symbols?.readiness_status} /></KeyValue>
-          <KeyValue label="Required">{(data?.index_symbols?.required || []).join(', ') || DASH}</KeyValue>
-          <KeyValue label="Received">{data?.index_symbols?.received ?? DASH}</KeyValue>
-          <KeyValue label="Missing">{data?.index_symbols?.missing_count ?? DASH}</KeyValue>
-          <KeyValue label={t('data.reason')}>{data?.index_symbols?.reason || DASH}</KeyValue>
+          <KeyValue label={t('data.requiredCol')}>{(data?.index_symbols?.required || []).join(', ') || DASH}</KeyValue>
+          <KeyValue label={t('data.receivedCol')}>{data?.index_symbols?.received ?? DASH}</KeyValue>
+          <KeyValue label={t('data.missingCol')}>{data?.index_symbols?.missing_count ?? DASH}</KeyValue>
+          <KeyValue label={t('data.reason')}>{localizeReason(data?.index_symbols?.reason, lang) || DASH}</KeyValue>
         </div>
       </Panel>
     </div>

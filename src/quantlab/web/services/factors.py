@@ -29,6 +29,18 @@ from quantlab.web.serializers.common import (
 from quantlab.web.sqlite_ro import ro_connection
 
 SOURCE = "factor registry + research/phase3_5 + research/res_factor_library_2016_2025 (read-only)"
+
+# Chinese search hints -> canonical factor keywords (UI language assistance only;
+# factor identities/names remain canonical English registry ids).
+FACTOR_ZH_SEARCH_ALIASES: dict[str, list[str]] = {
+    "反转": ["reversal"], "动量": ["momentum"], "波动": ["volatility", "vol"], "非流动性": ["amihud", "illiquidity"],
+    "流动性": ["amihud", "illiquidity", "amount", "turnover", "volume"], "换手": ["turnover"], "成交": ["amount", "volume"],
+    "成交量": ["volume", "amount"], "量比": ["volume"], "市值": ["market_cap", "size"], "规模": ["size", "market_cap"],
+    "均线": ["ma", "price"], "布林": ["bollinger"], "隔夜": ["overnight"], "超买": ["rsi"], "超卖": ["rsi"],
+    "偏度": ["skew"], "峰度": ["kurtosis"], "最大": ["max"], "回撤": ["drawdown"], "相关性": ["corr"],
+    "贝塔": ["beta"], "残差": ["residual"], "日内": ["intraday"], "振幅": ["range"], "收益": ["return"], "价格": ["price"],
+}
+
 ALPHA_SOURCE = "research/phase6/phase6.sqlite alpha library (read-only, EXPLORATORY)"
 
 FAMILY_ORDER = ["Liquidity", "Momentum", "Reversal", "Volatility", "Size", "Volume", "Price-Volume", "Technical", "Share Structure", "Price", "Risk Filter"]
@@ -243,9 +255,28 @@ def list_factors(
                 continue
         if q:
             ql = q.lower()
-            hay = f"{r['factor_id']} {r['name']} {r['family']} {r['expression'] or ''} {r['rationale'] or ''} {r['description'] or ''}".lower()
-            if ql not in hay:
+            name_l = str(r['name'] or '').lower()
+            fid_l = str(r['factor_id'] or '').lower()
+            expr_l = str(r['expression'] or '').lower()
+            rat_l = str(r['rationale'] or '').lower()
+            desc_l = str(r['description'] or '').lower()
+            fam_l = str(r['family'] or '').lower()
+            hay = f"{fid_l} {name_l} {fam_l} {expr_l} {rat_l} {desc_l}"
+            mapped = [en for zh_kw, en_list in FACTOR_ZH_SEARCH_ALIASES.items() if zh_kw in q for en in en_list]
+            if ql in name_l:
+                rank = 0
+            elif ql in fid_l or (mapped and any(en in fid_l or en in name_l for en in mapped)):
+                rank = 1
+            elif mapped and any(en in hay for en in mapped):
+                rank = 2
+            elif ql in hay:
+                rank = 3
+            else:
                 continue
+        else:
+            rank = 0
+        r = dict(r)
+        r["_search_boost"] = rank
         items.append(r)
     try:
         items = sort_items(items, sort, {
@@ -255,6 +286,10 @@ def list_factors(
         }, "factor_id")
     except ValueError as exc:
         raise ValueError(str(exc)) from exc
+    if q:
+        items.sort(key=lambda r: (int(r.get("_search_boost") or 0), str(r.get("factor_id"))))
+    for r in items:
+        r.pop("_search_boost", None)
     page_items, page = paginate(items, limit, offset)
     return envelope(ctx, {
         "available": True,
@@ -324,21 +359,29 @@ def get_factor(ctx: Any, factor_id: str) -> dict[str, Any] | None:
             })
             if hval.get("horizon") == 5 and isinstance(rk.get("monthly_mean"), dict):
                 monthly_series = [{"month": str(m), "rank_ic": clean_number(v)} for m, v in sorted(rk["monthly_mean"].items())]
-        for key in ("h5_g5", "h5_g10"):
+        for key in ("h5_g10", "h5_g5"):
             q = (detail.get("quantile") or {}).get(key)
             if q:
                 groups = []
                 for g in (q.get("groups") or []):
+                    if isinstance(g, dict):
+                        gnum = g.get("quantile")
+                        if gnum is None:
+                            gnum = g.get("group")
+                    else:
+                        gnum = None
                     groups.append({
-                        "group": g.get("group") if isinstance(g, dict) else None,
+                        "group": gnum,
+                        "label": f"Q{gnum}" if gnum is not None else None,
                         "mean_forward_return": clean_number(g.get("mean_forward_return")) if isinstance(g, dict) else None,
                         "win_rate": clean_number(g.get("win_rate")) if isinstance(g, dict) else None,
                         "turnover": clean_number(g.get("turnover")) if isinstance(g, dict) else None,
                         "n_dates": g.get("n_dates") if isinstance(g, dict) else None,
                     })
+                q_n = len(groups) if q.get("n_groups") is None else q.get("n_groups")
                 quantile_groups.append({
                     "key": key,
-                    "n_groups": q.get("n_groups"),
+                    "n_groups": q_n,
                     "horizon": q.get("horizon"),
                     "monotonicity": clean_number(q.get("monotonicity")),
                     "top_minus_bottom": clean_number(q.get("top_minus_bottom")),
@@ -552,6 +595,10 @@ def list_alphas(
         items = sort_items(items, sort, {"alpha_id": "alpha_id", "status": "status", "family": "family", "rank_ic": "rank_ic", "hac_t": "hac_t", "sharpe": "sharpe"}, "alpha_id")
     except ValueError as exc:
         raise ValueError(str(exc)) from exc
+    if q:
+        items.sort(key=lambda r: (int(r.get("_search_boost") or 0), str(r.get("factor_id"))))
+    for r in items:
+        r.pop("_search_boost", None)
     page_items, page = paginate(items, limit, offset)
     return envelope(ctx, {
         "available": True,

@@ -3,17 +3,19 @@ import { useApiQuery } from '../../api/hooks';
 import LazyChart from '../../charts/LazyChart';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { EmptyState, ErrorState, InfoNote, KeyValue, Panel, Select, StatusBadge } from '../../components/ui';
-import { useT } from '../../i18n';
+import { useI18n } from '../../i18n';
 import { baseAxis, baseTooltip, useChartTheme } from '../../lib/chartTheme';
-import { DASH, fmtDate, fmtMoney, fmtPct, fmtSignedMoney, toneClass } from '../../lib/format';
+import { DASH, fmtMoney, fmtPct, fmtSignedMoney, toneClass } from '../../lib/format';
+import { localizeKnown, localizeKnownList } from '../../lib/localize';
 
 export default function AttributionTab({ filters, update }: { filters: Record<string, string>; update: (p: Record<string, string | null>) => void }) {
-  const t = useT();
+  const { lang, t } = useI18n();
   const theme = useChartTheme();
   const accountsRes = useApiQuery<any>('accounts-all', '/accounts', { limit: 100 });
   const account = filters.account || '';
   const { data, isLoading, error, refetch } = useApiQuery<any>('attribution', '/attribution', { account_id: account || undefined, date: filters.date || undefined });
   const latest = data?.latest;
+  const decompositionKnown = !!latest && latest.decomposition_available !== false && latest.status !== 'NO_PRIOR_DAY';
 
   const historyOption = useMemo(() => {
     const h = data?.history || [];
@@ -37,15 +39,19 @@ export default function AttributionTab({ filters, update }: { filters: Record<st
   }, [data, latest, theme, t]);
 
   const perSymbolCols = useMemo<DataColumn<any>[]>(() => [
-    { key: 'symbol', header: t('common.symbol'), cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
-    { key: 'name', header: t('common.name'), accessor: (r) => r.name },
-    { key: 'industry', header: t('paper.industry'), cell: (r) => <span className="text-muted">{r.industry || DASH}</span>, accessor: (r) => r.industry },
-    { key: 'prev_quantity', header: t('paper.positionBefore'), align: 'right', cell: (r) => <span className="num">{r.prev_quantity ?? DASH}</span>, accessor: (r) => r.prev_quantity },
-    { key: 'end_quantity', header: t('paper.positionAfter'), align: 'right', cell: (r) => <span className="num">{r.end_quantity ?? DASH}</span>, accessor: (r) => r.end_quantity },
-    { key: 'overnight_pnl', header: t('paper.overnight'), align: 'right', cell: (r) => <span className={`num ${toneClass(r.overnight_pnl)}`}>{fmtSignedMoney(r.overnight_pnl)}</span>, accessor: (r) => r.overnight_pnl },
-    { key: 'intraday_pnl', header: t('paper.intraday'), align: 'right', cell: (r) => <span className={`num ${toneClass(r.intraday_pnl)}`}>{fmtSignedMoney(r.intraday_pnl)}</span>, accessor: (r) => r.intraday_pnl },
-    { key: 'fees', header: t('paper.feesC'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.fees)}</span>, accessor: (r) => r.fees },
-    { key: 'total_contribution', header: t('paper.stockSelection'), align: 'right', cell: (r) => <span className={`num font-medium ${toneClass(r.total_contribution)}`}>{fmtSignedMoney(r.total_contribution)}</span>, accessor: (r) => r.total_contribution },
+    { key: 'symbol', header: t('common.symbol'), width: 60, cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
+    { key: 'name', header: `${t('common.name')} / ${t('paper.industry')}`, width: 124, cell: (r) => (
+      <div className="min-w-0 max-w-[118px]">
+        <div className="truncate font-medium" title={r.name || ''}>{r.name || DASH}</div>
+        <div className="text-muted text-[10.5px] truncate" title={r.industry || ''}>{r.industry || DASH}</div>
+      </div>
+    ), accessor: (r) => r.name },
+    { key: 'prev_quantity', header: t('paper.positionBefore'), align: 'right', width: 62, cell: (r) => <span className="num">{r.prev_quantity ?? DASH}</span>, accessor: (r) => r.prev_quantity },
+    { key: 'end_quantity', header: t('paper.positionAfter'), align: 'right', width: 62, cell: (r) => <span className="num">{r.end_quantity ?? DASH}</span>, accessor: (r) => r.end_quantity },
+    { key: 'overnight_pnl', header: t('paper.overnight'), align: 'right', width: 76, cell: (r) => <span className={`num ${toneClass(r.overnight_pnl)}`}>{fmtSignedMoney(r.overnight_pnl)}</span>, accessor: (r) => r.overnight_pnl },
+    { key: 'intraday_pnl', header: t('paper.intraday'), align: 'right', width: 76, cell: (r) => <span className={`num ${toneClass(r.intraday_pnl)}`}>{fmtSignedMoney(r.intraday_pnl)}</span>, accessor: (r) => r.intraday_pnl },
+    { key: 'fees', header: t('paper.feesC'), align: 'right', width: 54, cell: (r) => <span className="num">{fmtMoney(r.fees)}</span>, accessor: (r) => r.fees },
+    { key: 'total_contribution', header: t('paper.stockSelection'), align: 'right', width: 92, cell: (r) => <span className={`num font-medium ${toneClass(r.total_contribution)}`}>{fmtSignedMoney(r.total_contribution)}</span>, accessor: (r) => r.total_contribution },
   ], [t]);
 
   return (
@@ -67,29 +73,30 @@ export default function AttributionTab({ filters, update }: { filters: Record<st
         ) : (
           <div className="p-3.5 space-y-3">
             <div className="flex items-center gap-2 flex-wrap">
-              <StatusBadge status={latest.status === 'NO_PRIOR_DAY' ? 'PENDING' : latest.status === 'DEMO_SYNTHETIC' ? 'UNKNOWN' : 'ACTIVE'} label={latest.status} />
+              <StatusBadge status={latest.status === 'NO_PRIOR_DAY' || latest.pending_start ? 'PENDING' : latest.status === 'DEMO_SYNTHETIC' ? 'UNKNOWN' : 'ACTIVE'} label={latest.status === 'NO_PRIOR_DAY' ? t('paper.statusNoPrior') : latest.pending_start ? t('paper.statusPending') : latest.status} />
               <span className="text-[12px] text-muted">{t('paper.attributionDate')}: <span className="mono text-ink">{latest.trading_date}</span></span>
-              <span className="text-[12px] text-muted">{t('paper.actualDailyPnl')}: <span className={`mono font-semibold ${toneClass(latest.actual_daily_pnl_cny)}`}>{fmtSignedMoney(latest.actual_daily_pnl_cny)}</span></span>
+              <span className="text-[12px] text-muted">{t('paper.actualDailyPnl')}: <span className={`mono font-semibold ${decompositionKnown ? toneClass(latest.actual_daily_pnl_cny) : 'text-muted'}`}>{fmtSignedMoney(latest.actual_daily_pnl_cny)}</span></span>
             </div>
             {latest.status === 'NO_PRIOR_DAY' && <InfoNote tone="muted">{t('paper.noPriorDay')}</InfoNote>}
+            {latest.pending_start && <InfoNote tone="muted">{t('paper.pendingAttribution')}</InfoNote>}
             <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2.5">
-              <KeyValue label={t('paper.stockSelection')}>{fmtSignedMoney(latest.components.stock_selection_cny)}</KeyValue>
-              <KeyValue label={t('paper.marketReturn')}>{fmtSignedMoney(latest.components.market_return_cny)}</KeyValue>
-              <KeyValue label={t('paper.feesC')}>{fmtSignedMoney(latest.components.fees_cny)}</KeyValue>
-              <KeyValue label={t('paper.slippageC')}>{fmtSignedMoney(latest.components.slippage_cny)}</KeyValue>
-              <KeyValue label={t('paper.corporateAction')}>{fmtSignedMoney(latest.components.corporate_action_cny)}</KeyValue>
-              <KeyValue label="Delisting">{fmtSignedMoney(latest.components.delisting_cny)}</KeyValue>
-              <KeyValue label={t('paper.residual')}>{fmtSignedMoney(latest.components.residual_cny)}</KeyValue>
-              <KeyValue label="Reconciliation">{latest.reconciliation?.matches_actual_daily_pnl === false ? 'MISMATCH' : latest.reconciliation?.matches_actual_daily_pnl === true ? 'OK' : DASH}</KeyValue>
+              <KeyValue label={t('paper.stockSelection')}><span className="mono">{fmtSignedMoney(latest.components.stock_selection_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.marketReturn')}><span className="mono">{fmtSignedMoney(latest.components.market_return_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.feesC')}><span className="mono">{fmtSignedMoney(latest.components.fees_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.slippageC')}><span className="mono">{fmtSignedMoney(latest.components.slippage_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.corporateAction')}><span className="mono">{fmtSignedMoney(latest.components.corporate_action_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.delisting')}><span className="mono">{fmtSignedMoney(latest.components.delisting_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.residual')}><span className="mono">{fmtSignedMoney(latest.components.residual_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.reconciliation')}>{latest.reconciliation?.matches_actual_daily_pnl === false ? <span className="text-danger">{t('paper.reconLabelMismatch')}</span> : latest.reconciliation?.matches_actual_daily_pnl === true ? <span className="text-ok">{t('paper.reconLabelOk')}</span> : <span className="text-muted">{DASH}</span>}</KeyValue>
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-2.5 border-t border-border pt-2.5">
-              <KeyValue label={t('paper.cashDrag')}>{fmtSignedMoney(latest.non_additive.cash_drag_cny)}</KeyValue>
-              <KeyValue label={t('paper.overnight')}>{fmtSignedMoney(latest.non_additive.overnight_pnl_cny)}</KeyValue>
-              <KeyValue label={t('paper.intraday')}>{fmtSignedMoney(latest.non_additive.intraday_pnl_cny)}</KeyValue>
-              <KeyValue label="Benchmark return">{fmtPct(latest.non_additive.benchmark_return)}</KeyValue>
-              <KeyValue label="Gross exposure prev">{fmtPct(latest.non_additive.gross_exposure_prev)}</KeyValue>
-              <KeyValue label="Cash weight prev">{fmtPct(latest.non_additive.cash_weight_prev)}</KeyValue>
-              <KeyValue label="Unfilled opp. PnL">{fmtSignedMoney(latest.non_additive.unfilled_order_opportunity_pnl_cny)}</KeyValue>
+              <KeyValue label={t('paper.cashDrag')}><span className="mono">{fmtSignedMoney(latest.non_additive.cash_drag_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.overnight')}><span className="mono">{fmtSignedMoney(latest.non_additive.overnight_pnl_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.intraday')}><span className="mono">{fmtSignedMoney(latest.non_additive.intraday_pnl_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.benchmarkReturn')}><span className="mono">{fmtPct(latest.non_additive.benchmark_return)}</span></KeyValue>
+              <KeyValue label={t('paper.grossExposurePrev')}><span className="mono">{fmtPct(latest.non_additive.gross_exposure_prev)}</span></KeyValue>
+              <KeyValue label={t('paper.cashWeightPrev')}><span className="mono">{fmtPct(latest.non_additive.cash_weight_prev)}</span></KeyValue>
+              <KeyValue label={t('paper.unfilledOppPnl')}><span className="mono">{fmtSignedMoney(latest.non_additive.unfilled_order_opportunity_pnl_cny)}</span></KeyValue>
             </div>
             <InfoNote>{t('paper.nonAdditiveNote')}</InfoNote>
           </div>
@@ -104,17 +111,17 @@ export default function AttributionTab({ filters, update }: { filters: Record<st
           <div className="space-y-3.5">
             <Panel title={t('paper.topContributors')}>
               {(latest.top_contributors || []).length === 0 ? <div className="text-[12px] text-muted">{DASH}</div> : latest.top_contributors.map((c: any) => (
-                <div key={c.symbol} className="flex items-center justify-between py-1 text-[12px]">
-                  <span><span className="mono">{c.symbol}</span> <span className="text-muted">{c.name || ''}</span></span>
-                  <span className={`num ${toneClass(c.contribution_cny)}`}>{fmtSignedMoney(c.contribution_cny)}</span>
+                <div key={c.symbol} className="flex items-center justify-between gap-2 py-1 text-[12px]">
+                  <span className="min-w-0 truncate" title={`${c.symbol} ${c.name || ''}`}><span className="mono">{c.symbol}</span> <span className="text-muted">{c.name || ''}</span></span>
+                  <span className={`num shrink-0 ${toneClass(c.contribution_cny)}`}>{fmtSignedMoney(c.contribution_cny)}</span>
                 </div>
               ))}
             </Panel>
             <Panel title={t('paper.topDetractors')}>
               {(latest.top_detractors || []).length === 0 ? <div className="text-[12px] text-muted">{DASH}</div> : latest.top_detractors.map((c: any) => (
-                <div key={c.symbol} className="flex items-center justify-between py-1 text-[12px]">
-                  <span><span className="mono">{c.symbol}</span> <span className="text-muted">{c.name || ''}</span></span>
-                  <span className={`num ${toneClass(c.contribution_cny)}`}>{fmtSignedMoney(c.contribution_cny)}</span>
+                <div key={c.symbol} className="flex items-center justify-between gap-2 py-1 text-[12px]">
+                  <span className="min-w-0 truncate" title={`${c.symbol} ${c.name || ''}`}><span className="mono">{c.symbol}</span> <span className="text-muted">{c.name || ''}</span></span>
+                  <span className={`num shrink-0 ${toneClass(c.contribution_cny)}`}>{fmtSignedMoney(c.contribution_cny)}</span>
                 </div>
               ))}
             </Panel>
@@ -125,7 +132,7 @@ export default function AttributionTab({ filters, update }: { filters: Record<st
                   <span className={`num ${toneClass(c.contribution_cny)}`}>{fmtSignedMoney(c.contribution_cny)}</span>
                 </div>
               ))}
-              <div className="text-[10.5px] text-muted mt-1.5">{t('paper.industryContribution')} · {latest.industry_contribution?.[0]?.basis || ''}</div>
+              <div className="text-[10.5px] text-muted mt-1.5">{t('paper.attrBasis')}</div>
             </Panel>
           </div>
         </div>
@@ -136,8 +143,10 @@ export default function AttributionTab({ filters, update }: { filters: Record<st
           <LazyChart option={historyOption} height={230} />
         </Panel>
       )}
-      {data?.caveats && <InfoNote>{data.caveats.join(' · ')}</InfoNote>}
-      {latest?.note && <InfoNote tone="muted">{latest.note}</InfoNote>}
+      {data?.caveats && <InfoNote>{localizeKnownList(data.caveats, lang).join(' · ')}</InfoNote>}
+      {latest?.note && !['NO_PRIOR_DAY'].includes(String(latest.status)) && !latest.pending_start && (
+        <InfoNote tone="muted">{lang === 'zh' ? localizeKnown(latest.note, lang) : latest.note}</InfoNote>
+      )}
     </div>
   );
 }

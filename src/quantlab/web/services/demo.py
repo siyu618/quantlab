@@ -1132,14 +1132,17 @@ def backups(ctx: Any) -> dict[str, Any]:
 
 
 def parity(ctx: Any) -> dict[str, Any]:
-    levels = [{"id": f"L{i}", "name": n, "description": f"DEMO level L{i} {n}", "regressions": {"demo_60d": "PASS"}} for i, n in enumerate(["Raw data", "Universe", "Factor", "Ranking", "Targets", "Orders", "Fills", "Fees", "Cash & positions", "NAV"], start=1)]
+    zh_names = ["原始数据", "股票池", "因子", "排序", "目标持仓", "订单", "成交", "费用", "现金与持仓", "净值"]
+    en_names = ["Raw data", "Universe", "Factor", "Ranking", "Targets", "Orders", "Fills", "Fees", "Cash & positions", "NAV"]
+    levels = [{"id": f"L{i}", "name": n, "name_zh": zh_names[i - 1], "description": f"DEMO level L{i} {n}", "description_zh": f"DEMO 合成层级 L{i} {zh_names[i - 1]}", "regressions": {"demo_60d": "PASS"}} for i, n in enumerate(en_names, start=1)]
     return _env(ctx, {
         "available": True, "overall_status": "DEMO_SYNTHETIC", "all_passed": True,
         "scope_warning": "DEMO synthetic parity result — not a real validation run.",
+        "scope_warning_zh": "DEMO 合成对等性结果——不是真实验证运行。",
         "levels": levels,
-        "engines": {"independent_reference": {"label": "DEMO independent reference"}, "legacy_backtest_engine": {"label": "DEMO legacy engine"}},
-        "regressions": {"demo_60d": {"window": "DEMO", "days": 16, "accounts": ["D001", "D002"], "reference": "independent_reference", "scope": "DEMO synthetic L1–L10", "status": "PASS", "passed_levels": [f"L{i}" for i in range(1, 11)], "not_run_levels": [], "divergent_days": 0, "note": "DEMO synthetic"}},
-        "before_60d_phase7_prefix": [], "before_250d_phase7_prefix": [], "before_after_fix_60d": [], "root_causes": [], "disclosures": ["DEMO synthetic parity data only"],
+        "engines": {"independent_reference": {"label": "DEMO independent reference", "label_zh": "DEMO 独立参考实现"}, "legacy_backtest_engine": {"label": "DEMO legacy engine", "label_zh": "DEMO 旧版引擎"}},
+        "regressions": {"demo_60d": {"window": "DEMO", "days": 16, "accounts": ["D001", "D002"], "reference": "independent_reference", "scope": "DEMO synthetic L1–L10", "scope_zh": "DEMO 合成 L1–L10", "status": "PASS", "passed_levels": [f"L{i}" for i in range(1, 11)], "not_run_levels": [], "divergent_days": 0, "note": "DEMO synthetic", "note_zh": "DEMO 合成数据"}},
+        "before_60d_phase7_prefix": [], "before_250d_phase7_prefix": [], "before_after_fix_60d": [], "root_causes": [], "disclosures": ["DEMO synthetic parity data only"], "disclosures_zh": ["仅 DEMO 合成对等性数据"],
         "source_doc": "DEMO", "raw_artifacts_available": False, "note": "DEMO synthetic parity view",
     }, source="DEMO synthetic parity")
 

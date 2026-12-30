@@ -7,7 +7,7 @@ import { PageBody, PageHeader } from '../components/PageHeader';
 import { Button, EmptyState, ErrorState, InfoNote, Input, Kpi, Panel, Segmented, Select, StatusBadge, Tabs, ToneValue } from '../components/ui';
 import { useT } from '../i18n';
 import { useUrlParams } from '../hooks/useUrlState';
-import { DASH, fmtMoney, fmtNav, fmtPct, fmtWeight, fmtX, toneClass } from '../lib/format';
+import { DASH, fmtMoney, fmtNav, fmtPct, fmtPctAbs, fmtWeight, fmtX, toneClass } from '../lib/format';
 import AttributionTab from './paper/AttributionTab';
 import LedgerTab from './paper/LedgerTab';
 import OrdersTab from './paper/OrdersTab';
@@ -68,32 +68,29 @@ function AccountsTab({ filters, update }: { filters: Record<string, string>; upd
   const hasHistory = tradable.some((a: any) => a.cumulative_return !== null && a.cumulative_return !== undefined);
 
   const columns = useMemo<DataColumn<any>[]>(() => [
-    { key: 'account_id', header: t('overview.accountId'), cell: (r) => <span className="mono link">{r.account_id}</span>, accessor: (r) => r.account_id },
-    { key: 'strategy_id', header: t('common.strategy'), cell: (r) => <span className="font-medium">{r.strategy_id}</span>, accessor: (r) => r.strategy_id },
-    { key: 'account_type', header: t('paper.accountType'), cell: (r) => <StatusBadge status={r.account_type === 'PAPER' ? 'ACTIVE' : 'PENDING'} label={r.account_type === 'PAPER' ? t('paper.paper') : t('paper.benchmark')} />, accessor: (r) => r.account_type },
-    { key: 'status', header: t('common.status'), cell: (r) => <StatusBadge status={r.status} />, accessor: (r) => r.status },
-    { key: 'nav', header: t('common.nav'), align: 'right', cell: (r) => <span className="mono">{fmtNav(r.nav)}</span>, accessor: (r) => r.nav },
-    { key: 'total_equity_cny', header: t('paper.totalEquity'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.total_equity_cny)}</span>, accessor: (r) => r.total_equity_cny },
-    { key: 'available_cash_cny', header: t('paper.availableCash'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.available_cash_cny)}</span>, accessor: (r) => r.available_cash_cny },
-    { key: 'market_value_cny', header: t('paper.marketValue'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.market_value_cny)}</span>, accessor: (r) => r.market_value_cny },
-    { key: 'daily_return', header: t('paper.dailyReturn'), align: 'right', cell: (r) => <ToneValue v={r.daily_return} />, accessor: (r) => r.daily_return },
-    { key: 'cumulative_return', header: t('paper.cumulativeReturn'), align: 'right', cell: (r) => <ToneValue v={r.cumulative_return} />, accessor: (r) => r.cumulative_return },
-    { key: 'max_drawdown', header: t('common.maxDrawdown'), align: 'right', cell: (r) => <span className="num text-muted">{fmtPct(r.max_drawdown)}</span>, accessor: (r) => r.max_drawdown },
-    { key: 'holdings_count', header: t('paper.holdingsCount'), align: 'right', cell: (r) => <span className="num">{r.holdings_count}</span>, accessor: (r) => r.holdings_count },
-    { key: 'cash_ratio', header: t('paper.cashRatio'), align: 'right', cell: (r) => <span className="num">{fmtWeight(r.cash_ratio)}</span>, accessor: (r) => r.cash_ratio },
-    { key: 'turnover', header: t('paper.turnover'), align: 'right', cell: (r) => <span className="num">{fmtX(r.turnover)}</span>, accessor: (r) => r.turnover },
-    { key: 'risk_state', header: t('paper.riskState'), cell: (r) => <StatusBadge status={r.risk_state === 'NORMAL' ? 'NORMAL' : r.risk_state === 'PENDING_START' ? 'PENDING_START' : r.risk_state === 'ALERT' ? 'ALERT' : 'UNKNOWN'} />, accessor: (r) => r.risk_state },
-    { key: 'layer', header: 'Layer', cell: (r) => <span className="mono text-[10.5px] text-muted">{r.layer}</span>, accessor: (r) => r.layer },
+    { key: 'account_id', header: t('overview.accountId'), width: 80, cell: (r) => <span className="mono link" title={r.name || r.account_id}>{r.account_id}</span>, accessor: (r) => r.account_id },
+    { key: 'strategy_id', header: t('common.strategy'), width: 156, cell: (r) => <span className="font-medium block truncate max-w-[152px]" title={r.strategy_id}>{r.strategy_id}</span>, accessor: (r) => r.strategy_id },
+    { key: 'account_type', header: t('paper.accountType'), width: 82, cell: (r) => <StatusBadge status={r.account_type === 'PAPER' ? 'ACTIVE' : 'PENDING'} label={r.account_type === 'PAPER' ? t('paper.paper') : t('paper.benchmark')} />, accessor: (r) => r.account_type },
+    { key: 'status', header: t('common.status'), width: 84, cell: (r) => <StatusBadge status={r.status} />, accessor: (r) => r.status },
+    { key: 'nav', header: t('common.nav'), align: 'right', width: 78, cell: (r) => <span className="mono">{fmtNav(r.nav)}</span>, accessor: (r) => r.nav },
+    { key: 'total_equity_cny', header: t('paper.totalEquity'), align: 'right', width: 100, cell: (r) => <span className="num">{fmtMoney(r.total_equity_cny)}</span>, accessor: (r) => r.total_equity_cny },
+    { key: 'daily_return', header: t('paper.dailyReturn'), align: 'right', width: 76, cell: (r) => <ToneValue v={r.daily_return} />, accessor: (r) => r.daily_return },
+    { key: 'cumulative_return', header: t('paper.cumulativeReturn'), align: 'right', width: 84, cell: (r) => <ToneValue v={r.cumulative_return} />, accessor: (r) => r.cumulative_return },
+    { key: 'max_drawdown', header: t('common.maxDrawdown'), align: 'right', width: 70, cell: (r) => <span className="num text-muted">{fmtPctAbs(r.max_drawdown, 2)}</span>, accessor: (r) => r.max_drawdown },
+    { key: 'holdings_count', header: t('paper.holdingsCount'), align: 'right', width: 52, cell: (r) => <span className="num">{r.holdings_count}</span>, accessor: (r) => r.holdings_count },
+    { key: 'cash_ratio', header: t('paper.cashRatio'), align: 'right', width: 68, cell: (r) => <span className="num">{fmtWeight(r.cash_ratio)}</span>, accessor: (r) => r.cash_ratio },
+    { key: 'turnover', header: t('paper.turnover'), align: 'right', width: 58, cell: (r) => <span className="num">{fmtX(r.turnover)}</span>, accessor: (r) => r.turnover },
+    { key: 'risk_state', header: t('paper.riskState'), width: 78, cell: (r) => <StatusBadge status={r.risk_state === 'NORMAL' ? 'NORMAL' : r.risk_state === 'PENDING_START' ? 'PENDING_START' : r.risk_state === 'ALERT' ? 'ALERT' : 'UNKNOWN'} />, accessor: (r) => r.risk_state },
   ], [t]);
 
   return (
     <div className="space-y-3.5">
-      <section className="panel grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 divide-x divide-y xl:divide-y-0 divide-border">
+      <section className="panel grid grid-cols-2 md:grid-cols-3 min-[1321px]:grid-cols-6 divide-x divide-y min-[1321px]:divide-y-0 divide-border">
         <Kpi label={t('paper.accounts')} value={<span className="text-left">{data?.summary?.n_accounts ?? DASH}</span>} sub={`${t('paper.paper')}: ${data?.summary?.n_tradable ?? DASH} · ${t('paper.benchmark')}: ${data?.summary?.n_benchmark ?? DASH}`} />
-        <Kpi label={t('overview.totalAssets')} value={<span className="text-left">{fmtMoney(hasHistory || totalEquity !== initial ? totalEquity : totalEquity)}</span>} sub={`${t('common.initialCapital' in {} ? 'overview.initialCapital' : 'overview.initialCapital')}: ${fmtMoney(initial)}`} hint={t('overview.aggMethod')} />
+        <Kpi label={t('overview.totalAssets')} value={<span className="text-left">{fmtMoney(totalEquity)}</span>} sub={`${t('overview.initialCapital')}: ${fmtMoney(initial)}`} hint={t('overview.aggMethod')} />
         <Kpi label={t('paper.cumulativeReturn')} value={<span className={toneClass(hasHistory ? (initial ? totalEquity / initial - 1 : null) : null)}>{hasHistory ? fmtPct(totalEquity / initial - 1) : DASH}</span>} sub={hasHistory ? t('overview.aggregate') : t('paper.pendingStartHint')} />
         <Kpi label={t('common.status')} value={<span className="text-left text-[15px]">{Object.entries(data?.summary?.status_counts || {}).map(([s, n]) => `${s} ${n}`).join(' · ') || DASH}</span>} sub={t('common.latestTradingDay') + ': ' + (items[0]?.last_nav_date || DASH)} />
-        <Kpi label={t('paper.realizedPnl')} value={<span className="text-left">{fmtMoney(tradable.reduce((s: number, a: any) => s + (a.realized_pnl_cny || 0), 0))}</span>} sub={t('overview.aggMethod')} />
+        <Kpi label={t('paper.realizedPnl')} value={<span className="text-left">{fmtMoney(tradable.reduce((s: number, a: any) => s + (a.realized_pnl_cny || 0), 0))}</span>} sub={t('overview.aggShort', { n: data?.summary?.n_tradable ?? DASH, b: data?.summary?.n_benchmark ?? DASH })} />
         <Kpi label={t('paper.marketValue')} value={<span className="text-left">{fmtMoney(tradable.reduce((s: number, a: any) => s + (a.market_value_cny || 0), 0))}</span>} sub={t('overview.aggregate')} />
       </section>
       {!hasHistory && <InfoNote tone="muted">{t('paper.pendingStartHint')}</InfoNote>}
@@ -125,7 +122,7 @@ function AccountsTab({ filters, update }: { filters: Record<string, string>; upd
           />
         )}
       </Panel>
-      <InfoNote>{t('overview.aggMethod')} · {t('common.nullHint')}</InfoNote>
+      <InfoNote>{t('overview.aggShort', { n: data?.summary?.n_tradable ?? DASH, b: data?.summary?.n_benchmark ?? DASH })} · {t('common.nullHint')}</InfoNote>
     </div>
   );
 }

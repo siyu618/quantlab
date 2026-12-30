@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../api/client';
 import { I18nProvider } from '../i18n';
@@ -6,6 +7,7 @@ import { AppStateProvider } from '../state/AppState';
 import { MemoryRouter } from 'react-router-dom';
 import { ErrorState, StatusBadge, ToneValue } from './ui';
 import { DataTable } from './DataTable';
+import SettingsPage from '../pages/SettingsPage';
 
 function wrap(ui: React.ReactNode) {
   return render(
@@ -46,5 +48,25 @@ describe('UI primitives', () => {
     fireEvent.click(screen.getByText('Value'));
     rerender(<MemoryRouter><AppStateProvider><I18nProvider><DataTable columns={cols} rows={[]} empty="nothing here" /></I18nProvider></AppStateProvider></MemoryRouter>);
     expect(screen.getByText('nothing here')).toBeInTheDocument();
+  });
+  it('Settings colour-convention preview shows static per-option colours independent of selection', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={qc}>
+        <MemoryRouter>
+          <AppStateProvider>
+            <I18nProvider><SettingsPage /></I18nProvider>
+          </AppStateProvider>
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    const redUp = screen.getByTestId('convention-preview-up-red_up');
+    const greenUp = screen.getByTestId('convention-preview-up-green_up');
+    expect(redUp.className).toContain('text-[#b91c1c]');
+    expect(greenUp.className).toContain('text-[#15803d]');
+    expect(screen.getByTestId('convention-preview-down-red_up').className).toContain('text-[#15803d]');
+    fireEvent.click(screen.getByText('绿涨红跌（国际习惯）'));
+    expect(screen.getByTestId('convention-preview-up-red_up').className).toContain('text-[#b91c1c]');
+    expect(screen.getByTestId('convention-preview-up-green_up').className).toContain('text-[#15803d]');
   });
 });

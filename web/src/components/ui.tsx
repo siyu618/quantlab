@@ -133,12 +133,12 @@ export function Panel({
   return (
     <section className={clsx('panel flex flex-col min-w-0', className)}>
       {(title || actions) && (
-        <header className="panel-header">
-          <div className="min-w-0">
+        <header className="panel-header flex-wrap items-start">
+          <div className="min-w-0 flex-1">
             <div className="panel-title">{title}</div>
-            {subtitle && <div className="text-[11.5px] text-muted mt-0.5 truncate">{subtitle}</div>}
+            {subtitle && <div className="text-[11.5px] text-muted mt-0.5 truncate" title={typeof subtitle === 'string' ? subtitle : undefined}>{subtitle}</div>}
           </div>
-          {actions && <div className="flex items-center gap-1.5 shrink-0">{actions}</div>}
+          {actions && <div className="flex items-center gap-1.5 flex-wrap min-w-0">{actions}</div>}
         </header>
       )}
       <div className={clsx('min-w-0', noPadding ? '' : 'p-3.5', bodyClassName)}>{children}</div>
@@ -149,8 +149,8 @@ export function Panel({
 export function Kpi({ label, value, sub, tone, hint, icon, className }: { label: string; value: ReactNode; sub?: ReactNode; tone?: string; hint?: string; icon?: ReactNode; className?: string }) {
   return (
     <div className={clsx('px-3.5 py-3 min-w-0', className)} title={hint}>
-      <div className="flex items-center justify-between gap-1 text-[11.5px] text-muted">
-        <span className="truncate">{label}</span>
+      <div className="flex items-start justify-between gap-1 text-[11.5px] leading-4 text-muted">
+        <span className="line-clamp-2 break-words" title={label}>{label}</span>
         {icon && <span className="text-muted/70 shrink-0">{icon}</span>}
       </div>
       <div className={clsx('kpi-value mt-1', tone)}>{value}</div>
@@ -181,7 +181,7 @@ export function Tabs({ items, value, onChange, className }: { items: { key: stri
   );
 }
 
-export function Segmented<T extends string>({ options, value, onChange, className, size = 'md' }: { options: { value: T; label: string; icon?: ReactNode }[]; value: T; onChange: (v: T) => void; className?: string; size?: 'sm' | 'md' }) {
+export function Segmented<T extends string>({ options, value, onChange, className, size = 'md' }: { options: { value: T; label: string; icon?: ReactNode; disabled?: boolean }[]; value: T; onChange: (v: T) => void; className?: string; size?: 'sm' | 'md' }) {
   return (
     <div className={clsx('inline-flex items-center rounded-md border border-border bg-surface2 p-0.5', className)} role="group">
       {options.map((o) => (
@@ -189,8 +189,10 @@ export function Segmented<T extends string>({ options, value, onChange, classNam
           key={o.value}
           type="button"
           onClick={() => onChange(o.value)}
+          disabled={o.disabled}
+          title={o.disabled ? undefined : undefined}
           className={clsx(
-            'inline-flex items-center gap-1 rounded px-2 font-medium transition-colors whitespace-nowrap',
+            'inline-flex items-center gap-1 rounded px-2 font-medium transition-colors whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed',
             size === 'sm' ? 'h-6 text-[11.5px]' : 'h-7 text-[12px]',
             value === o.value ? 'bg-surface text-ink shadow-sm border border-border' : 'text-muted hover:text-ink border border-transparent',
           )}

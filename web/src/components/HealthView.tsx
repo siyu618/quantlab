@@ -1,11 +1,14 @@
 import { useApiQuery } from '../api/hooks';
 import { Activity, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
 import { DASH, fmtBytes, fmtDateTime, fmtNum } from '../lib/format';
+import { localizeKnown, localizeReason } from '../lib/localize';
 import { Badge, ErrorState, InfoNote, KeyValue, LoadingPanel, Panel, StatusBadge } from './ui';
 
+const FORMAT_ZH: Record<string, string> = { hash_only_manifest: '仅哈希清单', v1_manifest: 'v1 清单', legacy: '旧格式' };
+
 export default function HealthView() {
-  const t = useT();
+  const { lang, t } = useI18n();
   const { data, isLoading, error, refetch } = useApiQuery<any>('health', '/health');
 
   if (isLoading) return <LoadingPanel rows={8} />;
@@ -45,36 +48,36 @@ export default function HealthView() {
                   <KeyValue label={t('common.latestTradingDay')} mono>{a.latest_stock_date || DASH}</KeyValue>
                   <KeyValue label={t('operations.indexBars')} mono>{a.latest_index_date || DASH}</KeyValue>
                   <KeyValue label={t('common.dataVersion')} mono>{a.data_version || DASH}</KeyValue>
-                  <KeyValue label={t('data.readiness')}>{a.readiness?.overall_status || DASH}</KeyValue>
+                  <KeyValue label={t('data.readiness')}>{a.readiness?.overall_status ? t(`status.${a.readiness.overall_status}`) : DASH}</KeyValue>
                   <KeyValue label={t('data.expectedDate')} mono>{a.readiness?.expected_trading_date || DASH}</KeyValue>
-                  <KeyValue label="Assessed at" mono>{fmtDateTime(a.readiness?.assessed_at)}</KeyValue>
+                  <KeyValue label={t('data.assessedAt')} mono>{fmtDateTime(a.readiness?.assessed_at)}</KeyValue>
                 </div>
               )}
               {(key === 'stock_bars' || key === 'index_bars') && (
                 <div className="grid grid-cols-2 gap-2.5">
                   <KeyValue label={t('data.expectedDate')} mono>{a.expected_trading_date || DASH}</KeyValue>
                   <KeyValue label={t('data.latestDate')} mono>{a.latest_date || DASH}</KeyValue>
-                  <KeyValue label="Expected symbols">{a.expected_symbols ?? DASH}</KeyValue>
-                  <KeyValue label="Received symbols">{a.received_symbols ?? DASH}</KeyValue>
+                  <KeyValue label={t('data.expectedSymbols')}>{a.expected_symbols ?? DASH}</KeyValue>
+                  <KeyValue label={t('data.receivedSymbols')}>{a.received_symbols ?? DASH}</KeyValue>
                   <KeyValue label={t('data.missingCount')}>{a.missing_symbols_count ?? DASH}</KeyValue>
-                  <KeyValue label={t('data.reason')} className="col-span-2">{a.reason || '—'}</KeyValue>
+                  <KeyValue label={t('data.reason')} className="col-span-2">{a.reason_zh && lang === 'zh' ? a.reason_zh : localizeReason(a.reason, lang) || DASH}</KeyValue>
                 </div>
               )}
               {key === 'corporate_actions' && (
                 <div className="grid grid-cols-2 gap-2.5">
                   <KeyValue label={t('data.latestDate')} mono>{a.latest_date || DASH}</KeyValue>
                   <KeyValue label={t('data.expectedDate')} mono>{a.expected_trading_date || DASH}</KeyValue>
-                  <KeyValue label="Coverage">{a.coverage_ratio ?? DASH}</KeyValue>
-                  <KeyValue label="Missing">{a.missing_symbols_count ?? DASH}</KeyValue>
-                  <KeyValue label={t('data.reason')} className="col-span-2">{a.reason || '—'}</KeyValue>
+                  <KeyValue label={t('health.coverage')}>{a.coverage_ratio ?? DASH}</KeyValue>
+                  <KeyValue label={t('health.missing')}>{a.missing_symbols_count ?? DASH}</KeyValue>
+                  <KeyValue label={t('data.reason')} className="col-span-2">{localizeReason(a.reason, lang) || DASH}</KeyValue>
                 </div>
               )}
               {key === 'trade_calendar' && (
                 <div className="grid grid-cols-2 gap-2.5">
                   <KeyValue label={t('data.latestDate')} mono>{a.latest_date || DASH}</KeyValue>
-                  <KeyValue label="Calendar OK">{String(a.calendar?.ok ?? DASH)}</KeyValue>
-                  <KeyValue label="Trading dates">{a.calendar?.n_dates ?? DASH}</KeyValue>
-                  <KeyValue label="Max date" mono>{a.calendar?.max_date || DASH}</KeyValue>
+                  <KeyValue label={t('health.calendarOk')}>{String(a.calendar?.ok ?? DASH)}</KeyValue>
+                  <KeyValue label={t('health.tradingDates')}>{a.calendar?.n_dates ?? DASH}</KeyValue>
+                  <KeyValue label={t('health.maxDate')} mono>{a.calendar?.max_date || DASH}</KeyValue>
                 </div>
               )}
               {key === 'forward' && (
@@ -89,36 +92,36 @@ export default function HealthView() {
               )}
               {key === 'paper' && (
                 <div className="grid grid-cols-2 gap-2.5">
-                  <KeyValue label="Accounts">{a.summary?.n_accounts ?? DASH}</KeyValue>
-                  <KeyValue label="Paper accounts">{a.summary?.n_paper_accounts ?? DASH}</KeyValue>
-                  <KeyValue label="Pending accounts">{Array.isArray(a.summary?.pending_accounts) ? a.summary.pending_accounts.length : DASH}</KeyValue>
-                  <KeyValue label="Blocked accounts">{Array.isArray(a.summary?.blocked_accounts) ? a.summary.blocked_accounts.length : DASH}</KeyValue>
-                  <KeyValue label="Latest run">{a.summary?.latest_run?.status || DASH}</KeyValue>
-                  <KeyValue label="Latest run date" mono>{a.summary?.latest_run?.run_date || DASH}</KeyValue>
+                  <KeyValue label={t('health.accounts')}>{a.summary?.n_accounts ?? DASH}</KeyValue>
+                  <KeyValue label={t('health.paperAccounts')}>{a.summary?.n_paper_accounts ?? DASH}</KeyValue>
+                  <KeyValue label={t('health.pendingAccounts')}>{Array.isArray(a.summary?.pending_accounts) ? a.summary.pending_accounts.length : DASH}</KeyValue>
+                  <KeyValue label={t('health.blockedAccounts')}>{Array.isArray(a.summary?.blocked_accounts) ? a.summary.blocked_accounts.length : DASH}</KeyValue>
+                  <KeyValue label={t('health.latestRun')}>{a.summary?.latest_run?.status || DASH}</KeyValue>
+                  <KeyValue label={t('health.latestRunDate')} mono>{a.summary?.latest_run?.run_date || DASH}</KeyValue>
                 </div>
               )}
               {key === 'account_reconciliation' && (
                 <div className="grid grid-cols-2 gap-2.5">
-                  <KeyValue label="Anomalies">{a.summary?.reconciliation_anomalies ?? DASH}</KeyValue>
-                  <KeyValue label="Duplicate orders">{a.summary?.duplicate_orders ?? DASH}</KeyValue>
-                  <KeyValue label="Duplicate trades">{a.summary?.duplicate_trades ?? DASH}</KeyValue>
-                  <KeyValue label="Unsettled items">{a.summary?.unsettled_items ?? DASH}</KeyValue>
+                  <KeyValue label={t('health.anomalies')}>{a.summary?.reconciliation_anomalies ?? DASH}</KeyValue>
+                  <KeyValue label={t('health.duplicateOrders')}>{a.summary?.duplicate_orders ?? DASH}</KeyValue>
+                  <KeyValue label={t('health.duplicateTrades')}>{a.summary?.duplicate_trades ?? DASH}</KeyValue>
+                  <KeyValue label={t('health.unsettledItems')}>{a.summary?.unsettled_items ?? DASH}</KeyValue>
                 </div>
               )}
               {key === 'scheduler' && (
                 <div className="grid grid-cols-2 gap-2.5">
                   <KeyValue label={t('operations.installed')}>{String(a.summary?.plist_installed ?? DASH)}</KeyValue>
-                  <KeyValue label="Raw state">{a.summary?.state || DASH}</KeyValue>
+                  <KeyValue label={t('health.rawState')}>{a.summary?.state || DASH}</KeyValue>
                   <KeyValue label={t('operations.heartbeat')}>{a.summary?.heartbeat?.status || DASH}</KeyValue>
-                  <KeyValue label="Heartbeat time" mono>{fmtDateTime(a.summary?.heartbeat?.time_cst || a.summary?.heartbeat?.time_utc)}</KeyValue>
+                  <KeyValue label={t('health.heartbeatTime')} mono>{fmtDateTime(a.summary?.heartbeat?.time_cst || a.summary?.heartbeat?.time_utc)}</KeyValue>
                 </div>
               )}
               {key === 'backup' && (
                 <div className="grid grid-cols-2 gap-2.5">
-                  <KeyValue label="Latest backup" mono>{a.latest?.name || DASH}</KeyValue>
-                  <KeyValue label="Verification ok">{String(a.latest?.verification_ok ?? DASH)}</KeyValue>
-                  <KeyValue label="Format" mono>{a.latest?.format || DASH}</KeyValue>
-                  <KeyValue label="Modified" mono>{fmtDateTime(a.latest?.mtime)}</KeyValue>
+                  <KeyValue label={t('health.latestBackup')} mono>{a.latest?.name || DASH}</KeyValue>
+                  <KeyValue label={t('health.verificationOk')}>{a.latest?.verification_ok === true ? t('operations.valid') : a.latest?.verification_ok === false ? t('operations.invalid') : DASH}</KeyValue>
+                  <KeyValue label={t('health.formatCol')} mono>{lang === 'zh' ? (FORMAT_ZH[String(a.latest?.format)] || a.latest?.format || DASH) : (a.latest?.format || DASH)}</KeyValue>
+                  <KeyValue label={t('health.modified')} mono>{fmtDateTime(a.latest?.mtime)}</KeyValue>
                 </div>
               )}
             </Panel>
@@ -129,28 +132,28 @@ export default function HealthView() {
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
         <Panel title={t('health.metrics')}>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
-            <KeyValue label="Latest trading day" mono>{metrics.latest_trading_day || DASH}</KeyValue>
+            <KeyValue label={t('health.latestTradingDay')} mono>{metrics.latest_trading_day || DASH}</KeyValue>
             <KeyValue label={t('data.latestDate')} mono>{metrics.latest_stock_date || DASH}</KeyValue>
             <KeyValue label={t('data.missingCount')}>{metrics.missing_count ?? DASH}</KeyValue>
-            <KeyValue label="Consecutive success days">{metrics.consecutive_success_days ?? DASH}</KeyValue>
-            <KeyValue label="Consecutive failures">{metrics.consecutive_failures ?? DASH}</KeyValue>
-            <KeyValue label="Update delay days">{metrics.update_delay_days ?? DASH}</KeyValue>
-            <KeyValue label="Reconciliation anomalies">{metrics.reconciliation_anomalies ?? DASH}</KeyValue>
-            <KeyValue label="Duplicate orders">{metrics.duplicate_orders ?? DASH}</KeyValue>
-            <KeyValue label="Duplicate trades">{metrics.duplicate_trades ?? DASH}</KeyValue>
-            <KeyValue label="Unsettled items">{metrics.unsettled_items ?? DASH}</KeyValue>
-            <KeyValue label="Long suspended holdings">{metrics.long_suspended_holdings ?? DASH}</KeyValue>
-            <KeyValue label="Task duration">{metrics.task_duration_s != null ? `${fmtNum(metrics.task_duration_s, 2)}s` : DASH}</KeyValue>
+            <KeyValue label={t('health.consecutiveSuccessDays')}>{metrics.consecutive_success_days ?? DASH}</KeyValue>
+            <KeyValue label={t('health.consecutiveFailures')}>{metrics.consecutive_failures ?? DASH}</KeyValue>
+            <KeyValue label={t('health.updateDelayDays')}>{metrics.update_delay_days ?? DASH}</KeyValue>
+            <KeyValue label={t('health.reconciliationAnomalies')}>{metrics.reconciliation_anomalies ?? DASH}</KeyValue>
+            <KeyValue label={t('health.duplicateOrders')}>{metrics.duplicate_orders ?? DASH}</KeyValue>
+            <KeyValue label={t('health.duplicateTrades')}>{metrics.duplicate_trades ?? DASH}</KeyValue>
+            <KeyValue label={t('health.unsettledItems')}>{metrics.unsettled_items ?? DASH}</KeyValue>
+            <KeyValue label={t('health.longSuspended')}>{metrics.long_suspended_holdings ?? DASH}</KeyValue>
+            <KeyValue label={t('health.taskDuration')}>{metrics.task_duration_s != null ? `${fmtNum(metrics.task_duration_s, 2)}s` : DASH}</KeyValue>
             <KeyValue label={t('health.dbSize')}>{fmtBytes(metrics.db_size_bytes)}</KeyValue>
             <KeyValue label={t('health.diskFree')}>{fmtBytes(metrics.disk_free_bytes)}</KeyValue>
-            <KeyValue label="Peak memory">{metrics.peak_memory_mb != null ? `${fmtNum(metrics.peak_memory_mb, 0)} MB` : DASH}</KeyValue>
+            <KeyValue label={t('health.peakMemory')}>{metrics.peak_memory_mb != null ? `${fmtNum(metrics.peak_memory_mb, 0)} MB` : DASH}</KeyValue>
           </div>
         </Panel>
         <Panel title={t('health.sections')}>
           <div className="space-y-1.5">
             {Object.entries(states).map(([k, v]) => (
               <div key={k} className="flex items-center justify-between py-1 border-b border-border/60 last:border-0">
-                <span className="text-[12px] text-muted">{k}</span>
+                <span className="text-[12px] text-muted">{labelFor[k] || k}</span>
                 <StatusBadge status={String(v)} />
               </div>
             ))}

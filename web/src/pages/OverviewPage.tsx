@@ -7,14 +7,19 @@ import { DataTable, type DataColumn } from '../components/DataTable';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Sparkline } from '../components/Sparkline';
 import { Badge, Button, EmptyState, ErrorState, InfoNote, Kpi, LoadingPanel, Panel, Segmented, StatusBadge, ToneValue } from '../components/ui';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
 import { baseAxis, baseTooltip, useChartTheme } from '../lib/chartTheme';
-import { DASH, fmtDate, fmtDateTime, fmtMoney, fmtNav, fmtPct, fmtSignedMoney, fmtWan, fmtWeight, fmtX, isNum, toneClass } from '../lib/format';
+import { DASH, fmtCompactMoney, fmtDate, fmtDateTime, fmtMoney, fmtNav, fmtPct, fmtPctAbs, fmtSignedMoney, fmtWeight, fmtX, isNum, toneClass } from '../lib/format';
+import { useAppState } from '../state/AppState';
+import { localizeKnown, localizeReason } from '../lib/localize';
 
 const RANGES = ['1M', '3M', '6M', '1Y', 'YTD', 'ALL'] as const;
 
+const SEVERITY_KEYS: Record<string, string> = { CRITICAL: 'paper.sevCritical', HIGH: 'paper.sevHigh', WARNING: 'paper.sevWarn', WARN: 'paper.sevWarn', INFO: 'paper.sevInfo' };
+
 export default function OverviewPage() {
-  const t = useT();
+  const { lang, t } = useI18n();
+  const { mode, replayWindow } = useAppState();
   const navigate = useNavigate();
   const theme = useChartTheme();
   const [range, setRange] = useState<string>(() => {
@@ -36,6 +41,7 @@ export default function OverviewPage() {
     } catch { /* ignore */ }
   };
 
+  const replayDisabled = (r: string) => mode === 'HISTORICAL_REPLAY' && replayWindow === '60d' && ['6M', '1Y', 'YTD'].includes(r);
   const series = data?.series;
   const k = data?.kpis;
   const dates: string[] = series?.dates || [];
@@ -159,7 +165,7 @@ export default function OverviewPage() {
     { key: 'daily_return', header: t('overview.todayPnl'), align: 'right', cell: (r) => <ToneValue v={r.daily_return} />, accessor: (r) => r.daily_return },
     { key: 'cumulative_return', header: t('overview.cumReturn'), align: 'right', cell: (r) => <ToneValue v={r.cumulative_return} />, accessor: (r) => r.cumulative_return },
     { key: 'excess_return', header: t('overview.excess'), align: 'right', cell: (r) => <ToneValue v={r.excess_return} />, accessor: (r) => r.excess_return },
-    { key: 'max_drawdown', header: t('common.maxDrawdown'), align: 'right', cell: (r) => <span className="num text-muted">{fmtPct(r.max_drawdown)}</span>, accessor: (r) => r.max_drawdown },
+    { key: 'max_drawdown', header: t('common.maxDrawdown'), align: 'right', cell: (r) => <span className="num text-muted">{fmtPctAbs(r.max_drawdown)}</span>, accessor: (r) => r.max_drawdown },
     { key: 'holdings_count', header: t('overview.holdings'), align: 'right', cell: (r) => <span className="num">{r.holdings_count ?? DASH}</span>, accessor: (r) => r.holdings_count },
     { key: 'cash_ratio', header: t('overview.cashRatio'), align: 'right', cell: (r) => <span className="num">{fmtWeight(r.cash_ratio)}</span>, accessor: (r) => r.cash_ratio },
     { key: 'turnover', header: t('overview.turnover'), align: 'right', cell: (r) => <span className="num">{fmtX(r.turnover)}</span>, accessor: (r) => r.turnover },
@@ -215,19 +221,22 @@ export default function OverviewPage() {
               size="sm"
               value={range}
               onChange={setRangeAndUrl}
-              options={RANGES.map((r) => ({ value: r, label: t(`overview.range${r}`) }))}
+              options={RANGES.map((r) => ({ value: r, label: t(`overview.range${r}`), disabled: replayDisabled(r) }))}
             />
             <Button size="sm" onClick={() => refetch()} disabled={isFetching}><RefreshCw size={12} className={isFetching ? 'animate-spin' : ''} /></Button>
           </>
         }
       />
       <div className="space-y-3.5">
+        {mode === 'HISTORICAL_REPLAY' && (
+          <InfoNote tone="muted">{t('overview.replayRangeHint', { window: replayWindow })}</InfoNote>
+        )}
         {/* KPI strip */}
-        <section className="panel grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 divide-x divide-y xl:divide-y-0 divide-border">
+        <section className="panel grid grid-cols-2 md:grid-cols-4 min-[1321px]:grid-cols-7 divide-x divide-y min-[1321px]:divide-y-0 divide-border">
           <Kpi
             label={t('overview.totalAssets')}
             value={<span className="text-left block num">{fmtMoney(total)}</span>}
-            sub={<span title={k?.aggregation_method}>{fmtWan(total)} · {k?.aggregation_method || t('overview.totalAssetsNote')}</span>}
+            sub={<span title={k?.aggregation_method}>{fmtCompactMoney(total, lang)} · {t('overview.aggShort', { n: k?.tradable_account_count ?? DASH, b: k?.benchmark_account_count ?? DASH })}</span>}
             hint={k?.aggregation_method}
           />
           <Kpi
@@ -250,19 +259,19 @@ export default function OverviewPage() {
           />
           <Kpi
             label={t('overview.maxDrawdown')}
-            value={<span className="text-ink">{fmtPct(k?.current_max_drawdown)}</span>}
-            sub={`${t('overview.worst_account_max_drawdown')} ${fmtPct(k?.worst_account_max_drawdown)}`}
+            value={<span className="text-ink">{fmtPctAbs(k?.current_max_drawdown)}</span>}
+            sub={`${t('overview.worst_account_max_drawdown')} ${fmtPctAbs(k?.worst_account_max_drawdown)}`}
             hint={nullHint}
           />
           <Kpi
             label={t('overview.activeStrategies')}
             value={<span className="text-left text-ink">{k?.active_strategy_count ?? DASH} <span className="text-[14px] text-muted font-normal">/ {k?.registered_strategy_count ?? DASH}</span></span>}
-            sub={Object.entries(k?.strategy_status_counts || {}).map(([s, n]) => `${s}: ${n}`).join(' · ') || DASH}
+            sub={Object.entries(k?.strategy_status_counts || {}).map(([s, n]) => `${t(`status.${s}`)} ${n}`).join(' · ') || DASH}
           />
           <Kpi
             label={t('overview.benchmarkAccountCount')}
             value={<span className="text-left text-ink">{k?.benchmark_account_count ?? DASH}</span>}
-            sub={t('overview.aggMethod')}
+            sub={t('overview.aggShort', { n: k?.tradable_account_count ?? DASH, b: k?.benchmark_account_count ?? DASH })}
             hint={k?.aggregation_method}
           />
         </section>
@@ -274,16 +283,16 @@ export default function OverviewPage() {
             title={<><BarChart3 size={14} /> {t('overview.navChart')}</>}
             subtitle={series?.available ? `${dates[0] || ''} → ${dates[dates.length - 1] || ''}` : t('overview.emptyHistory')}
             actions={
-              <>
+              <div className="flex flex-wrap items-center gap-1.5">
                 <Segmented size="sm" value={viewMode} onChange={(v) => setViewMode(v)} options={[{ value: 'multi', label: t('overview.multi') }, { value: 'single', label: t('overview.single') }]} />
                 <Segmented size="sm" value={yMode} onChange={(v) => setYMode(v)} options={[{ value: 'nav', label: t('overview.navMode') }, { value: 'return', label: t('overview.returnMode') }]} />
-              </>
+              </div>
             }
           >
             {chartOption ? (
               <LazyChart option={chartOption} height={352} ariaLabel={t('overview.navChart')} />
             ) : (
-              <EmptyState title={t('overview.noChartData')} hint={series?.empty_reason || t('overview.emptyHistory')} icon={<TrendingDown size={24} />} />
+              <EmptyState title={t('overview.noChartData')} hint={(lang === 'zh' ? t('overview.emptyHistory') : series?.empty_reason) || t('overview.emptyHistory')} icon={<TrendingDown size={24} />} />
             )}
           </Panel>
           <Panel
@@ -337,21 +346,21 @@ export default function OverviewPage() {
 
         {/* row 4: pnl bars, drawdown, utilization */}
         <section className="grid grid-cols-1 lg:grid-cols-3 gap-3.5">
-          <Panel title={<><BarChart3 size={14} /> {t('overview.dailyPnl')}</>} subtitle={series?.available ? t('common.today') + ' · ' + t('common.cny' in {} ? 'common.value' : 'common.value') : t('common.notAvailable')}>
-            {dailyPnlOption ? <LazyChart option={dailyPnlOption} height={180} ariaLabel={t('overview.dailyPnl')} /> : <EmptyState title={t('overview.noChartData')} hint={series?.empty_reason} icon={<TrendingDown size={20} />} />}
+          <Panel title={<><BarChart3 size={14} /> {t('overview.dailyPnl')}</>} subtitle={series?.available ? t('common.today') + ' · ' + t('common.value') : t('common.notAvailable')}>
+            {dailyPnlOption ? <LazyChart option={dailyPnlOption} height={180} ariaLabel={t('overview.dailyPnl')} /> : <EmptyState title={t('overview.noChartData')} hint={lang === 'zh' ? t('overview.emptyHistory') : series?.empty_reason} icon={<TrendingDown size={20} />} />}
           </Panel>
           <Panel title={<><TrendingDown size={14} /> {t('overview.drawdown')}</>}>
-            {drawdownOption ? <LazyChart option={drawdownOption} height={180} ariaLabel={t('overview.drawdown')} /> : <EmptyState title={t('overview.noChartData')} hint={series?.empty_reason} icon={<TrendingDown size={20} />} />}
+            {drawdownOption ? <LazyChart option={drawdownOption} height={180} ariaLabel={t('overview.drawdown')} /> : <EmptyState title={t('overview.noChartData')} hint={lang === 'zh' ? t('overview.emptyHistory') : series?.empty_reason} icon={<TrendingDown size={20} />} />}
           </Panel>
           <Panel title={<><ActivityIcon /> {t('overview.capitalUtil')}</>}>
-            {utilOption ? <LazyChart option={utilOption} height={180} ariaLabel={t('overview.capitalUtil')} /> : <EmptyState title={t('overview.noChartData')} hint={series?.empty_reason} icon={<TrendingDown size={20} />} />}
+            {utilOption ? <LazyChart option={utilOption} height={180} ariaLabel={t('overview.capitalUtil')} /> : <EmptyState title={t('overview.noChartData')} hint={lang === 'zh' ? t('overview.emptyHistory') : series?.empty_reason} icon={<TrendingDown size={20} />} />}
           </Panel>
         </section>
 
         {/* strategy comparison table */}
         <Panel
           title={<><ListChecks size={14} /> {t('overview.comparison')}</>}
-          subtitle={k?.aggregation_method}
+          subtitle={t('overview.aggShort', { n: k?.tradable_account_count ?? DASH, b: k?.benchmark_account_count ?? DASH })}
           noPadding
           actions={<span className="text-[11px] text-muted">{t('overview.totalAssetsNote')}</span>}
         >
@@ -407,7 +416,7 @@ export default function OverviewPage() {
                     <span className="text-[12px] font-medium truncate">{g.dataset} · {g.kind}</span>
                     <StatusBadge status={g.status} />
                   </div>
-                  <div className="text-[11px] text-muted mt-0.5 line-clamp-2">{g.message}</div>
+                  <div className="text-[11px] text-muted mt-0.5 line-clamp-2" title={g.message}>{localizeReason(g.message, lang)}</div>
                 </button>
               ))}
               {(!data?.data_issues || data.data_issues.length === 0) && <EmptyState title={t('common.empty')} />}
@@ -419,9 +428,9 @@ export default function OverviewPage() {
                 <button key={al.alert_id} type="button" onClick={() => navigate(al.link)} className="w-full text-left px-3.5 py-2 hover:bg-surface2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-[12px] font-medium truncate">{al.account_id} · {al.rule_id}</span>
-                    <Badge variant={al.severity === 'CRITICAL' || al.severity === 'HIGH' ? 'danger' : al.severity === 'WARNING' ? 'warn' : 'neutral'}>{al.severity}</Badge>
+                    <Badge variant={al.severity === 'CRITICAL' || al.severity === 'HIGH' ? 'danger' : al.severity === 'WARNING' ? 'warn' : 'neutral'}>{t(SEVERITY_KEYS[String(al.severity)] || 'paper.rkSeverity')}</Badge>
                   </div>
-                  <div className="text-[11px] text-muted mt-0.5 line-clamp-2">{al.message}</div>
+                  <div className="text-[11px] text-muted mt-0.5 line-clamp-2" title={al.message}>{lang === 'zh' && isNum(al.value) && isNum(al.threshold) && al.metric ? t('paper.rkAlertPattern', { metric: al.metric, value: String(al.value), threshold: String(al.threshold) }) : al.message}</div>
                 </button>
               ))}
               {(!data?.risk_alerts || data.risk_alerts.length === 0) && <EmptyState title={t('paper.noAlerts')} />}

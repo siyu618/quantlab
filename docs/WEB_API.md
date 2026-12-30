@@ -1,9 +1,12 @@
 # Web API Reference — `/api/v1`
 
-Read-only JSON API served by FastAPI. Interactive docs: `/api/docs`; schema:
+Read-only JSON API served by FastAPI. Interactive docs: `/api/docs` (local,
+self-contained HTML endpoint index with inline CSS and no scripts/CDNs, so it
+works under the strict CSP); `/api/redoc` returns 307 → `/api/docs`. Schema:
 `/api/openapi.json`. All endpoints are `GET`; any `POST/PUT/PATCH/DELETE` returns
-HTTP 405 with `{"error":{"code":"read_only_violation", ...}}`. Bind address is
-always `127.0.0.1`.
+HTTP 405 with `{"error":{"code":"read_only_violation", ...}}`. Unknown `/api/*`
+paths return a 404 error envelope with the resolved `data_mode`/`replay_window`.
+Bind address is always `127.0.0.1`.
 
 ## Request conventions
 
@@ -22,9 +25,15 @@ always `127.0.0.1`.
   NAV ratio; dates `YYYY-MM-DD`; timestamps UTC ISO-8601 `Z`; market timezone
   `Asia/Shanghai`; `query_time_cst` provided alongside UTC.
 * **Null semantics:** `null` = unavailable/unknown/not yet generated — never 0.
+* **Dev CORS:** only when `--dev`; explicit origins from `QUANTLAB_WEB_DEV_ORIGINS`
+  (default loopback Vite origins), no wildcard.
 * **CSV:** `format=csv` supported on positions (`/positions`,
   `/accounts/{id}/positions`) with UTF-8 BOM, allowlisted columns and spreadsheet
-  formula-injection guard.
+  formula-injection guard (leading `= + - @ tab CR` cells prefixed with `'`,
+  numeric strings unaffected). CSV export ignores JSON pagination and enforces a
+  fixed safe cap of 10,000 rows; response headers `X-Export-Row-Cap`,
+  `X-Export-Rows`, `X-Export-Truncated`, `X-Data-Mode` report the cap/result.
+  JSON pagination `limit` keeps `<= 1000`.
 
 ## Response envelope
 
@@ -88,7 +97,7 @@ also carry CSP; API `Cache-Control: no-store`.
 | Endpoint | Description | Filters / params |
 |---|---|---|
 | `GET /accounts` | account summaries (tradable + benchmark) | `portfolio=tradable|benchmark`, `account_type`, `status`, `q`, `sort`, `limit`, `offset` |
-| `GET /accounts/{account_id}` | full account detail incl. reconciliation, counts, latest risk/alerts | — (404 if missing) |
+| `GET /accounts/{account_id}` | full account detail incl. reconciliation, counts, latest risk/alerts (pending-start risk metrics are null) | — (404 if missing) |
 | `GET /accounts/{account_id}/positions` | positions for account; `format=csv` export | `q`, `industry`, `profit=positive|negative`, `valuation_status`, `frozen`, `include_zero`, `sort`, `limit`, `offset`, `format` |
 | `GET /accounts/{account_id}/performance` | NAV series + benchmark_nav | `start`, `end`, `range=1M|3M|6M|1Y|YTD|ALL` |
 | `GET /accounts/{account_id}/attribution` | attribution latest + history | `date` |
@@ -100,8 +109,8 @@ also carry CSP; API `Cache-Control: no-store`.
 | `GET /trades` | simulated fills + SQL summary totals | `account_id`, `side`, `symbol`, `start`, `end`, `q`, `sort`, pagination |
 | `GET /ledger` | ledger events, event type counts, reconciliation | `account_id`, `event_type`, `start`, `end`, `q`, `sort`, pagination |
 | `GET /reconciliation` | reconciliation checks only | `account_id` |
-| `GET /attribution` | attribution for selected/default (first tradable) account | `account_id`, `date`, pagination |
-| `GET /risk` | risk snapshots + alerts + accounts + methodology | `account_id`, `start`, `end`, `latest_only`, pagination |
+| `GET /attribution` | attribution for selected/default (first tradable) account; `NO_PRIOR_DAY`/pending accounts return null PnL/residual/components/reconciliation with `decomposition_available=false` | `account_id`, `date`, pagination |
+| `GET /risk` | risk snapshots + alerts + accounts + methodology; `PENDING_START`/no-NAV accounts return null metrics with `pending_start=true`, `metrics_status=PENDING_START_NOT_GENERATED` (never placeholder zeros) | `account_id`, `start`, `end`, `latest_only`, pagination |
 
 ### Forward validation
 
@@ -174,9 +183,9 @@ also carry CSP; API `Cache-Control: no-store`.
 | `GET /operations` (alias `/operations/overview`) | combined ops overview (health states, latest run, scheduler, backup, parity, logs) | — |
 | `GET /operations/daily-runs`, `/operations/daily-runs/{run_id}` | run list / 17-step detail | `status`, `start`, `end`, `q`, pagination |
 | `GET /operations/scheduler` (alias `/scheduler`) | configured vs actually installed state, heartbeat, lock, next plan, doctor, log tail | — |
-| `GET /operations/logs` (alias `/logs`), `/operations/trace/{trace_id}` | sanitized structured logs + trace timeline | `q`, `level`, `component`, `event`, `trace_id`, `run_id`, `sort`, pagination |
-| `GET /health` (alias `/operations/health`) | health areas (data, stock/index, corporate actions, forward, paper, reconciliation, scheduler, backup) + metrics | `section=all|data|forward|paper|scheduler|account` |
-| `GET /backups` (alias `/operations/backups`) | backup list, manifest verification, integrity issues, restore drill record | — |
+| `GET /operations/logs` (alias `/logs`), `/operations/trace/{trace_id}` | sanitized structured logs + trace timeline, filtered to the active data mode (records tagged `record_mode`; unknown/global telemetry retained; returns `mode_filter`, `filtered_out_by_mode`, `total_records_in_file`) | `q`, `level`, `component`, `event`, `trace_id`, `run_id`, `sort`, pagination |
+| `GET /health` (alias `/operations/health`) | health areas (data, stock/index, corporate actions, forward, paper, reconciliation, scheduler, backup) + metrics; backup section uses hash-only manifest verification (`verification_mode: hash_only_manifest`), never opens backup SQLite | `section=all|data|forward|paper|scheduler|account` |
+| `GET /backups` (alias `/operations/backups`) | backup list, manifest verification (hash-only, no backup SQLite open, file/sidecar mtimes untouched), integrity issues, restore drill record | — |
 | `GET /parity` (alias `/operations/parity`) | L1–L10 matrix, regression scope, engines, before/after tables, root causes, disclosures | — |
 | `GET /search` | grouped global search | `q` (1–120 chars), `types=a,b`, `limit≤20` |
 
@@ -215,5 +224,12 @@ default; metadata/health 20–60 s; storage walk 300 s). Cache stats at
   arbitrary document ID outside the paper registry.
 * Symbol parameters require 6 digits; dataset names `[a-z_]+`; dates `YYYY-MM-DD`;
   enums validated by FastAPI `pattern=`; pagination bounds enforced.
-* Backup files and production DBs are never written; opening read-only SQLite with
-  empty/absent WAL uses `immutable=1` to avoid creating `-shm/-wal` sidecars.
+* Backup files and production DBs are never written; health/backups verify backup
+  manifests by hashing only (no SQLite open). Opening read-only SQLite with
+  empty/absent WAL uses `immutable=1` to avoid creating `-shm/-wal` sidecars; the
+  WAL-aware URI is also used by `operations/backup.py` internal reads.
+* Market bars endpoints return both `available_range` (full dataset min/max/rows)
+  and `filtered_range` (requested window), so a filtered window is never mistaken
+  for the dataset's total coverage.
+* Added stricter metadata containment: paper document/comparison/formula files and
+  backtest run artifact directories must resolve inside their configured roots.

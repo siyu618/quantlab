@@ -19,6 +19,8 @@ from quantlab.web.services.context import WorkspaceContext
 
 router = APIRouter(tags=["paper"])
 
+# Dedicated CSV export uses a fixed safe row cap (JSON pagination keeps its own limit contract).
+POSITION_CSV_ROW_CAP = 10000
 POSITION_CSV_COLUMNS = [
     ("account_id", "account_id"), ("symbol", "symbol"), ("name", "name"), ("industry", "industry"),
     ("total_quantity", "total_quantity"), ("available_quantity", "available_quantity"), ("frozen_quantity", "frozen_quantity"),
@@ -70,14 +72,20 @@ def account_positions(
     format: str = Query("json", pattern="^(json|csv)$"),
     ctx: WorkspaceContext = Depends(get_ctx),
 ) -> Any:
-    if account_id not in ("DEMO",):
-        acc = svc.get_account(ctx, account_id)
-        if acc is None:
-            raise HTTPException(status_code=404, detail={"code": "account_not_found", "message": f"account {account_id!r} not found"})
+    acc = svc.get_account(ctx, account_id)
+    if acc is None:
+        raise HTTPException(status_code=404, detail={"code": "account_not_found", "message": f"account {account_id!r} not found"})
     if format == "csv":
-        res = svc.list_positions(ctx, account_id=account_id, q=q, industry=industry, profit=profit, valuation_status=valuation_status, frozen=frozen, include_zero=include_zero, sort=sort, limit=10000, offset=0)
+        if not all(ch.isalnum() or ch in "-_" for ch in account_id) or len(account_id) > 40:
+            raise HTTPException(status_code=400, detail={"code": "invalid_account_id", "message": "account id contains unsupported characters"})
+        res = svc.list_positions(ctx, account_id=account_id, q=q, industry=industry, profit=profit, valuation_status=valuation_status, frozen=frozen, include_zero=include_zero, sort=sort, limit=POSITION_CSV_ROW_CAP, offset=0)
         csv_text = to_csv(POSITION_CSV_COLUMNS, res.get("items", []))
-        return Response(content=csv_text, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="positions_{account_id}.csv"', "X-Data-Mode": ctx.mode})
+        truncated = int(res.get("total") or 0) > len(res.get("items", []))
+        return Response(content=csv_text, media_type="text/csv; charset=utf-8", headers={
+            "Content-Disposition": f'attachment; filename="positions_{account_id}.csv"', "X-Data-Mode": ctx.mode,
+            "X-Export-Row-Cap": str(POSITION_CSV_ROW_CAP), "X-Export-Rows": str(len(res.get("items", []))),
+            "X-Export-Truncated": "true" if truncated else "false",
+        })
     return svc.list_positions(ctx, account_id=account_id, q=q, industry=industry, profit=profit, valuation_status=valuation_status, frozen=frozen, include_zero=include_zero, sort=sort, limit=limit, offset=offset)
 
 
@@ -97,9 +105,14 @@ def positions(
     ctx: WorkspaceContext = Depends(get_ctx),
 ) -> Any:
     if format == "csv":
-        res = svc.list_positions(ctx, account_id=account_id, q=q, industry=industry, profit=profit, valuation_status=valuation_status, frozen=frozen, include_zero=include_zero, sort=sort, limit=10000, offset=0)
+        res = svc.list_positions(ctx, account_id=account_id, q=q, industry=industry, profit=profit, valuation_status=valuation_status, frozen=frozen, include_zero=include_zero, sort=sort, limit=POSITION_CSV_ROW_CAP, offset=0)
         csv_text = to_csv(POSITION_CSV_COLUMNS, res.get("items", []))
-        return Response(content=csv_text, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": 'attachment; filename="positions.csv"', "X-Data-Mode": ctx.mode})
+        truncated = int(res.get("total") or 0) > len(res.get("items", []))
+        return Response(content=csv_text, media_type="text/csv; charset=utf-8", headers={
+            "Content-Disposition": 'attachment; filename="positions.csv"', "X-Data-Mode": ctx.mode,
+            "X-Export-Row-Cap": str(POSITION_CSV_ROW_CAP), "X-Export-Rows": str(len(res.get("items", []))),
+            "X-Export-Truncated": "true" if truncated else "false",
+        })
     return svc.list_positions(ctx, account_id=account_id, q=q, industry=industry, profit=profit, valuation_status=valuation_status, frozen=frozen, include_zero=include_zero, sort=sort, limit=limit, offset=offset)
 
 

@@ -1,127 +1,255 @@
 # Phase 8 Gallery — Sanitized Screenshots
 
-All images live in `docs/screenshots/phase8/` and were captured with real headless
-Google Chrome against the running read-only server (`127.0.0.1:8787`) on
-2026-12-30. **Provenance labels are visible inside every screenshot** via the
-top-bar data-mode strip:
+All **39** images live in `docs/screenshots/phase8/` and were regenerated with real headless
+Google Chrome against the running read-only server (`127.0.0.1:8787`) on **2026-12-30**
+(round-3 build after technical + visual review fixes). Every one of the 39 files is
+embedded below — there are no un-embedded images.
 
-* **HISTORICAL_REPLAY** (amber strip, `60 个交易日`): simulated historical replay
-  database — never forward evidence.
+**Provenance labels are visible inside every screenshot** via the top-bar data-mode strip:
+
+* **HISTORICAL_REPLAY** (amber strip, `60 个交易日`): simulated historical replay database — never forward evidence.
 * **DEMO** (violet strip + `合成测试数据` badge): isolated synthetic dataset.
-* **FORWARD_PAPER** (blue strip): real read-only state. Forward screenshots show
-  pending/empty state only (no target tickers/weights); research/warehouse
-  screenshots show metadata/aggregates only, no unpublished holdings, predictions
-  or raw market bars.
+* **FORWARD_PAPER** (blue strip): real read-only production state. Forward/paper screenshots show pending/empty state only (no target tickers/weights); research/warehouse screenshots show metadata/aggregates only, no unpublished holdings, predictions or raw market bars.
 
-No screenshot contains production holdings, prediction ticker lists, target
-weights, credentials, absolute local paths or raw market data.
+No screenshot contains production holdings, prediction ticker lists, target weights, credentials, absolute local paths or raw market data.
 
-## Required screenshots
+Capture log: all 39 images reported `overflowX=0` and no console/page errors.
 
-### Overview (light) — HISTORICAL_REPLAY 60d
-![Overview light](screenshots/phase8/overview-light.png)
-
-*Real historical replay database (simulated), 7 tradable accounts + 2 benchmarks;
-KPI strip top 7 tradable only (¥5,960,364.08 vs ¥7,000,000 initial).*
-
-### Overview (dark) — HISTORICAL_REPLAY 60d
-![Overview dark](screenshots/phase8/overview-dark.png)
-
-*Dark theme; same data; charts re-themed, red-up convention preserved.*
-
-### Overview — real FORWARD_PAPER empty state
-![Overview forward empty](screenshots/phase8/overview-forward-empty.png)
-
-*Real read-only production state: 7 tradable accounts PENDING_START, total assets
-¥7,000,000.00, returns `—` (not generated), honest empty chart state.*
-
-### Paper Trading — HISTORICAL_REPLAY 60d
-![Paper trading](screenshots/phase8/paper-trading.png)
-
-*Accounts list: 7 paper + 2 theoretical benchmark accounts; simulated replay.*
-
-### Paper positions — HISTORICAL_REPLAY 60d
-![Paper positions](screenshots/phase8/paper-positions.png)
-
-*211 simulated positions with backend filters, sorting, summary and CSV export.*
+## All 39 screenshots
 
 ### Account detail — HISTORICAL_REPLAY 60d (P001)
-![Account detail](screenshots/phase8/account-detail.png)
 
-*NAV vs CSI500, KPI strip, positions/orders previews, attribution/risk/config tabs.*
+![Account detail — HISTORICAL_REPLAY 60d (P001)](screenshots/phase8/account-detail.png)
 
-### Forward Validation — real FORWARD_PAPER
-![Forward validation](screenshots/phase8/forward-validation.png)
+*`account-detail.png` — NAV vs CSI500, 8-cell KPI strip, compact positions/orders previews, attribution/risk/recon/config tabs; URL-persisted tab/range.*
 
-*Real forward observation ledger: 9 TRUE_PROSPECTIVE predictions, 0 valid realised
-returns, 9 pending, 9 insufficient (legacy backfilled excluded); separation cards,
-V1/V2/V3 grades, insufficient-sample warning, N/A cross-section panels.*
+### Alpha Library (dark)
 
-### Operations — real FORWARD_PAPER overview
-![Operations](screenshots/phase8/operations.png)
+![Alpha Library (dark)](screenshots/phase8/alpha-library-dark.png)
 
-*System health states, latest daily run (WAITING_FOR_DATA, step 2 blocked by
-missing 2026-12-30 bars), scheduler **not installed**, latest valid backup, parity
-PARTIAL, recent sanitized logs.*
-
-### Operations — Execution Parity (real documented results)
-![Operations parity](screenshots/phase8/operations-parity.png)
-
-*L1–L10 matrix, independent reference vs legacy engine, 60d PASS / 250d independent
-L1–L5 PARTIAL / legacy engine NOT full parity, before/after tables, disclosures.*
+*`alpha-library-dark.png` — Dark theme factor table.*
 
 ### Alpha Library — real registered factors
-![Alpha library](screenshots/phase8/alpha-library.png)
 
-*64 registered factors with 2016–2025 exploratory metrics, 11 family chips,
-forward status NOT_VALIDATED, quality gate.*
+![Alpha Library — real registered factors](screenshots/phase8/alpha-library.png)
 
-### Factor detail — reversal_20 (real)
-![Factor detail](screenshots/phase8/factor-detail.png)
-
-*First sections of the 16-section factor detail with real screening metrics,
-yearly Rank IC chart and linked paper.*
-
-### Research Center — Hypotheses (real)
-![Research](screenshots/phase8/research.png)
-
-*Real hypotheses ledger: 7 refuted shown prominently, KPIs (49 studies, 91 gaps,
-19 hypotheses, 9 pending forward validation, budget 30/60).*
-
-### Experiments — real historical backtests
-![Experiments](screenshots/phase8/experiments.png)
-
-*84 historical exploratory + 4 historical validation runs, with links to real
-forward and simulated accounts; never merged.*
-
-### Papers — real registry
-![Papers](screenshots/phase8/papers.png)
-
-*6 registered papers with extraction/replication status, evidence counts, document
-availability and comparison statuses.*
+*`alpha-library.png` — 64 registered factors, 11 family chips, exploratory metrics, NOT_FORWARD_VALIDATED, quality gate; localized summary line.*
 
 ### Data Center — real warehouse metadata
-![Data center](screenshots/phase8/data-center.png)
 
-*Warehouse KPIs (5,584 stocks, 12,059,594 rows, 19 datasets, 2.31 GB/17.29 GB,
-dv_e724ee24c92f) and dataset list with readiness.*
+![Data Center — real warehouse metadata](screenshots/phase8/data-center.png)
 
-## Additional evidence screenshots
+*`data-center.png` — Warehouse KPIs (5,584 stocks, 12,059,594 rows, 19 datasets, 2.31 GB/17.29 GB, dv_e724ee24c92f), dataset list with readiness and localized labels.*
 
-| Screenshot | Provenance | Shows |
-|---|---|---|
-| `paper-orders.png`, `paper-attribution.png` | HISTORICAL_REPLAY | order list / attribution tabs |
-| `paper-positions-dark.png`, `alpha-library-dark.png`, `operations-parity-dark.png`, `overview-forward-empty-dark.png` | dark theme | dark contrast checks |
-| `overview-en.png`, `paper-positions-en.png`, `forward-validation-en.png` | English UI | complete i18n layout |
-| `factor-compare.png` | real research | correlation heatmap + honest N/A panels |
-| `research-studies.png` | real research | studies list |
-| `experiment-compare.png` | real historical | comparability warnings + diffs + NAV compare |
-| `paper-detail.png` | real paper | original vs A-share results; prose formula fallback; evidence/limitations |
-| `operations-pipeline.png`, `operations-scheduler.png` | real FORWARD_PAPER | 17-step pipeline detail; scheduler not installed |
-| `settings.png`, `system-health.png` | real | appearance/read-only settings; health areas |
-| `overview-1920.png` | HISTORICAL_REPLAY | 1920×1080 layout |
-| `mobile-overview.png`, `mobile-positions.png` | HISTORICAL_REPLAY | 390×844 basic responsive layout |
-| `demo-overview.png`, `demo-forward-validation.png`, `demo-data-market.png`, `demo-account-detail.png` | DEMO (synthetic) | populated demo states incl. synthetic K-line chart, forward charts |
+### DEMO Account detail (synthetic)
+
+![DEMO Account detail (synthetic)](screenshots/phase8/demo-account-detail.png)
+
+*`demo-account-detail.png` — Synthetic D001 account detail; KPI strip and previews fit.*
+
+### DEMO Data Center market chart (synthetic)
+
+![DEMO Data Center market chart (synthetic)](screenshots/phase8/demo-data-market.png)
+
+*`demo-data-market.png` — Synthetic OHLCV K-line + MA + volume; data version KPI wraps cleanly.*
+
+### DEMO Forward validation (synthetic)
+
+![DEMO Forward validation (synthetic)](screenshots/phase8/demo-forward-validation.png)
+
+*`demo-forward-validation.png` — Synthetic demo forward ledger with charts populated; never forward evidence.*
+
+### DEMO Overview (synthetic)
+
+![DEMO Overview (synthetic)](screenshots/phase8/demo-overview.png)
+
+*`demo-overview.png` — Isolated synthetic demo: 2 tradable + 2 benchmark accounts; KPI sub-label matches 2 tradable accounts; violet DEMO strip + synthetic badge.*
+
+### Experiment compare — real historical runs
+
+![Experiment compare — real historical runs](screenshots/phase8/experiment-compare.png)
+
+*`experiment-compare.png` — Comparability warnings localized, distinct NAV series colours, metric formatting (counts as integers), null → —, parameter diff unclipped, breadcrumb 对比.*
+
+### Experiments — real historical backtests
+
+![Experiments — real historical backtests](screenshots/phase8/experiments.png)
+
+*`experiments.png` — 84 historical exploratory + 4 historical validation runs; distinct middle-truncated run IDs; layer/strategy/window/metrics/artifact columns.*
+
+### Factor compare — reversal_20 vs momentum_20
+
+![Factor compare — reversal_20 vs momentum_20](screenshots/phase8/factor-compare.png)
+
+*`factor-compare.png` — Localized correlation heatmap (numeric labels, no NaN), pairwise table, N/A panels with reasons, distinct yearly-IC series colours.*
+
+### Factor detail — reversal_20 (real)
+
+![Factor detail — reversal_20 (real)](screenshots/phase8/factor-detail.png)
+
+*`factor-detail.png` — First sections of the factor detail with real screening metrics, localized notes, yearly/monthly Rank IC charts.*
+
+### Forward Validation (English)
+
+![Forward Validation (English)](screenshots/phase8/forward-validation-en.png)
+
+*`forward-validation-en.png` — Complete English forward page.*
+
+### Forward Validation — real FORWARD_PAPER
+
+![Forward Validation — real FORWARD_PAPER](screenshots/phase8/forward-validation.png)
+
+*`forward-validation.png` — Real ledger: 9 TRUE_PROSPECTIVE pending, 9 BACKFILLED legacy INSUFFICIENT_DATA, 0 valid realised returns; localized separation/proof-grade descriptions; N/A cross-section panels with reason.*
+
+### Mobile 390×844 — Overview (HISTORICAL_REPLAY)
+
+![Mobile 390×844 — Overview (HISTORICAL_REPLAY)](screenshots/phase8/mobile-overview.png)
+
+*`mobile-overview.png` — Responsive layout; KPI strips collapse; zero horizontal overflow.*
+
+### Mobile 390×844 — Paper positions
+
+![Mobile 390×844 — Paper positions](screenshots/phase8/mobile-positions.png)
+
+*`mobile-positions.png` — Responsive filter bar and scrollable table; zero horizontal overflow.*
+
+### Operations — Parity (dark)
+
+![Operations — Parity (dark)](screenshots/phase8/operations-parity-dark.png)
+
+*`operations-parity-dark.png` — Dark theme parity view.*
+
+### Operations — Execution Parity (real documented results)
+
+![Operations — Execution Parity (real documented results)](screenshots/phase8/operations-parity.png)
+
+*`operations-parity.png` — Localized scope banner, engine cards, regression cards (60d PASS / 250d independent L1–L5 PARTIAL / legacy NOT_FULL_PARITY), L1–L10 matrix, before/after tables, root causes, disclosures.*
+
+### Operations — Pipeline detail (real)
+
+![Operations — Pipeline detail (real)](screenshots/phase8/operations-pipeline.png)
+
+*`operations-pipeline.png` — 17-step timeline with localized step names (raw name in title/tooltip) and step detail JSON.*
+
+### Operations — Scheduler (real FORWARD_PAPER)
+
+![Operations — Scheduler (real FORWARD_PAPER)](screenshots/phase8/operations-scheduler.png)
+
+*`operations-scheduler.png` — Not installed banner, configured vs actual state, doctor checks (localized names, raw code in title), localized statuses, horizontally scrollable raw log tail.*
+
+### Operations — real FORWARD_PAPER overview
+
+![Operations — real FORWARD_PAPER overview](screenshots/phase8/operations.png)
+
+*`operations.png` — Health states, latest daily run (2026-12-30 WAITING_FOR_DATA; 2026-12-29 COMPLETED), scheduler not installed, latest valid backup (hash-only verification), parity PARTIAL, sanitized logs.*
+
+### Overview — 1920×1080
+
+![Overview — 1920×1080](screenshots/phase8/overview-1920.png)
+
+*`overview-1920.png` — Wide layout; 7-column KPI strip, charts and ranking.*
+
+### Overview (dark) — HISTORICAL_REPLAY 60d
+
+![Overview (dark) — HISTORICAL_REPLAY 60d](screenshots/phase8/overview-dark.png)
+
+*`overview-dark.png` — Dark theme; charts re-themed, red-up convention preserved.*
+
+### Overview (English) — HISTORICAL_REPLAY 60d
+
+![Overview (English) — HISTORICAL_REPLAY 60d](screenshots/phase8/overview-en.png)
+
+*`overview-en.png` — Complete English UI; compact KPI labels, no mixed-locale compact numbers.*
+
+### Overview — real FORWARD_PAPER pending (dark)
+
+![Overview — real FORWARD_PAPER pending (dark)](screenshots/phase8/overview-forward-empty-dark.png)
+
+*`overview-forward-empty-dark.png` — Dark theme pending state.*
+
+### Overview — real FORWARD_PAPER pending state
+
+![Overview — real FORWARD_PAPER pending state](screenshots/phase8/overview-forward-empty.png)
+
+*`overview-forward-empty.png` — Real read-only production state: 7 tradable accounts PENDING_START, total assets ¥7,000,000.00, returns `—` (not generated), honest empty chart state.*
+
+### Overview (light) — HISTORICAL_REPLAY 60d
+
+![Overview (light) — HISTORICAL_REPLAY 60d](screenshots/phase8/overview-light.png)
+
+*`overview-light.png` — Simulated replay DB, 7 tradable accounts + 2 benchmarks; KPI strip aggregates tradable-only (¥5,960,364.08 vs ¥7,000,000 initial); range 3M.*
+
+### Paper attribution — HISTORICAL_REPLAY 60d (P001)
+
+![Paper attribution — HISTORICAL_REPLAY 60d (P001)](screenshots/phase8/paper-attribution.png)
+
+*`paper-attribution.png` — Daily P&L decomposition, non-additive views, per-symbol table (symbol + name/industry stacked, all 8 columns fit) and industry contribution.*
+
+### Paper detail — real paper (Jegadeesh–Titman 1993)
+
+![Paper detail — real paper (Jegadeesh–Titman 1993)](screenshots/phase8/paper-detail.png)
+
+*`paper-detail.png` — Original vs A-share results separated; plain-text formula fallback scrolls horizontally; capability gaps show — when empty; localized labels.*
+
+### Paper orders — HISTORICAL_REPLAY 60d
+
+![Paper orders — HISTORICAL_REPLAY 60d](screenshots/phase8/paper-orders.png)
+
+*`paper-orders.png` — Order list with localized order statuses (REJECTED = 已拒绝 distinct from hypothesis 已证伪) and detail drawer support.*
+
+### Paper positions (dark)
+
+![Paper positions (dark)](screenshots/phase8/paper-positions-dark.png)
+
+*`paper-positions-dark.png` — Dark theme positions table.*
+
+### Paper positions (English)
+
+![Paper positions (English)](screenshots/phase8/paper-positions-en.png)
+
+*`paper-positions-en.png` — English UI positions table.*
+
+### Paper positions — HISTORICAL_REPLAY 60d
+
+![Paper positions — HISTORICAL_REPLAY 60d](screenshots/phase8/paper-positions.png)
+
+*`paper-positions.png` — 211 simulated positions with backend filters, sorting, summary and guarded CSV export (BOM, 10,000-row cap).*
+
+### Paper Trading — HISTORICAL_REPLAY 60d accounts
+
+![Paper Trading — HISTORICAL_REPLAY 60d accounts](screenshots/phase8/paper-trading.png)
+
+*`paper-trading.png` — 7 paper + 2 theoretical benchmark accounts; simulated replay; cash ratio and risk state columns visible at 1440.*
+
+### Papers — real registry
+
+![Papers — real registry](screenshots/phase8/papers.png)
+
+*`papers.png` — 6 registered papers; combined author/title and journal/year/market cells; replication status visible; comparison + linked studies column visible at 1440 with tooltips.*
+
+### Research — Studies list (real)
+
+![Research — Studies list (real)](screenshots/phase8/research-studies.png)
+
+*`research-studies.png` — Compact studies table with visible updated timestamp (MM-DD HH:mm, full value in tooltip), all columns fit at 1440.*
+
+### Research Center — Hypotheses (real)
+
+![Research Center — Hypotheses (real)](screenshots/phase8/research.png)
+
+*`research.png` — Hypotheses ledger: 7 refuted with distinct REJECTED sub-caption, KPIs, budget 30/60.*
+
+### Settings (real)
+
+![Settings (real)](screenshots/phase8/settings.png)
+
+*`settings.png` — Appearance/theme/language/colour-convention previews use static per-option colours; self-hosted `/api/docs` link; localized labels.*
+
+### System Health (real)
+
+![System Health (real)](screenshots/phase8/system-health.png)
+
+*`system-health.png` — Health areas with localized labels/reasons, metrics, section states.*
 
 ## Reproduce screenshots
 

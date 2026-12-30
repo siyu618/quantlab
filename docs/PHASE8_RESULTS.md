@@ -15,16 +15,16 @@ or **synthetic TEST DATA** tests — each labelled in place.
 | Frontend (React 18 + TS + Vite 6 + Tailwind + TanStack Query/Table + ECharts + KaTeX + Lucide) | `web/` (source + `package.json` + `package-lock.json`; `node_modules`/`dist` git-ignored) |
 | Frontend tests | `web/src/**/*.test.ts(x)` (Vitest + RTL, 24 tests) |
 | E2E + visual/performance tooling | `web/e2e/app.spec.ts` (9 Playwright tests), `web/e2e/capture.mjs`, `web/e2e/perf.mjs` |
-| Backend tests | `tests/unit/test_phase8_web.py` (9 tests), `tests/integration/test_phase8_web_cli.py` (3), `tests/integration/test_phase8_web_real.py` (1, gated by `QUANTLAB_PHASE8_REAL_ROOT`), `tests/phase8_helpers.py`; runtime export tests updated (+1 new counting test) |
+| Backend tests | `tests/unit/test_phase8_web.py` (17 tests), `tests/integration/test_phase8_web_cli.py` (3), `tests/integration/test_phase8_web_real.py` (1, gated by `QUANTLAB_PHASE8_REAL_ROOT`), `tests/phase8_helpers.py`; runtime export tests updated (+1 new counting test) |
 | Performance script | `scripts/benchmark_phase8_web.py` |
 | Docs | `PHASE8_DESIGN.md`, `PHASE8_PROGRESS.md`, `PHASE8_RESULTS.md`, `PHASE8_REVIEW.md`, `PHASE8_DATA_MAPPING.md`, `WEB_WORKSPACE.md`, `WEB_ARCHITECTURE.md`, `WEB_API.md`, `WEB_USER_GUIDE.md`, `WEB_VISUAL_REVIEW.md`, `WEB_PERFORMANCE.md`, `PHASE8_GALLERY.md`; README/AGENTS/CLAUDE + skills updated |
-| Screenshots | `docs/screenshots/phase8/` (39 sanitized PNGs; required 11 names included) |
+| Screenshots | `docs/screenshots/phase8/` (39 sanitized PNGs, regenerated after round-3 fixes; all 39 embedded in `PHASE8_GALLERY.md`) |
 | Parity reference | `configs/web/parity_reference.json` (transcribed from `docs/EXECUTION_PARITY.md`) |
 
 ## 2. Real production read-only verification (FORWARD_PAPER, 2026-12-30 ~14:20 CST)
 
-Read-only API against production (`--data-dir /Users/zhiyutian/quantlab/data
---artifacts-dir /Users/zhiyutian/quantlab/artifacts`):
+Read-only API against production (`--data-dir $HOME/quantlab/data
+--artifacts-dir $HOME/quantlab/artifacts`):
 
 * **Latest stock/index date:** 2026-12-29; 2026-12-30 bars not yet published
   (readiness `WAITING_FOR_PROVIDER`, header "等待数据发布").
@@ -54,7 +54,7 @@ Read-only API against production (`--data-dir /Users/zhiyutian/quantlab/data
   90 evidence rows.
 * **Operations:** latest daily run `day_forward_paper_20261230` `WAITING_FOR_DATA`
   (17 steps, 1/17 completed, blocked at step 2 Data Availability); previous run
-  `day_forward_paper_20261229` `COMPLETED_WITH_WARNINGS`. Scheduler **NOT
+  `day_forward_paper_20261229` **`COMPLETED`** (17/17 steps; verified via API/DB in the real integration test). Scheduler **NOT
   installed** (`launchd_plist_installed=false`), no timer installed. Latest backup
   `backup_20261230T032316Z_phase7_1_pre_real_run` valid (23 files, 1.51 MB,
   integrity ok); legacy pre-7.1 backup retained. Parity overall `PARTIAL`
@@ -62,11 +62,17 @@ Read-only API against production (`--data-dir /Users/zhiyutian/quantlab/data
   legacy engine NOT full parity.
 * **Production DB byte identity:** SHA-256 of `paper.sqlite`, `forward.sqlite`,
   `registry.sqlite`, `knowledge.sqlite`, `meta.sqlite`, `quantlab.duckdb` recorded
-  before and after all API/browser/benchmark/testing activity and compared:
-  **identical** (diff empty):
+  before all activity and re-checked after the round-3 API/browser/scan/test
+  activity (at final verification): **identical** (diff empty):
   `paper 1e36db0e…61c6e`, `forward ef7ab041…b391d`, `registry e28e55eb…cf60`,
   `knowledge 44c8491b…9b03`, `meta f3f3872d…ece50`, `duckdb 7598b1d4…5e1`.
   Production `-wal` stayed 0 bytes; no production DB/artifact was modified.
+  Backup files/sidecars are verified hash-only and the real integration test
+  asserts `artifacts/backups` file sizes/mtimes/SHA-256 unchanged across
+  `/health`, `/operations/overview`, `/operations/backups`. **Honest caveat:** an
+  earlier pre-fix build's `/health` call had touched a production backup `-shm`
+  mtime (found by the technical review); after switching to hash-only manifest
+  verification, backup sidecars are not opened/touched (regression + real test).
 
 ## 3. Forward counting fix (before vs after)
 
@@ -97,17 +103,17 @@ runtime_export fix + web package.
 | Suite | Command | Result |
 |---|---|---|
 | Python lint | `uv run ruff check .` | **All checks passed** |
-| Full Python tests (without real env) | `uv run pytest -q` | **556 collected → 554 passed, 2 skipped, 0 failed** (baseline 541 passed + 1 skipped; +13 new/updated tests) |
-| Real production read-only integration | `QUANTLAB_PHASE8_REAL_ROOT=/Users/zhiyutian/quantlab uv run pytest tests/integration/test_phase8_web_real.py -q` | **1 passed** (real production read-only API assertions + SHA-256 invariance) |
+| Full Python tests (without real env) | `uv run pytest -q` | **564 collected → 562 passed, 2 skipped, 0 failed** (baseline 541 passed + 1 skipped) |
+| Real production read-only integration | `QUANTLAB_PHASE8_REAL_ROOT=$HOME/quantlab uv run pytest tests/integration/test_phase8_web_real.py -q` | **1 passed** (real production read-only API assertions + SHA-256 invariance) |
 | Frontend typecheck | `cd web && npm run typecheck` | passed (tsc --noEmit) |
-| Frontend lint | `cd web && npm run lint` | 0 errors (67 unused-var/hook warnings remaining, non-blocking) |
-| Frontend unit tests | `cd web && npm test` | **24 passed** (6 files) |
+| Frontend lint | `cd web && npm run lint` | 0 errors (69 unused-var/hook warnings remaining, non-blocking) |
+| Frontend unit tests | `cd web && npm test` | **31 passed** (7 files; includes used-key parity, quantile helpers, localize, settings preview) |
 | Frontend production build | `cd web && npm run build` | passed (Vite 6, dist served by FastAPI) |
-| Playwright E2E | `cd web && NO_PROXY=127.0.0.1,localhost npx playwright test` | **9 passed** (real Chrome, DEMO server auto-started) |
+| Playwright E2E | `cd web && NO_PROXY=127.0.0.1,localhost npx playwright test` | **13 passed** (real Chrome, DEMO server auto-started; adds CSV download, URL persistence, local docs, settings preview) |
 | Browser smoke matrix | capture script over 55 route/mode combos | 0 console errors, 0 HTTP errors |
 
 Test coverage highlights (synthetic TEST DATA): endpoint contract across all
-routes/modes, pagination/filter/sort, CSV export + formula injection guard,
+routes/modes, pagination/filter/sort, CSV export + BOM + formula injection guard + HTTP CSV cap headers,
 read-only hash invariance, WAL read semantics (empty vs unmerged WAL), concurrent
 reader/writer snapshot non-blocking, mode isolation + missing-source empty states,
 path traversal / invalid symbol / dataset / factor / document handling, write
@@ -157,7 +163,7 @@ from real forward ledger (currently no matured outcomes); **[Real fills]** none
    **Yes — [Implemented]**. `src/quantlab/web/` (9 routers, 11 services, Pydantic
    schemas, OpenAPI at `/api/openapi.json`), `web/` production build served by
    FastAPI, `quantlab web` / `web doctor`, docs set and screenshots. Verified by
-   full pytest (554 passed, 2 skipped), frontend tests/build, Playwright E2E, real
+   full pytest (562 passed, 2 skipped), frontend tests/build, Playwright E2E, real
    browser captures. *[Synthetic test]* [Real read] for production endpoints.
 2. **Are all required pages implemented and functional with real data or honest
    empty/error states?**
@@ -219,7 +225,9 @@ from real forward ledger (currently no matured outcomes); **[Real fills]** none
    **Yes — [Implemented] [Real read] [Historical replay] [Synthetic test]**.
    Production accounts/empty positions/orders/trades; replay backs all tabs with
    real simulated data; positions filters (account/search/industry/profit/
-   valuation/frozen) + backend CSV (formula-injection guarded); order detail drawer
+   valuation/frozen) + backend CSV (UTF-8 BOM, formula-injection guarded, 10k cap
+   with visible feedback; Playwright-verified download); pending accounts show `—`
+   for risk/attribution (no placeholder zeros); order detail drawer
    with signal, quantities, fill price, fees, events, trades; ledger reconciliation
    checks; attribution components + non-additive separation + per-symbol/industry;
    risk metrics with explicit N/A (annualized <20 obs, industry exposure if absent).
@@ -230,7 +238,8 @@ from real forward ledger (currently no matured outcomes); **[Real fills]** none
     (`WAITING_FOR_DATA` at step 2, with timeline/DAG/detail); scheduler configured
     but **NOT installed** explicitly shown (config never implies installed);
     heartbeat/lock/next plan; sanitized structured logs + trace; health areas;
-    backups manifest-hash verification (latest real backup valid, legacy flagged);
+    backups hash-only manifest verification (backup SQLite never opened; latest
+    real backup valid, legacy flagged; file/sidecar mtimes unchanged);
     parity L1–L10 with `PARTIAL` / `all_passed=false`, 60d PASS vs 250d L1–L5 only
     vs legacy engine NOT full parity, before/after tables and disclosures.
     [Historical replay] completed pipeline runs with 17 steps.
@@ -297,7 +306,11 @@ from real forward ledger (currently no matured outcomes); **[Real fills]** none
     controlled PDF; path-traversal rejection; logs/markdown/report/paper text
     sanitized server-side; demo/paper content untrusted; loopback bind
     `127.0.0.1`; no wildcard CORS (dev-only explicit loopback origins);
-    CSP + nosniff/DENY/referrer headers; `Cache-Control: no-store` for API.
+    CSP + nosniff/DENY/referrer headers; `Cache-Control: no-store` for API;
+   self-hosted CSP-safe `/api/docs` (no external CDN; `/api/redoc` redirects);
+   metadata-derived IDs containment-checked in paper/backtest paths; unknown
+   `/api/*` returns mode-aware 404 envelope; dev CORS only via explicit env/loopback
+   origins.
 18. **Are formatting and null/zero honesty rules honoured?**
     **Yes — [Implemented] [Synthetic test]**. `¥1,000,000.00` + `100.00万`;
     `+12.35%`/`-4.82%`; NAV 6 decimals; turnover `21.35x`; `—` for null/NaN/missing
@@ -307,19 +320,25 @@ from real forward ledger (currently no matured outcomes); **[Real fills]** none
     numerals; Asia/Shanghai timestamps.
 19. **Are backend/frontend tests complete and passing?**
     **Yes — [Synthetic test] [Real read for optional test]**. `ruff check .` clean;
-    pytest 554 passed / 2 skipped (real-gated test passes separately with env:
-    1 passed); frontend typecheck clean; ESLint 0 errors (67 warnings); Vitest 24
-    passed; Vite production build ok; Playwright 9/9 passed. Existing tests not
-    weakened; runtime export tests updated for 26 items and new counting test added.
-20. **Was real-browser visual QA performed in at least two rounds across viewports/
+    pytest 562 passed / 2 skipped (564 collected; real-gated test passes separately with env:
+    1 passed); frontend typecheck clean; ESLint 0 errors (69 warnings); Vitest 31
+    passed; Vite production build ok; Playwright 13/13 passed. Existing tests not
+    weakened; runtime export tests updated for 26 items and new counting test added;
+    round-3 added unit tests for pending risk/attribution, quantile mapping,
+    Chinese factor search ranking, backup sidecar invariance, local docs, env CORS,
+    log mode filtering, available_range, containment, Settings preview.
+20. **Was real-browser visual QA performed in at least two rounds (three + external reviews) across viewports/
     themes/languages/states, issues fixed, and sanitized screenshots committed?**
-    **Yes — [Implemented]**. Two rounds with real Chrome (details in
+    **Yes — [Implemented]**. Three rounds with real Chrome (details in
     `WEB_VISUAL_REVIEW.md`): 13 pages × 1440/1920/1280 + dark + en + mobile 390 +
-    replay 60d/250d + demo + empty/error/retry/no-match states. Round 1 fixed 16
-    issues; round 2 fixed 10 more (topbar overflow 1280/390, etc.). Final global
-    overflow scan 0. 39 sanitized screenshots in `docs/screenshots/phase8/` with
-    HISTORICAL_REPLAY / DEMO / real-empty / metadata-only provenance; no
-    unpublished holdings/predictions/raw bars committed.
+    replay 60d/250d + demo + empty/error/retry/no-match states, plus an independent
+    visual review of 5278b22 (P0=0, P1=9, P2=19 — all fixed). Round 1 fixed 16
+    issues; round 2 fixed 10 more; round 3 implemented all technical (P1=2/P2=14)
+    and visual review fixes. Final scans: zh 51 routes, en/dark 51×2, responsive
+    51×3 viewports → global overflow 0, no KPI overlap/truncation, no console
+    errors on functional pages. All 39 sanitized screenshots regenerated
+    (overflowX=0, no errors) in `docs/screenshots/phase8/` and all 39 embedded in
+    `PHASE8_GALLERY.md`; no unpublished holdings/predictions/raw bars committed.
 21. **Are performance targets met and measured with honest disclosure?**
     **Yes — [Implemented]**. 49 endpoints measured over real HTTP: warm P95 max
     90.72 ms (<300 ms), complex aggregate P95 max 48.58 ms (<2 s); real-Chrome
@@ -347,9 +366,10 @@ from real forward ledger (currently no matured outcomes); **[Real fills]** none
   `WAITING_FOR_PROVIDER` and the header shows waiting.
 * **Cold paths:** `operations_overview` 3.28 s cold `collect_health`; `data_overview`
   1.04 s cold (metadata + storage walk). Both cached; homepage unaffected.
-* **No peer/independent human reviewer** for Phase 8 UI; visual review rounds are
-  self-reviewed against real screenshots. `PHASE8_REVIEW.md` records the findings
-  and residual risks honestly.
+* **Reviews:** independent technical review and independent visual review of
+  5278b22 both returned FIX REQUIRED with P0=0 (technical P1=2/P2=14; visual
+  P1=9/P2=19). All findings were fixed and re-verified as recorded in
+  `PHASE8_REVIEW.md`; remaining limitations are listed there and here.
 * **Historical research caveats:** 2016–2025 history is exploratory (already
   viewed); forward per-factor validation absent; neutralisation exposures
   unavailable; factor return correlation/Top-N overlap N/A; forward cross-section
@@ -360,16 +380,21 @@ from real forward ledger (currently no matured outcomes); **[Real fills]** none
   raw parity JSONs not committed (transcribed summary from `docs/EXECUTION_PARITY.md`);
   restore drill not re-executed by web server.
 * **Factor table:** lifecycle column may require horizontal scroll at 1440.
-* **ESLint warnings:** 67 non-blocking unused-variable/hook-dependency warnings
+* **ESLint warnings:** 69 non-blocking unused-variable/hook-dependency warnings
   remain in frontend; 0 errors.
+* **Localized data prose:** study/paper titles and evidence text, factor registry
+  English descriptions and raw scheduler log lines remain source-language data;
+  UI chrome/labels/explanations/statuses are localized (zh default + complete en).
+* **Review scope:** fixes were verified with Chrome (Playwright) only; Safari/
+  Firefox not tested.
 
 ## 9. Verification commands (copy-paste)
 
 ```bash
 # Python checks
 uv run ruff check .
-uv run pytest -q                                      # 554 passed, 2 skipped
-QUANTLAB_PHASE8_REAL_ROOT=/Users/zhiyutian/quantlab \
+uv run pytest -q                                      # 564 collected → 562 passed, 2 skipped
+QUANTLAB_PHASE8_REAL_ROOT=$HOME/quantlab \
   uv run pytest tests/integration/test_phase8_web_real.py -q   # 1 passed
 
 # Runtime export fix verification
@@ -378,14 +403,14 @@ uv run quantlab runtime verify --json                  # ok: true
 # Frontend checks
 cd web
 npm run typecheck && npm run lint && npm test && npm run build
-NO_PROXY=127.0.0.1,localhost no_proxy=127.0.0.1,localhost npx playwright test   # 9 passed
+NO_PROXY=127.0.0.1,localhost npx playwright test      # 13 passed
 
 # Server + doctor (real read-only)
 cd ..
-uv run quantlab --data-dir /Users/zhiyutian/quantlab/data \
-  --artifacts-dir /Users/zhiyutian/quantlab/artifacts web doctor --json
-uv run quantlab --data-dir /Users/zhiyutian/quantlab/data \
-  --artifacts-dir /Users/zhiyutian/quantlab/artifacts web --port 8787
+uv run quantlab --data-dir $HOME/quantlab/data \
+  --artifacts-dir $HOME/quantlab/artifacts web doctor --json
+uv run quantlab --data-dir $HOME/quantlab/data \
+  --artifacts-dir $HOME/quantlab/artifacts web --port 8787
 
 # Performance & screenshots
 NO_PROXY=127.0.0.1,localhost uv run python scripts/benchmark_phase8_web.py --runs 20

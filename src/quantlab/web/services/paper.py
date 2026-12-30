@@ -120,6 +120,34 @@ def _nav_stats(con: Any, account_id: str) -> dict[str, Any]:
     }
 
 
+_RISK_IDENTITY_KEYS = ("account_id", "benchmark_id", "trading_date", "note", "rules_version")
+
+
+def _account_not_started(con: Any, account_id: str) -> bool:
+    """True when an account is PENDING_START or has no NAV history (metrics not generated)."""
+    row = con.execute("SELECT status FROM accounts WHERE account_id=?", (account_id,)).fetchone()
+    if row is None:
+        return False
+    if str(row["status"]) == "PENDING_START":
+        return True
+    nav = con.execute("SELECT 1 FROM nav_history WHERE account_id=? LIMIT 1", (account_id,)).fetchone()
+    return nav is None
+
+
+def _pending_risk_payload(metrics: dict[str, Any], account_id: str) -> dict[str, Any]:
+    """Map risk metrics to null for not-yet-generated accounts (never show placeholder 0 as real data)."""
+    cleaned: dict[str, Any] = {}
+    for k, v in (metrics or {}).items():
+        cleaned[k] = v if k in _RISK_IDENTITY_KEYS else None
+    cleaned["account_id"] = cleaned.get("account_id") or account_id
+    cleaned["pending_start"] = True
+    cleaned["metrics_status"] = "PENDING_START_NOT_GENERATED"
+    cleaned["note"] = "DEMO/挂起账户尚未开始交易：风险指标尚未生成（—），不是 0。"
+    if "industry_exposure" in cleaned:
+        cleaned["industry_exposure"] = {}
+    return cleaned
+
+
 def _risk_latest(con: Any) -> dict[str, dict[str, Any]]:
     out: dict[str, dict[str, Any]] = {}
     if not table_exists(con, "risk_snapshots"):
@@ -129,7 +157,11 @@ def _risk_latest(con: Any) -> dict[str, dict[str, Any]]:
         "ON s.account_id=m.account_id AND s.trading_date=m.d"
     ).fetchall()]:
         payload = parse_json_obj(r.get("payload_json"))
-        out[str(r["account_id"])] = {"trading_date": str(r["trading_date"])[:10], "metrics": payload.get("metrics") or {}, "alerts": payload.get("alerts") or []}
+        aid = str(r["account_id"])
+        metrics = payload.get("metrics") or {}
+        if _account_not_started(con, aid):
+            metrics = _pending_risk_payload(metrics, aid)
+        out[aid] = {"trading_date": str(r["trading_date"])[:10], "metrics": metrics, "alerts": payload.get("alerts") or [], "pending_start": bool(metrics.get("pending_start"))}
     return out
 
 
@@ -890,10 +922,18 @@ def risk(ctx: Any, *, account_id: str | None = None, start: str | None = None, e
                 seen: set[str] = set()
                 rows = [r for r in rows if not (str(r["account_id"]) in seen or seen.add(str(r["account_id"])))]
         items = []
+        # determine not-started accounts once (consistent read snapshot)
+        not_started: dict[str, bool] = {}
         for r in rows:
+            aid = str(r["account_id"])
+            if aid not in not_started:
+                not_started[aid] = _account_not_started(con, aid)
             payload = parse_json_obj(r.get("payload_json"))
             metrics = payload.get("metrics") or {}
-            al = [a for a in alerts_by.get(str(r["account_id"]), []) if a["trading_date"] == str(r["trading_date"])[:10]]
+            pending_flag = not_started[aid]
+            if pending_flag:
+                metrics = _pending_risk_payload(metrics, aid)
+            al = [] if pending_flag else [a for a in alerts_by.get(aid, []) if a["trading_date"] == str(r["trading_date"])[:10]]
             items.append({
                 "account_id": r["account_id"],
                 "trading_date": str(r["trading_date"])[:10],
@@ -902,11 +942,16 @@ def risk(ctx: Any, *, account_id: str | None = None, start: str | None = None, e
                 "n_alerts": len(al),
                 "rules_version": payload.get("rules_version"),
                 "layer": _layer(ctx),
-                "unavailable_fields": [k for k, v in metrics.items() if v is None],
+                "pending_start": pending_flag,
+                "metrics_status": "PENDING_START_NOT_GENERATED" if pending_flag else "GENERATED",
+                "unavailable_fields": [k for k, v in metrics.items() if v is None and k not in _RISK_IDENTITY_KEYS],
             })
         total = len(items)
         page_items, page = paginate(items, limit, offset)
         accs = [dict(a) for a in con.execute("SELECT account_id, strategy_id, account_type, status FROM accounts ORDER BY account_id").fetchall()]
+        # alerts filtered to started accounts only
+        started_ids = {a["account_id"] for a in accs if not _account_not_started(con, str(a["account_id"]))}
+        all_alerts = [a for a in all_alerts if a.get("account_id") in started_ids]
     finally:
         con.close()
     return envelope(ctx, {
@@ -951,21 +996,24 @@ def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = N
                 chosen = next((r for r in rows if str(r["trading_date"])[:10] == date), None)
             if chosen is None and rows:
                 chosen = rows[0]
+            acct_not_started = _account_not_started(con, str(target_account))
             history = []
             for r in rows[:120]:
                 p = parse_json_obj(r.get("payload_json"))
                 comps = p.get("components") or {}
                 info = p.get("informational_non_additive") or {}
+                no_prior = str(p.get("status")) == "NO_PRIOR_DAY"
+                pnl_known = not (acct_not_started or no_prior)
                 history.append({
                     "trading_date": str(r["trading_date"])[:10],
-                    "actual_daily_pnl": clean_number(p.get("actual_daily_pnl")),
+                    "actual_daily_pnl": clean_number(p.get("actual_daily_pnl")) if pnl_known else None,
                     "market_return_contribution": clean_number(comps.get("market_return_contribution")),
                     "security_selection": clean_number(comps.get("security_selection")),
                     "corporate_action": clean_number(comps.get("corporate_action")),
                     "transaction_cost": clean_number(comps.get("transaction_cost")),
                     "slippage": clean_number(comps.get("slippage")),
                     "delisting_loss": clean_number(comps.get("delisting_loss")),
-                    "residual": clean_number(p.get("residual")),
+                    "residual": clean_number(p.get("residual")) if pnl_known else None,
                     "status": p.get("status"),
                     "cash_drag_vs_benchmark": clean_number(info.get("cash_drag_vs_benchmark")),
                 })
@@ -975,6 +1023,8 @@ def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = N
             payload = sanitize_deep(parse_json_obj(chosen.get("payload_json")))
             comps = payload.get("components") or {}
             info = payload.get("informational_non_additive") or {}
+            no_prior = str(payload.get("status")) == "NO_PRIOR_DAY"
+            pnl_known = not (acct_not_started or no_prior)
             per_symbol = []
             industry_totals: dict[str, float] = {}
             for s in payload.get("per_symbol") or []:
@@ -1015,16 +1065,18 @@ def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = N
                 "trading_date": str(chosen["trading_date"])[:10],
                 "status": payload.get("status"),
                 "schema": payload.get("schema"),
-                "actual_daily_pnl_cny": clean_number(payload.get("actual_daily_pnl")),
-                "residual_cny": clean_number(payload.get("residual")),
+                "decomposition_available": pnl_known,
+                "pending_start": acct_not_started,
+                "actual_daily_pnl_cny": clean_number(payload.get("actual_daily_pnl")) if pnl_known else None,
+                "residual_cny": clean_number(payload.get("residual")) if pnl_known else None,
                 "components": {
-                    "stock_selection_cny": clean_number(comps.get("security_selection")),
-                    "market_return_cny": clean_number(comps.get("market_return_contribution")),
-                    "fees_cny": clean_number(comps.get("transaction_cost")),
-                    "slippage_cny": clean_number(comps.get("slippage")),
-                    "corporate_action_cny": clean_number(comps.get("corporate_action")),
-                    "delisting_cny": clean_number(comps.get("delisting_loss")),
-                    "residual_cny": clean_number(comps.get("residual")),
+                    "stock_selection_cny": clean_number(comps.get("security_selection")) if pnl_known else None,
+                    "market_return_cny": clean_number(comps.get("market_return_contribution")) if pnl_known else None,
+                    "fees_cny": clean_number(comps.get("transaction_cost")) if pnl_known else None,
+                    "slippage_cny": clean_number(comps.get("slippage")) if pnl_known else None,
+                    "corporate_action_cny": clean_number(comps.get("corporate_action")) if pnl_known else None,
+                    "delisting_cny": clean_number(comps.get("delisting_loss")) if pnl_known else None,
+                    "residual_cny": clean_number(comps.get("residual")) if pnl_known else None,
                 },
                 "non_additive": {
                     "cash_drag_cny": clean_number(info.get("cash_drag_vs_benchmark")),
@@ -1043,7 +1095,7 @@ def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = N
                 ],
                 "top_contributors": top_contributors,
                 "top_detractors": top_detractors,
-                "reconciliation": payload.get("reconciliation"),
+                "reconciliation": payload.get("reconciliation") if pnl_known else None,
                 "unfilled_orders": payload.get("unfilled_orders") or [],
                 "anomalies": payload.get("anomalies") or [],
                 "note": sanitize_text(payload.get("note"), max_len=500),

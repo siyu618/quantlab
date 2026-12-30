@@ -149,6 +149,44 @@ def storage_info(ctx: Any) -> dict[str, Any]:
     return ctx.cached("storage_info", {}, lambda: _dir_sizes(ctx), ttl=300.0)
 
 
+
+_PY_LIST_RE = re.compile(r"\[([^\[\]]*)\]")
+
+
+def _humanize_reason(raw: Any) -> Any:
+    if raw is None:
+        return None
+    txt = str(raw)
+    def _join(m: re.Match[str]) -> str:
+        inner = m.group(1)
+        parts = [x.strip().strip("'\"") for x in inner.split(",") if x.strip()]
+        if parts and all(re.fullmatch(r"[A-Za-z0-9_.\-]+", x) for x in parts):
+            return ", ".join(parts)
+        return m.group(0)
+    return _PY_LIST_RE.sub(_join, txt)
+
+
+def _reason_zh(raw: Any) -> str | None:
+    """Best-effort zh rendering for known readiness reason patterns (falls back to None)."""
+    if raw is None:
+        return None
+    txt = _humanize_reason(raw)
+    if not isinstance(txt, str):
+        return None
+    m = re.match(r"^no (\w+) rows for (\d{4}-\d{2}-\d{2}); latest (\d{4}-\d{2}-\d{2})$", txt)
+    if m:
+        ds, d, latest = m.groups()
+        return f"{d} 无 {ds} 数据；最新日期为 {latest}"
+    m = re.match(r"^ex-date (\d{4}-\d{2}-\d{2}) dividend symbols missing adj_factor: (.+)$", txt)
+    if m:
+        d, syms = m.groups()
+        n = len([x for x in syms.split(",") if x.strip()])
+        return f"除权日 {d} 有 {n} 只分红股票缺少复权因子（adj_factor）：{syms}"
+    if txt == "no index_bars rows for expected trading date; latest trading date is earlier":
+        return "预期交易日无 index_bars 数据；最新交易日更早"
+    return None
+
+
 def _safe_json(value: Any) -> Any:
     if not value:
         return {}
@@ -190,7 +228,8 @@ def _read_readiness(ctx: Any) -> dict[str, Any]:
             "newly_listed_symbols_count": len(ds.get("newly_listed_symbols") or []),
             "duplicate_rows": ds.get("duplicate_rows"),
             "invalid_rows": ds.get("invalid_rows"),
-            "reason": sanitize_text(ds.get("reason"), max_len=800),
+            "reason": sanitize_text(_humanize_reason(ds.get("reason")), max_len=800),
+            "reason_zh": sanitize_text(_reason_zh(ds.get("reason")), max_len=800),
             "ingested_at": ds.get("ingested_at"),
             "provider": ds.get("provider"),
             "data_version": ds.get("data_version"),
@@ -207,6 +246,7 @@ def _read_readiness(ctx: Any) -> dict[str, Any]:
         "publication_cutoff_cst": d.get("publication_cutoff_cst"),
         "data_version": d.get("data_version"),
         "note": sanitize_text(d.get("note"), max_len=500),
+        "note_zh": "就绪状态按预期交易日与数据集逐项评估；WAITING_FOR_PROVIDER 表示数据源尚未发布当日数据，不代表失败。",
         "datasets": datasets,
         "calendar": {
             "ok": cal.get("ok"), "n_dates": cal.get("n_dates"), "min_date": cal.get("min_date"), "max_date": cal.get("max_date"),
@@ -271,7 +311,8 @@ def _dataset_rows(ext: dict[str, Any]) -> list[dict[str, Any]]:
             "readiness_status": rd.get("readiness_status") if rd else None,
             "latest_ready_date": rd.get("latest_date") if rd else None,
             "coverage_ratio": rd.get("coverage_ratio") if rd else None,
-            "reason": rd.get("reason") if rd else None,
+            "reason": _humanize_reason(rd.get("reason")) if rd else None,
+            "reason_zh": _reason_zh(rd.get("reason")) if rd else None,
             "gaps_count": gaps_by_ds.get(name, 0),
         })
     return rows
@@ -542,7 +583,7 @@ def failures(ctx: Any) -> dict[str, Any]:
     ready_issues = []
     for name, ds in (readiness.get("datasets") or {}).items():
         if ds.get("readiness_status") not in ("READY", None):
-            ready_issues.append({"dataset": name, "status": ds.get("readiness_status"), "reason": ds.get("reason"), "expected_trading_date": ds.get("expected_trading_date"), "latest_date": ds.get("latest_date")})
+            ready_issues.append({"dataset": name, "status": ds.get("readiness_status"), "reason": _humanize_reason(ds.get("reason")), "reason_zh": _reason_zh(ds.get("reason")), "expected_trading_date": ds.get("expected_trading_date"), "latest_date": ds.get("latest_date")})
     return envelope(ctx, {
         "available": True,
         "partial_or_failed_jobs": bad_jobs,
@@ -554,6 +595,10 @@ def failures(ctx: Any) -> dict[str, Any]:
         "notes": [
             "Jobs recorded as running may be stale historical records; this read-only view never mutates job state.",
             "Failure reasons are reported exactly as recorded by the updater/validator.",
+        ],
+        "notes_zh": [
+            "记录为 running 的任务可能是陈旧历史记录；本只读视图从不修改任务状态。",
+            "失败原因按更新器/校验器原始记录展示（列表已整理为逗号分隔）。",
         ],
     }, source=SOURCE)
 
@@ -608,16 +653,18 @@ def suspension_classification(ctx: Any) -> dict[str, Any]:
         },
         "index_symbols": {"required": ib.get("required_symbols"), "received": ib.get("received_symbols"), "missing_count": ib.get("missing_symbols_count"), "readiness_status": ib.get("readiness_status"), "reason": ib.get("reason")},
         "classification_rules": [
-            {"class": "SUSPENDED", "meaning": "Known suspension interval covering the date (suspension ledger / trading status history)."},
-            {"class": "MISSING_BAR", "meaning": "Expected trading symbol with no bar on the date; counted in readiness missing_symbols (could be suspension, provider delay, or delisting; unknown is never guessed as normal)."},
-            {"class": "DELISTED", "meaning": "Symbol in delistings list; settled at last close in paper accounting."},
-            {"class": "ST_UNKNOWN", "meaning": "ST status is tri-state: SZSE covered by name-change proxy; SH/BJ UNKNOWN (never written as FALSE)."},
-            {"class": "READY", "meaning": "Bar present for expected date; not a guarantee of tradability."},
+            {"class": "SUSPENDED", "meaning": "Known suspension interval covering the date (suspension ledger / trading status history).", "meaning_zh": "停牌台账/交易状态历史中存在覆盖该日期的已知停牌区间。"},
+            {"class": "MISSING_BAR", "meaning": "Expected trading symbol with no bar on the date; counted in readiness missing_symbols (could be suspension, provider delay, or delisting; unknown is never guessed as normal).", "meaning_zh": "预期交易股票当日无行情；计入就绪检查的 missing_symbols（可能是停牌、数据源延迟或退市；未知状态绝不猜测为正常）。"},
+            {"class": "DELISTED", "meaning": "Symbol in delistings list; settled at last close in paper accounting.", "meaning_zh": "股票在退市清单中；模拟盘会计按最后收盘价结算。"},
+            {"class": "ST_UNKNOWN", "meaning": "ST status is tri-state: SZSE covered by name-change proxy; SH/BJ UNKNOWN (never written as FALSE).", "meaning_zh": "ST 状态为三态：深市以更名记录近似覆盖；沪市/北交所为 UNKNOWN（绝不写成 FALSE）。"},
+            {"class": "READY", "meaning": "Bar present for expected date; not a guarantee of tradability.", "meaning_zh": "预期交易日行情存在；不保证可交易。"},
         ],
         "suspension_records_sample": susp[:50],
         "n_suspension_records": len(susp),
         "st_note": "Historical ST coverage is SZSE-only (name-change proxy); SH/BJ ST status is UNKNOWN, never backfilled from current snapshots.",
+        "st_note_zh": "历史 ST 覆盖仅深市（以更名记录近似）；沪市/北交所 ST 状态为 UNKNOWN，绝不用当前快照回填。",
         "limit_status_note": "Historical limit prices are unavailable; limit_status dataset covers recent days only.",
+        "limit_status_note_zh": "历史涨跌停价格不可用；limit_status 数据集仅覆盖近几个交易日。",
     }, source=SOURCE)
 
 
@@ -682,6 +729,8 @@ def _read_symbol_bars(ctx: Any, symbol: str, start: str | None, end: str | None,
     total_available = df.height
     if df.height and "date" in df.columns:
         df = df.with_columns(pl.col("date").cast(pl.Utf8).str.slice(0, 10).alias("date"))
+    all_min_date = str(df["date"].min())[:10] if df.height and "date" in df.columns else None
+    all_max_date = str(df["date"].max())[:10] if df.height and "date" in df.columns else None
     if start:
         df = df.filter(pl.col("date") >= start)
     if end:
@@ -754,7 +803,8 @@ def _read_symbol_bars(ctx: Any, symbol: str, start: str | None, end: str | None,
     meta = ctx.enrich_symbol(symbol)
     return {
         "symbol": symbol, "name": meta.get("name"), "industry": meta.get("industry"), "board": meta.get("board"), "exchange": meta.get("exchange"),
-        "rows": out_rows, "total": total, "available_range": {"min_date": dates[0], "max_date": dates[-1], "rows": total_available},
+        "rows": out_rows, "total": total, "available_range": {"min_date": all_min_date, "max_date": all_max_date, "rows": total_available},
+        "filtered_range": {"min_date": dates[0], "max_date": dates[-1], "rows": total},
         "adjustment": adjust, "ma_windows": ma_windows, "adjustment_note": adj_note,
         "ma_basis": close_for_ma, "source": out_rows[0]["source"] if out_rows else None,
         "note": "raw unadjusted OHLCV by default; adjusted_close uses warehouse adj_factors (hfq_factor) when adjust=qfq|hfq; missing factor -> unavailable (never fabricated).",
@@ -801,6 +851,8 @@ def index_bars(ctx: Any, symbol: str, *, start: str | None = None, end: str | No
     df = pl.read_parquet(p)
     total_available = df.height
     df = df.with_columns(pl.col("date").cast(pl.Utf8).str.slice(0, 10).alias("date"))
+    all_min_date = str(df["date"].min())[:10] if df.height else None
+    all_max_date = str(df["date"].max())[:10] if df.height else None
     if start:
         df = df.filter(pl.col("date") >= start)
     if end:
@@ -820,7 +872,8 @@ def index_bars(ctx: Any, symbol: str, *, start: str | None = None, end: str | No
     return envelope(ctx, {
         "available": True, "symbol": symbol, "name": _INDEX_NAMES.get(symbol, symbol), "rows": rows, "total": total,
         "n_items": len(rows), "page": page_meta(total, limit, offset),
-        "available_range": {"min_date": str(df["date"].min())[:10] if total_available else None, "max_date": str(df["date"].max())[:10] if total_available else None, "rows": total_available},
+        "available_range": {"min_date": all_min_date, "max_date": all_max_date, "rows": total_available},
+        "filtered_range": {"min_date": str(df["date"].min())[:10] if total else None, "max_date": str(df["date"].max())[:10] if total else None, "rows": total},
         "filters": {"start": start, "end": end, "order": order},
         "note": "index close is a price index (000905 excludes dividends); no adjustment applied",
     }, source="data/standardized/index_bars (read-only)")

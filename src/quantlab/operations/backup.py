@@ -37,6 +37,18 @@ KEY_TABLES = {
 }
 
 
+def _ro_connect(path: Path | str, timeout: float = 30.0) -> sqlite3.Connection:
+    """Open a backup/source SQLite file read-only without touching sidecars when WAL is absent/empty.
+
+    Uses :func:`quantlab.paper.db.read_only_uri`: ``immutable=1`` when the ``-wal``
+    file is absent or empty (no ``-shm``/``-wal`` sidecar modification), and plain
+    ``mode=ro`` when an unmerged non-empty WAL exists so committed WAL rows are read.
+    """
+    from quantlab.paper.db import read_only_uri
+
+    return sqlite3.connect(read_only_uri(path), uri=True, timeout=timeout)
+
+
 def backup_root(store: Any) -> Path:
     root = Path(store.settings.artifacts_dir) / "backups"
     root.mkdir(parents=True, exist_ok=True)
@@ -75,7 +87,7 @@ def _sqlite_snapshot(src: Path, dst: Path) -> bool:
 def _db_stats(path: Path, kind: str) -> dict[str, Any]:
     if not path.exists():
         return {"present": False}
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30.0)
+    con = _ro_connect(path)
     con.row_factory = sqlite3.Row
     try:
         integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
@@ -99,7 +111,7 @@ def _db_stats(path: Path, kind: str) -> dict[str, Any]:
 def _collect_forward_payloads(fdb: Path) -> list[Path]:
     if not fdb.exists():
         return []
-    con = sqlite3.connect(f"file:{fdb}?mode=ro", uri=True, timeout=30.0)
+    con = _ro_connect(fdb)
     try:
         rows = con.execute("SELECT payload_path FROM observations").fetchall()
         paths = [Path(r[0]) for r in rows if r and r[0]]
@@ -187,7 +199,7 @@ def create_backup(store: Any, *, label: str | None = None, backup_id: str | None
     }
 
 
-def _verify_legacy_manifest(bdir: Path, manifest: dict[str, Any], manifest_path: Path) -> dict[str, Any]:
+def _verify_legacy_manifest(bdir: Path, manifest: dict[str, Any], manifest_path: Path, *, verify_sqlite: bool = True) -> dict[str, Any]:
     """Handle legacy/simplified pre-7.1 backup manifests without crashing and without claiming verification."""
     checks: list[dict[str, Any]] = []
     issues: list[str] = [
@@ -213,12 +225,15 @@ def _verify_legacy_manifest(bdir: Path, manifest: dict[str, Any], manifest_path:
         sha_ok = fe.get("sha256") is None or sha == fe.get("sha256")
         integrity = None
         if path.suffix == ".sqlite":
-            try:
-                con = sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True, timeout=10.0)
-                integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
-                con.close()
-            except Exception as exc:  # noqa: BLE001
-                integrity = f"error:{type(exc).__name__}"
+            if verify_sqlite:
+                try:
+                    con = _ro_connect(path, timeout=10.0)
+                    integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
+                    con.close()
+                except Exception as exc:  # noqa: BLE001
+                    integrity = f"error:{type(exc).__name__}"
+            else:
+                integrity = fe.get("integrity_check") if fe.get("integrity_check") in ("ok", None) else fe.get("integrity_check")
         ok = bytes_ok and sha_ok and (integrity in (None, "ok"))
         checks.append({"file": key, "path": str(path), "ok": ok, "sha256": sha, "expected_sha256": fe.get("sha256"), "bytes": path.stat().st_size, "integrity_check": integrity})
         if not sha_ok:
@@ -244,8 +259,13 @@ def _verify_legacy_manifest(bdir: Path, manifest: dict[str, Any], manifest_path:
     }
 
 
-def verify_backup(backup_dir: Path | str) -> dict[str, Any]:
-    """Verify manifest hashes, SQLite integrity, and recovery readiness of a backup."""
+def verify_backup(backup_dir: Path | str, *, verify_sqlite: bool = True) -> dict[str, Any]:
+    """Verify manifest hashes (+ SQLite integrity when ``verify_sqlite``) and recovery readiness.
+
+    ``verify_sqlite=False`` performs content-hash-only verification from the manifest
+    and recorded integrity snapshots: it never opens backup SQLite files (used by the
+    read-only web health/overview path so backup sidecars can never be touched).
+    """
     bdir = Path(backup_dir)
     issues: list[str] = []
     checks: list[dict[str, Any]] = []
@@ -257,9 +277,17 @@ def verify_backup(backup_dir: Path | str) -> dict[str, Any]:
     except Exception as exc:  # noqa: BLE001
         return {"schema": "quantlab.backup_verify.v1", "ok": False, "issues": [f"manifest invalid JSON: {type(exc).__name__}: {exc}"], "checks": [], "backup_id": None}
     if manifest.get("schema") != BACKUP_SCHEMA:
-        return _verify_legacy_manifest(bdir, manifest, manifest_path)
+        return _verify_legacy_manifest(bdir, manifest, manifest_path, verify_sqlite=verify_sqlite)
+    base_dir = bdir.resolve()
     for fe in manifest.get("files", []):
-        p = bdir / fe["path"]
+        rel_path = str(fe.get("path") or "")
+        p = (bdir / rel_path).resolve()
+        try:
+            p.relative_to(base_dir)
+        except ValueError:
+            issues.append(f"invalid manifest file path outside backup dir: {rel_path}")
+            checks.append({"file": rel_path, "ok": False, "reason": "path_outside_backup_dir"})
+            continue
         if not p.exists():
             checks.append({"file": fe["path"], "ok": False, "reason": "missing"})
             issues.append(f"missing file {fe['path']}")
@@ -276,8 +304,15 @@ def verify_backup(backup_dir: Path | str) -> dict[str, Any]:
         if not p.exists():
             issues.append(f"database snapshot {kind}.sqlite missing")
             continue
+        if not verify_sqlite:
+            recorded = stats.get("integrity_check")
+            ok = recorded in (None, "ok")
+            checks.append({"database": kind, "ok": ok, "integrity_check": recorded, "counts_match": None, "sqlite_opened": False, "verification": "manifest_hash_only"})
+            if recorded not in (None, "ok"):
+                issues.append(f"sqlite integrity_check recorded as {recorded} in manifest for {kind}")
+            continue
         try:
-            con = sqlite3.connect(f"file:{p}?mode=ro", uri=True, timeout=30.0)
+            con = _ro_connect(p)
             integrity = con.execute("PRAGMA integrity_check").fetchone()[0]
             tables = {r[0] for r in con.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()}
             # recovery check: key tables readable and counts match manifest
@@ -293,11 +328,11 @@ def verify_backup(backup_dir: Path | str) -> dict[str, Any]:
                     issues.append(f"table {t} count mismatch in {kind} backup: {actual} != {expected}")
             con.close()
             ok = integrity == "ok" and counts_ok
-            checks.append({"database": kind, "ok": ok, "integrity_check": integrity, "counts_match": counts_ok})
+            checks.append({"database": kind, "ok": ok, "integrity_check": integrity, "counts_match": counts_ok, "sqlite_opened": True})
             if integrity != "ok":
                 issues.append(f"sqlite integrity_check failed for {kind}: {integrity}")
         except Exception as exc:  # noqa: BLE001
-            checks.append({"database": kind, "ok": False, "error": f"{type(exc).__name__}: {exc}"})
+            checks.append({"database": kind, "ok": False, "error": f"{type(exc).__name__}: {exc}", "sqlite_opened": True})
             issues.append(f"sqlite integrity check error for {kind}: {type(exc).__name__}: {exc}")
     return {
         "schema": "quantlab.backup_verify.v1",
@@ -309,6 +344,8 @@ def verify_backup(backup_dir: Path | str) -> dict[str, Any]:
         "code_version": manifest.get("code_version"),
         "issues": issues,
         "checks": checks,
+        "sqlite_opened": bool(verify_sqlite),
+        "verification_mode": "full" if verify_sqlite else "hash_only_manifest",
         "recovery_ready": not issues,
     }
 
@@ -457,7 +494,7 @@ def restore_to_isolated(backup_dir: Path | str, target_root: Path | str, *, prod
 def _paper_fingerprint(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {"present": False}
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30.0)
+    con = _ro_connect(path)
     con.row_factory = sqlite3.Row
     try:
         out: dict[str, Any] = {"present": True}
@@ -479,7 +516,7 @@ def _paper_fingerprint(path: Path) -> dict[str, Any]:
 def _forward_fingerprint(path: Path) -> dict[str, Any]:
     if not path.exists():
         return {"present": False}
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=30.0)
+    con = _ro_connect(path)
     con.row_factory = sqlite3.Row
     try:
         obs = [dict(r) for r in con.execute("SELECT observation_id, strategy_id, target_execution_date, provenance, immutable_prediction_hash FROM observations ORDER BY observation_id").fetchall()]

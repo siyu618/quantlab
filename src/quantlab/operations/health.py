@@ -107,10 +107,12 @@ def _latest_backup(store: Any) -> dict[str, Any] | None:
         with contextlib.suppress(Exception):
             from quantlab.operations.backup import verify_backup
 
-            v = verify_backup(latest)
+            # hash-only verification: never open backup SQLite snapshots from health
+            v = verify_backup(latest, verify_sqlite=False)
             info["verification_ok"] = bool(v.get("ok"))
             info["verified"] = bool(v.get("ok"))
             info["legacy_format"] = bool(v.get("legacy_format"))
+            info["verification_mode"] = v.get("verification_mode", "hash_only_manifest")
             info["verification_issues"] = v.get("issues", [])[:3]
     return info
 

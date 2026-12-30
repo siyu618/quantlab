@@ -89,31 +89,49 @@ def _load_registry(ctx: Any) -> dict[str, Any]:
     return ctx.cached("papers_registry", {}, loader, ttl=120.0)
 
 
+def _contained_child(base: Path, *parts: str) -> Path | None:
+    """Resolve ``base/parts...`` and require it to stay strictly under ``base`` (no traversal/symlink escape)."""
+    for part in parts:
+        if not isinstance(part, str) or part in ("", ".", "..") or "/" in part or "\\" in part or "\x00" in part:
+            return None
+    try:
+        base_r = base.resolve()
+        cand = (base / Path(*parts)).resolve()
+        cand.relative_to(base_r)
+    except (OSError, ValueError):
+        return None
+    return cand
+
+
 def _comparison(ctx: Any, paper_id: str) -> dict[str, Any] | None:
     if ctx.mode == "DEMO":
         from quantlab.web.services import demo
         return demo.demo_paper_comparison(paper_id)
-    p = ctx.artifacts_dir / "papers" / "comparisons" / f"{paper_id}.json"
-    return _json_file(p) if p.exists() else None
+    base = ctx.artifacts_dir / "papers" / "comparisons"
+    p = _contained_child(base, f"{paper_id}.json")
+    return _json_file(p) if p is not None and p.is_file() else None
 
 
 def _understanding(ctx: Any, paper_id: str) -> dict[str, Any] | None:
     if ctx.mode == "DEMO":
         from quantlab.web.services import demo
         return demo.demo_paper_understanding(paper_id)
-    p = ctx.artifacts_dir / "papers" / "understanding" / f"{paper_id}.json"
-    return _json_file(p) if p.exists() else None
+    base = ctx.artifacts_dir / "papers" / "understanding"
+    p = _contained_child(base, f"{paper_id}.json")
+    return _json_file(p) if p is not None and p.is_file() else None
 
 
 def _formulas(ctx: Any, paper_id: str) -> list[dict[str, Any]]:
     if ctx.mode == "DEMO":
         from quantlab.web.services import demo
         return demo.demo_paper_formulas(paper_id)
-    d = ctx.artifacts_dir / "papers" / "formulas" / paper_id
-    if not d.exists():
+    d = _contained_child(ctx.artifacts_dir / "papers" / "formulas", paper_id)
+    if d is None or not d.is_dir():
         return []
     out = []
     for p in sorted(d.glob("*.json")):
+        if _contained_child(d, p.name) is None:
+            continue
         obj = _json_file(p)
         if not isinstance(obj, dict):
             continue
@@ -183,8 +201,7 @@ def _paper_summary(p: dict[str, Any], reg: dict[str, Any], ctx: Any) -> dict[str
     for c in comps:
         s = str(c.get("status") or "UNKNOWN")
         status_counts[s] = status_counts.get(s, 0) + 1
-    local_file = p.get("local_file")
-    doc_available = bool(local_file and (ctx.artifacts_dir / "papers" / str(local_file)).exists())
+    doc_available = _resolve_document_path(ctx, p.get("local_file")) is not None
     pages = sorted({int(e["page_number"]) for e in evs if e.get("page_number") is not None})
     return {
         "paper_id": pid,
@@ -426,6 +443,21 @@ def evidence(ctx: Any, paper_id: str, *, evidence_type: str | None = None, limit
     return envelope(ctx, {"available": True, "paper_id": paper_id, "items": page_items, "n_items": len(page_items), "total": page["total"], "page": page, "filters": {"evidence_type": evidence_type}}, source=SOURCE)
 
 
+def _resolve_document_path(ctx: Any, local_file: Any) -> Path | None:
+    """Containment-checked registry ``local_file`` -> PDF path inside artifacts/papers/files."""
+    if not local_file:
+        return None
+    base = (ctx.artifacts_dir / "papers" / "files").resolve()
+    try:
+        candidate = (ctx.artifacts_dir / "papers" / str(local_file)).resolve()
+        candidate.relative_to(base)
+    except (OSError, ValueError):
+        return None
+    if candidate.suffix.lower() != ".pdf":
+        return None
+    return candidate if candidate.exists() and candidate.is_file() else None
+
+
 def document_path(ctx: Any, document_id: str) -> Path | None:
     """Resolve a controlled document ID (paper_id) to a safe PDF path.
 
@@ -438,18 +470,7 @@ def document_path(ctx: Any, document_id: str) -> Path | None:
     p = next((x for x in reg.get("papers", []) if str(x.get("paper_id")) == document_id), None)
     if p is None:
         return None
-    local_file = p.get("local_file")
-    if not local_file:
-        return None
-    base = (ctx.artifacts_dir / "papers" / "files").resolve()
-    candidate = (ctx.artifacts_dir / "papers" / str(local_file)).resolve()
-    try:
-        candidate.relative_to(base)
-    except ValueError:
-        return None
-    if candidate.suffix.lower() != ".pdf":
-        return None
-    return candidate if candidate.exists() and candidate.is_file() else None
+    return _resolve_document_path(ctx, p.get("local_file"))
 
 
 __all__ = ["SOURCE", "list_papers", "get_paper", "evidence", "document_path"]

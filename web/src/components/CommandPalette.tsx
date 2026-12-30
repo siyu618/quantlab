@@ -12,6 +12,11 @@ import { EmptyState, Spinner } from './ui';
 interface SearchItem { id: string; title: string; subtitle?: string; link: string; badge?: string }
 interface SearchGroup { type: string; label: string; items: SearchItem[]; total: number }
 
+const GROUP_KEY: Record<string, string> = {
+  account: 'accounts', factor: 'factors', alpha: 'alphas', study: 'studies', hypothesis: 'hypotheses', gap: 'gaps',
+  experiment: 'experiments', paper: 'papers', dataset: 'datasets', stock: 'stocks', task: 'tasks',
+};
+
 const TYPE_ICON: Record<string, any> = {
   account: Wallet, factor: Sigma, alpha: Sigma, study: FlaskConical, hypothesis: FlaskConical, gap: FlaskConical,
   experiment: GitCompareArrows, paper: BookOpenText, dataset: Database, stock: Database, task: SquareTerminal,
@@ -103,7 +108,7 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                 return (
                   <div key={g.type} className="mb-1">
                     <div className="px-3.5 pt-1.5 pb-1 text-[10.5px] uppercase tracking-wider text-muted font-semibold flex items-center justify-between">
-                      <span>{g.label}</span>
+                      <span>{GROUP_KEY[g.type] ? t(`palette.groups.${GROUP_KEY[g.type]}`) : g.label}</span>
                       <span className="mono">{g.total}</span>
                     </div>
                     {g.items.map((item) => {

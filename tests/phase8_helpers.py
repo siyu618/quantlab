@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import sqlite3
 from pathlib import Path
@@ -28,17 +29,17 @@ def _make_warehouse(data_dir: Path) -> None:
     for sub in ("stock_list", "stock_bars", "index_bars", "industry_csrc", "adj_factors"):
         (std / sub).mkdir(parents=True, exist_ok=True)
     pl.DataFrame({
-        "symbol": ["000001", "600519"], "name": ["平安银行", "贵州茅台"], "exchange": ["SZ", "SH"],
-        "board": ["main", "main"], "list_date": ["1991-04-03", "2001-08-27"], "as_of_date": ["2026-12-24", "2026-12-24"], "source": ["TEST_DATA", "TEST_DATA"],
+        "symbol": ["000001", "600519"], "name": ["平安银行", "=HYPERLINK(\"http://evil.example\",\"x\")"], "exchange": ["SZ", "SH"],
+        "board": ["main", "main"], "list_date": [dt.date(1991, 4, 3), dt.date(2001, 8, 27)], "as_of_date": [dt.date(2026, 12, 24), dt.date(2026, 12, 24)], "source": ["TEST_DATA", "TEST_DATA"],
     }).write_parquet(std / "stock_list" / "part-0.parquet")
     pl.DataFrame({
-        "symbol": ["000001"] * 30, "date": [f"2026-11-{i:02d}" for i in range(1, 31)], "open": [10.0 + i * 0.1 for i in range(30)],
+        "symbol": ["000001"] * 30, "date": [dt.date(2026, 11, i) for i in range(1, 31)], "open": [10.0 + i * 0.1 for i in range(30)],
         "high": [10.2 + i * 0.1 for i in range(30)], "low": [9.9 + i * 0.1 for i in range(30)], "close": [10.1 + i * 0.1 for i in range(30)],
         "volume": [1_000_000.0 + i for i in range(30)], "amount": [1e7 + i for i in range(30)], "pct_chg_pct": [0.5] * 30,
         "turnover_rate_pct": [1.2] * 30, "source": ["TEST_DATA"] * 30,
     }).write_parquet(std / "stock_bars" / "symbol=000001.parquet")
     pl.DataFrame({
-        "symbol": ["000905"] * 30, "date": [f"2026-11-{i:02d}" for i in range(1, 31)], "open": [5000.0 + i for i in range(30)],
+        "symbol": ["000905"] * 30, "date": [dt.date(2026, 11, i) for i in range(1, 31)], "open": [5000.0 + i for i in range(30)],
         "high": [5010.0 + i for i in range(30)], "low": [4990.0 + i for i in range(30)], "close": [5005.0 + i for i in range(30)],
         "volume": [1e8] * 30, "amount": [None] * 30, "pct_chg_pct": [0.2] * 30, "turnover_rate_pct": [None] * 30, "source": ["TEST_DATA"] * 30,
     }).write_parquet(std / "index_bars" / "symbol=000905.parquet")
@@ -47,7 +48,7 @@ def _make_warehouse(data_dir: Path) -> None:
         "industry_code": ["J66", "C15"], "industry_name": ["货币金融服务", "酒饮料"], "standard": ["TEST"] * 2, "source": ["TEST_DATA"] * 2, "retrieved_at": ["2026-12-25T00:00:00Z"] * 2,
     }).write_parquet(std / "industry_csrc" / "part-0.parquet")
     pl.DataFrame({
-        "symbol": ["000001"] * 2, "effective_date": ["2026-06-12", "2026-09-24"], "hfq_factor": [1.5, 1.6], "source": ["TEST_DATA"] * 2,
+        "symbol": ["000001"] * 2, "effective_date": [dt.date(2026, 6, 12), dt.date(2026, 9, 24)], "hfq_factor": [1.5, 1.6], "source": ["TEST_DATA"] * 2,
     }).write_parquet(std / "adj_factors" / "symbol=000001.parquet")
 
     meta = data_dir / "meta.sqlite"
@@ -106,8 +107,11 @@ def _make_paper(artifacts: Path) -> None:
         _insert(con, "ledger", {"event_id": "ev_1", "account_id": "P001", "trading_date": "2026-12-28", "effective_timestamp": "2026-12-28T01:00:00Z", "recorded_at": "2026-12-28T01:00:00Z", "event_type": "INITIAL_CAPITAL", "quantity": 0, "amount": "1000000.00", "fee": "0.00", "cash_before": "0.00", "cash_after": "1000000.00", "position_before": 0, "position_after": 0, "source_event": "account_open", "idempotency_key": "P001|INITIAL_CAPITAL"})
         _insert(con, "ledger", {"event_id": "ev_2", "account_id": "P001", "trading_date": "2026-12-29", "effective_timestamp": "2026-12-29T01:30:02Z", "recorded_at": "2026-12-29T01:30:02Z", "event_type": "BUY", "symbol": "000001", "quantity": 1000, "price": "10.01", "amount": "-10010.00", "fee": "0.00", "cash_before": "1000000.00", "cash_after": "989990.00", "position_before": 0, "position_after": 1000, "order_id": "ord_1", "trade_id": "tr_1", "source_event": "paper_broker", "idempotency_key": "tr_1|BUY"})
         _insert(con, "risk_snapshots", {"account_id": "P001", "trading_date": "2026-12-29", "payload_json": json.dumps({"metrics": {"account_id": "P001", "current_drawdown": 0.0, "max_drawdown": -0.01, "max_single_name_weight": 0.5, "cash_ratio": 0.088, "turnover": 0.2, "annualized_sharpe": None, "rolling_vol_20d_annualized": None, "stale_valuation_count": 0, "frozen_cash": 0.0, "total_equity": 1020000.0, "industry_exposure": {}}, "rules_version": "1.0.0"}), "created_at": "2026-12-29T07:00:00Z"})
+        # PENDING_START account: stored placeholder zeros must be surfaced as null (not real 0).
+        _insert(con, "risk_snapshots", {"account_id": "P002", "trading_date": "2026-12-29", "payload_json": json.dumps({"metrics": {"account_id": "P002", "current_drawdown": 0.0, "max_drawdown": 0.0, "max_single_name_weight": 0.0, "cash_ratio": 1.0, "gross_exposure": 0.0, "turnover": 0.0, "annualized_sharpe": 0.0, "rolling_vol_20d_annualized": 0.0, "stale_valuation_count": 0, "frozen_cash": 0.0, "total_equity": 1000000.0, "industry_exposure": {}}, "rules_version": "1.0.0"}), "created_at": "2026-12-29T07:00:00Z"})
         _insert(con, "risk_alerts", {"alert_id": "al_1", "account_id": "P001", "trading_date": "2026-12-29", "rule_id": "max_single_name_weight", "severity": "WARNING", "metric": "max_single_name_weight", "value": "0.500000", "threshold": "0.200000", "message": "TEST_DATA concentration warning", "action_taken": "recorded_alert_only_no_behaviour_change", "created_at": "2026-12-29T07:00:00Z"})
         _insert(con, "attribution", {"account_id": "P001", "trading_date": "2026-12-29", "payload_json": json.dumps({"account_id": "P001", "actual_daily_pnl": 20000.0, "components": {"security_selection": 15000.0, "market_return_contribution": 5000.0, "transaction_cost": -5.1, "slippage": -5.0, "corporate_action": 0.0, "delisting_loss": 0.0, "residual": 5.1}, "residual": 5.1, "per_symbol": [{"symbol": "000001", "prev_quantity": 0, "end_quantity": 1000, "price_pnl": 1000.0, "overnight_pnl": 0.0, "intraday_pnl": 1000.0, "fees": 5.1, "slippage": 0.0, "corporate_action": 0.0, "delisting": 0.0, "total_contribution": 1000.0}], "top_contributors": [{"symbol": "000001", "contribution": 1000.0}], "top_detractors": [], "informational_non_additive": {"cash_drag_vs_benchmark": -1.0, "overnight_pnl": 0.0, "intraday_pnl": 1000.0, "benchmark_return": 0.01, "gross_exposure_prev": 0.9, "cash_weight_prev": 0.1}, "reconciliation": {"matches_actual_daily_pnl": True}, "unfilled_orders": [], "anomalies": [], "schema": "quantlab.paper_attribution.v1", "status": "DECOMPOSED"}), "created_at": "2026-12-29T07:00:00Z"})
+        _insert(con, "attribution", {"account_id": "P002", "trading_date": "2026-12-29", "payload_json": json.dumps({"account_id": "P002", "actual_daily_pnl": 0.0, "components": {"security_selection": 0.0, "market_return_contribution": 0.0, "transaction_cost": 0.0, "slippage": 0.0, "corporate_action": 0.0, "delisting_loss": 0.0, "residual": 0.0}, "residual": 0.0, "per_symbol": [], "top_contributors": [], "top_detractors": [], "informational_non_additive": {"cash_drag_vs_benchmark": 0.0, "overnight_pnl": 0.0, "intraday_pnl": 0.0, "benchmark_return": None, "gross_exposure_prev": None, "cash_weight_prev": 1.0}, "reconciliation": {"matches_actual_daily_pnl": True}, "unfilled_orders": [], "anomalies": [], "schema": "quantlab.paper_attribution.v1", "status": "NO_PRIOR_DAY"}), "created_at": "2026-12-29T07:00:00Z"})
         _insert(con, "daily_runs", {"run_id": "day_test_20261229", "run_date": "2026-12-29", "mode": "FORWARD_PAPER", "status": "COMPLETED_WITH_WARNINGS", "started_at": "2026-12-29T13:00:00Z", "finished_at": "2026-12-29T13:05:00Z", "config_hash": "cfg", "data_version": "dv_test_1", "meta_json": "{\"n_steps_completed\": 17, \"protocol\": \"test_protocol_v1\"}"})
         for no in range(1, 18):
             status = "COMPLETED_WITH_WARNINGS" if no == 10 else "COMPLETED"
@@ -182,8 +186,48 @@ def make_workspace(tmp_path: Path) -> WebConfig:
         {"ts": "2026-12-29T13:00:01Z", "level": "ERROR", "component": "daily_pipeline", "event": "step_failed", "trace_id": "tr_test_1", "run_id": "day_test_20261229", "reason": "<script>alert(1)</script> /Users/secret/path"},
     ]
     (artifacts / "logs" / "operations.jsonl").write_text("\n".join(json.dumps(x) for x in logs) + "\n", encoding="utf-8")
-    (artifacts / "backups" / "backup_test" / "databases").mkdir(parents=True, exist_ok=True)
-    (artifacts / "backups" / "backup_test" / "manifest.json").write_text(json.dumps({"backup_id": "backup_test", "schema": "quantlab.backup_manifest.v1", "created_at": "2026-12-29T14:00:00Z", "data_version": "dv_test_1", "files": [], "databases": {}, "integrity_check": True, "verification": {"ok": True}}), encoding="utf-8")
+    # Synthetic backup snapshot with a real SQLite file + WAL/SHM sidecars so web
+    # health/backups endpoints can be regression-tested for zero sidecar mtime changes.
+    import hashlib
+    import shutil
+
+    bdir = artifacts / "backups" / "backup_test"
+    bdir.mkdir(parents=True, exist_ok=True)
+    src_db = artifacts / "paper" / "paper.sqlite"
+    snap = bdir / "paper.sqlite"
+    shutil.copy2(src_db, snap)
+    for suffix in ("-wal", "-shm"):
+        side = Path(str(src_db) + suffix)
+        if side.exists():
+            shutil.copy2(side, Path(str(snap) + suffix))
+    snap_bytes = snap.stat().st_size
+    snap_sha = hashlib.sha256(snap.read_bytes()).hexdigest()
+    files_manifest = [{"path": "paper.sqlite", "bytes": snap_bytes, "sha256": snap_sha}]
+    for suffix in ("-wal", "-shm"):
+        sp = Path(str(snap) + suffix)
+        if sp.exists():
+            files_manifest.append({"path": sp.name, "bytes": sp.stat().st_size, "sha256": hashlib.sha256(sp.read_bytes()).hexdigest()})
+    (bdir / "manifest.json").write_text(json.dumps({
+        "backup_id": "backup_test", "schema": "quantlab.backup_manifest.v1", "created_at": "2026-12-29T14:00:00Z",
+        "data_version": "dv_test_1", "files": files_manifest,
+        "databases": {"paper": {"present": True, "integrity_check": "ok", "table_counts": {"accounts": 4}, "size_bytes": snap_bytes}},
+        "integrity_check": True, "verification": {"ok": True},
+    }), encoding="utf-8")
+    rl = artifacts / "research" / "res_factor_library_2016_2025"
+    rl.mkdir(parents=True, exist_ok=True)
+    (rl / "factor_summary.json").write_text(json.dumps({
+        "research_data_version": "dv_test_1",
+        "factors": {
+            "reversal_20": {
+                "quantile": {
+                    "h5_g10": {"n_groups": 10, "horizon": 5, "groups": [{"quantile": i, "mean_forward_return": i * 0.001 - 0.004, "win_rate": 0.4 + i * 0.02, "turnover": 0.2, "n_dates": 100} for i in range(1, 11)]},
+                    "h5_g5": {"n_groups": 5, "horizon": 5, "groups": [{"quantile": i, "mean_forward_return": i * 0.001, "win_rate": 0.5, "turnover": 0.1, "n_dates": 100} for i in range(1, 6)]},
+                },
+                "ic": {"by_horizon": {"h5": {"horizon": 5, "rank_ic": {"mean": -0.02, "t_stat": -2.1, "n_dates": 100, "monthly_mean": {"2024-01": -0.03, "2024-02": -0.01}}}}},
+                "decay": {"horizons": []},
+            },
+        },
+    }), encoding="utf-8")
     (artifacts / "paper" / "reports").mkdir(parents=True, exist_ok=True)
     (artifacts / "paper" / "reports" / "scheduler_status.json").write_text(json.dumps({"config": {"label": "com.quantlab.paper.daily", "timezone": "Asia/Shanghai", "times": ["17:30"], "max_retries_per_day": 3, "mode": "forward"}, "launchd_plist_installed": False, "lock": {"exists": True, "locked": False, "last_holder": "{\"pid\": 123, \"acquired_at\": \"2026-12-29T14:00:00Z\", \"host\": \"x\"}"}, "next_retry_times_cst": ["17:30"]}), encoding="utf-8")
     return WebConfig(settings=Settings(data_dir=data_dir, artifacts_dir=artifacts), default_mode="FORWARD_PAPER", replay_window="60d", frontend_dir=tmp_path / "no_frontend")

@@ -14,8 +14,8 @@ cd web && npm ci && npm run build && cd ..
 uv run quantlab web                        # http://127.0.0.1:8787
 
 # With explicit data/artifacts directories
-uv run quantlab --data-dir /Users/zhiyutian/quantlab/data \
-                --artifacts-dir /Users/zhiyutian/quantlab/artifacts \
+uv run quantlab --data-dir $HOME/quantlab/data \
+                --artifacts-dir $HOME/quantlab/artifacts \
                 web --port 8787
 
 # Other modes
@@ -30,7 +30,9 @@ uv run quantlab web doctor --json
 ```
 
 The server binds `127.0.0.1` only. Stop with `Ctrl+C`; no timer or service is
-installed by these commands. OpenAPI docs: `http://127.0.0.1:8787/api/docs`.
+installed by these commands. Self-hosted API docs: `http://127.0.0.1:8787/api/docs`
+(local HTML index, no external CDN, works under the strict CSP; `/api/redoc`
+redirects there; also linked from **Settings → About**).
 
 > If your shell sets an HTTP/SOCKS proxy, add `127.0.0.1,localhost` to `NO_PROXY`
 > (or use `curl --noproxy '*'`) so localhost requests are not routed through it.
@@ -69,7 +71,9 @@ search (`⌘K` / `Ctrl+K`), language (中/EN), theme cycle (light → dark → s
     account detail page (NAV chart, positions/orders/trades previews, attribution,
     risk, reconciliation checks, config).
   * Positions: backend filters (account, search, industry, profit sign, valuation,
-    frozen), sortable columns, **Export CSV** (UTF-8 BOM, safe cells).
+    frozen), sortable columns, **Export CSV** (UTF-8 BOM, formula-injection-safe
+    cells, fixed 10,000-row export cap with inline exported/truncated/error
+    feedback; no 422 on export).
   * Orders: status/side/search filters; click a row to open the detail drawer
     (original signal, requested/filled/remaining, reject reason, fill price, fees,
     event timeline, related trades).
@@ -92,6 +96,10 @@ search (`⌘K` / `Ctrl+K`), language (中/EN), theme cycle (light → dark → s
   row for full detail and the six-step timeline (Data Available → Signal Computed →
   Prediction Persisted → Target Open → Evaluation Matured → Evaluated).
   When samples are pending, cross-section charts show N/A with the exact reason.
+  Pending (`PENDING_START`) paper accounts show `—` for risk metrics, daily P&L
+  and attribution (never placeholder zeros); `NO_PRIOR_DAY` shows `—` with an
+  explanation. In HISTORICAL_REPLAY 60d, ranges larger than the 60-trading-day
+  window are disabled with an explicit hint (ALL still means all available data).
 * **Research Center** — KPI strip and tabs: Studies, Hypotheses, Gaps, Memory,
   Review, Trial Ledger. Refuted hypotheses are shown prominently at the top of the
   Hypotheses tab (click to inspect relations, acceptance criteria, critic reviews,
@@ -136,7 +144,8 @@ search (`⌘K` / `Ctrl+K`), language (中/EN), theme cycle (light → dark → s
     timeline.
   * Health: per-area status and metrics (data, stock/index bars, corporate actions,
     calendar, forward, paper, reconciliation, scheduler, backup).
-  * Backups: per-backup size/version/integrity (manifest hash verification, backup
+  * Backups: per-backup size/version/integrity (hash-only manifest verification,
+    backup SQLite files are never opened; file/sidecar mtimes untouched, backup
     SQLite not opened); click for database table counts and restore-drill record.
   * Execution Parity: scope warning (PARTIAL, not all passed), independent reference
     vs legacy engine, regression scope table, L1–L10 matrix, before/after fix table,
@@ -155,13 +164,16 @@ move, Enter to open, Esc to close. Search is scoped to the active data mode.
 
 ## 5. Deep links, refresh and filters
 
-* Page tabs, filters, selected IDs and time range are stored in the URL query
+* Page tabs, filters, selected IDs, ranges and drawers are stored in the URL query
   string; refreshing the page restores them.
 * `?mode=FORWARD_PAPER|HISTORICAL_REPLAY|DEMO` and `?replay_window=60d|250d` select
   the data mode; the selected mode is also kept for the browser tab session so
   navigating between pages keeps it.
 * Example deep links:
   * `/?mode=HISTORICAL_REPLAY&range=6M`
+  * `/forward?tab=observations&provenance=TRUE_PROSPECTIVE&obs=...`
+  * `/paper/accounts/P001?tab=positions&range=1Y`
+  * `/operations?tab=logs&level=ERROR&component=daily_pipeline`
   * `/paper?tab=orders&mode=HISTORICAL_REPLAY&status=REJECTED`
   * `/paper/accounts/P001?mode=HISTORICAL_REPLAY`
   * `/alpha-library/factors/reversal_20`

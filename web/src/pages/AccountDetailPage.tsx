@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, BarChart3, ShieldCheck } from 'lucide-react';
 import { useApiQuery } from '../api/hooks';
@@ -6,19 +6,28 @@ import LazyChart from '../charts/LazyChart';
 import { DataTable, type DataColumn } from '../components/DataTable';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Badge, Button, EmptyState, ErrorState, InfoNote, KeyValue, Kpi, LoadingPanel, Panel, Segmented, StatusBadge, Tabs, ToneValue } from '../components/ui';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
+import { useUrlParams } from '../hooks/useUrlState';
 import { baseAxis, baseTooltip, useChartTheme } from '../lib/chartTheme';
-import { DASH, fmtDate, fmtDateTime, fmtMoney, fmtNav, fmtPct, fmtSignedMoney, fmtWeight, fmtX, isNum, toneClass } from '../lib/format';
+import { DASH, fmtDate, fmtDateTime, fmtMoney, fmtNav, fmtPct, fmtPctAbs, fmtSignedMoney, fmtWeight, fmtX, isNum, toneClass } from '../lib/format';
+import { localizeKnown } from '../lib/localize';
 
 const RANGES = ['1M', '3M', '6M', '1Y', 'ALL'];
+const DETAIL_TABS = ['overview', 'positions', 'orders', 'trades', 'attribution', 'risk', 'recon', 'meta'];
+
+const orderStatusLabel = (t: (k: string) => string, status: string) => t(`paper.orderStatus.${status}`) || status;
+const SEVERITY_KEYS: Record<string, string> = { CRITICAL: 'paper.sevCritical', HIGH: 'paper.sevHigh', WARNING: 'paper.sevWarn', WARN: 'paper.sevWarn', INFO: 'paper.sevInfo' };
 
 export default function AccountDetailPage() {
-  const t = useT();
+  const { lang, t } = useI18n();
   const navigate = useNavigate();
   const { accountId = '' } = useParams();
   const theme = useChartTheme();
-  const [range, setRange] = useState('3M');
-  const [tab, setTab] = useState('overview');
+  const [urlParams, updateUrl] = useUrlParams(['tab', 'range']);
+  const range = RANGES.includes(urlParams.range) ? urlParams.range : '3M';
+  const tab = DETAIL_TABS.includes(urlParams.tab) ? urlParams.tab : 'overview';
+  const setRange = (r: string) => updateUrl({ range: r === '3M' ? null : r });
+  const setTab = (next: string) => updateUrl({ tab: next === 'overview' ? null : next });
 
   const accQ = useApiQuery<any>(`account-${accountId}`, `/accounts/${accountId}`);
   const perfQ = useApiQuery<any>(`account-perf-${accountId}`, `/accounts/${accountId}/performance`, { range });
@@ -56,25 +65,41 @@ export default function AccountDetailPage() {
   }, [points, theme, t]);
 
   const posCols = useMemo<DataColumn<any>[]>(() => [
-    { key: 'symbol', header: t('common.symbol'), cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
-    { key: 'name', header: t('common.name'), cell: (r) => r.name || DASH, accessor: (r) => r.name },
-    { key: 'industry', header: t('paper.industry'), cell: (r) => r.industry || DASH, accessor: (r) => r.industry },
-    { key: 'total_quantity', header: t('paper.quantity'), align: 'right', cell: (r) => <span className="num">{r.total_quantity.toLocaleString()}</span>, accessor: (r) => r.total_quantity },
-    { key: 'market_value_cny', header: t('paper.marketValue'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.market_value_cny)}</span>, accessor: (r) => r.market_value_cny },
-    { key: 'actual_weight', header: t('paper.actualWeight'), align: 'right', cell: (r) => <span className="num">{fmtWeight(r.actual_weight)}</span>, accessor: (r) => r.actual_weight },
-    { key: 'unrealized_pnl_cny', header: t('paper.unrealizedPnl'), align: 'right', cell: (r) => <span className={`num ${toneClass(r.unrealized_pnl_cny)}`}>{fmtSignedMoney(r.unrealized_pnl_cny)}</span>, accessor: (r) => r.unrealized_pnl_cny },
-    { key: 'valuation_status', header: t('paper.valuationStatus'), cell: (r) => <StatusBadge status={r.valuation_status === 'LIVE_PRICE' ? 'ACTIVE' : 'WARNING'} label={r.valuation_status} />, accessor: (r) => r.valuation_status },
+    { key: 'symbol', header: t('common.symbol'), width: 62, cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
+    { key: 'name', header: t('common.name'), width: 100, cell: (r) => <span className="block truncate max-w-[96px]" title={r.name || ''}>{r.name || DASH}</span>, accessor: (r) => r.name },
+    { key: 'industry', header: t('paper.industry'), width: 104, cell: (r) => <span className="text-muted block truncate max-w-[100px]" title={r.industry || ''}>{r.industry || DASH}</span>, accessor: (r) => r.industry },
+    { key: 'total_quantity', header: t('paper.quantity'), align: 'right', width: 78, cell: (r) => <span className="num">{r.total_quantity.toLocaleString()}</span>, accessor: (r) => r.total_quantity },
+    { key: 'market_value_cny', header: t('paper.marketValue'), align: 'right', width: 96, cell: (r) => <span className="num">{fmtMoney(r.market_value_cny)}</span>, accessor: (r) => r.market_value_cny },
+    { key: 'actual_weight', header: t('paper.actualWeight'), align: 'right', width: 72, cell: (r) => <span className="num">{fmtWeight(r.actual_weight)}</span>, accessor: (r) => r.actual_weight },
+    { key: 'unrealized_pnl_cny', header: t('paper.unrealizedPnl'), align: 'right', width: 96, cell: (r) => <span className={`num ${toneClass(r.unrealized_pnl_cny)}`}>{fmtSignedMoney(r.unrealized_pnl_cny)}</span>, accessor: (r) => r.unrealized_pnl_cny },
+    { key: 'valuation_status', header: t('paper.valuationStatus'), width: 92, cell: (r) => <StatusBadge status={r.valuation_status === 'LIVE_PRICE' ? 'ACTIVE' : 'WARNING'} label={r.valuation_status} />, accessor: (r) => r.valuation_status },
+  ], [t]);
+
+  const posPreviewCols = useMemo<DataColumn<any>[]>(() => [
+    { key: 'symbol', header: t('common.symbol'), width: 56, cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
+    { key: 'name', header: t('common.name'), width: 86, cell: (r) => <span className="block truncate max-w-[82px]" title={r.name || ''}>{r.name || DASH}</span>, accessor: (r) => r.name },
+    { key: 'total_quantity', header: t('paper.quantity'), align: 'right', width: 66, cell: (r) => <span className="num">{r.total_quantity.toLocaleString()}</span>, accessor: (r) => r.total_quantity },
+    { key: 'market_value_cny', header: t('paper.marketValue'), align: 'right', width: 92, cell: (r) => <span className="num">{fmtMoney(r.market_value_cny)}</span>, accessor: (r) => r.market_value_cny },
+    { key: 'unrealized_pnl_cny', header: t('paper.unrealizedPnl'), align: 'right', width: 88, cell: (r) => <span className={`num ${toneClass(r.unrealized_pnl_cny)}`}>{fmtSignedMoney(r.unrealized_pnl_cny)}</span>, accessor: (r) => r.unrealized_pnl_cny },
   ], [t]);
 
   const ordCols = useMemo<DataColumn<any>[]>(() => [
-    { key: 'trading_date', header: t('common.date'), cell: (r) => <span className="mono">{r.trading_date}</span>, accessor: (r) => r.trading_date },
-    { key: 'order_id', header: t('paper.orderId'), cell: (r) => <span className="mono">{r.order_id}</span>, accessor: (r) => r.order_id },
-    { key: 'symbol', header: t('common.symbol'), cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
-    { key: 'side', header: t('paper.side'), cell: (r) => <Badge variant={r.side === 'BUY' ? 'up' : 'down'}>{r.side}</Badge>, accessor: (r) => r.side },
-    { key: 'requested_quantity', header: t('paper.requested'), align: 'right', cell: (r) => <span className="num">{r.requested_quantity}</span>, accessor: (r) => r.requested_quantity },
-    { key: 'filled_quantity', header: t('paper.filled'), align: 'right', cell: (r) => <span className="num">{r.filled_quantity}</span>, accessor: (r) => r.filled_quantity },
-    { key: 'average_fill_price_cny', header: t('paper.fillPrice'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.average_fill_price_cny)}</span>, accessor: (r) => r.average_fill_price_cny },
-    { key: 'status', header: t('common.status'), cell: (r) => <StatusBadge status={r.status} />, accessor: (r) => r.status },
+    { key: 'trading_date', header: t('common.date'), width: 86, cell: (r) => <span className="mono">{r.trading_date}</span>, accessor: (r) => r.trading_date },
+    { key: 'order_id', header: t('paper.orderId'), width: 170, cell: (r) => <span className="mono block truncate max-w-[166px]" title={r.order_id}>{r.order_id}</span>, accessor: (r) => r.order_id },
+    { key: 'symbol', header: t('common.symbol'), width: 62, cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
+    { key: 'side', header: t('paper.side'), width: 52, cell: (r) => <Badge variant={r.side === 'BUY' ? 'up' : 'down'}>{r.side === 'BUY' ? `${t('status.BUY')} BUY` : `${t('status.SELL')} SELL`}</Badge>, accessor: (r) => r.side },
+    { key: 'requested_quantity', header: t('paper.requested'), align: 'right', width: 70, cell: (r) => <span className="num">{r.requested_quantity}</span>, accessor: (r) => r.requested_quantity },
+    { key: 'filled_quantity', header: t('paper.filled'), align: 'right', width: 66, cell: (r) => <span className="num">{r.filled_quantity}</span>, accessor: (r) => r.filled_quantity },
+    { key: 'average_fill_price_cny', header: t('paper.fillPrice'), align: 'right', width: 78, cell: (r) => <span className="num">{fmtMoney(r.average_fill_price_cny)}</span>, accessor: (r) => r.average_fill_price_cny },
+    { key: 'status', header: t('common.status'), width: 96, cell: (r) => <StatusBadge status={r.status} label={orderStatusLabel(t, r.status)} />, accessor: (r) => r.status },
+  ], [t]);
+
+  const ordPreviewCols = useMemo<DataColumn<any>[]>(() => [
+    { key: 'trading_date', header: t('common.date'), width: 80, cell: (r) => <span className="mono">{r.trading_date}</span>, accessor: (r) => r.trading_date },
+    { key: 'symbol', header: t('common.symbol'), width: 56, cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
+    { key: 'side', header: t('paper.side'), width: 50, cell: (r) => <Badge variant={r.side === 'BUY' ? 'up' : 'down'}>{r.side === 'BUY' ? t('status.BUY') : t('status.SELL')}</Badge>, accessor: (r) => r.side },
+    { key: 'requested_quantity', header: t('paper.requested'), align: 'right', width: 60, cell: (r) => <span className="num">{r.requested_quantity}</span>, accessor: (r) => r.requested_quantity },
+    { key: 'status', header: t('common.status'), width: 88, cell: (r) => <StatusBadge status={r.status} label={orderStatusLabel(t, r.status)} />, accessor: (r) => r.status },
   ], [t]);
 
   if (accQ.isLoading) return <PageBody><LoadingPanel rows={8} /></PageBody>;
@@ -83,9 +108,11 @@ export default function AccountDetailPage() {
   if (!acc) return <PageBody><EmptyState title={t('errors.notFound')} action={<Button onClick={() => navigate('/paper?tab=accounts')}>{t('common.back')}</Button>} /></PageBody>;
 
   const recon = acc.reconciliation;
-  const latestRisk = acc.latest_risk?.metrics || acc.latest_risk?.metrics;
+  const latestRisk = acc.latest_risk?.metrics || {};
   const riskMetrics = riskQ.data?.items?.[0]?.metrics || latestRisk || {};
+  const riskPending = !!(acc.latest_risk?.metrics?.pending_start || riskQ.data?.items?.[0]?.pending_start || acc.status === 'PENDING_START');
   const attr = attrQ.data?.latest;
+  const attrKnown = !!attr && attr.decomposition_available !== false && attr.status !== 'NO_PRIOR_DAY';
   return (
     <PageBody>
       <PageHeader
@@ -96,15 +123,15 @@ export default function AccountDetailPage() {
       />
       <div className="space-y-3.5">
         {acc.status === 'PENDING_START' && <InfoNote tone="muted">{t('paper.pendingStartHint')}</InfoNote>}
-        <section className="panel grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 divide-x divide-y xl:divide-y-0 divide-border">
+        <section className="panel grid grid-cols-2 md:grid-cols-4 min-[1321px]:grid-cols-8 divide-x divide-y min-[1321px]:divide-y-0 divide-border">
           <Kpi label={t('common.nav')} value={<span className="text-left">{fmtNav(acc.nav)}</span>} />
           <Kpi label={t('paper.totalEquity')} value={<span className="text-left">{fmtMoney(acc.total_equity_cny)}</span>} sub={`${t('overview.initialCapital')}: ${fmtMoney(acc.initial_capital_cny)}`} />
           <Kpi label={t('paper.dailyReturn')} value={<span className={toneClass(acc.daily_return)}>{isNum(acc.daily_return) ? `${acc.daily_return > 0 ? '▲' : acc.daily_return < 0 ? '▼' : ''}${fmtPct(acc.daily_return)}` : DASH}</span>} sub={isNum(acc.daily_pnl_cny) ? fmtSignedMoney(acc.daily_pnl_cny) : t('overview.todayPnlNotGenerated')} />
           <Kpi label={t('paper.cumulativeReturn')} value={<span className={toneClass(acc.cumulative_return)}>{isNum(acc.cumulative_return) ? fmtPct(acc.cumulative_return) : DASH}</span>} />
-          <Kpi label={t('common.maxDrawdown')} value={<span className="text-left text-ink">{fmtPct(acc.max_drawdown)}</span>} />
+          <Kpi label={t('common.maxDrawdown')} value={<span className="text-left text-ink">{fmtPctAbs(acc.max_drawdown, 2)}</span>} />
           <Kpi label={t('paper.availableCash')} value={<span className="text-left">{fmtMoney(acc.available_cash_cny)}</span>} sub={`${t('paper.cashRatio')}: ${fmtWeight(acc.cash_ratio)}`} />
           <Kpi label={t('paper.marketValue')} value={<span className="text-left">{fmtMoney(acc.market_value_cny)}</span>} sub={`${t('paper.holdingsCount')}: ${acc.holdings_count}`} />
-          <Kpi label={t('paper.turnover')} value={<span className="text-left">{fmtX(acc.turnover)}</span>} sub={<span>{t('paper.riskState')}: {acc.risk_state}</span>} />
+          <Kpi label={t('paper.turnover')} value={<span className="text-left">{fmtX(acc.turnover)}</span>} sub={<span>{t('paper.riskState')}: {acc.risk_state === 'PENDING_START' ? t('paper.statusPending') : acc.risk_state}</span>} />
         </section>
 
         <Tabs
@@ -133,10 +160,10 @@ export default function AccountDetailPage() {
             </Panel>
             <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
               <Panel title={t('paper.positions')} noPadding actions={<button type="button" className="text-[11px] link" onClick={() => setTab('positions')}>{t('overview.viewAll')}</button>}>
-                <DataTable columns={posCols} rows={(posQ.data?.items || []).slice(0, 6)} rowKey={(r) => r.symbol} maxHeight={260} empty={<EmptyState title={t('common.empty')} hint={t('paper.pendingStartHint')} />} />
+                <DataTable columns={posPreviewCols} rows={(posQ.data?.items || []).slice(0, 6)} rowKey={(r) => r.symbol} maxHeight={260} empty={<div className="text-[12px] text-muted">{t('paper.pendingStartHint')}</div>} />
               </Panel>
               <Panel title={t('paper.orders')} noPadding actions={<button type="button" className="text-[11px] link" onClick={() => setTab('orders')}>{t('overview.viewAll')}</button>}>
-                <DataTable columns={ordCols} rows={(ordQ.data?.items || []).slice(0, 6)} rowKey={(r) => r.order_id} maxHeight={260} empty={<EmptyState title={t('common.empty')} hint={t('paper.pendingStartHint')} />} />
+                <DataTable columns={ordPreviewCols} rows={(ordQ.data?.items || []).slice(0, 6)} rowKey={(r) => r.order_id} maxHeight={260} empty={<div className="text-[12px] text-muted">{t('paper.pendingStartHint')}</div>} />
               </Panel>
             </div>
           </div>
@@ -156,9 +183,9 @@ export default function AccountDetailPage() {
             <DataTable
               columns={[
                 { key: 'trading_date', header: t('common.date'), cell: (r) => <span className="mono">{r.trading_date}</span>, accessor: (r) => r.trading_date },
-                { key: 'trade_id', header: t('paper.tradeId'), cell: (r) => <span className="mono">{r.trade_id}</span>, accessor: (r) => r.trade_id },
-                { key: 'symbol', header: t('common.symbol'), cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
-                { key: 'side', header: t('paper.side'), cell: (r) => <Badge variant={r.side === 'BUY' ? 'up' : 'down'}>{r.side}</Badge>, accessor: (r) => r.side },
+                { key: 'trade_id', header: t('paper.tradeId'), width: 180, cell: (r) => <span className="mono block truncate max-w-[176px]" title={r.trade_id}>{r.trade_id}</span>, accessor: (r) => r.trade_id },
+                { key: 'symbol', header: t('common.symbol'), width: 62, cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
+                { key: 'side', header: t('paper.side'), width: 52, cell: (r) => <Badge variant={r.side === 'BUY' ? 'up' : 'down'}>{r.side === 'BUY' ? `${t('status.BUY')} BUY` : `${t('status.SELL')} SELL`}</Badge>, accessor: (r) => r.side },
                 { key: 'quantity', header: t('paper.quantity'), align: 'right', cell: (r) => <span className="num">{r.quantity}</span>, accessor: (r) => r.quantity },
                 { key: 'price_cny', header: t('paper.price'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.price_cny)}</span>, accessor: (r) => r.price_cny },
                 { key: 'notional_cny', header: t('paper.notional'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.notional_cny)}</span>, accessor: (r) => r.notional_cny },
@@ -177,19 +204,20 @@ export default function AccountDetailPage() {
             {!attr ? <EmptyState title={t('common.empty')} /> : (
               <div className="space-y-3">
                 <div className="flex items-center gap-3 flex-wrap text-[12px]">
-                  <StatusBadge status={attr.status === 'NO_PRIOR_DAY' ? 'PENDING' : 'ACTIVE'} label={attr.status} />
+                  <StatusBadge status={attr.status === 'NO_PRIOR_DAY' || attr.pending_start ? 'PENDING' : 'ACTIVE'} label={attr.status === 'NO_PRIOR_DAY' ? t('paper.statusNoPrior') : attr.pending_start ? t('paper.statusPending') : attr.status} />
                   <span>{t('paper.attributionDate')}: <span className="mono">{attr.trading_date}</span></span>
-                  <span>{t('paper.actualDailyPnl')}: <span className={`mono font-semibold ${toneClass(attr.actual_daily_pnl_cny)}`}>{fmtSignedMoney(attr.actual_daily_pnl_cny)}</span></span>
+                  <span>{t('paper.actualDailyPnl')}: <span className={`mono font-semibold ${attrKnown ? toneClass(attr.actual_daily_pnl_cny) : 'text-muted'}`}>{fmtSignedMoney(attr.actual_daily_pnl_cny)}</span></span>
                 </div>
                 {attr.status === 'NO_PRIOR_DAY' && <InfoNote>{t('paper.noPriorDay')}</InfoNote>}
+                {attr.pending_start && <InfoNote>{t('paper.pendingAttribution')}</InfoNote>}
                 <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
-                  <KeyValue label={t('paper.stockSelection')}>{fmtSignedMoney(attr.components.stock_selection_cny)}</KeyValue>
-                  <KeyValue label={t('paper.marketReturn')}>{fmtSignedMoney(attr.components.market_return_cny)}</KeyValue>
-                  <KeyValue label={t('paper.feesC')}>{fmtSignedMoney(attr.components.fees_cny)}</KeyValue>
-                  <KeyValue label={t('paper.slippageC')}>{fmtSignedMoney(attr.components.slippage_cny)}</KeyValue>
-                  <KeyValue label={t('paper.corporateAction')}>{fmtSignedMoney(attr.components.corporate_action_cny)}</KeyValue>
-                  <KeyValue label={t('paper.residual')}>{fmtSignedMoney(attr.components.residual_cny)}</KeyValue>
-                  <KeyValue label={t('paper.cashDrag')}>{fmtSignedMoney(attr.non_additive.cash_drag_cny)}</KeyValue>
+                  <KeyValue label={t('paper.stockSelection')}><span className="mono">{fmtSignedMoney(attr.components.stock_selection_cny)}</span></KeyValue>
+                  <KeyValue label={t('paper.marketReturn')}><span className="mono">{fmtSignedMoney(attr.components.market_return_cny)}</span></KeyValue>
+                  <KeyValue label={t('paper.feesC')}><span className="mono">{fmtSignedMoney(attr.components.fees_cny)}</span></KeyValue>
+                  <KeyValue label={t('paper.slippageC')}><span className="mono">{fmtSignedMoney(attr.components.slippage_cny)}</span></KeyValue>
+                  <KeyValue label={t('paper.corporateAction')}><span className="mono">{fmtSignedMoney(attr.components.corporate_action_cny)}</span></KeyValue>
+                  <KeyValue label={t('paper.residual')}><span className="mono">{fmtSignedMoney(attr.components.residual_cny)}</span></KeyValue>
+                  <KeyValue label={t('paper.cashDrag')}><span className="mono">{fmtSignedMoney(attr.non_additive.cash_drag_cny)}</span></KeyValue>
                 </div>
                 <Button size="sm" onClick={() => navigate(`/paper?tab=attribution&account=${acc.account_id}`)}>{t('overview.viewAll')}</Button>
               </div>
@@ -201,24 +229,29 @@ export default function AccountDetailPage() {
             {Object.keys(riskMetrics).length === 0 ? <EmptyState title={t('common.empty')} hint={t('paper.pendingStartHint')} /> : (
               <div className="space-y-3">
                 <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3">
-                  <KeyValue label={t('paper.drawdown')}>{fmtPct(riskMetrics.current_drawdown)}</KeyValue>
-                  <KeyValue label={t('common.maxDrawdown')}>{fmtPct(riskMetrics.max_drawdown)}</KeyValue>
-                  <KeyValue label={t('paper.singleName')}>{fmtWeight(riskMetrics.max_single_name_weight)}</KeyValue>
-                  <KeyValue label={t('paper.cashRatio')}>{fmtWeight(riskMetrics.cash_ratio)}</KeyValue>
-                  <KeyValue label={t('overview.turnover')}>{fmtX(riskMetrics.turnover)}</KeyValue>
-                  <KeyValue label="Annualized Sharpe">{fmtRatioOrDash(riskMetrics.annualized_sharpe)}</KeyValue>
-                  <KeyValue label={t('paper.staleValuation')}>{riskMetrics.stale_valuation_count ?? DASH}</KeyValue>
-                  <KeyValue label={t('paper.suspension')}>{fmtPct(riskMetrics.suspended_exposure)}</KeyValue>
-                  <KeyValue label={t('paper.frozenCashExposure')}>{fmtMoney(riskMetrics.frozen_cash)}</KeyValue>
-                  <KeyValue label="Liquidity UNKNOWN">{fmtWeight(riskMetrics.liquidity_exposure?.UNKNOWN)}</KeyValue>
-                  <KeyValue label="Risk state">{acc.risk_state}</KeyValue>
-                  <KeyValue label="Alerts">{acc.counts?.risk_alerts ?? 0}</KeyValue>
+                  <KeyValue label={t('paper.rkCurrentDrawdown')}><span className="mono">{fmtPctAbs(riskMetrics.current_drawdown, 2)}</span></KeyValue>
+                  <KeyValue label={t('common.maxDrawdown')}><span className="mono">{fmtPctAbs(riskMetrics.max_drawdown, 2)}</span></KeyValue>
+                  <KeyValue label={t('paper.singleName')}><span className="mono">{fmtWeight(riskMetrics.max_single_name_weight)}</span></KeyValue>
+                  <KeyValue label={t('paper.cashRatio')}><span className="mono">{fmtWeight(riskMetrics.cash_ratio)}</span></KeyValue>
+                  <KeyValue label={t('overview.turnover')}><span className="mono">{fmtX(riskMetrics.turnover)}</span></KeyValue>
+                  <KeyValue label={t('paper.rkAnnualizedSharpe')}><span className="mono">{fmtRatioOrDash(riskMetrics.annualized_sharpe)}</span></KeyValue>
+                  <KeyValue label={t('paper.staleValuation')}><span className="mono">{riskMetrics.stale_valuation_count ?? DASH}</span></KeyValue>
+                  <KeyValue label={t('paper.suspension')}><span className="mono">{fmtPctAbs(riskMetrics.suspended_exposure, 2)}</span></KeyValue>
+                  <KeyValue label={t('paper.frozenCashExposure')}><span className="mono">{fmtMoney(riskMetrics.frozen_cash)}</span></KeyValue>
+                  <KeyValue label={t('paper.liquidityUnknown')}><span className="mono">{fmtWeight(riskMetrics.liquidity_exposure?.UNKNOWN)}</span></KeyValue>
+                  <KeyValue label={t('paper.riskStateLabel')}>{acc.risk_state === 'PENDING_START' ? t('paper.statusPending') : acc.risk_state}</KeyValue>
+                  <KeyValue label={t('paper.alertsLabel')}>{acc.counts?.risk_alerts ?? 0}</KeyValue>
                 </div>
-                {riskMetrics.annualized_sharpe === null && <InfoNote tone="muted">{t('paper.annualizedUnavailable')}</InfoNote>}
-                {(acc.latest_alerts || []).length > 0 && (
+                {riskPending && <InfoNote tone="muted">{t('paper.rkPending')}</InfoNote>}
+                {!riskPending && riskMetrics.annualized_sharpe === null && <InfoNote tone="muted">{t('paper.annualizedUnavailable')}</InfoNote>}
+                {!riskPending && (acc.latest_alerts || []).length > 0 && (
                   <div className="space-y-1.5">
                     {acc.latest_alerts.map((al: any) => (
-                      <div key={al.alert_id} className="text-[12px] flex items-center gap-2"><Badge variant={al.severity === 'WARNING' ? 'warn' : 'neutral'}>{al.severity}</Badge><span className="mono">{al.rule_id}</span><span className="text-muted">{al.message}</span></div>
+                      <div key={al.alert_id} className="text-[12px] flex items-center gap-2 flex-wrap">
+                        <Badge variant={al.severity === 'WARNING' ? 'warn' : al.severity === 'CRITICAL' || al.severity === 'HIGH' ? 'danger' : 'neutral'}>{t(SEVERITY_KEYS[String(al.severity)] || 'paper.rkSeverity')}</Badge>
+                        <span className="mono">{al.rule_id}</span>
+                        <span className="text-muted">{lang === 'zh' && isNum(al.value) && isNum(al.threshold) ? t('paper.rkAlertPattern', { metric: al.metric, value: fmtRatioOrDash(al.value), threshold: fmtRatioOrDash(al.threshold) }) : al.message}</span>
+                      </div>
                     ))}
                   </div>
                 )}
@@ -236,7 +269,7 @@ export default function AccountDetailPage() {
                   <thead><tr><th>{t('paper.checkName')}</th><th>{t('paper.checkStatus')}</th><th className="text-right">{t('paper.expected')}</th><th className="text-right">{t('paper.actual')}</th></tr></thead>
                   <tbody>
                     {recon.checks.map((c: any, i: number) => (
-                      <tr key={i}><td className="mono">{c.name}</td><td><StatusBadge status={c.ok ? 'PASS' : 'FAIL'} /></td><td className="num">{c.expected ?? DASH}</td><td className="num">{c.actual ?? DASH}</td></tr>
+                      <tr key={i}><td className="mono" title={c.name}>{localizeKnown(c.name, lang)}</td><td><StatusBadge status={c.ok ? 'PASS' : 'FAIL'} /></td><td className="num">{c.expected ?? DASH}</td><td className="num">{c.actual ?? DASH}</td></tr>
                     ))}
                   </tbody>
                 </table>
@@ -250,25 +283,25 @@ export default function AccountDetailPage() {
               <KeyValue label={t('common.account')} mono>{acc.account_id}</KeyValue>
               <KeyValue label={t('common.strategy')} mono>{acc.strategy_id}</KeyValue>
               <KeyValue label={t('research.version')} mono>{acc.strategy_version}</KeyValue>
-              <KeyValue label="Strategy content hash" mono>{acc.strategy_content_hash}</KeyValue>
-              <KeyValue label="Benchmark">{acc.benchmark_id}</KeyValue>
-              <KeyValue label="Currency">{acc.currency}</KeyValue>
-              <KeyValue label="Inception date" mono>{fmtDate(acc.inception_date)}</KeyValue>
-              <KeyValue label="Current trading date" mono>{fmtDate(acc.current_trading_date)}</KeyValue>
-              <KeyValue label="Protocol version" mono>{acc.protocol_version || DASH}</KeyValue>
-              <KeyValue label="Rebalance">{acc.rebalance_frequency || DASH} / {acc.rebalance_every_n ?? DASH}</KeyValue>
-              <KeyValue label="Last rebalance signal" mono>{fmtDate(acc.last_rebalance_signal_date)}</KeyValue>
-              <KeyValue label="Last target hash" mono>{acc.last_target_hash || DASH}</KeyValue>
-              <KeyValue label="Realized PnL">{fmtMoney(acc.realized_pnl_cny)}</KeyValue>
-              <KeyValue label="Unrealized PnL">{fmtMoney(acc.unrealized_pnl_cny)}</KeyValue>
-              <KeyValue label="Total cost">{fmtMoney(acc.total_cost_cny)}</KeyValue>
-              <KeyValue label="Accumulated dividend">{fmtMoney(acc.accumulated_dividend_cny)}</KeyValue>
-              <KeyValue label="Frozen cash">{fmtMoney(acc.frozen_cash_cny)}</KeyValue>
-              <KeyValue label="Unsettled cash">{fmtMoney(acc.unsettled_cash_cny)}</KeyValue>
-              <KeyValue label="Created" mono>{fmtDateTime(acc.created_at)}</KeyValue>
-              <KeyValue label="Updated" mono>{fmtDateTime(acc.updated_at)}</KeyValue>
-              <KeyValue label="Counts"><span className="mono text-[11.5px]">{JSON.stringify(acc.counts)}</span></KeyValue>
-              <KeyValue label="Config"><span className="mono text-[11.5px] break-all">{JSON.stringify(acc.config)}</span></KeyValue>
+              <KeyValue label={t('paper.metaStrategyHash')} mono>{acc.strategy_content_hash}</KeyValue>
+              <KeyValue label={t('paper.metaBenchmark')}>{acc.benchmark_id}</KeyValue>
+              <KeyValue label={t('paper.metaCurrency')}>{acc.currency}</KeyValue>
+              <KeyValue label={t('paper.metaInception')} mono>{fmtDate(acc.inception_date)}</KeyValue>
+              <KeyValue label={t('paper.metaCurrentTradingDate')} mono>{fmtDate(acc.current_trading_date)}</KeyValue>
+              <KeyValue label={t('paper.metaProtocolVersion')} mono>{acc.protocol_version || DASH}</KeyValue>
+              <KeyValue label={t('paper.metaRebalance')}>{acc.rebalance_frequency || DASH} / {acc.rebalance_every_n ?? DASH}</KeyValue>
+              <KeyValue label={t('paper.metaLastRebalanceSignal')} mono>{fmtDate(acc.last_rebalance_signal_date)}</KeyValue>
+              <KeyValue label={t('paper.metaLastTargetHash')} mono>{acc.last_target_hash || DASH}</KeyValue>
+              <KeyValue label={t('paper.metaRealizedPnl')}>{fmtMoney(acc.realized_pnl_cny)}</KeyValue>
+              <KeyValue label={t('paper.metaUnrealizedPnl')}>{fmtMoney(acc.unrealized_pnl_cny)}</KeyValue>
+              <KeyValue label={t('paper.metaTotalCost')}>{fmtMoney(acc.total_cost_cny)}</KeyValue>
+              <KeyValue label={t('paper.metaAccumulatedDividend')}>{fmtMoney(acc.accumulated_dividend_cny)}</KeyValue>
+              <KeyValue label={t('paper.metaFrozenCash')}>{fmtMoney(acc.frozen_cash_cny)}</KeyValue>
+              <KeyValue label={t('paper.metaUnsettledCash')}>{fmtMoney(acc.unsettled_cash_cny)}</KeyValue>
+              <KeyValue label={t('paper.metaCreated')} mono>{fmtDateTime(acc.created_at)}</KeyValue>
+              <KeyValue label={t('paper.metaUpdated')} mono>{fmtDateTime(acc.updated_at)}</KeyValue>
+              <KeyValue label={t('paper.metaCounts')}><span className="mono text-[11.5px]">{JSON.stringify(acc.counts)}</span></KeyValue>
+              <KeyValue label={t('paper.metaConfig')}><span className="mono text-[11.5px] break-all">{JSON.stringify(acc.config)}</span></KeyValue>
             </div>
           </Panel>
         )}

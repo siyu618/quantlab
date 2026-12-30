@@ -55,11 +55,21 @@ recorded values or applies only transparent display aggregations (sum/mean/min).
 3. **DuckDB/Polars:** warehouse Parquet is read via Polars single-file scans; health
    checks reuse existing read-only store access.
 4. **Backups:** integrity is checked by hashing files listed in `manifest.json` with
-   `hashlib`; backup SQLite snapshots are never opened by the web process.
+   `hashlib`; backup SQLite snapshots are never opened by the web process
+   (`verify_backup(..., verify_sqlite=False)` → `verification_mode:
+   hash_only_manifest`). `operations/backup.py` uses the WAL-aware
+   `read_only_uri` for its own SQLite reads. Regression tests assert backup file
+   and `-wal/-shm` mtimes/hashes do not change across `/health`,
+   `/operations/overview`, and `/backups`; the real integration test repeats this
+   against production backups. (Historical note: an earlier build's health scan
+   opened backup snapshots directly and touched a `-shm` mtime; fixed here.)
 5. **PDF:** only `GET /api/v1/papers/{document_id}/document`; the ID must match a
    registry `paper_id` and `local_file` must resolve strictly inside
    `artifacts/papers/files` with `.pdf` suffix. No path parameter exists; traversal
-   attempts return 404.
+   attempts return 404. Metadata-derived paper/run IDs used in filesystem paths
+(`including local_file`, comparison/understanding/formula files, backtest
+artifact directories) are resolved and required to stay inside their base
+directories (containment checks).
 6. **Sanitisation:** API-side `sanitize_text`/`sanitize_deep` remove control chars,
    active HTML blocks, `javascript:` URLs and absolute local paths from untrusted
    text (logs, markdown, report/paper text, JSON payloads), truncate long strings and
@@ -127,8 +137,8 @@ the reader keeps a consistent snapshot.
 | `routers/research.py` | research summary, studies, hypotheses (+aliases), gaps (+alias), memory (+alias), reviews, ledger, experiments list/detail/compare |
 | `routers/papers.py` | papers list/detail/evidence/document |
 | `routers/data.py` | data overview, datasets, gaps, quality, versions, version diff, failures, provider latency, suspension classification, dataset detail/coverage, market stocks/indexes/bars |
-| `routers/operations.py` | operations overview, daily runs (+detail), scheduler, logs, trace, health, backups, parity, global search |
-| `app.py` | app factory, exception handlers (400/404/405/422/500 JSON envelopes), security headers, CORS (dev-only loopback origins), static frontend mount + SPA fallback, `/healthz` |
+| `routers/operations.py` | operations overview, daily runs (+detail), scheduler, logs (mode-scoped), trace, health, backups (hash-only), parity, global search |
+| `app.py` | app factory, exception handlers (400/404/405/422/500 JSON envelopes incl. unknown `/api/*` 404 with data-mode context), security headers, CORS (dev-only explicit env/loopback origins), local `/api/docs` + `/api/redoc` redirect, static frontend mount + SPA fallback, `/healthz` |
 | `doctor.py` | `quantlab web doctor` read-only checks |
 
 ## 6. Frontend architecture (`web/`)
@@ -167,12 +177,28 @@ web/e2e/
   re-render on theme/convention change.
 * **Tables:** TanStack Table sorting on loaded/server-filtered rows; backend
   filtering + pagination for large datasets (orders, trades, ledger, positions,
-  market bars, gaps, logs, etc.); CSV export for positions (allowlisted columns).
+  market bars, gaps, logs, etc.); CSV export for positions (allowlisted columns,
+  UTF-8 BOM, server- and client-side formula-injection guard, fixed 10,000-row
+  export cap with `X-Export-Row-Cap`/`X-Export-Rows`/`X-Export-Truncated`
+  headers; UI surfaces inline success/truncation/error messages).
+* **URL persistence:** page tabs, filters, detail IDs and ranges are stored in the
+  URL query for Overview, Paper (accounts/positions/orders/trades/ledger/
+  attribution/risk), AccountDetail (`tab`, `range`), Forward (`tab`, filters,
+  `offset`, `obs` drawer), Operations (pipeline `run_id/step`, logs
+  `level/component/q/log_offset`), Research, Alpha Library, Experiments, Papers,
+  Data Center and Settings-adjacent deep links.
+* **Localization:** complete zh/en dictionaries; a Vitest parity test checks
+  identical key sets and that every static `t('...')` key in `src/` exists (no
+  dead-branch keys). Known backend-generated explanatory prose is localized by
+  `lib/localize.ts` while canonical IDs/codes remain intact.
 * **Build:** Vite 6; production bundle `web/dist` served by FastAPI; local KaTeX
-  fonts bundled under `/assets`; no external CDNs/fonts/scripts.
-* **Dev:** `quantlab web --dev` enables explicit loopback CORS
-  (`http://127.0.0.1:5173`, `http://localhost:5173`) and backend auto-reload; Vite
-  dev server proxies `/api` to `127.0.0.1:8787`.
+  fonts bundled under `/assets`; no external CDNs/fonts/scripts. Interactive API
+  docs are locally rendered at `/api/docs` (self-contained HTML index, inline CSS,
+  no script/CDN, CSP-safe); `/api/redoc` redirects 307 to `/api/docs`.
+* **Dev:** `quantlab web --dev` enables explicit loopback CORS (default
+  `http://127.0.0.1:5173`, `http://localhost:5173`, overridable with
+  `QUANTLAB_WEB_DEV_ORIGINS` comma list) and backend auto-reload; Vite dev server
+  proxies `/api` to `127.0.0.1:8787`. CORS is off in production; no wildcard.
 
 ## 7. CLI integration
 

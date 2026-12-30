@@ -3,11 +3,12 @@ import { Filter, Search } from 'lucide-react';
 import { useApiQuery, useDebounced } from '../../api/hooks';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { Badge, EmptyState, ErrorState, InfoNote, Input, Panel, Pagination, Select } from '../../components/ui';
-import { useT } from '../../i18n';
 import { DASH, fmtDateTime, fmtInt, fmtMoney } from '../../lib/format';
+import { localizeKnown } from '../../lib/localize';
+import { useI18n } from '../../i18n';
 
 export default function TradesTab({ filters, update }: { filters: Record<string, string>; update: (p: Record<string, string | null>) => void }) {
-  const t = useT();
+  const { lang, t } = useI18n();
   const [qInput, setQInput] = useState(filters.q || '');
   const qDeb = useDebounced(qInput, 300);
   const limit = 50;
@@ -15,21 +16,29 @@ export default function TradesTab({ filters, update }: { filters: Record<string,
   const accountsRes = useApiQuery<any>('accounts-all', '/accounts', { limit: 100 });
   const { data, isLoading, error, refetch } = useApiQuery<any>('trades', '/trades', { account_id: filters.account || undefined, side: filters.side || undefined, q: qDeb || undefined, limit, offset }, { keepPrevious: true });
   const columns = useMemo<DataColumn<any>[]>(() => [
-    { key: 'trade_id', header: t('paper.tradeId'), cell: (r) => <span className="mono">{r.trade_id}</span>, accessor: (r) => r.trade_id },
-    { key: 'order_id', header: t('paper.orderId'), cell: (r) => <span className="mono text-muted">{r.order_id}</span>, accessor: (r) => r.order_id },
-    { key: 'account_id', header: t('common.account'), cell: (r) => <span className="mono">{r.account_id}</span>, accessor: (r) => r.account_id },
-    { key: 'symbol', header: t('common.symbol'), cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
-    { key: 'side', header: t('paper.side'), cell: (r) => <Badge variant={r.side === 'BUY' ? 'up' : 'down'}>{r.side}</Badge>, accessor: (r) => r.side },
-    { key: 'quantity', header: t('paper.quantity'), align: 'right', cell: (r) => <span className="num">{fmtInt(r.quantity)}</span>, accessor: (r) => r.quantity },
-    { key: 'price_cny', header: t('paper.price'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.price_cny)}</span>, accessor: (r) => r.price_cny },
-    { key: 'notional_cny', header: t('paper.notional'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.notional_cny)}</span>, accessor: (r) => r.notional_cny },
-    { key: 'commission_cny', header: t('paper.commission'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.commission_cny)}</span>, accessor: (r) => r.commission_cny },
-    { key: 'stamp_duty_cny', header: t('paper.stampDuty'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.stamp_duty_cny)}</span>, accessor: (r) => r.stamp_duty_cny },
-    { key: 'transfer_fee_cny', header: t('paper.transferFee'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.transfer_fee_cny)}</span>, accessor: (r) => r.transfer_fee_cny },
-    { key: 'slippage_cost_cny', header: t('paper.slippage'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.slippage_cost_cny)}</span>, accessor: (r) => r.slippage_cost_cny },
-    { key: 'total_cost_cny', header: t('paper.totalCost'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.total_cost_cny)}</span>, accessor: (r) => r.total_cost_cny },
-    { key: 'trading_date', header: t('common.date'), cell: (r) => <span className="mono">{r.trading_date}</span>, accessor: (r) => r.trading_date },
-    { key: 'executed_at', header: 'Executed', cell: (r) => <span className="mono text-[11px] text-muted">{fmtDateTime(r.executed_at)}</span>, accessor: (r) => r.executed_at },
+    { key: 'trade_id', header: t('paper.tradeId'), width: 190, cell: (r) => (
+      <div className="min-w-0 max-w-[186px]">
+        <div className="mono truncate" title={r.trade_id}>{r.trade_id}</div>
+        <div className="mono text-[10px] text-muted truncate" title={`${t('paper.orderId')}: ${r.order_id || ''}`}>{t('paper.orderId')}: {r.order_id || DASH}</div>
+      </div>
+    ), accessor: (r) => r.trade_id },
+    { key: 'account_id', header: t('common.account'), width: 54, cell: (r) => <span className="mono">{r.account_id}</span>, accessor: (r) => r.account_id },
+    { key: 'symbol', header: t('common.symbol'), width: 62, cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
+    { key: 'side', header: t('paper.side'), width: 52, cell: (r) => <Badge variant={r.side === 'BUY' ? 'up' : 'down'}>{r.side === 'BUY' ? `${t('status.BUY')} BUY` : `${t('status.SELL')} SELL`}</Badge>, accessor: (r) => r.side },
+    { key: 'quantity', header: t('paper.quantity'), align: 'right', width: 72, cell: (r) => <span className="num">{fmtInt(r.quantity)}</span>, accessor: (r) => r.quantity },
+    { key: 'price_cny', header: t('paper.price'), align: 'right', width: 68, cell: (r) => <span className="num">{fmtMoney(r.price_cny)}</span>, accessor: (r) => r.price_cny },
+    { key: 'notional_cny', header: t('paper.notional'), align: 'right', width: 92, cell: (r) => <span className="num">{fmtMoney(r.notional_cny)}</span>, accessor: (r) => r.notional_cny },
+    { key: 'commission_cny', header: t('paper.commission'), align: 'right', width: 68, cell: (r) => <span className="num">{fmtMoney(r.commission_cny)}</span>, accessor: (r) => r.commission_cny },
+    { key: 'stamp_duty_cny', header: t('paper.stampDuty'), align: 'right', width: 62, cell: (r) => <span className="num">{fmtMoney(r.stamp_duty_cny)}</span>, accessor: (r) => r.stamp_duty_cny },
+    { key: 'transfer_fee_cny', header: t('paper.transferFee'), align: 'right', width: 62, cell: (r) => <span className="num">{fmtMoney(r.transfer_fee_cny)}</span>, accessor: (r) => r.transfer_fee_cny },
+    { key: 'slippage_cost_cny', header: t('paper.slippage'), align: 'right', width: 62, cell: (r) => <span className="num">{fmtMoney(r.slippage_cost_cny)}</span>, accessor: (r) => r.slippage_cost_cny },
+    { key: 'total_cost_cny', header: t('paper.totalCost'), align: 'right', width: 72, cell: (r) => <span className="num font-medium">{fmtMoney(r.total_cost_cny)}</span>, accessor: (r) => r.total_cost_cny },
+    { key: 'trading_date', header: t('common.date'), width: 96, cell: (r) => (
+      <div className="min-w-0 whitespace-nowrap">
+        <div className="mono whitespace-nowrap">{r.trading_date}</div>
+        <div className="mono text-[10px] text-muted whitespace-nowrap" title={fmtDateTime(r.executed_at)}>{fmtDateTime(r.executed_at).slice(11)}</div>
+      </div>
+    ), accessor: (r) => r.trading_date },
   ], [t]);
   const s = data?.summary;
   return (
@@ -70,7 +79,7 @@ export default function TradesTab({ filters, update }: { filters: Record<string,
           </>
         )}
       </Panel>
-      <InfoNote>{data?.note || DASH} · {t('common.readOnly')}</InfoNote>
+      <InfoNote>{data?.note ? localizeKnown(data.note, lang) : DASH} · {t('common.readOnly')}</InfoNote>
     </div>
   );
 }

@@ -211,7 +211,7 @@ are `PENDING_CONFIRMATION`; the Alpha Library UI shows a warning banner and badg
   mode switch, command palette search, account/strategy detail, factor
   search/detail/compare, research drawers, paper KaTeX separation, experiments
   compare, error/retry/empty states, theme/language/convention.
-* Visual QA: two rounds with real browser screenshots at 1440×900 / 1920×1080 /
+* Visual QA: three rounds (plus independent technical + visual review fixes) with real browser screenshots at 1440×900 / 1920×1080 /
   1280×800 plus dark, en, replay 250d, demo and 390×844 mobile; issues fixed and
   re-captured (`docs/WEB_VISUAL_REVIEW.md`, `docs/screenshots/phase8/`).
 * Performance: real HTTP benchmark script + real-browser measurement

@@ -6,12 +6,13 @@ import { useApiQuery, useDebounced } from '../api/hooks';
 import { DataTable, type DataColumn } from '../components/DataTable';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Badge, Button, EmptyState, ErrorState, InfoNote, Input, JsonBlock, KeyValue, LoadingPanel, Panel, Pagination, Select, StatusBadge } from '../components/ui';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
 import { useUrlParams } from '../hooks/useUrlState';
 import { DASH, fmtDate, fmtDateTime, fmtNum, fmtPct } from '../lib/format';
+import { localizeKnown } from '../lib/localize';
 
 export default function PapersPage() {
-  const t = useT();
+  const { lang, t } = useI18n();
   const navigate = useNavigate();
   const [params, update] = useUrlParams(['q', 'status', 'topic', 'offset']);
   const [qInput, setQInput] = useState(params.q || '');
@@ -19,23 +20,34 @@ export default function PapersPage() {
   const offset = Number(params.offset || 0) || 0;
   const { data, isLoading, error, refetch } = useApiQuery<any>('papers', '/papers', { q: qDeb || undefined, status: params.status || undefined, topic: params.topic || undefined, limit: 20, offset }, { keepPrevious: true });
   const cols = useMemo<DataColumn<any>[]>(() => [
-    { key: 'paper_id', header: t('papers.paperId'), cell: (r) => <span className="mono link">{r.paper_id}</span>, accessor: (r) => r.paper_id, width: 190 },
-    { key: 'title', header: t('papers.titleCol'), cell: (r) => <span className="font-medium">{r.title}</span>, accessor: (r) => r.title },
-    { key: 'authors', header: t('papers.authors'), cell: (r) => <span className="text-muted text-[11.5px]">{(r.authors || []).join(', ') || DASH}</span>, accessor: (r) => (r.authors || []).join(',') },
-    { key: 'publication_year', header: t('papers.year'), align: 'right', cell: (r) => <span className="num">{r.publication_year ?? DASH}</span>, accessor: (r) => r.publication_year },
-    { key: 'journal', header: t('papers.journal'), cell: (r) => <span className="text-muted text-[11.5px] truncate max-w-[170px] inline-block align-bottom" title={r.journal}>{r.journal || DASH}</span>, accessor: (r) => r.journal },
-    { key: 'market', header: t('papers.market'), cell: (r) => <span className="text-[11.5px]">{r.market || DASH}</span>, accessor: (r) => r.market },
-    { key: 'sample_period', header: t('papers.samplePeriod'), cell: (r) => <span className="mono text-[11px]">{r.sample_period || DASH}</span>, accessor: (r) => r.sample_period },
-    { key: 'extraction_status', header: t('papers.extractionStatus'), cell: (r) => <StatusBadge status={r.extraction_status === 'EXTRACTED' ? 'PASS' : r.extraction_status === 'NO_FILE' ? 'FAIL' : 'WARNING'} label={r.extraction_status} />, accessor: (r) => r.extraction_status },
-    { key: 'replication_status', header: t('papers.replicationStatus'), cell: (r) => <Badge variant={r.replication_status === 'COMPLETED_CROSS_MARKET' ? 'blue' : r.replication_status === 'ACCESS_BLOCKED' ? 'warn' : 'neutral'} className="mono text-[10px]">{r.replication_status}</Badge>, accessor: (r) => r.replication_status },
-    { key: 'evidence_count', header: t('papers.evidenceCount'), align: 'right', cell: (r) => <span className="num">{r.evidence_count}</span>, accessor: (r) => r.evidence_count },
-    { key: 'document_available', header: t('papers.document'), cell: (r) => r.document_available ? <Badge variant="ok">{t('papers.available')}</Badge> : <Badge variant="neutral">{t('papers.notAvailable')}</Badge>, accessor: (r) => String(r.document_available) },
-    { key: 'n_comparisons', header: t('papers.comparisonStatus'), cell: (r) => <span className="flex gap-1 flex-wrap">{Object.entries(r.comparison_statuses || {}).map(([s, n]) => <Badge key={s} variant={s === 'CONTRADICTS' ? 'danger' : s === 'SUPPORTS' ? 'ok' : 'neutral'} className="mono text-[10px]">{s} {String(n)}</Badge>)}</span>, accessor: (r) => r.n_comparisons },
-    { key: 'linked_studies', header: t('papers.linkedStudies'), cell: (r) => <span className="mono text-[10.5px] text-muted">{(r.linked_studies || []).length}</span>, accessor: (r) => (r.linked_studies || []).length },
+    { key: 'paper_id', header: t('papers.paperId'), width: 146, cell: (r) => <span className="mono link block truncate max-w-[126px]" title={r.paper_id}>{r.paper_id}</span>, accessor: (r) => r.paper_id },
+    { key: 'title', header: t('papers.authorsCol'), width: 232, cell: (r) => (
+      <div className="min-w-0 max-w-[212px]">
+        <div className="font-medium leading-[17px] line-clamp-2" title={r.title}>{r.title}</div>
+        <div className="text-muted text-[10.5px] truncate mt-0.5" title={(r.authors || []).join(', ')}>{(r.authors || []).join(', ') || DASH}</div>
+      </div>
+    ), accessor: (r) => r.title },
+    { key: 'journal', header: t('papers.journalYearCol'), width: 148, cell: (r) => (
+      <div className="min-w-0 max-w-[128px]">
+        <div className="text-[11.5px] truncate" title={r.journal || ''}>{r.journal || DASH}</div>
+        <div className="text-[10.5px] text-muted mono">{[r.publication_year ?? DASH, r.market || DASH].join(' · ')}</div>
+      </div>
+    ), accessor: (r) => r.journal },
+    { key: 'sample_period', header: t('papers.samplePeriod'), width: 98, cell: (r) => <span className="mono text-[11px] block truncate max-w-[78px]" title={r.sample_period || ''}>{r.sample_period || DASH}</span>, accessor: (r) => r.sample_period },
+    { key: 'extraction_status', header: t('papers.extractionStatus'), width: 82, cell: (r) => <StatusBadge status={r.extraction_status === 'EXTRACTED' ? 'PASS' : r.extraction_status === 'NO_FILE' ? 'FAIL' : 'WARNING'} label={r.extraction_status} />, accessor: (r) => r.extraction_status },
+    { key: 'replication_status', header: t('papers.replicationStatus'), width: 146, cell: (r) => <span className={`inline-flex rounded border px-1.5 py-[1px] text-[9.5px] leading-4 font-mono whitespace-nowrap ${r.replication_status === 'COMPLETED_CROSS_MARKET' ? 'border-brand/30 bg-brandweak text-brand' : r.replication_status === 'ACCESS_BLOCKED' ? 'border-warn/40 text-warn bg-warn/5' : 'border-border bg-surface2 text-muted'}`}>{r.replication_status}</span>, accessor: (r) => r.replication_status },
+    { key: 'evidence_count', header: t('papers.evidenceCount'), align: 'right', width: 44, cell: (r) => <span className="num">{r.evidence_count}</span>, accessor: (r) => r.evidence_count },
+    { key: 'document_available', header: t('papers.docCol'), width: 52, cell: (r) => r.document_available ? <Badge variant="ok">{t('papers.available')}</Badge> : <Badge variant="neutral">{t('papers.notAvailable')}</Badge>, accessor: (r) => String(r.document_available) },
+    { key: 'n_comparisons', header: t('papers.comparisonCol'), width: 108, cell: (r) => (
+      <div className="flex flex-col gap-0.5 max-w-[104px]">
+        <div className="flex gap-1 flex-wrap">{Object.entries(r.comparison_statuses || {}).map(([s, n]) => <Badge key={s} variant={s === 'CONTRADICTS' ? 'danger' : s === 'SUPPORTS' ? 'ok' : 'neutral'} className="mono text-[10px]">{s} {String(n)}</Badge>)}</div>
+        <span className="mono text-[10px] text-muted">{t('papers.linkedCount', { n: (r.linked_studies || []).length })}</span>
+      </div>
+    ), accessor: (r) => r.n_comparisons },
   ], [t]);
   return (
     <PageBody>
-      <PageHeader title={t('papers.title')} subtitle={t('papers.subtitle')} meta={<span>{t('common.readOnly')} · {t('papers.paperNote' in {} ? 'papers.crossMarketNote' : 'papers.crossMarketNote')}</span>} />
+      <PageHeader title={t('papers.title')} subtitle={t('papers.subtitle')} meta={<span>{t('common.readOnly')} · {t('papers.crossMarketNote')}</span>} />
       <InfoNote tone="blue">{t('papers.originalNote')} {t('papers.ashareNote')} {t('papers.pdfNote')}.</InfoNote>
       <Panel noPadding className="mt-3">
         <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 border-b border-border">
@@ -52,11 +64,11 @@ export default function PapersPage() {
             <option value="">{t('papers.allTopics')}</option>
             {Object.keys(data?.facets?.topics || {}).map((s) => <option key={s} value={s}>{s} ({data.facets.topics[s]})</option>)}
           </Select>
-          <span className="ml-auto text-[11px] text-muted">{data?.summary?.n_papers ?? DASH} papers · {data?.summary?.n_evidence ?? DASH} evidence · {data?.summary?.n_documents ?? DASH} PDFs</span>
+          <span className="ml-auto text-[11px] text-muted">{t('papers.summaryLine', { p: data?.summary?.n_papers ?? DASH, e: data?.summary?.n_evidence ?? DASH, d: data?.summary?.n_documents ?? DASH })}</span>
         </div>
         {error ? <ErrorState error={error} onRetry={() => refetch()} /> : data && data.total === 0 && !isLoading ? <EmptyState title={t('common.noResults')} /> : (
           <>
-            <DataTable columns={cols} rows={data?.items || []} rowKey={(r) => r.paper_id} onRowClick={(r) => navigate(`/papers/${r.paper_id}`)} loading={isLoading} maxHeight={560} />
+            <DataTable columns={cols} rows={data?.items || []} rowKey={(r) => r.paper_id} onRowClick={(r) => navigate(`/papers/${r.paper_id}`)} loading={isLoading} />
             <Pagination page={data?.page} onChange={(o) => update({ offset: o ? String(o) : null })} />
           </>
         )}
@@ -81,13 +93,13 @@ function Formula({ math }: { math: string }) {
   }, [math, isLatex]);
   if (!html) {
     // Mixed prose/plain-text formula from evidence extraction: preserve exact text (never mis-render prose as math)
-    return <pre className="text-[12px] leading-[20px] whitespace-pre-wrap break-words font-sans text-ink bg-surface2/60 border border-border/70 rounded px-2.5 py-2">{math}</pre>;
+    return <div className="overflow-x-auto"><pre className="text-[12px] leading-[20px] whitespace-pre font-sans text-ink bg-surface2/60 border border-border/70 rounded px-2.5 py-2">{math}</pre></div>;
   }
   return <div className="overflow-x-auto py-1" dangerouslySetInnerHTML={{ __html: html }} />;
 }
 
 export function PaperDetailPage() {
-  const t = useT();
+  const { lang, t } = useI18n();
   const navigate = useNavigate();
   const { paperId = '' } = useParams();
   const { data, isLoading, error, refetch } = useApiQuery<any>(`paper-${paperId}`, `/papers/${paperId}`);
@@ -131,8 +143,8 @@ export function PaperDetailPage() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 mt-2">
                 <KeyValue label={t('papers.quantlabExpr')} mono>{f.quantlab_expression || DASH}</KeyValue>
                 <KeyValue label={t('papers.assumptions')}>{(f.assumptions || []).join(' · ') || DASH}</KeyValue>
-                <KeyValue label={t('papers.capabilityGaps')} className="md:col-span-2">{(f.capability_gaps || []).map((g: any, i: number) => <div key={i} className="text-[11.5px] text-muted">• {typeof g === 'string' ? g : JSON.stringify(g)}</div>) || DASH}</KeyValue>
-                {f.timing_notes && <KeyValue label="Timing notes" className="md:col-span-2">{f.timing_notes}</KeyValue>}
+                <KeyValue label={t('papers.capabilityGaps')} className="md:col-span-2">{(f.capability_gaps || []).length === 0 ? <span className="text-muted">{DASH}</span> : (f.capability_gaps || []).map((g: any, i: number) => <div key={i} className="text-[11.5px] text-muted">• {typeof g === 'string' ? g : JSON.stringify(g)}</div>)}</KeyValue>
+                {f.timing_notes && <KeyValue label={t('papers.timingNotes')} className="md:col-span-2">{f.timing_notes}</KeyValue>}
               </div>
             </div>
           ))}
@@ -163,9 +175,9 @@ export function PaperDetailPage() {
               <div className="section-label">{t('papers.missingFields')}</div>
               {(s.data_gaps?.missing_fields || []).length === 0 ? <div className="text-[12px] text-muted">{DASH}</div> : (s.data_gaps?.missing_fields || []).map((m: any) => <div key={m.key} className="text-[12px]"><span className="mono">{m.key}</span> <Badge variant="warn" className="ml-1">{m.status}</Badge> <span className="text-muted">{m.notes}</span></div>)}
               <div className="section-label pt-1">{t('papers.capabilityGaps')}</div>
-              {(s.data_gaps?.capability_gaps || []).map((g: any, i: number) => <div key={i} className="text-[11.5px] text-muted">• {typeof g === 'string' ? g : JSON.stringify(g)}</div>)}
-              <div className="section-label pt-1">QuantLab caveats</div>
-              {(s.data_gaps?.quantlab_caveats || []).map((g: string, i: number) => <div key={i} className="text-[11.5px] text-muted">• {g}</div>)}
+              {(s.data_gaps?.capability_gaps || []).length === 0 ? <div className="text-[12px] text-muted">{DASH}</div> : (s.data_gaps?.capability_gaps || []).map((g: any, i: number) => <div key={i} className="text-[11.5px] text-muted">• {typeof g === 'string' ? g : JSON.stringify(g)}</div>)}
+              <div className="section-label pt-1">{t('papers.quantlabCaveats')}</div>
+              {(s.data_gaps?.quantlab_caveats || []).length === 0 ? <div className="text-[12px] text-muted">{DASH}</div> : (s.data_gaps?.quantlab_caveats || []).map((g: string, i: number) => <div key={i} className="text-[11.5px] text-muted">• {localizeKnown(g, lang)}</div>)}
             </div>
           </Panel>
         </div>
@@ -183,10 +195,10 @@ export function PaperDetailPage() {
                   <div key={i} className="panel p-2.5">
                     <div className="flex items-center gap-2 mb-1"><Badge variant="neutral" className="mono">{h.study}</Badge><span className="text-[11px] text-muted">{h.headline_metrics?.experiment || ''}</span></div>
                     <div className="grid grid-cols-2 md:grid-cols-4 gap-2">
-                      <KeyValue label="Cum. return">{fmtPct(h.headline_metrics?.cumulative_return)}</KeyValue>
-                      <KeyValue label="Sharpe">{fmtNum(h.headline_metrics?.sharpe, 2)}</KeyValue>
+                      <KeyValue label={t('papers.cumReturnCol')}>{fmtPct(h.headline_metrics?.cumulative_return)}</KeyValue>
+                      <KeyValue label={t('papers.sharpeCol')}>{fmtNum(h.headline_metrics?.sharpe, 2)}</KeyValue>
                       <KeyValue label={t('common.maxDrawdown')}>{fmtPct(h.headline_metrics?.max_drawdown)}</KeyValue>
-                      <KeyValue label="EW cumulative">{fmtPct(h.headline_metrics?.theoretical_ew_cumulative_return)}</KeyValue>
+                      <KeyValue label={t('papers.ewCumulative')}>{fmtPct(h.headline_metrics?.theoretical_ew_cumulative_return)}</KeyValue>
                     </div>
                   </div>
                 ))}
@@ -196,11 +208,11 @@ export function PaperDetailPage() {
           </Panel>
         </div>
         <Panel title={t('papers.differenceAnalysis')} noPadding>
-          {s.difference_analysis?.honesty_note && <div className="px-3.5 py-2 text-[11.5px] text-muted border-b border-border">{s.difference_analysis.honesty_note}</div>}
+          {s.difference_analysis?.honesty_note && <div className="px-3.5 py-2 text-[11.5px] text-muted border-b border-border">{localizeKnown(s.difference_analysis.honesty_note, lang)}</div>}
           {(s.difference_analysis?.comparisons || []).length === 0 ? <EmptyState title={t('papers.noComparison')} /> : (
             <div className="overflow-auto">
               <table className="table-dense w-full">
-                <thead><tr><th>ID</th><th>{t('papers.paperClaim')}</th><th>{t('papers.localValue')}</th><th>Status</th><th>{t('papers.reason')}</th><th>{t('papers.note')}</th></tr></thead>
+                <thead><tr><th>{t('papers.idCol')}</th><th>{t('papers.paperClaim')}</th><th>{t('papers.localValue')}</th><th>{t('research.statusCol')}</th><th>{t('papers.reason')}</th><th>{t('papers.note')}</th></tr></thead>
                 <tbody>
                   {(s.difference_analysis?.comparisons || []).map((c: any) => (
                     <tr key={c.id}>
@@ -218,7 +230,7 @@ export function PaperDetailPage() {
           )}
         </Panel>
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
-          <Panel title={`${t('papers.evidencePages')} (${s.evidence_pages?.n_evidence ?? 0})`} subtitle={`Pages: ${(s.evidence_pages?.pages || []).join(', ') || '—'}`} noPadding>
+          <Panel title={`${t('papers.evidencePages')} (${s.evidence_pages?.n_evidence ?? 0})`} subtitle={`${t('papers.pages')}: ${(s.evidence_pages?.pages || []).join(', ') || '—'}`} noPadding>
             <div className="max-h-[420px] overflow-auto divide-y divide-border">
               {(s.evidence_pages?.items || []).map((e: any) => (
                 <div key={e.evidence_id} className="px-3.5 py-2">
@@ -229,7 +241,7 @@ export function PaperDetailPage() {
                     {e.equation_number && <span className="mono text-muted">Eq. {e.equation_number}</span>}
                     <span className="mono text-muted">{e.section}</span>
                     <StatusBadge status={e.verification_status === 'VERIFIED' ? 'PASS' : 'WARNING'} label={e.verification_status || DASH} />
-                    <span className="mono text-muted ml-auto">conf: {e.confidence || DASH}</span>
+                    <span className="mono text-muted ml-auto">{t('papers.confidenceShort')}: {e.confidence || DASH}</span>
                   </div>
                   <div className="text-[11.5px] text-muted mt-1 leading-[17px]">{e.source_text}</div>
                 </div>
@@ -240,7 +252,7 @@ export function PaperDetailPage() {
             <Panel title={t('papers.limitations')}>
               <div className="space-y-2">
                 {fv(s.limitations?.paper_limitations)}
-                {(s.limitations?.replication_assumptions || []).length > 0 && <div><div className="section-label mb-1">Replication assumptions</div>{(s.limitations?.replication_assumptions || []).map((a: any, i: number) => <div key={i} className="text-[11.5px] text-muted">• {typeof a === 'string' ? a : JSON.stringify(a)}</div>)}</div>}
+                {(s.limitations?.replication_assumptions || []).length > 0 && <div><div className="section-label mb-1">{t('papers.replicationAssumptions')}</div>{(s.limitations?.replication_assumptions || []).map((a: any, i: number) => <div key={i} className="text-[11.5px] text-muted">• {typeof a === 'string' ? a : JSON.stringify(a)}</div>)}</div>}
                 {s.limitations?.honesty_note && <InfoNote tone="muted">{s.limitations.honesty_note}</InfoNote>}
               </div>
             </Panel>
@@ -251,8 +263,8 @@ export function PaperDetailPage() {
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <KeyValue label={t('papers.doi')} mono>{p.doi || DASH}</KeyValue>
                 <KeyValue label={t('papers.versionCount')}>{p.versions_count}</KeyValue>
-                <KeyValue label="License" className="col-span-2">{p.license || DASH}</KeyValue>
-                <KeyValue label="Content hash" mono className="col-span-2">{p.content_hash || DASH}</KeyValue>
+                <KeyValue label={t('papers.license')} className="col-span-2">{p.license || DASH}</KeyValue>
+                <KeyValue label={t('papers.contentHash')} mono className="col-span-2">{p.content_hash || DASH}</KeyValue>
               </div>
             </Panel>
           </div>
@@ -261,7 +273,7 @@ export function PaperDetailPage() {
           <Panel title={t('papers.linkedEntities')} noPadding>
             <div className="max-h-[260px] overflow-auto">
               <table className="table-dense w-full">
-                <thead><tr><th>{t('research.relationsM')}</th><th>Source</th><th>Target</th><th>Note</th></tr></thead>
+                <thead><tr><th>{t('research.relationsM')}</th><th>{t('papers.sourceCol')}</th><th>{t('papers.targetCol')}</th><th>{t('papers.relationNote')}</th></tr></thead>
                 <tbody>{(s.linked_entities || []).map((r: any, i: number) => (
                   <tr key={i}><td><Badge variant={r.relation === 'CONTRADICTS' ? 'danger' : r.relation === 'EXTENDS' ? 'blue' : 'neutral'} className="mono">{r.relation}</Badge></td><td className="text-[11.5px]"><span className="text-muted">{r.src?.type}</span> {r.src?.name}</td><td className="text-[11.5px]"><span className="text-muted">{r.dst?.type}</span> {r.dst?.name}</td><td className="text-[11px] text-muted">{r.note}</td></tr>
                 ))}</tbody>
@@ -269,7 +281,7 @@ export function PaperDetailPage() {
             </div>
           </Panel>
         )}
-        <InfoNote>{p.note}</InfoNote>
+        <InfoNote>{localizeKnown(p.note, lang)}</InfoNote>
       </div>
     </PageBody>
   );

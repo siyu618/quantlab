@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DASH, arrow, fmtBytes, fmtDateTime, fmtMoney, fmtNav, fmtPct, fmtSignedMoney, fmtWan, fmtX, toneClass } from './format';
+import { DASH, arrow, compactLevels, fmtBytes, fmtCompactMoney, fmtDateTime, fmtMoney, fmtNav, fmtP, fmtPct, fmtSignedMoney, fmtWan, fmtX, quantileLabel, shortRunId, toneClass } from './format';
 
 describe('format utilities', () => {
   it('formats money with CNY and thousands separators', () => {
@@ -44,5 +44,25 @@ describe('format utilities', () => {
     expect(arrow(0.01)).toBe('▲');
     expect(arrow(-0.01)).toBe('▼');
     expect(arrow(null)).toBe('');
+  });
+  it('normalizes negative zero and formats tiny p-values', () => {
+    expect(fmtMoney(-0.0001)).toBe('¥0.00');
+    expect(fmtSignedMoney(-0.0001)).toBe('¥0.00');
+    expect(fmtPct(-0.000001)).toBe('0.00%');
+    expect(fmtP(0)).toBe('< 0.000001');
+    expect(fmtP(0.0000004)).toBe('< 0.000001');
+    expect(fmtP(0.012345)).toBe('0.012345');
+    expect(fmtP(null)).toBe(DASH);
+  });
+  it('formats quantile labels, compact levels, short run ids and compact money', () => {
+    expect(quantileLabel(1)).toBe('Q1');
+    expect(quantileLabel(10)).toBe('Q10');
+    expect(quantileLabel(null)).toBe(DASH);
+    expect(compactLevels(['L1', 'L2', 'L3', 'L5'])).toBe('L1–L3, L5');
+    expect(compactLevels([])).toBe(DASH);
+    expect(shortRunId('pf_reversal_20_20261229T120000Z_abcdef123456', 22, 10)).toBe('pf_reversal_20_2026122…cdef123456');
+    expect(fmtCompactMoney(5960364.08, 'zh')).toBe('¥596.04万');
+    expect(fmtCompactMoney(5960364.08, 'en')).toBe('¥5.96M');
+    expect(fmtCompactMoney(null, 'en')).toBe(DASH);
   });
 });

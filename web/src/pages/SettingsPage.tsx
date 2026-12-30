@@ -17,12 +17,12 @@ export default function SettingsPage() {
     { value: 'system', label: t('common.system'), icon: Monitor },
   ];
   const langs: { value: Lang; label: string; sub: string }[] = [
-    { value: 'zh', label: '中文', sub: '默认语言' },
-    { value: 'en', label: 'English', sub: 'Complete English UI' },
+    { value: 'zh', label: '中文', sub: t('settings.defaultLang') },
+    { value: 'en', label: 'English', sub: t('settings.completeEnglish') },
   ];
   const convs: { value: ColorConvention; label: string; desc: string; upColor: string; downColor: string }[] = [
-    { value: 'red_up', label: t('settings.redUp'), desc: t('settings.redUpDesc'), upColor: 'text-up', downColor: 'text-down' },
-    { value: 'green_up', label: t('settings.greenUp'), desc: t('settings.greenUpDesc'), upColor: 'text-up', downColor: 'text-down' },
+    { value: 'red_up', label: t('settings.redUp'), desc: t('settings.redUpDesc'), upColor: 'text-[#b91c1c] dark:text-[#f87171]', downColor: 'text-[#15803d] dark:text-[#34d399]' },
+    { value: 'green_up', label: t('settings.greenUp'), desc: t('settings.greenUpDesc'), upColor: 'text-[#15803d] dark:text-[#34d399]', downColor: 'text-[#b91c1c] dark:text-[#f87171]' },
   ];
   return (
     <PageBody className="max-w-[1100px]">
@@ -61,8 +61,8 @@ export default function SettingsPage() {
                     <div className="flex items-center gap-2"><span className="text-[12.5px] font-medium flex-1">{c.label}</span>{colorConvention === c.value && <Check size={14} className="text-brand" />}</div>
                     <div className="text-[11px] text-muted mt-0.5">{c.desc}</div>
                     <div className="flex items-center gap-3 mt-1.5 text-[12px] mono">
-                      <span className="text-up">▲ +12.35%</span>
-                      <span className="text-down">▼ -4.82%</span>
+                      <span data-testid={`convention-preview-up-${c.value}`} className={c.upColor}>▲ +12.35%</span>
+                      <span data-testid={`convention-preview-down-${c.value}`} className={c.downColor}>▼ -4.82%</span>
                       <span className="text-muted">— N/A</span>
                     </div>
                   </button>
@@ -101,9 +101,9 @@ export default function SettingsPage() {
           <Panel title={t('settings.about')}>
             <div className="grid grid-cols-2 gap-2.5">
               <KeyValue label={t('settings.version')} mono>{ctx?.server_version || '0.1.0'}</KeyValue>
-              <KeyValue label="API docs"><a className="link inline-flex items-center gap-1" href="/api/docs" target="_blank" rel="noopener noreferrer">/api/docs <ExternalLink size={11} /></a></KeyValue>
+              <KeyValue label={t('settings.apiDocs')}><a className="link inline-flex items-center gap-1" href="/api/docs" target="_blank" rel="noopener noreferrer">/api/docs <ExternalLink size={11} /></a></KeyValue>
               <KeyValue label={t('settings.density')} className="col-span-2">{t('settings.densityNote')}</KeyValue>
-              <KeyValue label="Artifact version" mono className="col-span-2">{ctx?.artifact_version || '—'}</KeyValue>
+              <KeyValue label={t('settings.artifactVersion')} mono className="col-span-2">{ctx?.artifact_version || '—'}</KeyValue>
             </div>
           </Panel>
         </div>

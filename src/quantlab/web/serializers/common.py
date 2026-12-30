@@ -108,23 +108,38 @@ def sort_items(items: list[dict[str, Any]], sort: str | None, allowed: dict[str,
     return out
 
 
+_PLAIN_NUMBER_RE = re.compile(r"^-?\d+(?:\.\d+)?$")
+_FORMULA_PREFIX_RE = re.compile(r"^[=+\-@\t\r]")
+
+
+def csv_safe_cell(value: Any) -> str:
+    """Neutralise spreadsheet formula injection for untrusted CSV cell text.
+
+    Mirrors the frontend ``rowsToCsv`` guard: cells beginning with ``= + - @``,
+    TAB or CR are prefixed with an apostrophe, except plain numeric values such as
+    ``-1.5``.  Null renders as an empty cell.
+    """
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        text = "true" if value else "false"
+    elif isinstance(value, float):
+        text = f"{value:.8f}".rstrip("0").rstrip(".") if abs(value) < 1e-4 and value != 0 else str(value)
+    else:
+        text = str(value)
+    if _FORMULA_PREFIX_RE.match(text) and not _PLAIN_NUMBER_RE.match(text):
+        return "'" + text
+    return text
+
+
 def to_csv(columns: list[tuple[str, str]], rows: list[dict[str, Any]]) -> str:
-    """Render rows as CSV with a header allowlist of (key, label)."""
+    """Render rows as CSV (UTF-8 BOM + formula-injection guard) with a column allowlist."""
     buf = io.StringIO()
     writer = csv.writer(buf)
-    writer.writerow([label for _, label in columns])
+    writer.writerow([csv_safe_cell(label) for _, label in columns])
     for r in rows:
-        vals = []
-        for key, _ in columns:
-            v = r.get(key)
-            if v is None:
-                vals.append("")
-            elif isinstance(v, float):
-                vals.append(f"{v:.8f}".rstrip("0").rstrip(".") if abs(v) < 1e-4 and v != 0 else str(v))
-            else:
-                vals.append(str(v))
-        writer.writerow(vals)
-    return buf.getvalue()
+        writer.writerow([csv_safe_cell(r.get(key)) for key, _ in columns])
+    return "\ufeff" + buf.getvalue()
 
 
 def error_payload(code: str, message: str, *, status: int, detail: Any = None, mode: ModeContext | None = None) -> dict[str, Any]:

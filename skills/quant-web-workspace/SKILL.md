@@ -12,8 +12,8 @@ DBs/artifacts, never create orders/predictions, never install timers/brokers.
 
 ```bash
 # production-mode server on 127.0.0.1:8787 (serves web/dist)
-uv run quantlab --data-dir /Users/zhiyutian/quantlab/data \
-  --artifacts-dir /Users/zhiyutian/quantlab/artifacts web --port 8787
+uv run quantlab --data-dir $HOME/quantlab/data \
+  --artifacts-dir $HOME/quantlab/artifacts web --port 8787
 
 # isolated synthetic DEMO / historical replay default
 uv run quantlab web --demo
@@ -31,7 +31,7 @@ QL_BASE_URL=http://127.0.0.1:8787 node e2e/capture.mjs docs ../docs/screenshots/
 
 # backend tests + performance
 uv run pytest tests/unit/test_phase8_web.py tests/integration/test_phase8_web_cli.py -q
-QUANTLAB_PHASE8_REAL_ROOT=/Users/zhiyutian/quantlab uv run pytest tests/integration/test_phase8_web_real.py -q
+QUANTLAB_PHASE8_REAL_ROOT=$HOME/quantlab uv run pytest tests/integration/test_phase8_web_real.py -q
 NO_PROXY=127.0.0.1,localhost uv run python scripts/benchmark_phase8_web.py --runs 20
 ```
 

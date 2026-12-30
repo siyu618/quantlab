@@ -62,9 +62,11 @@ function useBreadcrumbs() {
   else if (parts[0] === 'alpha-library') {
     add(t('nav.alpha'), '/alpha-library');
     if (parts[1] === 'factors' && parts[2]) add(parts[2]);
+    if (parts[1] === 'compare') add(t('alpha.compareTitle'));
   } else if (parts[0] === 'experiments') {
     add(t('nav.experiments'), '/experiments');
-    if (parts[1]) add(parts[1]);
+    if (parts[1] === 'compare') add(t('experiments.compareTitle'));
+    else if (parts[1]) add(parts[1]);
   } else if (parts[0] === 'papers') {
     add(t('nav.papers'), '/papers');
     if (parts[1]) add(parts[1]);
@@ -184,7 +186,7 @@ function Topbar({ onOpenSearch, onOpenMobile }: { onOpenSearch: () => void; onOp
   const themeLabel = theme === 'light' ? t('common.light') : theme === 'dark' ? t('common.dark') : t('common.system');
 
   return (
-    <header className="sticky top-0 z-20 h-[52px] border-b border-border bg-surface/95 backdrop-blur flex items-center gap-2 px-3">
+    <header className="sticky top-0 z-20 h-[52px] border-b border-border bg-surface/95 backdrop-blur flex items-center gap-1.5 px-2.5">
       <button type="button" className="btn btn-ghost btn-sm lg:hidden" onClick={onOpenMobile} aria-label="Open navigation"><Menu size={17} /></button>
       <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-1 text-[12.5px] min-w-0 shrink-0 max-w-[160px] xl:max-w-[200px]">
         {crumbs.map((c, i) => (
@@ -205,8 +207,9 @@ function Topbar({ onOpenSearch, onOpenMobile }: { onOpenSearch: () => void; onOp
         <span className="text-borderstrong">|</span>
         <span title={t('common.dataUpdated')}>{t('common.dataUpdated')}: <span className="mono text-ink">{ctx?.data_updated_at ? fmtDateTime(ctx.data_updated_at).slice(0, 16) : '—'}</span></span>
       </div>
-      <div className="hidden xl:flex min-[1420px]:hidden items-center gap-1.5 text-[11px] text-muted whitespace-nowrap shrink-0" title={t('common.latestTradingDay')}>
+      <div className="hidden xl:flex min-[1420px]:hidden items-center gap-1.5 text-[11px] text-muted whitespace-nowrap shrink-0" title={`${t('common.latestTradingDay')}: ${tradeDate ? fmtDate(tradeDate) : '—'}`}>
         <span className={clsx('w-1.5 h-1.5 rounded-full', freshness.dot)} />
+        <span className="hidden sm:inline">{t('common.latestTradingDay')}:</span>
         <span className="mono text-ink">{tradeDate ? fmtDate(tradeDate) : '—'}</span>
       </div>
       <div className={clsx('flex items-center gap-0.5 sm:gap-1 rounded-md border px-1 sm:px-1.5 h-8 ml-0.5 sm:ml-1 shrink-0', 'border-border bg-surface2')} title={t('mode.dataMode')}>

@@ -3,11 +3,12 @@ import { Filter, Search, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { useApiQuery, useDebounced } from '../../api/hooks';
 import { DataTable, type DataColumn } from '../../components/DataTable';
 import { Badge, EmptyState, ErrorState, InfoNote, Input, KeyValue, Panel, Pagination, Select, StatusBadge, SuccessIcon } from '../../components/ui';
-import { useT } from '../../i18n';
 import { DASH, fmtInt, fmtMoney, fmtSignedMoney } from '../../lib/format';
+import { localizeKnown } from '../../lib/localize';
+import { useI18n } from '../../i18n';
 
 export default function LedgerTab({ filters, update }: { filters: Record<string, string>; update: (p: Record<string, string | null>) => void }) {
-  const t = useT();
+  const { lang, t } = useI18n();
   const [qInput, setQInput] = useState(filters.q || '');
   const qDeb = useDebounced(qInput, 300);
   const limit = 50;
@@ -27,7 +28,7 @@ export default function LedgerTab({ filters, update }: { filters: Record<string,
     { key: 'cash_after_cny', header: t('paper.cashAfter'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.cash_after_cny)}</span>, accessor: (r) => r.cash_after_cny },
     { key: 'position_before', header: t('paper.positionBefore'), align: 'right', cell: (r) => <span className="num">{fmtInt(r.position_before)}</span>, accessor: (r) => r.position_before },
     { key: 'position_after', header: t('paper.positionAfter'), align: 'right', cell: (r) => <span className="num">{fmtInt(r.position_after)}</span>, accessor: (r) => r.position_after },
-    { key: 'source_event', header: 'Source', cell: (r) => <span className="text-muted text-[11.5px]">{r.source_event || DASH}</span>, accessor: (r) => r.source_event },
+    { key: 'source_event', header: t('paper.sourceCol'), cell: (r) => <span className="text-muted text-[11.5px] block max-w-[180px] truncate" title={r.source_event || ''}>{r.source_event || DASH}</span>, accessor: (r) => r.source_event },
     { key: 'order_id', header: t('paper.orderId'), cell: (r) => <span className="mono text-[11px] text-muted">{r.order_id || DASH}</span>, accessor: (r) => r.order_id },
   ], [t]);
 
@@ -47,9 +48,9 @@ export default function LedgerTab({ filters, update }: { filters: Record<string,
                 <div className="space-y-1">
                   {(r.checks || []).map((c: any, i: number) => (
                     <div key={i} className="flex items-start justify-between gap-2 text-[11.5px]">
-                      <span className="flex items-center gap-1.5 text-muted min-w-0"><SuccessIcon ok={c.ok} /><span className="truncate">{c.name}</span></span>
-                      <span className="mono text-[10.5px] text-muted shrink-0">
-                        {c.ok ? 'OK' : `diff ${c.diff ?? c.broken_transitions ?? ''}`}
+                      <span className="flex items-center gap-1.5 text-muted min-w-0"><SuccessIcon ok={c.ok} /><span className="truncate" title={c.name}>{localizeKnown(c.name, lang)}</span></span>
+                      <span className="mono text-[11px] text-muted shrink-0">
+                        {c.ok ? t('paper.reconLabelOk') : (typeof c.diff === 'number' ? `diff ${fmtSignedMoney(c.diff, 2)}` : `diff ${fmtInt(c.broken_transitions ?? c.diff)}`)}
                       </span>
                     </div>
                   ))}

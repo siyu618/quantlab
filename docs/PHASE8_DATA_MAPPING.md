@@ -71,7 +71,7 @@ in-memory synthetic dataset (`src/quantlab/web/services/demo.py`), never product
 | unrealized_pnl_pct | `unrealized_pnl / (average_cost × quantity)` (null if denominator 0) |
 | is_frozen | `frozen_quantity > 0 or today_buy_quantity > 0` |
 | filters | backend: account_id, q (symbol/name/account), industry, profit sign, valuation_status, frozen; sort allowlist; pagination |
-| CSV export | allowlisted columns, UTF-8 BOM, formula-injection guard; filename `positions_{mode}.csv` |
+| CSV export | allowlisted columns, UTF-8 BOM, formula-injection guard, 10,000-row cap reported via `X-Export-*` headers; filename `positions_{mode}.csv` |
 
 ### Orders (`/orders`, `/orders/{id}`)
 `orders` fields: order_id, account_id, prediction_id, symbol, side, requested/filled/remaining quantity, reference_price, average_fill_price, order_type, submitted_at, target_execution_time, status, reject_reason, cost, source_signal, trading_date, broker_model, target_weight, meta_json, timestamps. Detail adds `order_events` timeline, related `trades`, and `paper_predictions` signal metadata (strategy, signal/target dates, data version, mode, content hash, frozen_at, target weight for that symbol). Missing order → 404 `order_not_found`.
@@ -92,7 +92,7 @@ in-memory synthetic dataset (`src/quantlab/web/services/demo.py`), never product
 | NO_PRIOR_DAY | first day under protocol: components empty, residual = daily PnL; UI shows explanatory note and `—` for missing components |
 
 ### Risk (`/risk`)
-Source: `risk_snapshots.payload_json.metrics` (latest per account; optional date range) + `risk_alerts`. Fields: current/max drawdown, max single-name weight, position count, cash ratio, gross exposure, turnover, frozen cash, suspended exposure, stale valuation count/ratio, industry exposure, liquidity exposure, rolling vol 20d annualized, annualized Sharpe, transaction cost today, total equity, daily/cumulative return, `unavailable_fields` list. Annualized vol/Sharpe are null when <20 daily observations (`INSUFFICIENT_HISTORY`) and displayed `—` with explicit note; industry exposure absent → N/A; liquidity `UNKNOWN` shown as-is.
+Source: `risk_snapshots.payload_json.metrics` (latest per account; optional date range) + `risk_alerts`. Fields: current/max drawdown, max single-name weight, position count, cash ratio, gross exposure, turnover, frozen cash, suspended exposure, stale valuation count/ratio, industry exposure, liquidity exposure, rolling vol 20d annualized, annualized Sharpe, transaction cost today, total equity, daily/cumulative return, `unavailable_fields` list. Annualized vol/Sharpe are null when <20 daily observations (`INSUFFICIENT_HISTORY`) and displayed `—` with explicit note; industry exposure absent → N/A; liquidity `UNKNOWN` shown as-is (localized label). PENDING_START/no-NAV accounts: all metric values null, `pending_start=true`, `metrics_status=PENDING_START_NOT_GENERATED`, no alerts.
 
 ## Forward Validation (`/forward`, `/forward/observations`, `/forward/performance`)
 
@@ -170,10 +170,29 @@ All research is EXPLORATORY (2016–2025 history already viewed).
 | overview | lightweight aggregate: health quick state, latest daily run, scheduler installed/heartbeat, backups latest, parity status, recent logs/errors |
 | daily pipeline | `paper.sqlite daily_runs` + `run_steps` (17 steps; mapped UI status SUCCESS/RUNNING/WAITING/FAILED/BLOCKED/SKIPPED/DEGRADED); inputs/outputs JSON sanitized; current step = first failed/blocked/running/last success; duration sum of step elapsed; data version from run/meta; protocol; retries |
 | scheduler | `artifacts/paper/reports/scheduler_status.json`, `scheduler_doctor.json`, `artifacts/paper/scheduler/heartbeat.json` (and lock file if present); configured vs `launchd_plist_installed`; installed state NEVER inferred from config; auto-update switch read-only from recorded config; lock holder pid/acquired_at (hostname not exposed); consecutive failures from recent `daily_runs` |
-| logs | `artifacts/logs/operations.jsonl` newest 5000 lines scanned, filters level/component/event/trace/run/q, pagination, sanitized (HTML blocks/control chars/abs paths/text limits); trace timeline from same file |
-| health | `collect_health` (read-only DataStore + read-only PaperStore; cached 20 s) plus readiness details, forward metrics, paper summary, account reconciliation, scheduler, backup state; metric paths redacted |
-| backups | `artifacts/backups/*/manifest.json` + manifest file SHA-256 verification with hashlib (backup SQLite is NOT opened); legacy manifests flagged legacy_format; restore drill shown only if a persisted drill result exists, otherwise documented production drill reference instead of re-running |
+| logs | `artifacts/logs/operations.jsonl` newest 5000 lines scanned, filtered to active data mode (inferred from record `mode` or run-id prefix `day_historical_replay`/`day_forward_paper`; unknown/global telemetry retained; `filtered_out_by_mode` reported), filters level/component/event/trace/run/q, pagination, sanitized; trace timeline from same file |
+| health | `collect_health` (read-only DataStore + read-only PaperStore; cached 20 s) plus readiness details, forward metrics, paper summary, account reconciliation, scheduler, backup state (hash-only manifest verification); metric paths redacted |
+| backups | `artifacts/backups/*/manifest.json` + manifest file SHA-256 verification with hashlib (backup SQLite is NOT opened; `verify_backup(verify_sqlite=False)` / `verification_mode=hash_only_manifest`); legacy manifests flagged legacy_format; restore drill shown only if a persisted drill result exists, otherwise documented production drill reference instead of re-running |
 | parity | `configs/web/parity_reference.json` transcribed from documented real isolated-copy parity runs (`docs/EXECUTION_PARITY.md`); L1–L10 matrix, independent reference vs legacy engine, 60d after-fix full PASS, 250d independent L1–L5 PARTIAL (after-fix full NOT re-run), legacy engine NOT full parity; before/after 60d tables; pre-fix 60d/250d divergence tables; root causes; disclosures. Raw temporary parity artifacts are not committed (`raw_artifacts_available=false`) |
+
+## Round-3 corrections
+
+* **Factor quantile detail:** real `factor_summary.json` groups use the key
+  `quantile` (1..N), not `group`; API now maps `quantile` (fallback `group`) to
+  `group` + `label` (`Q1..Q10`) and returns `h5_g10` before `h5_g5`; UI defaults to
+  the 10-group table and renders all 10 bars with `Q1..Q10` labels and a 5/10
+  group toggle.
+* **Forward latest evaluation state:** when no evaluation/attempt row exists yet,
+  `latest_evaluation_state_by_strategy` falls back to the observation
+  `lifecycle_status` (e.g. `PENDING`, `WAITING_FOR_DATA`) instead of null.
+* **Attribution `NO_PRIOR_DAY`:** `actual_daily_pnl_cny`, `residual_cny`, all
+  components and reconciliation are null and `decomposition_available=false`
+  (history rows likewise null); never displayed as 0.
+* **Market bars:** `available_range` reports the full dataset min/max/rows and
+  `filtered_range` the requested window; UI bar-count / hint uses the filter,
+  while the range context is honest about the dataset span.
+* **Error envelope:** unknown `/api/*` paths return 404 `{error:{code:
+  "not_found",...}}` with `data_mode`, `replay_window` (replay) like other errors.
 
 ## Explicit N/A / unavailable catalogue
 

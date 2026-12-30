@@ -140,6 +140,52 @@ Findings and fixes:
     attribution chart legend may wrap with many series; Operations health cold load
     ~3 s shows skeleton spinner. These are documented rather than hidden.
 
+## Round 3 — independent visual review of 5278b22 + technical review UI alignment
+
+Independent visual review reported P0=0, P1=9, P2=19 (all fixed; see
+`PHASE8_REVIEW.md` §1b). Actions and verification after fixes:
+
+1. **CSV export** — Playwright downloads the file in DEMO and asserts UTF-8 BOM +
+   allowlisted header; backend adds cap headers and inline status/error feedback.
+2. **Pending honesty** — FORWARD_PAPER risk/attribution rendered `—` everywhere
+   (screenshots `paper-risk-forward`, `paper-attribution-forward`,
+   `account-detail-forward`); NO_PRIOR_DAY components/reconciliation null; unsigned
+   drawdowns; `-0.00` normalized; account-detail risk badge shows 待启动 and defaults
+   to paper P001 (not benchmark B001).
+3. **KPI/typography** — Chinese + English 1440/1280/1920 scans report no KPI
+   overlap or truncation; 8-cell strips collapse to 4×2 below 1321 px; long data
+   version / backup ID values wrap; topbar compact mode includes 最新交易日 label;
+   English 1440 topbar tightens gaps to overflow 0.
+4. **Tables** — Papers shows all columns incl. replication/comparison at 1440
+   (rows ≤76 px, no partial row); Research Studies ~31 px rows with updated
+   column visible; Parity regressions are cards (no narrow Note column, compact
+   `L1–L10`); Trades rows ~44 px with 总费用 and date visible; Accounts shows
+   现金比例/cash columns without clipping; Experiments IDs middle-truncated.
+5. **Factor detail/compare** — quantile chart renders 10 bars Q1..Q10 with 5/10
+   toggle and table matches; raw metrics collapsed; duplicate fields consolidated;
+   compare heatmap labels numeric (no NaN) with contrast-aware label colour,
+   colorbar separated, N/A cards compact, distinct NAV/IC series colours.
+6. **Localization** — zh UI now localizes Risk/Attribution/Scheduler/Parity/
+   Backups/Data Center/Health/Forward/Factor notes/statuses/reasons; remaining
+   long English strings in scan are source data titles/text or one demo synthetic
+   note; canonical codes kept in monospace/tooltip. Vitest covers key parity, used
+   keys and dead branches.
+7. **Mobile/overflow** — fixed 390 px overflow on `/operations` (scheduler table
+   wrapper) and Data Center quality/failures tables; final responsive scan
+   (51 routes × 1280/1920/390) reports no global overflow, no KPI issues.
+8. **Regenerated screenshots** — all **39** PNGs recaptured from the fixed build
+   against the running read-only server: capture log 39×`OK`, `overflowX=0`, no
+   console/page errors. `PHASE8_GALLERY.md` embeds all 39.
+9. **Re-scan matrix** — final Chrome scans: zh 51 routes (no overflow/KPI issues,
+   no console errors; `experiments-compare-demo` scan-URL 400 is an intentionally
+   invalid test id pair, real E2E compare passes); en 51 routes + dark 51 routes
+   (no overflow/KPI issues); responsive 51 routes × 1280/1920/390 (no overflow/KPI
+   issues).
+10. **Remaining non-blocking notes** — source-language research/paper titles and
+    factor registry descriptions, raw scheduler log lines (monospace scroll,
+    sanitised), and some tables' inner horizontal scroll at 1280 px; Chrome-only
+    E2E; 69 lint warnings (0 errors).
+
 ## Sanitised committed screenshots
 
 All screenshots in `docs/screenshots/phase8/` are either:

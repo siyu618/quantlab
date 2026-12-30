@@ -436,12 +436,45 @@ def _iter_log_lines(ctx: Any) -> list[dict[str, Any]]:
     return out
 
 
+def _infer_log_mode(rec: dict[str, Any]) -> str:
+    """Infer the data-mode scope of a log record (explicit mode first, then run_id prefix)."""
+    explicit = str(rec.get("mode") or "").strip().upper()
+    if explicit in ("HISTORICAL_REPLAY", "REPLAY"):
+        return "HISTORICAL_REPLAY"
+    if explicit in ("FORWARD_PAPER", "FORWARD"):
+        return "FORWARD_PAPER"
+    if explicit in ("DEMO", "SYNTHETIC", "SYNTHETIC_TEST"):
+        return "DEMO"
+    rid = str(rec.get("run_id") or "").lower()
+    if rid.startswith("day_historical_replay") or "historical_replay" in rid:
+        return "HISTORICAL_REPLAY"
+    if rid.startswith("day_forward_paper") or "forward_paper" in rid:
+        return "FORWARD_PAPER"
+    return "UNKNOWN"
+
+
+def _mode_filtered_logs(ctx: Any) -> tuple[list[dict[str, Any]], int, int]:
+    """Return logs visible in the active mode: records of that mode + global/unknown telemetry.
+
+    Historical replay logs are never shown in FORWARD_PAPER and forward logs are never
+    shown in HISTORICAL_REPLAY.  Records with neither an explicit mode nor an inferable
+    run_id prefix are mode-agnostic operations telemetry and are shown in both.
+    """
+    raw = _iter_log_lines(ctx)
+    kept = []
+    for r in raw:
+        inferred = _infer_log_mode(r)
+        if inferred in (ctx.mode, "UNKNOWN"):
+            kept.append({**r, "record_mode": inferred})
+    return kept, len(raw), len(raw) - len(kept)
+
+
 def logs_list(ctx: Any, *, q: str | None = None, level: str | None = None, component: str | None = None, event: str | None = None, trace_id: str | None = None, run_id: str | None = None, sort: str = "-ts", limit: int = 50, offset: int = 0) -> dict[str, Any]:
     if ctx.mode == "DEMO":
         from quantlab.web.services import demo
 
         return demo.logs_list(ctx, q=q, level=level, component=component, event=event, trace_id=trace_id, run_id=run_id, sort=sort, limit=limit, offset=offset)
-    records = _iter_log_lines(ctx)
+    records, total_in_file, filtered_out = _mode_filtered_logs(ctx)
     levels: dict[str, int] = {}
     components: dict[str, int] = {}
     for r in records:
@@ -483,6 +516,9 @@ def logs_list(ctx: Any, *, q: str | None = None, level: str | None = None, compo
         "error_count": sum(1 for r in records if str(r.get("level")).upper() == "ERROR"),
         "warning_count": sum(1 for r in records if str(r.get("level")).upper() == "WARNING"),
         "scanned_records": len(records),
+        "total_records_in_file": total_in_file,
+        "filtered_out_by_mode": filtered_out,
+        "mode_filter": {"active_mode": ctx.mode, "records_shown": len(records), "included_scopes": [ctx.mode, "UNKNOWN"], "note": "historical replay logs are hidden in FORWARD_PAPER and forward logs are hidden in HISTORICAL_REPLAY; mode-less records without a mode-inferable run_id are global telemetry"},
         "note": "untrusted log content sanitized (control chars/HTML blocks/paths removed); newest 5000 lines scanned",
     }, source="artifacts/logs/operations.jsonl (read-only)")
 
@@ -492,10 +528,11 @@ def trace(ctx: Any, trace_id: str, *, limit: int = 500) -> dict[str, Any]:
         from quantlab.web.services import demo
 
         return demo.trace(ctx, trace_id)
-    records = [r for r in _iter_log_lines(ctx) if str(r.get("trace_id")) == trace_id]
+    mode_records, _total, filtered_out = _mode_filtered_logs(ctx)
+    records = [r for r in mode_records if str(r.get("trace_id")) == trace_id]
     records.sort(key=lambda x: str(x.get("ts") or ""))
     records = records[:limit]
-    return envelope(ctx, {"available": bool(records), "trace_id": trace_id, "items": [sanitize_deep(x, max_len=800) for x in records], "n_items": len(records)}, source="artifacts/logs/operations.jsonl (read-only)")
+    return envelope(ctx, {"available": bool(records), "trace_id": trace_id, "items": [sanitize_deep(x, max_len=800) for x in records], "n_items": len(records), "filtered_out_by_mode": filtered_out, "mode_filter": {"active_mode": ctx.mode, "included_scopes": [ctx.mode, "UNKNOWN"]}}, source="artifacts/logs/operations.jsonl (read-only)")
 
 
 # --------------------------------------------------------------- health
@@ -527,7 +564,7 @@ def health_snapshot(ctx: Any, section: str = "all") -> dict[str, Any]:
             run_state = sanitize_deep(run_state)
         metrics = sanitize_deep(h.get("metrics") or {})
         if isinstance(metrics.get("latest_backup"), dict):
-            metrics["latest_backup"] = {k: metrics["latest_backup"].get(k) for k in ("name", "mtime", "manifest_schema", "format", "verification_ok", "verified", "legacy_format")}
+            metrics["latest_backup"] = {k: metrics["latest_backup"].get(k) for k in ("name", "mtime", "manifest_schema", "format", "verification_ok", "verified", "legacy_format", "verification_mode")}
         return {
             "available": True,
             "overall_state": h.get("overall_state"),
@@ -780,6 +817,7 @@ def parity(ctx: Any) -> dict[str, Any]:
         lid = lv["id"]
         levels_summary.append({
             "id": lid, "name": lv["name"], "description": lv["description"],
+            "name_zh": lv.get("name_zh"), "description_zh": lv.get("description_zh"),
             "regressions": {
                 k: ("PASS" if lid in (v.get("passed_levels") or []) else ("NOT_RUN" if lid in (v.get("not_run_levels") or []) else "FAIL"))
                 for k, v in reg.items()
@@ -790,6 +828,7 @@ def parity(ctx: Any) -> dict[str, Any]:
         "overall_status": overall,
         "all_passed": all_passed,
         "scope_warning": "Not all levels/regressions are validated: 60d after-fix L1–L10 PASS; 250d covers independent L1–L5 only (after-fix full replay NOT re-run); legacy engine comparison is NOT full L1–L10 parity.",
+        "scope_warning_zh": "并非所有层级/回归均已验证：60 日修复后 L1–L10 通过；250 日仅覆盖独立参考 L1–L5（未重新执行修复后完整回放）；旧版引擎对比不构成完整 L1–L10 对等性。",
         "levels": levels_summary,
         "engines": data.get("engines"),
         "regressions": reg,
@@ -798,9 +837,11 @@ def parity(ctx: Any) -> dict[str, Any]:
         "before_after_fix_60d": data.get("before_after_fix_60d"),
         "root_causes": data.get("root_causes"),
         "disclosures": data.get("disclosures"),
+        "disclosures_zh": data.get("disclosures_zh"),
         "source_doc": "docs/EXECUTION_PARITY.md",
         "raw_artifacts_available": False,
         "note": "Values are transcribed from documented real isolated-copy parity runs; raw temporary result JSONs are not committed. Never interpreted as forward validation.",
+        "note_zh": data.get("note_zh"),
     }, source="configs/web/parity_reference.json (from docs/EXECUTION_PARITY.md)")
 
 

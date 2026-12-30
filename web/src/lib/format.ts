@@ -4,17 +4,40 @@ export function isNum(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
 }
 
+function normalizeZero(v: number, digits: number): number {
+  return Math.abs(v) < 0.5 * 10 ** -digits ? 0 : v;
+}
+
 export function fmtMoney(v: unknown, digits = 2): string {
   if (!isNum(v)) return DASH;
-  const sign = v < 0 ? '-' : '';
-  const abs = Math.abs(v);
+  const n = normalizeZero(v, digits);
+  const sign = n < 0 ? '-' : '';
+  const abs = Math.abs(n);
   return `${sign}¥${abs.toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 }
 
 export function fmtSignedMoney(v: unknown, digits = 2): string {
   if (!isNum(v)) return DASH;
-  const sign = v > 0 ? '+' : v < 0 ? '-' : '';
-  return `${sign}¥${Math.abs(v).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+  const n = normalizeZero(v, digits);
+  const sign = n > 0 ? '+' : n < 0 ? '-' : '';
+  return `${sign}¥${Math.abs(n).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+}
+
+export function fmtCompactMoney(v: unknown, lang: 'zh' | 'en' = 'zh', digits = 2): string {
+  if (!isNum(v)) return DASH;
+  if (lang === 'zh') {
+    const abs = Math.abs(v);
+    const sign = v < 0 ? '-' : '';
+    if (abs >= 1e8) return `${sign}¥${(abs / 1e8).toFixed(digits)}亿`;
+    if (abs >= 1e4) return `${sign}¥${(abs / 1e4).toFixed(digits)}万`;
+    return fmtMoney(v, digits);
+  }
+  const abs = Math.abs(v);
+  const sign = v < 0 ? '-' : '';
+  if (abs >= 1e9) return `${sign}¥${(abs / 1e9).toFixed(digits)}B`;
+  if (abs >= 1e6) return `${sign}¥${(abs / 1e6).toFixed(digits)}M`;
+  if (abs >= 1e3) return `${sign}¥${(abs / 1e3).toFixed(digits)}K`;
+  return fmtMoney(v, digits);
 }
 
 export function fmtWan(v: unknown, digits = 2): string {
@@ -22,13 +45,18 @@ export function fmtWan(v: unknown, digits = 2): string {
   return `${(v / 10000).toLocaleString('en-US', { minimumFractionDigits: digits, maximumFractionDigits: digits })}万`;
 }
 
+export function fmtPctAbs(v: unknown, digits = 2): string {
+  if (!isNum(v)) return DASH;
+  return `${(Math.abs(v) * 100).toFixed(digits)}%`;
+}
+
 export function fmtPct(v: unknown, digits = 2, signed = true): string {
   if (!isNum(v)) return DASH;
   const pct = v * 100;
-  const base = Math.abs(pct).toFixed(digits);
-  if (pct === 0) return `${(0).toFixed(digits)}%`;
-  const sign = pct > 0 ? (signed ? '+' : '') : '-';
-  return `${sign}${base}%`;
+  const rounded = Number(pct.toFixed(digits));
+  if (rounded === 0) return `${(0).toFixed(digits)}%`;
+  const sign = rounded > 0 ? (signed ? '+' : '') : '-';
+  return `${sign}${Math.abs(rounded).toFixed(digits)}%`;
 }
 
 export function fmtNav(v: unknown, digits = 6): string {
@@ -150,4 +178,43 @@ export function safeText(v: unknown, fallback = DASH): string {
 
 export function toNumber(v: unknown): number | null {
   return isNum(v) ? v : null;
+}
+
+export function quantileLabel(g: unknown): string {
+  if (isNum(g)) return `Q${g}`;
+  if (typeof g === 'string' && g.trim() !== '') return g.startsWith('Q') ? g : `Q${g}`;
+  return DASH;
+}
+
+export function shortRunId(id: unknown, head = 24, tail = 8): string {
+  if (!id) return DASH;
+  const s = String(id);
+  if (s.length <= head + tail + 1) return s;
+  return `${s.slice(0, head)}…${s.slice(-tail)}`;
+}
+
+export function compactLevels(levels: unknown): string {
+  if (!Array.isArray(levels) || levels.length === 0) return DASH;
+  const nums = levels.map((l) => Number(String(l).replace(/^L/i, ''))).filter((n) => Number.isFinite(n)).sort((a, b) => a - b);
+  if (!nums.length) return levels.join(', ');
+  const ranges: string[] = [];
+  let start = nums[0];
+  let prev = nums[0];
+  for (let i = 1; i < nums.length; i += 1) {
+    if (nums[i] === prev + 1) {
+      prev = nums[i];
+    } else {
+      ranges.push(start === prev ? `L${start}` : `L${start}–L${prev}`);
+      start = nums[i];
+      prev = nums[i];
+    }
+  }
+  ranges.push(start === prev ? `L${start}` : `L${start}–L${prev}`);
+  return ranges.join(', ');
+}
+
+export function fmtP(v: unknown): string {
+  if (!isNum(v)) return DASH;
+  if (Math.abs(v) < 1e-6) return '< 0.000001';
+  return v.toLocaleString('en-US', { minimumFractionDigits: 6, maximumFractionDigits: 6 });
 }

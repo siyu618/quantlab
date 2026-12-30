@@ -3,46 +3,164 @@
   "source": "docs/EXECUTION_PARITY.md (documented real isolated-copy parity runs; raw result JSONs were temporary /tmp and are not committed)",
   "generated_from_docs_at": "2026-12-30",
   "levels": [
-    {"id": "L1", "name": "Raw data", "description": "raw prices/calendar/dividends read from warehouse"},
-    {"id": "L2", "name": "Universe", "description": "PIT eligible universe / filters"},
-    {"id": "L3", "name": "Factor", "description": "factor values"},
-    {"id": "L4", "name": "Ranking", "description": "signal ranking"},
-    {"id": "L5", "name": "Targets", "description": "target holdings / weights"},
-    {"id": "L6", "name": "Orders", "description": "rebalance orders / sizing"},
-    {"id": "L7", "name": "Fills", "description": "fills / cash reservation / order sequence"},
-    {"id": "L8", "name": "Fees", "description": "commission / stamp duty / transfer fee / slippage"},
-    {"id": "L9", "name": "Cash & positions", "description": "cash, positions, ledger"},
-    {"id": "L10", "name": "NAV", "description": "NAV / total equity"}
+    {
+      "id": "L1",
+      "name": "Raw data",
+      "description": "raw prices/calendar/dividends read from warehouse",
+      "name_zh": "原始数据",
+      "description_zh": "从数据仓库读取原始价格/交易日历/分红"
+    },
+    {
+      "id": "L2",
+      "name": "Universe",
+      "description": "PIT eligible universe / filters",
+      "name_zh": "股票池",
+      "description_zh": "PIT 可交易股票池与过滤条件"
+    },
+    {
+      "id": "L3",
+      "name": "Factor",
+      "description": "factor values",
+      "name_zh": "因子",
+      "description_zh": "因子值"
+    },
+    {
+      "id": "L4",
+      "name": "Ranking",
+      "description": "signal ranking",
+      "name_zh": "排序",
+      "description_zh": "信号排序"
+    },
+    {
+      "id": "L5",
+      "name": "Targets",
+      "description": "target holdings / weights",
+      "name_zh": "目标持仓",
+      "description_zh": "目标持仓与权重"
+    },
+    {
+      "id": "L6",
+      "name": "Orders",
+      "description": "rebalance orders / sizing",
+      "name_zh": "订单",
+      "description_zh": "再平衡订单与下单数量"
+    },
+    {
+      "id": "L7",
+      "name": "Fills",
+      "description": "fills / cash reservation / order sequence",
+      "name_zh": "成交",
+      "description_zh": "成交/现金预占/订单顺序"
+    },
+    {
+      "id": "L8",
+      "name": "Fees",
+      "description": "commission / stamp duty / transfer fee / slippage",
+      "name_zh": "费用",
+      "description_zh": "佣金/印花税/过户费/滑点"
+    },
+    {
+      "id": "L9",
+      "name": "Cash & positions",
+      "description": "cash, positions, ledger",
+      "name_zh": "现金与持仓",
+      "description_zh": "现金、持仓、台账"
+    },
+    {
+      "id": "L10",
+      "name": "NAV",
+      "description": "NAV / total equity",
+      "name_zh": "净值",
+      "description_zh": "净值/总权益"
+    }
   ],
   "engines": {
-    "independent_reference": {"label": "Independent reference implementation", "modules": "quantlab.operations.parity (IndependentSignalBuilder + clean-room accounting)", "scope": "L1–L5 clean-room recomputation from raw warehouse; L6–L10 independent reference accounting", "note": "Distinct implementation used to cross-check the paper pipeline."},
-    "legacy_backtest_engine": {"label": "Legacy Phase 2 backtest engine", "modules": "quantlab.backtest / portfolio engine", "scope": "Separate engine; only a preserved 60d P001 comparison artifact was available; engine-side L1–L5 values were not present so L1–L10 engine parity could NOT be recomputed."}
+    "independent_reference": {
+      "label": "Independent reference implementation",
+      "modules": "quantlab.operations.parity (IndependentSignalBuilder + clean-room accounting)",
+      "scope": "L1–L5 clean-room recomputation from raw warehouse; L6–L10 independent reference accounting",
+      "note": "Distinct implementation used to cross-check the paper pipeline.",
+      "label_zh": "独立参考实现",
+      "scope_zh": "从原始仓库净室重算 L1–L5；L6–L10 使用独立参考会计实现",
+      "note_zh": "用于交叉校验模拟盘流水线的独立实现。"
+    },
+    "legacy_backtest_engine": {
+      "label": "Legacy Phase 2 backtest engine",
+      "modules": "quantlab.backtest / portfolio engine",
+      "scope": "Separate engine; only a preserved 60d P001 comparison artifact was available; engine-side L1–L5 values were not present so L1–L10 engine parity could NOT be recomputed.",
+      "label_zh": "旧版 Phase 2 回测引擎",
+      "scope_zh": "独立引擎；仅保留了一份 60d P001 对比产物；其中不含引擎侧 L1–L5 数值，因此无法重算引擎 L1–L10 对等性。"
+    }
   },
   "regressions": {
     "60d_full": {
       "window": "2026-09-30..2026-12-29",
       "days": 60,
-      "accounts": ["P001", "P002", "P003", "P004", "P005", "P006", "P007"],
+      "accounts": [
+        "P001",
+        "P002",
+        "P003",
+        "P004",
+        "P005",
+        "P006",
+        "P007"
+      ],
       "reference": "independent_reference",
       "scope": "all 7 paper accounts, levels L1–L10, fresh after-fix isolated replay with frozen predictions",
       "status": "PASS",
-      "passed_levels": ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10"],
+      "passed_levels": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6",
+        "L7",
+        "L8",
+        "L9",
+        "L10"
+      ],
       "not_run_levels": [],
       "divergent_days": 0,
       "note": "All 7 accounts identical at L1–L10 after the OMS cash-release/order-sequence and ex-dividend equity sizing fixes; P002 matches after float32 factor-panel storage precision emulation (~3e-8 relative).",
-      "reconciliation_passes": "7/7 paper account reconciliations pass"
+      "reconciliation_passes": "7/7 paper account reconciliations pass",
+      "scope_zh": "全部 7 个模拟盘账户，L1–L10 层级，修复后在隔离副本上使用冻结预测重新回放",
+      "note_zh": "OMS 现金释放/订单顺序与除息权益规模修复后，7 个账户在 L1–L10 完全一致；P002 在模拟 float32 因子面板存储精度（相对误差约 3e-8）后一致。",
+      "reconciliation_passes_zh": "7/7 个模拟盘账户对账通过"
     },
     "250d_full": {
       "window": "2025-12-18..2026-12-29",
       "days": 250,
-      "accounts": ["P001", "P002", "P003", "P004", "P005", "P006", "P007"],
+      "accounts": [
+        "P001",
+        "P002",
+        "P003",
+        "P004",
+        "P005",
+        "P006",
+        "P007"
+      ],
       "reference": "independent_reference",
       "scope": "independent clean-room L1–L5 recomputation on all 7 accounts; pre-fix replay DB copies",
       "status": "PARTIAL",
-      "passed_levels": ["L1", "L2", "L3", "L4", "L5"],
-      "not_run_levels": ["L6", "L7", "L8", "L9", "L10"],
+      "passed_levels": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5"
+      ],
+      "not_run_levels": [
+        "L6",
+        "L7",
+        "L8",
+        "L9",
+        "L10"
+      ],
       "divergent_days_l1_l5": 0,
-      "note": "0 divergent days at L1–L5 across all accounts and days. A fresh 250d AFTER-FIX full L1–L10 replay was NOT re-run (disclosed); pre-fix 250d divergence table below is BEFORE evidence only."
+      "note": "0 divergent days at L1–L5 across all accounts and days. A fresh 250d AFTER-FIX full L1–L10 replay was NOT re-run (disclosed); pre-fix 250d divergence table below is BEFORE evidence only.",
+      "scope_zh": "全部 7 个账户的独立净室 L1–L5 重算；使用修复前回放数据库副本",
+      "note_zh": "所有账户和日期在 L1–L5 均为 0 个分歧日。未重新执行修复后的 250d 完整 L1–L10 回放（已披露）；下方修复前 250d 分歧表仅作修复前证据。"
     },
     "60d_engine_comparison": {
       "window": "2026-09-30..2026-12-29",
@@ -51,45 +169,313 @@
       "scope": "paper NAV/trades/fees vs preserved Phase 2 engine comparison artifact (P001 only)",
       "status": "NOT_FULL_PARITY",
       "passed_levels": [],
-      "not_run_levels": ["L1", "L2", "L3", "L4", "L5", "L6", "L7", "L8", "L9", "L10"],
-      "note": "Paper NAV 0.869980 vs engine 0.875364; paper trades 284 vs engine 355; paper fees 2,783.94 vs engine 3,222.11; mean Jaccard 0.8576, min 0.7143. Exact engine-side L1–L5 values are not in the preserved comparison artifact, so engine L1–L10 parity could not be recomputed; residual gap is upstream of execution (L3/L4 factor/universe implementation + L6 sizing/sequence, L8 rounding, L9 dividend-vs-adj-factor reconciliation)."
+      "not_run_levels": [
+        "L1",
+        "L2",
+        "L3",
+        "L4",
+        "L5",
+        "L6",
+        "L7",
+        "L8",
+        "L9",
+        "L10"
+      ],
+      "note": "Paper NAV 0.869980 vs engine 0.875364; paper trades 284 vs engine 355; paper fees 2,783.94 vs engine 3,222.11; mean Jaccard 0.8576, min 0.7143. Exact engine-side L1–L5 values are not in the preserved comparison artifact, so engine L1–L10 parity could not be recomputed; residual gap is upstream of execution (L3/L4 factor/universe implementation + L6 sizing/sequence, L8 rounding, L9 dividend-vs-adj-factor reconciliation).",
+      "scope_zh": "模拟盘净值/成交/费用 vs 保留的 Phase 2 引擎对比产物（仅 P001）",
+      "note_zh": "模拟盘净值 0.869980 vs 引擎 0.875364；模拟盘成交 284 vs 引擎 355；模拟盘费用 2,783.94 vs 引擎 3,222.11；平均 Jaccard 0.8576，最小 0.7143。保留的对比产物不含引擎侧 L1–L5 精确数值，因此无法重算引擎 L1–L10 对等性；剩余差异位于执行之前（L3/L4 因子/股票池实现 + L6 下单数量/顺序、L8 舍入、L9 分红与复权因子对账）。"
     }
   },
   "before_60d_phase7_prefix": [
-    {"account_id": "P001", "strategy": "low_amount", "dates": 60, "divergent_days": 0, "first_divergence": null, "first_stage": null, "root_causes": {}, "l1_l5_divergent_days": 0},
-    {"account_id": "P002", "strategy": "min_float_mcap", "dates": 60, "divergent_days": 45, "first_divergence": "2026-10-28", "first_stage": "L7_FILLS", "root_causes": {"FILL": 4, "ACCOUNTING": 33, "ORDER_SIZING": 8}, "l1_l5_divergent_days": 0},
-    {"account_id": "P003", "strategy": "low_vol", "dates": 60, "divergent_days": 0, "first_divergence": null, "first_stage": null, "root_causes": {}, "l1_l5_divergent_days": 0},
-    {"account_id": "P004", "strategy": "ivol_proxy", "dates": 60, "divergent_days": 0, "first_divergence": null, "first_stage": null, "root_causes": {}, "l1_l5_divergent_days": 0},
-    {"account_id": "P005", "strategy": "max_lottery_low", "dates": 60, "divergent_days": 0, "first_divergence": null, "first_stage": null, "root_causes": {}, "l1_l5_divergent_days": 0},
-    {"account_id": "P006", "strategy": "reversal20", "dates": 60, "divergent_days": 20, "first_divergence": "2026-12-02", "first_stage": "L7_FILLS", "root_causes": {"FILL": 1, "ACCOUNTING": 16, "ORDER_SIZING": 3}, "l1_l5_divergent_days": 0},
-    {"account_id": "P007", "strategy": "random_seed", "dates": 60, "divergent_days": 10, "first_divergence": "2026-12-16", "first_stage": "L7_FILLS", "root_causes": {"FILL": 1, "ACCOUNTING": 8, "ORDER_SIZING": 1}, "l1_l5_divergent_days": 0}
+    {
+      "account_id": "P001",
+      "strategy": "low_amount",
+      "dates": 60,
+      "divergent_days": 0,
+      "first_divergence": null,
+      "first_stage": null,
+      "root_causes": {},
+      "l1_l5_divergent_days": 0
+    },
+    {
+      "account_id": "P002",
+      "strategy": "min_float_mcap",
+      "dates": 60,
+      "divergent_days": 45,
+      "first_divergence": "2026-10-28",
+      "first_stage": "L7_FILLS",
+      "root_causes": {
+        "FILL": 4,
+        "ACCOUNTING": 33,
+        "ORDER_SIZING": 8
+      },
+      "l1_l5_divergent_days": 0
+    },
+    {
+      "account_id": "P003",
+      "strategy": "low_vol",
+      "dates": 60,
+      "divergent_days": 0,
+      "first_divergence": null,
+      "first_stage": null,
+      "root_causes": {},
+      "l1_l5_divergent_days": 0
+    },
+    {
+      "account_id": "P004",
+      "strategy": "ivol_proxy",
+      "dates": 60,
+      "divergent_days": 0,
+      "first_divergence": null,
+      "first_stage": null,
+      "root_causes": {},
+      "l1_l5_divergent_days": 0
+    },
+    {
+      "account_id": "P005",
+      "strategy": "max_lottery_low",
+      "dates": 60,
+      "divergent_days": 0,
+      "first_divergence": null,
+      "first_stage": null,
+      "root_causes": {},
+      "l1_l5_divergent_days": 0
+    },
+    {
+      "account_id": "P006",
+      "strategy": "reversal20",
+      "dates": 60,
+      "divergent_days": 20,
+      "first_divergence": "2026-12-02",
+      "first_stage": "L7_FILLS",
+      "root_causes": {
+        "FILL": 1,
+        "ACCOUNTING": 16,
+        "ORDER_SIZING": 3
+      },
+      "l1_l5_divergent_days": 0
+    },
+    {
+      "account_id": "P007",
+      "strategy": "random_seed",
+      "dates": 60,
+      "divergent_days": 10,
+      "first_divergence": "2026-12-16",
+      "first_stage": "L7_FILLS",
+      "root_causes": {
+        "FILL": 1,
+        "ACCOUNTING": 8,
+        "ORDER_SIZING": 1
+      },
+      "l1_l5_divergent_days": 0
+    }
   ],
   "before_250d_phase7_prefix": [
-    {"account_id": "P001", "strategy": "low_amount", "dates": 250, "divergent_days": 190, "first_divergence": "2026-03-24", "first_stage": "L7_FILLS", "root_causes": {"FILL": 6, "ACCOUNTING": 147, "ORDER_SIZING": 37}, "l1_l5_divergent_days": 0},
-    {"account_id": "P002", "strategy": "min_float_mcap", "dates": 250, "divergent_days": 190, "first_divergence": "2026-03-24", "first_stage": "L7_FILLS", "root_causes": {"FILL": 11, "ACCOUNTING": 143, "ORDER_SIZING": 36}, "l1_l5_divergent_days": 0},
-    {"account_id": "P003", "strategy": "low_vol", "dates": 250, "divergent_days": 215, "first_divergence": "2026-02-09", "first_stage": "L6_REBALANCE_ORDERS", "root_causes": {"ORDER_SIZING": 8, "ACCOUNTING": 206, "FEE": 1}, "l1_l5_divergent_days": 0},
-    {"account_id": "P004", "strategy": "ivol_proxy", "dates": 250, "divergent_days": 215, "first_divergence": "2026-02-09", "first_stage": "L6_REBALANCE_ORDERS", "root_causes": {"ORDER_SIZING": 21, "ACCOUNTING": 194}, "l1_l5_divergent_days": 0},
-    {"account_id": "P005", "strategy": "max_lottery_low", "dates": 250, "divergent_days": 215, "first_divergence": "2026-02-09", "first_stage": "L6_REBALANCE_ORDERS", "root_causes": {"ORDER_SIZING": 18, "ACCOUNTING": 196, "FEE": 1}, "l1_l5_divergent_days": 0},
-    {"account_id": "P006", "strategy": "reversal20", "dates": 250, "divergent_days": 190, "first_divergence": "2026-03-24", "first_stage": "L7_FILLS", "root_causes": {"FILL": 5, "ACCOUNTING": 148, "ORDER_SIZING": 37}, "l1_l5_divergent_days": 0},
-    {"account_id": "P007", "strategy": "random_seed", "dates": 250, "divergent_days": 140, "first_divergence": "2026-06-08", "first_stage": "L6_REBALANCE_ORDERS", "root_causes": {"ORDER_SIZING": 22, "ACCOUNTING": 118}, "l1_l5_divergent_days": 0}
+    {
+      "account_id": "P001",
+      "strategy": "low_amount",
+      "dates": 250,
+      "divergent_days": 190,
+      "first_divergence": "2026-03-24",
+      "first_stage": "L7_FILLS",
+      "root_causes": {
+        "FILL": 6,
+        "ACCOUNTING": 147,
+        "ORDER_SIZING": 37
+      },
+      "l1_l5_divergent_days": 0
+    },
+    {
+      "account_id": "P002",
+      "strategy": "min_float_mcap",
+      "dates": 250,
+      "divergent_days": 190,
+      "first_divergence": "2026-03-24",
+      "first_stage": "L7_FILLS",
+      "root_causes": {
+        "FILL": 11,
+        "ACCOUNTING": 143,
+        "ORDER_SIZING": 36
+      },
+      "l1_l5_divergent_days": 0
+    },
+    {
+      "account_id": "P003",
+      "strategy": "low_vol",
+      "dates": 250,
+      "divergent_days": 215,
+      "first_divergence": "2026-02-09",
+      "first_stage": "L6_REBALANCE_ORDERS",
+      "root_causes": {
+        "ORDER_SIZING": 8,
+        "ACCOUNTING": 206,
+        "FEE": 1
+      },
+      "l1_l5_divergent_days": 0
+    },
+    {
+      "account_id": "P004",
+      "strategy": "ivol_proxy",
+      "dates": 250,
+      "divergent_days": 215,
+      "first_divergence": "2026-02-09",
+      "first_stage": "L6_REBALANCE_ORDERS",
+      "root_causes": {
+        "ORDER_SIZING": 21,
+        "ACCOUNTING": 194
+      },
+      "l1_l5_divergent_days": 0
+    },
+    {
+      "account_id": "P005",
+      "strategy": "max_lottery_low",
+      "dates": 250,
+      "divergent_days": 215,
+      "first_divergence": "2026-02-09",
+      "first_stage": "L6_REBALANCE_ORDERS",
+      "root_causes": {
+        "ORDER_SIZING": 18,
+        "ACCOUNTING": 196,
+        "FEE": 1
+      },
+      "l1_l5_divergent_days": 0
+    },
+    {
+      "account_id": "P006",
+      "strategy": "reversal20",
+      "dates": 250,
+      "divergent_days": 190,
+      "first_divergence": "2026-03-24",
+      "first_stage": "L7_FILLS",
+      "root_causes": {
+        "FILL": 5,
+        "ACCOUNTING": 148,
+        "ORDER_SIZING": 37
+      },
+      "l1_l5_divergent_days": 0
+    },
+    {
+      "account_id": "P007",
+      "strategy": "random_seed",
+      "dates": 250,
+      "divergent_days": 140,
+      "first_divergence": "2026-06-08",
+      "first_stage": "L6_REBALANCE_ORDERS",
+      "root_causes": {
+        "ORDER_SIZING": 22,
+        "ACCOUNTING": 118
+      },
+      "l1_l5_divergent_days": 0
+    }
   ],
   "before_after_fix_60d": [
-    {"account_id": "P001", "strategy": "low_amount", "pre_nav": 0.869980, "post_nav": 0.869980, "pre_trades": 284, "post_trades": 284, "pre_fees": 2783.94, "post_fees": 2783.94, "changed": false},
-    {"account_id": "P002", "strategy": "min_float_mcap", "pre_nav": 0.728056, "post_nav": 0.729036, "pre_trades": 147, "post_trades": 148, "pre_fees": 1473.66, "post_fees": 1478.85, "changed": true},
-    {"account_id": "P003", "strategy": "low_vol", "pre_nav": 1.018214, "post_nav": 1.018214, "pre_trades": 374, "post_trades": 374, "pre_fees": 5650.91, "post_fees": 5650.91, "changed": false},
-    {"account_id": "P004", "strategy": "ivol_proxy", "pre_nav": 0.947474, "post_nav": 0.947474, "pre_trades": 458, "post_trades": 458, "pre_fees": 7410.93, "post_fees": 7410.93, "changed": false},
-    {"account_id": "P005", "strategy": "max_lottery_low", "pre_nav": 0.979573, "post_nav": 0.979573, "pre_trades": 451, "post_trades": 451, "pre_fees": 7006.41, "post_fees": 7006.41, "changed": false},
-    {"account_id": "P006", "strategy": "reversal20", "pre_nav": 0.598940, "post_nav": 0.597592, "pre_trades": 418, "post_trades": 416, "pre_fees": 5364.91, "post_fees": 5377.66, "changed": true},
-    {"account_id": "P007", "strategy": "random_seed", "pre_nav": 0.818127, "post_nav": 0.816259, "pre_trades": 670, "post_trades": 670, "pre_fees": 10643.58, "post_fees": 10641.50, "changed": true}
+    {
+      "account_id": "P001",
+      "strategy": "low_amount",
+      "pre_nav": 0.86998,
+      "post_nav": 0.86998,
+      "pre_trades": 284,
+      "post_trades": 284,
+      "pre_fees": 2783.94,
+      "post_fees": 2783.94,
+      "changed": false
+    },
+    {
+      "account_id": "P002",
+      "strategy": "min_float_mcap",
+      "pre_nav": 0.728056,
+      "post_nav": 0.729036,
+      "pre_trades": 147,
+      "post_trades": 148,
+      "pre_fees": 1473.66,
+      "post_fees": 1478.85,
+      "changed": true
+    },
+    {
+      "account_id": "P003",
+      "strategy": "low_vol",
+      "pre_nav": 1.018214,
+      "post_nav": 1.018214,
+      "pre_trades": 374,
+      "post_trades": 374,
+      "pre_fees": 5650.91,
+      "post_fees": 5650.91,
+      "changed": false
+    },
+    {
+      "account_id": "P004",
+      "strategy": "ivol_proxy",
+      "pre_nav": 0.947474,
+      "post_nav": 0.947474,
+      "pre_trades": 458,
+      "post_trades": 458,
+      "pre_fees": 7410.93,
+      "post_fees": 7410.93,
+      "changed": false
+    },
+    {
+      "account_id": "P005",
+      "strategy": "max_lottery_low",
+      "pre_nav": 0.979573,
+      "post_nav": 0.979573,
+      "pre_trades": 451,
+      "post_trades": 451,
+      "pre_fees": 7006.41,
+      "post_fees": 7006.41,
+      "changed": false
+    },
+    {
+      "account_id": "P006",
+      "strategy": "reversal20",
+      "pre_nav": 0.59894,
+      "post_nav": 0.597592,
+      "pre_trades": 418,
+      "post_trades": 416,
+      "pre_fees": 5364.91,
+      "post_fees": 5377.66,
+      "changed": true
+    },
+    {
+      "account_id": "P007",
+      "strategy": "random_seed",
+      "pre_nav": 0.818127,
+      "post_nav": 0.816259,
+      "pre_trades": 670,
+      "post_trades": 670,
+      "pre_fees": 10643.58,
+      "post_fees": 10641.5,
+      "changed": true
+    }
   ],
   "root_causes": [
-    {"id": "L7_FILLS", "title": "Pre-fix per-order cash reservation + order sequence", "description": "Pre-fix OMS froze cash per order and used hash-derived order sequence; fixed with available-cash release before sequential execution and deterministic (SELL first, symbol, order_id) ordering.", "fixed": true},
-    {"id": "L6_REBALANCE_ORDERS", "title": "Ex-dividend sizing equity inflation", "description": "Pre-fix pipeline credited dividend cash before order sizing from temporarily inflated accounts.total_equity; fixed by passing last marked nav_history.total_equity as equity_override to OMS.apply_targets.", "fixed": true}
+    {
+      "id": "L7_FILLS",
+      "title": "Pre-fix per-order cash reservation + order sequence",
+      "description": "Pre-fix OMS froze cash per order and used hash-derived order sequence; fixed with available-cash release before sequential execution and deterministic (SELL first, symbol, order_id) ordering.",
+      "fixed": true,
+      "title_zh": "修复前逐单冻结现金预占 + 订单顺序",
+      "description_zh": "修复前 OMS 按订单逐笔冻结现金并使用哈希派生的订单顺序；修复为顺序执行前释放可用现金，并使用确定性排序（先卖后买、代码、订单号）。"
+    },
+    {
+      "id": "L6_REBALANCE_ORDERS",
+      "title": "Ex-dividend sizing equity inflation",
+      "description": "Pre-fix pipeline credited dividend cash before order sizing from temporarily inflated accounts.total_equity; fixed by passing last marked nav_history.total_equity as equity_override to OMS.apply_targets.",
+      "fixed": true,
+      "title_zh": "除息导致权益规模虚增",
+      "description_zh": "修复前流水线在按订单规模下单前先计入分红现金，使用了临时虚增的 accounts.total_equity；修复为把最近一次标记的 nav_history.total_equity 作为 equity_override 传入 OMS.apply_targets。"
+    }
   ],
   "disclosures": [
     "Fresh 250d after-fix full replay was NOT re-run; 250d evidence covers independent L1–L5 only plus pre-fix divergence tables.",
     "Engine-side L1–L5 values were not present in the preserved Phase 7 comparison artifact; legacy engine L1–L10 parity could not be recomputed.",
     "Delisting haircut defaults to 0.0 in PipelineConfig/BrokerConfig (delisted positions settle at last valid close); disclosed as a model assumption, not a parity failure.",
     "Raw parity result JSONs lived in a temporary directory and are not committed; docs/EXECUTION_PARITY.md retains compact aggregates only."
-  ]
+  ],
+  "disclosures_zh": [
+    "未重新执行修复后的 250d 完整回放；250d 证据仅包含独立 L1–L5 重算以及修复前分歧表。",
+    "保留的 Phase 7 对比产物不含引擎侧 L1–L5 数值；无法重算旧版引擎 L1–L10 对等性。",
+    "PipelineConfig/BrokerConfig 中退市减记默认值为 0.0（退市持仓按最后有效收盘价结算）；这是模型假设披露，不是对等性失败。",
+    "原始对等性结果 JSON 位于临时目录且未提交；docs/EXECUTION_PARITY.md 仅保留紧凑汇总。"
+  ],
+  "note_zh": "数值转录自文档记录的真实隔离副本对等性运行；原始临时结果 JSON 未提交。绝不解释为前瞻验证。"
 }

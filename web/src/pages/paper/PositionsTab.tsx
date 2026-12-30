@@ -17,6 +17,8 @@ export default function PositionsTab({ filters, update }: { filters: Record<stri
   const [qInput, setQInput] = useState(filters.q || '');
   const qDeb = useDebounced(qInput, 300);
   const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState<string | null>(null);
+  const [exportNotice, setExportNotice] = useState<string | null>(null);
   const limit = 50;
   const offset = Number(filters.offset || 0) || 0;
   const accountsRes = useApiQuery<any>('accounts-all', '/accounts', { limit: 100 });
@@ -38,9 +40,19 @@ export default function PositionsTab({ filters, update }: { filters: Record<stri
 
   const onExport = async () => {
     setExporting(true);
+    setExportError(null);
+    setExportNotice(null);
     try {
-      const res = await apiDownload('/positions', { ...params, limit: 10000, offset: 0, format: 'csv' }, { modeOverride: { mode, replayWindow } });
+      // Backend CSV export ignores JSON pagination and enforces a fixed safe row cap (10,000).
+      const { limit: _limit, offset: _offset, ...exportFilters } = params;
+      const res = await apiDownload('/positions', { ...exportFilters, format: 'csv' }, { modeOverride: { mode, replayWindow } });
+      const truncated = res.headers.get('X-Export-Truncated') === 'true';
+      const rows = res.headers.get('X-Export-Rows');
+      const cap = res.headers.get('X-Export-Row-Cap');
       await downloadResponse(res, `positions_${mode}.csv`);
+      setExportNotice(truncated ? t('paper.exportTruncated', { cap: cap || '10000' }) : t('paper.exportDone', { n: rows || DASH }));
+    } catch (e: any) {
+      setExportError(e?.message || String(e));
     } finally {
       setExporting(false);
     }
@@ -102,6 +114,14 @@ export default function PositionsTab({ filters, update }: { filters: Record<stri
             <Download size={12} /> {t('common.exportCsv')}
           </Button>
         </div>
+        {exportError && (
+          <div role="alert" className="mx-3.5 mt-2 rounded border border-danger/40 bg-danger/5 px-3 py-2 text-[12px] text-danger">
+            {t('paper.exportFailed')}: {exportError}
+          </div>
+        )}
+        {exportNotice && (
+          <div role="status" className="mx-3.5 mt-2 rounded border border-border bg-surface2 px-3 py-2 text-[12px] text-muted">{exportNotice}</div>
+        )}
         {summary && data?.total > 0 && (
           <div className="flex flex-wrap gap-x-5 gap-y-1 px-3.5 py-2 border-b border-border text-[11.5px] text-muted">
             <span>{t('paper.marketValue')}: <span className="mono text-ink">{fmtMoney(summary.total_market_value_cny)}</span></span>

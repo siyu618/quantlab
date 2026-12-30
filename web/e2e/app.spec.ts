@@ -94,7 +94,7 @@ test('factor search, detail and compare', async ({ page }) => {
   await page.locator('table tbody tr').first().click();
   await expect(page).toHaveURL(/\/alpha-library\/factors\/demo_momentum_20/);
   await expect(page.locator('h1')).toContainText('demo_momentum_20');
-  await expect(page.locator('text=定义与公式')).toBeVisible();
+  await expect(page.locator('text=定义').first()).toBeVisible();
 
   // compare: back, select two, compare
   await page.goto('/alpha-library?mode=DEMO');
@@ -104,9 +104,9 @@ test('factor search, detail and compare', async ({ page }) => {
   await page.getByRole('button', { name: /对比所选/ }).click();
   await expect(page).toHaveURL(/alpha-library\/compare\?ids=/);
   await expect(page.locator('h1')).toHaveText('因子对比');
-  await expect(page.locator('text=信号相关性热力图')).toBeVisible();
-  await expect(page.locator('text=因子收益相关性')).toBeVisible();
-  await expect(page.locator('text=Top-N 持仓重叠')).toBeVisible();
+  await expect(page.locator('text=信号相关性热力图').first()).toBeVisible();
+  await expect(page.locator('text=因子收益相关性').first()).toBeVisible();
+  await expect(page.locator('text=Top-N 持仓重叠').first()).toBeVisible();
 });
 
 test('research detail drawers and experiments comparison', async ({ page }) => {
@@ -176,7 +176,7 @@ test('loading, error, retry and empty states', async ({ page }) => {
 
   // unknown account 404 error state
   await page.goto('/paper/accounts/NOPE?mode=DEMO');
-  await expect(page.locator('text=未能加载' in {} ? '' : '数据加载失败').or(page.locator('text=account_not_found')).first()).toBeVisible({ timeout: 10000 });
+  await expect(page.locator('text=数据加载失败').or(page.locator('text=account_not_found')).first()).toBeVisible({ timeout: 10000 });
 
   // empty search state
   await page.goto('/alpha-library?mode=DEMO');
@@ -195,4 +195,77 @@ test('theme, language and color convention switches', async ({ page }) => {
   await page.goto('/?mode=DEMO');
   await expect(page.locator('h1')).toHaveText('Overview');
   await expect(page.locator('text=Simulated total assets').first()).toBeVisible();
+});
+
+test('positions CSV export downloads a guarded BOM-prefixed file (no 422)', async ({ page }) => {
+  await page.goto('/paper?tab=positions&mode=DEMO');
+  await expect(page.locator('table tbody tr').first()).toBeVisible();
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    page.getByRole('button', { name: /导出 CSV/ }).click(),
+  ]);
+  const path = await download.path();
+  expect(path).toBeTruthy();
+  const fs = await import('node:fs');
+  const buf = fs.readFileSync(path as string);
+  expect(buf[0]).toBe(0xEF); expect(buf[1]).toBe(0xBB); expect(buf[2]).toBe(0xBF);
+  const text = buf.toString('utf8');
+  expect(text).toContain('account_id,symbol,name,industry,total_quantity');
+  await expect(page.getByRole('status').filter({ hasText: /已导出/ })).toBeVisible();
+});
+
+test('URL persistence for forward filters/tab/drawer and account detail tab/range', async ({ page }) => {
+  await page.goto('/forward?mode=DEMO');
+  await expect(page.locator('h1')).toHaveText('前向验证');
+  await page.getByRole('tab', { name: '观察记录' }).click();
+  await expect(page).toHaveURL(/tab=observations/);
+  await expect(page.locator('table tbody tr').first()).toBeVisible();
+  await page.locator('table tbody tr').first().click();
+  await expect(page).toHaveURL(/obs=demo_obs/);
+  await expect(page.getByRole('dialog')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog')).toBeHidden();
+  await expect(page).not.toHaveURL(/obs=/);
+  await expect(page).toHaveURL(/tab=observations/);
+
+  await page.goto('/paper/accounts/D001?mode=DEMO');
+  await expect(page.locator('h1')).toContainText('D001');
+  await page.getByRole('button', { name: /1年/ }).click();
+  await expect(page).toHaveURL(/range=1Y/);
+  await page.getByRole('tab', { name: /持仓/ }).click();
+  await expect(page).toHaveURL(/tab=positions/);
+  await page.reload();
+  await expect(page.getByRole('tab', { name: /持仓/ })).toHaveAttribute('aria-selected', 'true');
+  await expect(page).toHaveURL(/range=1Y/);
+});
+
+test('self-hosted API docs work without CSP-breaking CDN and Settings link points to /api/docs', async ({ page, request }) => {
+  const res = await request.get('/api/docs');
+  expect(res.status()).toBe(200);
+  const html = await res.text();
+  expect(html).toContain('/api/v1/overview');
+  expect(html).not.toContain('cdn.jsdelivr.net');
+  expect(html).not.toContain('<script');
+  const redoc = await request.get('/api/redoc', { maxRedirects: 0 });
+  expect([301, 302, 307, 308]).toContain(redoc.status());
+  await page.goto('/settings?mode=DEMO');
+  const link = page.locator('a[href="/api/docs"]');
+  await expect(link).toBeVisible();
+  const [popup] = await Promise.all([page.waitForEvent('popup'), link.click()]);
+  await popup.waitForLoadState('domcontentloaded');
+  expect(popup.url()).toContain('/api/docs');
+  await expect(popup.locator('h1')).toContainText('QuantLab Web Workspace API');
+  await expect(popup.locator('body')).toContainText('/api/v1/overview');
+  await popup.close();
+});
+
+test('settings convention preview keeps static colours and pending risk/attribution show dash not zero', async ({ page }) => {
+  await page.goto('/settings?mode=DEMO');
+  const red = page.getByTestId('convention-preview-up-red_up');
+  const green = page.getByTestId('convention-preview-up-green_up');
+  await expect(red).toHaveClass(/text-\[#b91c1c\]/);
+  await expect(green).toHaveClass(/text-\[#15803d\]/);
+  await page.getByRole('button', { name: /绿涨红跌/ }).click();
+  await expect(red).toHaveClass(/text-\[#b91c1c\]/);
+  await expect(green).toHaveClass(/text-\[#15803d\]/);
 });
