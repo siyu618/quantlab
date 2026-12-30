@@ -55,7 +55,7 @@ def meta_context(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
         "active_mode": ctx.mode,
         "active_replay_window": ctx.replay_window,
     }
-    return envelope(ctx, payload, source="web workspace meta", as_of=ctx.latest_stock_date())
+    return envelope(ctx, payload, source="web workspace meta", as_of=ctx.latest_complete_trading_day())
 
 
 @router.get("/meta/schemas", response_model=Envelope)

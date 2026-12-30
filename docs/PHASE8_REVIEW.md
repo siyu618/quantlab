@@ -100,6 +100,17 @@ non-blocking lint warnings (0 errors). Screenshots were recaptured after the fin
 code commit so `operations.png`/`system-health.png` show the matching
 `code_version`; all 39 embedded in `PHASE8_GALLERY.md`.
 
+## 1d. Post-merge Health page fixes (user-reported)
+
+| Issue | Root cause | Fix | Verification |
+|---|---|---|---|
+| 交易日历 card showed `最新日期 2027-12-31` and `日历校验 — / 交易日数 — / 最晚日期 —` | `operations.health()` built `health_areas.trade_calendar` from readiness dataset only and omitted readiness `calendar` | Include `calendar: readiness.get("calendar")`; HealthView renders clear localized card: 日历覆盖至 / 日历起始 / 交易日总数 / 2026 最后交易日 / 2027 首个交易日 / 日历校验 (正常/异常 + issues) + horizon note; no duplicate 最新/最晚 labels | Unit test with synthetic readiness calendar; live Playwright checks all six labels/values on production (`2027-12-31`, `1990-12-19`, `9040`, `2026-12-31`, `2027-01-04`, `正常`) |
+| Topbar green `数据已就绪` while state WAITING and data partial | Freshness only mapped FAILED/BLOCKED/DEGRADED and otherwise treated `tradeDate == today` as fresh; WAITING not handled | `lib/freshness.ts` state mapping: HEALTHY + data HEALTHY → 数据已就绪; WAITING/WAITING_FOR_DATA/WAITING_FOR_PROVIDER → 等待数据发布; DEGRADED/PARTIAL/STALE → 部分降级; FAILED → 数据异常; BLOCKED → 数据阻塞; UNKNOWN → 状态未知. Never infers fresh from missing state/date equality | 10-case Vitest freshness mapping test; E2E DEMO shows 等待数据发布; live production `/` and `/health` topbar show 等待数据发布 (not 数据已就绪) |
+| Topbar latest date 2026-12-30 during partial stock update (index still 12-29) | `base_envelope.latest_trading_day` used `latest_stock_date` | `WorkspaceContext.latest_complete_trading_day()` = min(stock, index); used by base envelope, meta context (`as_of`), topbar, Health data card/metrics. Actual partial dates remain visible: Health stock card shows actual 2026-12-30, index 2026-12-29, data card shows complete 2026-12-29 + actual stock/index latest; readiness item stays WAITING | Unit partial-update test (index lags → latest_trading_day = min, stock/index actual retained); live Playwright: topbar 2026-12-29, data card 最新完整交易日 2026-12-29 / 股票日线最新 2026-12-30 / 指数日线最新 2026-12-29, stock actual 2026-12-30, index actual 2026-12-29 |
+| Timestamps naive/UTC display | `fmtDateTime` parsed naive strings as browser-local | `parseInstant` normalizes naive timestamps as UTC (`Z`), preserves explicit offsets; fmtDateTime/fmtTime convert to Asia/Shanghai | Vitest for `Z`, naive `T`, naive space, `+00:00`, `+08:00`, next-day rollover; live Playwright compares Health `generated_at` and topbar `data_updated_at` to CST values |
+
+Note: an external production data update job (`/tmp/p71_finish_stock_bars.py`) was running concurrently; this task made no production data writes and only read via the read-only web server. Its partial stock_bars update is exactly what exposed the complete-day inconsistency; live checks were performed while state was WAITING with stock_bars 2026-12-30 and index_bars 2026-12-29. `docs/screenshots/phase8/system-health.png` was refreshed from the fixed build.
+
 ## 2. Requirements self-audit
 
 | Requirement | Status | Evidence |

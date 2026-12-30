@@ -228,6 +228,30 @@ def make_workspace(tmp_path: Path) -> WebConfig:
             },
         },
     }), encoding="utf-8")
+    # Synthetic readiness report (TEST DATA) with full calendar validation for Health page tests.
+    rdir = artifacts / "paper" / "readiness"
+    rdir.mkdir(parents=True, exist_ok=True)
+    (rdir / "readiness_2026-11-30.json").write_text(json.dumps({
+        "schema": "quantlab.dataset_readiness.v1",
+        "expected_trading_date": "2026-11-30",
+        "assessed_at": "2026-11-30T09:05:00Z",
+        "overall_status": "PARTIAL",
+        "publication_cutoff_cst": "2026-11-30T21:00:00+08:00",
+        "data_version": "dv_test_2",
+        "note": "TEST_DATA readiness report",
+        "datasets": {
+            "stock_bars": {"dataset_name": "stock_bars", "readiness_status": "PARTIAL", "expected_trading_date": "2026-11-30", "latest_date": "2026-11-30", "coverage_ratio": 0.5, "expected_symbols": 2, "received_symbols": 1, "missing_symbols": ["600519"], "missing_symbols_count": 1, "suspended_symbols_count": 0, "delisted_symbols_count": 0, "duplicate_rows": 0, "invalid_rows": 0, "reason": "TEST_DATA partial stock bars"},
+            "index_bars": {"dataset_name": "index_bars", "readiness_status": "READY", "expected_trading_date": "2026-11-30", "latest_date": "2026-11-30", "coverage_ratio": 1.0, "expected_symbols": 4, "received_symbols": 4, "missing_symbols": [], "missing_symbols_count": 0, "suspended_symbols_count": 0, "delisted_symbols_count": 0, "duplicate_rows": 0, "invalid_rows": 0, "reason": None, "extra": {"required_symbols": ["000300", "000905", "000852", "932000"]}},
+            "corporate_actions": {"dataset_name": "corporate_actions", "readiness_status": "READY", "expected_trading_date": "2026-11-30", "latest_date": "2026-11-30", "coverage_ratio": 1.0, "expected_symbols": 0, "received_symbols": 0, "missing_symbols": [], "missing_symbols_count": 0, "reason": None},
+            "trade_calendar": {"dataset_name": "trade_calendar", "readiness_status": "READY", "expected_trading_date": "2026-11-30", "latest_date": "2027-12-31", "coverage_ratio": 1.0, "expected_symbols": 1, "received_symbols": 1, "missing_symbols": [], "missing_symbols_count": 0, "reason": "TEST_DATA calendar covers horizon"},
+        },
+        "calendar_validation": {
+            "ok": True, "n_dates": 5, "min_date": "2026-11-01", "max_date": "2027-12-31",
+            "last_trading_day_2026": "2026-12-31", "first_trading_day_2027": "2027-01-04",
+            "duplicate_dates": 0, "cross_year_continuous": True, "issues": [],
+            "holiday_gaps": [], "large_gaps": [], "note": "TEST_DATA calendar validation",
+        },
+    }), encoding="utf-8")
     (artifacts / "paper" / "reports").mkdir(parents=True, exist_ok=True)
     (artifacts / "paper" / "reports" / "scheduler_status.json").write_text(json.dumps({"config": {"label": "com.quantlab.paper.daily", "timezone": "Asia/Shanghai", "times": ["17:30"], "max_retries_per_day": 3, "mode": "forward"}, "launchd_plist_installed": False, "lock": {"exists": True, "locked": False, "last_holder": "{\"pid\": 123, \"acquired_at\": \"2026-12-29T14:00:00Z\", \"host\": \"x\"}"}, "next_retry_times_cst": ["17:30"]}), encoding="utf-8")
     return WebConfig(settings=Settings(data_dir=data_dir, artifacts_dir=artifacts), default_mode="FORWARD_PAPER", replay_window="60d", frontend_dir=tmp_path / "no_frontend")

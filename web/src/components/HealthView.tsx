@@ -45,8 +45,9 @@ export default function HealthView() {
             <Panel key={key} title={<>{labelFor[key] || key}</>} actions={<StatusBadge status={state} />}>
               {key === 'data' && (
                 <div className="grid grid-cols-2 gap-2.5">
-                  <KeyValue label={t('common.latestTradingDay')} mono>{a.latest_stock_date || DASH}</KeyValue>
-                  <KeyValue label={t('operations.indexBars')} mono>{a.latest_index_date || DASH}</KeyValue>
+                  <KeyValue label={t('health.latestCompleteTradingDay')} mono>{a.latest_trading_day || DASH}</KeyValue>
+                  <KeyValue label={t('health.stockLatest')} mono>{a.latest_stock_date || DASH}</KeyValue>
+                  <KeyValue label={t('health.indexLatest')} mono>{a.latest_index_date || DASH}</KeyValue>
                   <KeyValue label={t('common.dataVersion')} mono>{a.data_version || DASH}</KeyValue>
                   <KeyValue label={t('data.readiness')}>{a.readiness?.overall_status ? t(`status.${a.readiness.overall_status}`) : DASH}</KeyValue>
                   <KeyValue label={t('data.expectedDate')} mono>{a.readiness?.expected_trading_date || DASH}</KeyValue>
@@ -56,7 +57,10 @@ export default function HealthView() {
               {(key === 'stock_bars' || key === 'index_bars') && (
                 <div className="grid grid-cols-2 gap-2.5">
                   <KeyValue label={t('data.expectedDate')} mono>{a.expected_trading_date || DASH}</KeyValue>
-                  <KeyValue label={t('data.latestDate')} mono>{a.latest_date || DASH}</KeyValue>
+                  <KeyValue label={t('health.actualLatestDate')} mono>{a.actual_latest_date || a.latest_date || DASH}</KeyValue>
+                  {a.actual_latest_date && a.latest_date && a.actual_latest_date !== a.latest_date && (
+                    <KeyValue label={t('health.readinessLatestDate')} mono>{a.latest_date}</KeyValue>
+                  )}
                   <KeyValue label={t('data.expectedSymbols')}>{a.expected_symbols ?? DASH}</KeyValue>
                   <KeyValue label={t('data.receivedSymbols')}>{a.received_symbols ?? DASH}</KeyValue>
                   <KeyValue label={t('data.missingCount')}>{a.missing_symbols_count ?? DASH}</KeyValue>
@@ -72,14 +76,26 @@ export default function HealthView() {
                   <KeyValue label={t('data.reason')} className="col-span-2">{localizeReason(a.reason, lang) || DASH}</KeyValue>
                 </div>
               )}
-              {key === 'trade_calendar' && (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <KeyValue label={t('data.latestDate')} mono>{a.latest_date || DASH}</KeyValue>
-                  <KeyValue label={t('health.calendarOk')}>{String(a.calendar?.ok ?? DASH)}</KeyValue>
-                  <KeyValue label={t('health.tradingDates')}>{a.calendar?.n_dates ?? DASH}</KeyValue>
-                  <KeyValue label={t('health.maxDate')} mono>{a.calendar?.max_date || DASH}</KeyValue>
-                </div>
-              )}
+              {key === 'trade_calendar' && (() => {
+                const cal = a.calendar || {};
+                const issues: any[] = Array.isArray(cal.issues) ? cal.issues : [];
+                return (
+                  <div className="space-y-2">
+                    <div className="grid grid-cols-2 gap-2.5">
+                      <KeyValue label={t('health.calendarCoverageEnd')} mono>{cal.max_date || DASH}</KeyValue>
+                      <KeyValue label={t('health.calendarStart')} mono>{cal.min_date || DASH}</KeyValue>
+                      <KeyValue label={t('health.tradingDaysTotal')}>{cal.n_dates ?? DASH}</KeyValue>
+                      <KeyValue label={t('health.lastTradingDay2026')} mono>{cal.last_trading_day_2026 || DASH}</KeyValue>
+                      <KeyValue label={t('health.firstTradingDay2027')} mono>{cal.first_trading_day_2027 || DASH}</KeyValue>
+                      <KeyValue label={t('health.calendarValidation')}>
+                        {cal.ok === true ? <span className="text-ok">{t('health.calendarValid')}</span> : cal.ok === false ? <span className="text-danger">{t('health.calendarInvalid')}</span> : DASH}
+                      </KeyValue>
+                    </div>
+                    {issues.length > 0 && <div className="text-[11.5px] text-danger break-words">{t('health.calendarIssues')}: {issues.map((x: any) => typeof x === 'string' ? x : JSON.stringify(x)).join(' · ')}</div>}
+                    <div className="text-[11px] text-muted leading-4">{t('health.calendarHorizonNote', { max: cal.max_date || DASH })}</div>
+                  </div>
+                );
+              })()}
               {key === 'forward' && (
                 <div className="grid grid-cols-2 gap-2.5">
                   <KeyValue label={t('forward.truePredictions')}>{a.metrics?.true_predictions ?? DASH}</KeyValue>
@@ -132,8 +148,8 @@ export default function HealthView() {
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
         <Panel title={t('health.metrics')}>
           <div className="grid grid-cols-2 md:grid-cols-3 gap-2.5">
-            <KeyValue label={t('health.latestTradingDay')} mono>{metrics.latest_trading_day || DASH}</KeyValue>
-            <KeyValue label={t('data.latestDate')} mono>{metrics.latest_stock_date || DASH}</KeyValue>
+            <KeyValue label={t('health.latestCompleteTradingDay')} mono>{metrics.latest_trading_day || DASH}</KeyValue>
+            <KeyValue label={t('health.stockLatest')} mono>{metrics.latest_stock_date || DASH}</KeyValue>
             <KeyValue label={t('data.missingCount')}>{metrics.missing_count ?? DASH}</KeyValue>
             <KeyValue label={t('health.consecutiveSuccessDays')}>{metrics.consecutive_success_days ?? DASH}</KeyValue>
             <KeyValue label={t('health.consecutiveFailures')}>{metrics.consecutive_failures ?? DASH}</KeyValue>

@@ -271,3 +271,17 @@ test('settings convention preview keeps static colours and pending risk/attribut
   await expect(red).toHaveClass(/text-\[#b91c1c\]/);
   await expect(green).toHaveClass(/text-\[#15803d\]/);
 });
+
+test('health calendar card and waiting freshness in DEMO', async ({ page }) => {
+  await page.goto('/?mode=DEMO');
+  await expect(page.locator('h1')).toHaveText('总览');
+  await expect(page.getByText('等待数据发布').first()).toBeVisible();
+  await page.goto('/health?mode=DEMO');
+  await expect(page.locator('h1')).toHaveText('系统健康');
+  for (const label of ['日历覆盖至', '日历起始', '交易日总数', '2026 最后交易日', '2027 首个交易日', '日历校验']) {
+    await expect(page.getByText(label, { exact: true }).first()).toBeVisible();
+  }
+  await expect(page.getByText('日历校验').first()).toBeVisible();
+  await expect(page.getByText('正常').first()).toBeVisible();
+  await expect(page.getByText('等待数据发布').first()).toBeVisible();
+});

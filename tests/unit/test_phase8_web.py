@@ -801,3 +801,52 @@ def test_metadata_derived_ids_cannot_escape_artifact_directories(tmp_path: Path)
     nav = exp_svc._nav_series(ctx, "../escape")
     assert nav["available"] is False and "invalid run id" in nav["reason"]
     assert exp_svc._safe_backtest_dir(ctx, "ok_run") is not None
+
+
+def test_health_calendar_area_actual_dates_and_complete_trading_day(tmp_path: Path) -> None:
+    cfg = make_workspace(tmp_path)
+    c = client_for(cfg)
+    meta = c.get("/api/v1/meta/context", headers=MODE_H).json()
+    assert meta["latest_trading_day"] == "2026-11-30"
+    assert meta["latest_stock_date"] == "2026-11-30" and meta["latest_index_date"] == "2026-11-30"
+    health = c.get("/api/v1/health", headers=MODE_H).json()
+    areas = health["health_areas"]
+    cal = areas["trade_calendar"]["calendar"]
+    assert cal["ok"] is True and cal["n_dates"] == 5
+    assert cal["min_date"] == "2026-11-01" and cal["max_date"] == "2027-12-31"
+    assert cal["last_trading_day_2026"] == "2026-12-31" and cal["first_trading_day_2027"] == "2027-01-04"
+    assert cal["issues"] == []
+    assert areas["data"]["latest_trading_day"] == "2026-11-30"
+    assert areas["data"]["latest_stock_date"] == "2026-11-30" and areas["data"]["latest_index_date"] == "2026-11-30"
+    assert areas["stock_bars"]["actual_latest_date"] == "2026-11-30"
+    assert areas["index_bars"]["actual_latest_date"] == "2026-11-30"
+    assert health["metrics"]["latest_trading_day"] == "2026-11-30"
+    assert health["metrics"]["latest_stock_date"] == "2026-11-30" and health["metrics"]["latest_index_date"] == "2026-11-30"
+    assert health["generated_at"].endswith("Z")
+
+
+def test_partial_update_latest_complete_day_does_not_jump_ahead(tmp_path: Path) -> None:
+    import sqlite3
+
+    cfg = make_workspace(tmp_path)
+    # Simulate partial update: stock_bars advanced to 2026-12-01? (fixture max 2026-11-30); make index lag to 2026-11-29.
+    con = sqlite3.connect(str(cfg.settings.data_dir / "meta.sqlite"))
+    con.execute("UPDATE dataset_files SET max_date='2026-11-29' WHERE dataset='index_bars'")
+    con.commit()
+    con.close()
+    c = client_for(cfg)
+    meta = c.get("/api/v1/meta/context", headers=MODE_H).json()
+    assert meta["latest_trading_day"] == "2026-11-29"  # min(stock, index)
+    assert meta["latest_stock_date"] == "2026-11-30" and meta["latest_index_date"] == "2026-11-29"
+    assert meta["as_of"] == "2026-11-29"
+    health = c.get("/api/v1/health", headers=MODE_H).json()
+    areas = health["health_areas"]
+    assert areas["data"]["latest_trading_day"] == "2026-11-29"
+    assert areas["data"]["latest_stock_date"] == "2026-11-30" and areas["data"]["latest_index_date"] == "2026-11-29"
+    assert areas["stock_bars"]["actual_latest_date"] == "2026-11-30"
+    assert areas["index_bars"]["actual_latest_date"] == "2026-11-29"
+    assert health["metrics"]["latest_trading_day"] == "2026-11-29"
+    assert health["metrics"]["latest_stock_date"] == "2026-11-30" and health["metrics"]["latest_index_date"] == "2026-11-29"
+    # readiness snapshot still reports its own expected date and calendar
+    assert areas["data"]["readiness"]["expected_trading_date"] == "2026-11-30"
+    assert areas["trade_calendar"]["calendar"]["max_date"] == "2027-12-31"

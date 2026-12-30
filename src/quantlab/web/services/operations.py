@@ -591,6 +591,13 @@ def health(ctx: Any, section: str = "all") -> dict[str, Any]:
 
     wh = ctx.cached("warehouse_meta", {}, lambda: read_warehouse_meta(ctx.mode_ctx.meta_db), ttl=20.0)
     readiness = _readiness_summary(ctx)
+    complete_td = None
+    if wh.get("latest_stock_date") and wh.get("latest_index_date"):
+        complete_td = min(str(wh["latest_stock_date"])[:10], str(wh["latest_index_date"])[:10])
+    base_metrics = dict(base.get("metrics") or {})
+    base_metrics["latest_trading_day"] = complete_td
+    base_metrics["latest_stock_date"] = wh.get("latest_stock_date")
+    base_metrics["latest_index_date"] = wh.get("latest_index_date")
     forward_s = None
     try:
         from quantlab.web.services import forward
@@ -606,14 +613,14 @@ def health(ctx: Any, section: str = "all") -> dict[str, Any]:
         "sections": base.get("sections", {}),
         "section_states": base.get("section_states", {}),
         "run_state": base.get("run_state"),
-        "metrics": base.get("metrics", {}),
+        "metrics": base_metrics,
         "code_version": base.get("code_version", {}),
         "health_areas": {
-            "data": {"state": (base.get("section_states") or {}).get("data"), "latest_stock_date": wh.get("latest_stock_date"), "latest_index_date": wh.get("latest_index_date"), "data_version": wh.get("data_version"), "readiness": readiness},
-            "stock_bars": {"state": (readiness.get("datasets") or {}).get("stock_bars", {}).get("readiness_status"), **{k: (readiness.get("datasets") or {}).get("stock_bars", {}).get(k) for k in ("expected_trading_date", "latest_date", "expected_symbols", "received_symbols", "missing_symbols_count", "reason")}},
-            "index_bars": {"state": (readiness.get("datasets") or {}).get("index_bars", {}).get("readiness_status"), **{k: (readiness.get("datasets") or {}).get("index_bars", {}).get(k) for k in ("expected_trading_date", "latest_date", "required_symbols", "received_symbols", "missing_symbols_count", "reason")}},
+            "data": {"state": (base.get("section_states") or {}).get("data"), "latest_trading_day": complete_td, "latest_stock_date": wh.get("latest_stock_date"), "latest_index_date": wh.get("latest_index_date"), "data_version": wh.get("data_version"), "readiness": readiness},
+            "stock_bars": {"state": (readiness.get("datasets") or {}).get("stock_bars", {}).get("readiness_status"), "actual_latest_date": wh.get("latest_stock_date"), **{k: (readiness.get("datasets") or {}).get("stock_bars", {}).get(k) for k in ("expected_trading_date", "latest_date", "expected_symbols", "received_symbols", "missing_symbols_count", "reason")}},
+            "index_bars": {"state": (readiness.get("datasets") or {}).get("index_bars", {}).get("readiness_status"), "actual_latest_date": wh.get("latest_index_date"), **{k: (readiness.get("datasets") or {}).get("index_bars", {}).get(k) for k in ("expected_trading_date", "latest_date", "required_symbols", "received_symbols", "missing_symbols_count", "reason")}},
             "corporate_actions": {"state": (readiness.get("datasets") or {}).get("corporate_actions", {}).get("readiness_status"), **(readiness.get("datasets") or {}).get("corporate_actions", {})},
-            "trade_calendar": {"state": (readiness.get("datasets") or {}).get("trade_calendar", {}).get("readiness_status"), **(readiness.get("datasets") or {}).get("trade_calendar", {})},
+            "trade_calendar": {"state": (readiness.get("datasets") or {}).get("trade_calendar", {}).get("readiness_status"), **(readiness.get("datasets") or {}).get("trade_calendar", {}), "calendar": readiness.get("calendar")},
             "forward": {"state": (base.get("section_states") or {}).get("forward"), "metrics": forward_s},
             "paper": {"state": (base.get("section_states") or {}).get("paper"), "summary": (base.get("sections", {}).get("paper") or {}).get("summary")},
             "account_reconciliation": {"state": (base.get("section_states") or {}).get("account"), "summary": (base.get("sections", {}).get("account") or {}).get("summary")},
