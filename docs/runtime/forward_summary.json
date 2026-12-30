@@ -1,0 +1,35 @@
+{
+  "available": true,
+  "by_provenance": {
+    "BACKFILLED": 9,
+    "TRUE_PROSPECTIVE": 9
+  },
+  "by_strategy": {
+    "csi500_index": 2,
+    "ivol_proxy_top30": 2,
+    "low_amount_top30": 2,
+    "low_volatility_top30": 2,
+    "max_lottery_low_top30": 2,
+    "min_float_market_cap_top30": 2,
+    "random_top30_seed20260101": 2,
+    "reversal20_negative_control": 2,
+    "theoretical_ew_market": 2
+  },
+  "earliest_target_date": "2026-12-29",
+  "generated_at": "2026-12-30T01:55:03.529290Z",
+  "latest_signal_date": "2026-12-29",
+  "latest_target_date": "2026-12-30",
+  "layer": "FORWARD_PAPER",
+  "n_backfilled": 9,
+  "n_evaluations": 9,
+  "n_observations": 18,
+  "n_true_prospective": 9,
+  "note": "historical replay / paper labels are never presented as true forward evidence",
+  "pending_lifecycle": 9,
+  "prediction_latency_s": null,
+  "proof_grade_counts": {
+    "LEGACY_V1": 9,
+    "LEGACY_V2": 9
+  },
+  "schema": "quantlab.runtime_forward_summary.v1"
+}

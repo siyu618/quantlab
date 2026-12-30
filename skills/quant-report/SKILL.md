@@ -151,3 +151,6 @@ uv run quantlab research overview --id <research_id> --json
   scroll instead of overflowing, Chinese text displays; check the report footer
   disclaimer and data version/research id.
 - Never hand-edit report numbers; regenerate from artifacts.
+
+### Phase 7.1 additions
+- `uv run quantlab runtime export --out-dir docs/runtime`, then `runtime verify --dir docs/runtime`; sanitized allowlist, 22 summary items, dedicated preview PNG; never include holdings/tickers/weights/raw bars/secrets/paths/SQLite.

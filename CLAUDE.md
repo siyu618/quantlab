@@ -382,3 +382,36 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
   labelled and never counted as forward evidence.
 * Skills: `quant-daily-run`, `quant-paper-trading`, `quant-forward-observation`, `quant-account-analysis`,
   `quant-risk-monitor`, `quant-daily-report`, `quant-trading-diagnosis`.
+
+## Phase 7.1 (reliable daily operations, execution parity & observability) quick reference
+
+* Docs: `docs/PHASE7_1_DESIGN.md`, `PHASE7_1_PROGRESS.md`, `PHASE7_1_RESULTS.md`, `PHASE7_1_REVIEW.md`,
+  `EXECUTION_PARITY.md`, `DATA_READINESS.md`, `PREDICTION_PUBLISHER.md`, `DAILY_AUTOMATION.md`,
+  `SYSTEM_OBSERVABILITY.md`, `BACKUP_RECOVERY.md`, `RUNTIME_EXPORT.md`, `WEB_API_READINESS.md`,
+  `docs/runtime/latest.{md,json}`, `daily/`, `forward_summary.json`, `account_summary.json`,
+  `health_summary.json`, `dashboard_preview.png`, `screenshots/dashboard_overview_1440.png`.
+* Code: `src/quantlab/operations/` (`readiness`, `automation`, `reference`, `parity`, `publisher`,
+  `logs`, `health`, `runtime_export`, `backup`, `webapi`, `simdata`, `scheduler_sim`); extensions to
+  `paper/{pipeline,signals,track_a,protocol,scheduler,dashboard,oms}`.
+* Commands: `quantlab daily run --date auto [--dry-run] [--no-update]`, `daily doctor|resume|status|history`;
+  `data readiness [--write]`, `data calendar-check`; `parity run --experiment A|B|C|compare|explain|report`;
+  `prediction audit|list|verify|lineage`; `scheduler status|doctor|gate|simulate|install --dry-run|uninstall --dry-run`;
+  `health [all|data|forward|paper|scheduler|account]`; `logs list|show|errors`; `trace show`;
+  `runtime export|verify|summary|diff`; `backup create|list|verify|restore --dry-run|status`.
+* Readiness is per-trading-day/dataset (`READY/PARTIAL/STALE/WAITING_FOR_PROVIDER/DEGRADED/BLOCKED`),
+  required indices 000300/000905/000852/932000; incremental update retries/backoff/partial resume/audit.
+* Parity compares L1..L10 (raw data → universe → factor → ranking → targets → orders → fills → fees →
+  cash/positions → NAV) with an independent reference implementation; OMS releases buy reservations
+  before sequential execution and sorts `(SELL first, symbol, order_id)` (before/after parity fix).
+* Prediction publisher grades: `LEGACY_V1`, `LEGACY_V2`, `PERSISTENCE_CONFIRMED_V3`, `UNVERIFIED`,
+  `INVALID`; bare `frozen_at` is not prospective proof; the original 9 stay `LEGACY_V2`.
+* Track A freezes full eligible cross-sections for full-market Rank IC/decay/quantiles/stability; protocol
+  frequencies daily/weekly/biweekly/monthly/every_n_trading_days/custom; Track A never forces Track B rebalance.
+* Scheduler uses explicit Shanghai→host conversion, stable deployment path, rollback commit, clean-env
+  checks and safe same-day skip; 13-step isolated simulation passes; no timer installed.
+* Structured JSON logs `artifacts/logs/operations.jsonl` with `trace_id`; health states/metrics;
+  reserved metrics exporter interface (no Prometheus/Grafana/ES).
+* Runtime export is field-allowlisted and verified (no holdings/tickers/weights/raw bars/secrets/paths/SQLite);
+  layers FORWARD_PAPER/HISTORICAL_REPLAY/SYNTHETIC_TEST are explicit. Backups use SQLite online snapshots,
+  manifest hashes and isolated restore drills; historical backups are never deleted.
+* Production 2026-12-30 real data/fills/returns remain PENDING; historical studies remain EXPLORATORY.

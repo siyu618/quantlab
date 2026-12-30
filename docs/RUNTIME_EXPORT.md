@@ -1,0 +1,69 @@
+# Sanitized Runtime Export (7.1.6)
+
+Module: `src/quantlab/operations/runtime_export.py`. CLI:
+
+```bash
+uv run quantlab runtime export --out-dir docs/runtime [--layer FORWARD_PAPER|HISTORICAL_REPLAY|SYNTHETIC_TEST] [--json]
+uv run quantlab runtime verify --dir docs/runtime [--json]
+uv run quantlab runtime summary --dir docs/runtime [--json]
+uv run quantlab runtime diff --left DIR_OR_JSON --right DIR_OR_JSON [--json]
+```
+
+Sources are opened read-only (SQLite `mode=ro`; DataStore constructed without `init()`).
+The production export in this repo (`docs/runtime/`) was generated read-only with:
+
+```bash
+uv run quantlab --data-dir /Users/zhiyutian/quantlab/data \
+  --artifacts-dir /Users/zhiyutian/quantlab/artifacts \
+  runtime export --out-dir docs/runtime --json
+```
+
+## Outputs
+
+* `docs/runtime/latest.json`, `latest.md`
+* `docs/runtime/daily/YYYY-MM-DD.json`, `.md`
+* `docs/runtime/forward_summary.json`
+* `docs/runtime/account_summary.json`
+* `docs/runtime/health_summary.json`
+* `docs/runtime/dashboard_preview.png` — dedicated sanitized PIL preview of aggregate KPIs and
+  normalized account NAV bars (not a screenshot of a holdings page)
+* `docs/runtime/screenshots/dashboard_overview_1440.png` — headless-Chrome screenshot of the
+  sanitized dashboard overview (`scripts/browser_check_dashboard.py`; holdings/trades/orders
+  stripped before rendering)
+
+## 22 required summary items
+
+`schema_version, layer, data_version, latest_trading_day, latest_stock_date,
+latest_index_date, data_readiness, daily_run_status, daily_run_last_success,
+paper_account_count, paper_benchmark_account_count, paper_aggregate_nav,
+paper_account_status_counts, forward_observations_total, forward_true_prospective,
+forward_backfilled, forward_evaluations, forward_pending_lifecycle, scheduler_gate,
+backup_latest, health_overall, reconciliation_anomalies`.
+
+## Allowlist & sanitization
+
+Only explicit aggregate/normalized fields are written. Prohibited and automatically scanned:
+
+* individual holdings, quantities, symbols/tickers (including six-digit A-share code pattern);
+* unpublished prediction tickers, target weights/symbols/scores;
+* raw bars (`open/high/low/close/volume/amount` JSON keys);
+* account secrets, API keys, tokens, cookies, authorization/bearer strings, env assignments;
+* absolute local paths (`/Users`, `/home`, `/private`, `/var`, `/tmp`, ...), usernames, emails;
+* SQLite database files/names.
+
+`verify` scans JSON string values/keys, markdown and printable PNG chunks, enforces required
+files, exactly 22 items, allowed top-level keys, label validity and size limits (per file
+350 KB, total 700 KB).
+
+Layer labelling: `FORWARD_PAPER`, `HISTORICAL_REPLAY` (note: "never true prospective forward
+evidence"), `SYNTHETIC_TEST`; replay/synthetic sources are inferred from run/prediction modes,
+replay paths and synthetic data source markers; attempting to relabel a replay/synthetic
+source as `FORWARD_PAPER` raises an error. Historical replay is never presented as forward.
+
+Production export observed (read-only, 2026-12-30): layer `FORWARD_PAPER`, data version
+`dv_e724ee24c92f`, trading_day `2026-12-30`, 7 paper + 2 benchmark accounts, 9
+TRUE_PROSPECTIVE / 9 BACKFILLED observations, 9 legacy evaluations, 9 pending lifecycle,
+daily run `WAITING_FOR_DATA`, latest stock/index 2026-12-29, backup
+`phase7_1_pre_20261229T232731Z`; verify ok with 0 banned hits, total 57,974 bytes.
+
+Tests: `tests/unit/test_phase7_1_runtime_export.py` (4 tests).

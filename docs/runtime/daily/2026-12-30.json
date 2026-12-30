@@ -1,0 +1,146 @@
+{
+  "account_aggregate": {
+    "latest_run": {
+      "status": "WAITING_FOR_DATA"
+    },
+    "paper_max_nav": 1.0,
+    "paper_mean_cumulative_return": 0.0,
+    "paper_mean_nav": 1.0,
+    "paper_min_nav": 1.0,
+    "risk_alerts_total": 0
+  },
+  "daily_date": "2026-12-30",
+  "data_version": "dv_e724ee24c92f",
+  "forward_headline": {
+    "available": true,
+    "by_provenance": {
+      "BACKFILLED": 9,
+      "TRUE_PROSPECTIVE": 9
+    },
+    "latest_signal_date": "2026-12-29",
+    "n_backfilled": 9,
+    "n_evaluations": 9,
+    "n_observations": 18,
+    "n_true_prospective": 9,
+    "pending_lifecycle": 9,
+    "prediction_latency_s": null,
+    "proof_grade_counts": {
+      "LEGACY_V1": 9,
+      "LEGACY_V2": 9
+    }
+  },
+  "generated_at": "2026-12-30T01:55:03.702450Z",
+  "health_headline": {
+    "code_version": {
+      "code_version": "0.1.0+a1c9568249e9",
+      "git_commit": "a1c9568249e97de3d5000af065e847fb6192e267",
+      "package_version": "0.1.0"
+    },
+    "overall_state": "WAITING",
+    "states": {
+      "account": "WAITING",
+      "data": "WAITING",
+      "forward": "HEALTHY",
+      "paper": "WAITING",
+      "scheduler": "WAITING"
+    }
+  },
+  "items": {
+    "backup_latest": {
+      "value": {
+        "mtime": "2026-12-29T23:27:31.974394Z",
+        "name": "phase7_1_pre_20261229T232731Z"
+      }
+    },
+    "daily_run_last_success": {
+      "value": "2026-12-29"
+    },
+    "daily_run_status": {
+      "trading_date": "2026-12-30",
+      "value": "WAITING_FOR_DATA"
+    },
+    "data_readiness": {
+      "value": "WAITING_FOR_PROVIDER"
+    },
+    "data_version": {
+      "value": "dv_e724ee24c92f"
+    },
+    "forward_backfilled": {
+      "value": 9
+    },
+    "forward_evaluations": {
+      "value": 9
+    },
+    "forward_observations_total": {
+      "value": 18
+    },
+    "forward_pending_lifecycle": {
+      "value": 9
+    },
+    "forward_true_prospective": {
+      "value": 9
+    },
+    "health_overall": {
+      "value": "WAITING"
+    },
+    "latest_index_date": {
+      "value": "2026-12-29"
+    },
+    "latest_stock_date": {
+      "value": "2026-12-29"
+    },
+    "latest_trading_day": {
+      "value": null
+    },
+    "layer": {
+      "value": "FORWARD_PAPER"
+    },
+    "paper_account_count": {
+      "value": 7
+    },
+    "paper_account_status_counts": {
+      "value": {
+        "PENDING_START": 9
+      }
+    },
+    "paper_aggregate_nav": {
+      "value": {
+        "max_nav": 1.0,
+        "mean_cumulative_return": 0.0,
+        "mean_nav": 1.0,
+        "min_nav": 1.0
+      }
+    },
+    "paper_benchmark_account_count": {
+      "value": 2
+    },
+    "reconciliation_anomalies": {
+      "value": 0
+    },
+    "scheduler_gate": {
+      "state": "WAITING",
+      "value": "SKIP_BEFORE_CLOSE"
+    },
+    "schema_version": {
+      "value": "quantlab.runtime_export.v1"
+    }
+  },
+  "layer": "FORWARD_PAPER",
+  "layer_evidence": {
+    "prediction_modes": [
+      "FORWARD_PAPER_IMPORTED_READONLY"
+    ],
+    "run_modes": [
+      "FORWARD_PAPER"
+    ]
+  },
+  "layer_note": "real local paper-trading simulation state (not a broker, no real money)",
+  "n_summary_items": 22,
+  "note": "field-allowlist export; no holdings, prediction tickers, target weights, raw bars, secrets, env vars, absolute paths or local database files",
+  "scheduler_headline": {
+    "gate_action": "SKIP_BEFORE_CLOSE",
+    "state": "WAITING"
+  },
+  "schema": "quantlab.runtime_export.v1",
+  "trading_day": "2026-12-30"
+}

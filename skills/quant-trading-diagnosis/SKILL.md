@@ -17,3 +17,7 @@ uv run quantlab scheduler status --json
 uv run quantlab scheduler log --lines 100
 ```
 Order reject reasons: insufficient_cash, insufficient_position, t_plus_one, suspended, limit_up, limit_down, missing_bar, delisted, lot_size, liquidity, reconciliation_blocked, expired. Missing bar vs suspension/delisting distinguished; stale prices flagged STALE_PRICE with age, positions never silently dropped. Reconciliation blocks further settlement with diagnostics. Waiting states (WAITING_FOR_DATA/ENTRY/EXIT, PARTIALLY_EVALUATED) resume by re-running same date/run id. Never edit production forward records to "fix" states.
+
+### Phase 7.1 additions
+- Triage with `quantlab health all|data|forward|paper|scheduler|account --json`, `quantlab logs errors`, `quantlab trace show --trace-id ID`, `quantlab daily doctor`, `quantlab daily status`.
+- Failure taxonomy: retryable vs non-retryable update errors, WAITING_FOR_DATA vs WAITING_FOR_MARKET_CLOSE, lock contention/duplicate skip, reconciliation-blocked accounts.

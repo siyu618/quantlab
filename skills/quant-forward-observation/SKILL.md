@@ -17,3 +17,7 @@ uv run quantlab forward digest --json
 Protocol v3 publishing: compute → immutable payload (`started_at`, `computed_at`, `payload_created_at`, `persistence_started_at`, `source_data_available_at`, `target_execution_time`) → atomic write + fsync → DB commit (provisional INCONCLUSIVE) → fresh-connection + file hash verify → real-clock `persistence_confirmed_at` → immutable confirmation record. TRUE_PROSPECTIVE only if `source_data_available_at <= computed_at <= persistence_confirmed_at < target_execution_time`; crossing open → BACKFILLED; crash/unconfirmed → INCONCLUSIVE (never backfilled). Legacy v1/v2 preserved with original hashes/classes; never upgraded.
 Evaluation lifecycle: PENDING/WAITING_FOR_ENTRY/WAITING_FOR_EXIT/WAITING_FOR_DATA/PARTIALLY_EVALUATED/EVALUATED/BLOCKED/FAILED; only validated EVALUATED counts; attempts append-only; legacy INSUFFICIENT_DATA re-evaluable; v2 evaluation records unfilled cash/frozen positions/uncertainty range never silently renormalises.
 State as of 2026-12-29: 9 TRUE_PROSPECTIVE records (signal 2026-12-29, target 2026-12-30 09:30 CST), 9 BACKFILLED legacy, 0 completed return evaluations (PENDING future: earliest legal evaluation 2026-12-31 after data update).
+
+### Phase 7.1 additions
+- Unified publisher: `quantlab prediction audit|list|verify|lineage`; grades LEGACY_V1/LEGACY_V2/PERSISTENCE_CONFIRMED_V3/UNVERIFIED/INVALID; original 9 stay LEGACY_V2; no retroactive upgrade; failed confirmation stays unverified.
+- Forward summary in sanitized runtime export `docs/runtime/forward_summary.json`.

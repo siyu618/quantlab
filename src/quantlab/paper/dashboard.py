@@ -156,11 +156,125 @@ def build_dashboard_data(paper_store: PaperStore, store: Any, *, mode: str = "FO
         industry_allocation = ind
     except Exception:  # noqa: BLE001
         industry_allocation = {}
+    # ---- Phase 7.1 overview / operations panels (read-only summaries; no holdings in overview)
+    steps_map = {int(s["step_no"]): s for s in steps}
+    expected_day = today or latest.get("stock_bars")
+    readiness_status = None
+    missing_count = None
+    data_readiness_detail = {}
+    try:
+        from quantlab.operations.readiness import assess_readiness
+
+        if expected_day:
+            rd = assess_readiness(store, parse_day(expected_day) or dt.date.fromisoformat(str(expected_day)[:10]))
+            readiness_status = rd.get("overall_status")
+            data_readiness_detail = {k: v.get("readiness_status") for k, v in rd.get("datasets", {}).items()}
+            missing_count = sum(len(v.get("missing_symbols") or []) for v in rd.get("datasets", {}).values())
+    except Exception:  # noqa: BLE001
+        pass
+    next_pred_rows = paper_store.fetchall("SELECT target_execution_date, COUNT(*) c FROM paper_predictions WHERE target_execution_date>? GROUP BY 1 ORDER BY 1 ASC LIMIT 1", ((today or "0000-01-01"),))
+    if not next_pred_rows:
+        next_pred_rows = paper_store.fetchall("SELECT target_execution_date, COUNT(*) c FROM paper_predictions WHERE target_execution_date>=? GROUP BY 1 ORDER BY 1 DESC LIMIT 1", ((today or "0000-01-01"),))
+    next_pred_date = str(next_pred_rows[0]["target_execution_date"])[:10] if next_pred_rows else None
+    next_pred_count = int(next_pred_rows[0]["c"]) if next_pred_rows else 0
+    manifest_path = (paper_store.path.parent / "freeze" / mode / f"{next_pred_date}.json") if next_pred_date else None
+    manifest_written = bool(manifest_path and manifest_path.exists())
+    waiting_steps = [{"step_no": s["step_no"], "step_name": s["step_name"], "status": s["status"], "reason": s.get("reason")} for s in steps if str(s["status"]).startswith("WAITING")]
+    blocked_accs = [a["account_id"] for a in accounts if a["status"] == "RECONCILIATION_BLOCKED"]
+    pending_accs = [a["account_id"] for a in accounts if a["status"] == "PENDING_START"]
+    critical_alerts = [a for a in alerts_all if str(a.get("severity") or "").upper() == "CRITICAL"]
+    recon_failures = len(blocked_accs) + (1 if steps_map.get(11, {}).get("status") in ("COMPLETED_WITH_ERRORS", "FAILED") else 0)
+    run_status = latest_run[0]["status"] if latest_run else None
+    if blocked_accs or steps_map.get(11, {}).get("status") == "COMPLETED_WITH_ERRORS":
+        overall_state = "BLOCKED"
+    elif run_status == "FAILED":
+        overall_state = "FAILED"
+    elif (run_status and str(run_status).startswith("WAITING")) or (readiness_status in ("WAITING_FOR_PROVIDER",)):
+        overall_state = "WAITING"
+    elif run_status in ("COMPLETED_WITH_WARNINGS", "COMPLETED_WITH_ERRORS") or readiness_status in ("PARTIAL", "DEGRADED", "STALE") or critical_alerts:
+        overall_state = "DEGRADED"
+    elif run_status in ("COMPLETED", "NO_TRADING_DAY"):
+        overall_state = "HEALTHY"
+    else:
+        overall_state = "WAITING"
+    overview = {
+        "data_classification": mode,
+        "today_normal": {"status": overall_state, "ok": overall_state == "HEALTHY", "detail": f"latest run {run_status or 'none'} · data readiness {readiness_status or 'unknown'}"},
+        "data_up_to": {"stock_bars_latest": latest.get("stock_bars"), "index_bars_latest": latest.get("index_bars"), "calendar_latest": latest.get("trade_calendar"), "latest_trading_day": today, "readiness_status": readiness_status, "missing_count": missing_count, "datasets": data_readiness_detail},
+        "trading_settlement_done": {"execution_step": steps_map.get(7, {}).get("status"), "settlement_step": steps_map.get(9, {}).get("status"), "reconciliation_step": steps_map.get(11, {}).get("status"), "done": (steps_map.get(7, {}).get("status") == "COMPLETED" and steps_map.get(9, {}).get("status") == "COMPLETED")},
+        "next_predictions_generated": {"next_target_date": next_pred_date, "n_predictions": next_pred_count, "manifest_written": manifest_written},
+        "waiting_tasks": {"n_waiting_steps": len(waiting_steps), "waiting_steps": waiting_steps, "pending_accounts": pending_accs, "latest_run_status": run_status},
+        "critical_alerts": {"n_critical": len(critical_alerts), "n_total": len(alerts_all), "critical": [{"account_id": a.get("account_id"), "rule_id": a.get("rule_id"), "severity": a.get("severity"), "message": a.get("message")} for a in critical_alerts[:10]]},
+        "reconciliation_failures": {"n_failed": recon_failures, "blocked_accounts": blocked_accs, "reconciliation_step_status": steps_map.get(11, {}).get("status")},
+    }
+    scheduler_info: dict[str, Any] = {"available": False}
+    try:
+        from quantlab.paper.scheduler import (
+            lock_status,
+            plist_install_path,
+            read_heartbeat,
+            read_log_tail,
+        )
+
+        scheduler_info = {
+            "available": True, "lock": lock_status(store), "heartbeat": read_heartbeat(store),
+            "plist_installed": plist_install_path().exists(), "times_cst": ["16:30", "17:00", "17:30", "18:00", "19:00", "20:00"],
+            "updated_here": bool(read_log_tail(store, lines=3)), "note": "read-only status; no timer installed by dashboard",
+        }
+    except Exception as exc:  # noqa: BLE001
+        scheduler_info = {"available": False, "error": type(exc).__name__}
+    backup_info: dict[str, Any] = {"available": False}
+    bdir_root = Path(store.settings.artifacts_dir) / "backups"
+    if bdir_root.exists():
+        bdirs = [p for p in bdir_root.iterdir() if p.is_dir()]
+        if bdirs:
+            latest_b = max(bdirs, key=lambda p: p.stat().st_mtime)
+            bm = latest_b / "manifest.json"
+            backup_info = {"available": True, "latest_backup_id": latest_b.name, "has_manifest": bm.exists(), "mtime": iso_ts(dt.datetime.fromtimestamp(latest_b.stat().st_mtime, tz=dt.UTC))}
+            if bm.exists():
+                try:
+                    mf = json.loads(bm.read_text(encoding="utf-8"))
+                    backup_info.update({"created_at": mf.get("created_at"), "verified": (mf.get("verification") or {}).get("ok"), "n_files": len(mf.get("files", []))})
+                except Exception:  # noqa: BLE001
+                    pass
+    parity_info: dict[str, Any] = {"available": False, "status": "NOT_RUN"}
+    proot = Path(store.settings.artifacts_dir) / "parity"
+    if proot.exists():
+        results = sorted(proot.rglob("parity_result.json"), key=lambda p: p.stat().st_mtime, reverse=True)
+        if results:
+            try:
+                pr = json.loads(results[0].read_text(encoding="utf-8"))
+                parity_info = {"available": True, "status": "IDENTICAL" if pr.get("overall_identical") else "DIVERGENT", "overall_identical": pr.get("overall_identical"), "first_divergence_date": pr.get("first_divergence_date"), "first_divergence_stage": pr.get("first_divergence_stage"), "dates_compared": pr.get("dates_compared"), "parity_ratio": pr.get("parity_ratio")}
+            except Exception:  # noqa: BLE001
+                pass
+    broker_execution = {
+        "broker_model_note": "LOCAL SIMULATION ONLY — no broker, no real orders, no real money",
+        "n_orders_today": len(day_orders), "n_filled_today": sum(1 for o in day_orders if o["status"] == "FILLED"),
+        "n_rejected_today": sum(1 for o in day_orders if o["status"] == "REJECTED"),
+        "n_deferred_today": sum(1 for o in day_orders if o["status"] == "DEFERRED"),
+        "n_trades_today": sum(len(a["today_trades"]) for a in acc_list),
+        "fees_today_cny": round(sum(t["commission"] + t["stamp_duty"] + t["transfer_fee"] for a in acc_list for t in a["today_trades"]), 2),
+        "slippage_today_cny": round(sum(t["slippage"] for a in acc_list for t in a["today_trades"]), 2),
+    }
+    reconciliation = {
+        "status_counts": {s: sum(1 for a in accounts if a["status"] == s) for s in sorted({a["status"] for a in accounts})},
+        "blocked_accounts": blocked_accs, "pending_accounts": pending_accs,
+        "step_status": steps_map.get(11, {}).get("status"), "n_failures": recon_failures,
+    }
     return {
         "schema": "quantlab.paper_dashboard_data.v1",
         "generated_at": iso_ts(),
         "mode": mode,
         "demo_tag": mode == "HISTORICAL_REPLAY",
+        "overview": overview,
+        "data_freshness": {"stock_bars_latest": latest.get("stock_bars"), "index_bars_latest": latest.get("index_bars"), "calendar_latest": latest.get("trade_calendar"), "latest_trading_day": today, "readiness_status": readiness_status, "missing_count": missing_count, "datasets": data_readiness_detail},
+        "pipeline_timeline": [{"step_no": s["step_no"], "step_name": s["step_name"], "status": s["status"], "reason": s.get("reason"), "elapsed_s": s.get("elapsed_s") if "elapsed_s" in s else None} for s in steps],
+        "forward_timeline": forward.get("by_date", []),
+        "broker_execution": broker_execution,
+        "reconciliation": reconciliation,
+        "scheduler": scheduler_info,
+        "backup": backup_info,
+        "execution_parity": parity_info,
         "latest_trading_date": today,
         "latest_quote_date": latest.get("stock_bars"),
         "latest_index_date": latest.get("index_bars"),
@@ -255,6 +369,11 @@ td.wrap {{ white-space:normal; min-width:120px; }}
 .alert-list {{ max-height:220px; overflow:auto; }}
 .alert-item {{ border-left:3px solid var(--warn); background:#fffbeb; padding:7px 10px; border-radius:6px; margin-bottom:6px; font-size:12px; }}
 .alert-item.CRITICAL {{ border-left-color:var(--down); background:#fef2f2; }}
+.overview-grid {{ display:grid; grid-template-columns:repeat(7, minmax(0,1fr)); gap:10px; }}
+.ov-card {{ border:1px solid var(--line); border-radius:10px; padding:10px 12px; background:#f8fafc; min-width:0; }}
+.ov-card .q {{ font-size:11px; color:var(--muted); text-transform:uppercase; letter-spacing:.3px; }}
+.ov-card .a {{ font-size:13px; font-weight:700; margin-top:4px; }}
+.ov-card .d {{ font-size:11px; color:var(--muted); margin-top:3px; word-break:break-word; }}
 .tabs {{ display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }}
 .tab {{ border:1px solid var(--line); background:#fff; border-radius:8px; padding:4px 10px; cursor:pointer; font-size:12px; }}
 .tab.active {{ background:var(--brand); color:#fff; border-color:var(--brand); }}
@@ -282,6 +401,25 @@ select {{ border:1px solid var(--line); border-radius:8px; padding:5px 8px; back
     <p class="small">No fabricated returns are ever used to fill the formal dashboard.</p>
   </div>
   <div id="content">
+    <div class="panel" id="overviewPanel">
+      <h2>Daily Overview <span class="tag">first screen: is today normal?</span></h2>
+      <div class="overview-grid" id="overviewGrid"></div>
+    </div>
+    <div class="row3">
+      <div class="panel"><h2>Pipeline Timeline <span class="tag">latest daily run</span></h2><div id="pipelineTimeline" class="small"></div></div>
+      <div class="panel"><h2>Data Freshness</h2><div id="dataFreshness" class="small"></div></div>
+      <div class="panel"><h2>Forward Observation Timeline <span class="tag">TRUE_PROSPECTIVE vs BACKFILLED</span></h2><div id="forwardTimeline" class="small"></div></div>
+    </div>
+    <div class="row3">
+      <div class="panel"><h2>Broker Execution <span class="tag">local simulation only</span></h2><div id="brokerExec" class="small"></div></div>
+      <div class="panel"><h2>Account Reconciliation</h2><div id="reconcilePanel" class="small"></div></div>
+      <div class="panel"><h2>Scheduler Status <span class="tag">read-only; no timer installed</span></h2><div id="schedulerPanel" class="small"></div></div>
+    </div>
+    <div class="row3">
+      <div class="panel"><h2>Backup Status</h2><div id="backupPanel" class="small"></div></div>
+      <div class="panel"><h2>Execution Parity <span class="tag">L1..L10</span></h2><div id="parityPanel" class="small"></div></div>
+      <div class="panel"><h2>Risk Alerts <span class="tag">critical first</span></h2><div id="overviewAlerts" class="alert-list"></div></div>
+    </div>
     <div class="grid-kpi" id="kpis"></div>
     <div class="panel">
       <h2>Strategy accounts <span class="tag">click a row for single-account detail</span></h2>
@@ -585,11 +723,49 @@ function renderDetail() {{
     `<div class="small" style="margin-top:4px"><b>Risk:</b> vol ${{a.risk.rolling_vol_20d_annualized===undefined||a.risk.rolling_vol_20d_annualized===null?'N/A ('+esc(a.risk.rolling_vol_status||'INSUFFICIENT_HISTORY')+')':fmt(a.risk.rolling_vol_20d_annualized,4)}} · gross ${{pct(a.risk.gross_exposure)}} · stale ${{pct(a.risk.stale_valuation_ratio)}}</div>`;
 }}
 
+function renderOverview() {{
+  const o = DATA.overview || {{}};
+  const tone = st => st === 'HEALTHY' ? 'ok' : (st === 'DEGRADED' ? 'warn' : (st === 'BLOCKED' || st === 'FAILED' ? 'bad' : 'muted'));
+  const cards = [
+    ['Today normal?', (o.today_normal||{{}}).status || 'UNKNOWN', (o.today_normal||{{}}).detail || '', tone((o.today_normal||{{}}).status)],
+    ['Data up to', (o.data_up_to||{{}}).stock_bars_latest || '—', 'index ' + ((o.data_up_to||{{}}).index_bars_latest || '—') + ' · readiness ' + ((o.data_up_to||{{}}).readiness_status || '—') + ' · missing ' + ((o.data_up_to||{{}}).missing_count===null||(o.data_up_to||{{}}).missing_count===undefined?'—':(o.data_up_to||{{}}).missing_count), 'muted'],
+    ['Trading & settlement', ((o.trading_settlement_done||{{}}).done ? 'DONE' : 'PENDING'), 'exec ' + ((o.trading_settlement_done||{{}}).execution_step || '—') + ' · settle ' + ((o.trading_settlement_done||{{}}).settlement_step || '—'), (o.trading_settlement_done||{{}}).done ? 'ok' : 'warn'],
+    ['Next predictions', String((o.next_predictions_generated||{{}}).n_predictions ?? 0), 'target ' + ((o.next_predictions_generated||{{}}).next_target_date || '—') + ' · manifest ' + ((o.next_predictions_generated||{{}}).manifest_written ? 'written' : 'missing'), (o.next_predictions_generated||{{}}).n_predictions ? 'ok' : 'muted'],
+    ['Waiting tasks', String((o.waiting_tasks||{{}}).n_waiting_steps ?? 0), 'pending accounts ' + (((o.waiting_tasks||{{}}).pending_accounts||[]).length), ((o.waiting_tasks||{{}}).n_waiting_steps ? 'warn' : 'ok')],
+    ['Critical alerts', String((o.critical_alerts||{{}}).n_critical ?? 0), 'total alerts ' + ((o.critical_alerts||{{}}).n_total ?? 0), ((o.critical_alerts||{{}}).n_critical ? 'bad' : 'ok')],
+    ['Reconciliation', String((o.reconciliation_failures||{{}}).n_failed ?? 0) + ' failures', 'step ' + ((o.reconciliation_failures||{{}}).reconciliation_step_status || '—'), ((o.reconciliation_failures||{{}}).n_failed ? 'bad' : 'ok')],
+  ];
+  el('overviewGrid').innerHTML = cards.map(c => `<div class="ov-card"><div class="q">${{esc(c[0])}}</div><div class="a"><span class="pill ${{c[3]}}">${{esc(c[1])}}</span></div><div class="d">${{esc(c[2])}}</div></div>`).join('');
+}}
+function renderOpsPanels() {{
+  const ov = DATA.overview || {{}};
+  const pt = DATA.pipeline_timeline || [];
+  el('pipelineTimeline').innerHTML = pt.length ? '<div class="table-wrap" style="max-height:220px"><table><thead><tr><th>#</th><th style="text-align:left">Step</th><th>Status</th><th>Seconds</th><th style="text-align:left">Reason</th></tr></thead><tbody>' + pt.map(s => `<tr><td>${{s.step_no}}</td><td style="text-align:left">${{esc(s.step_name)}}</td><td><span class="pill ${{s.status==='COMPLETED'?'ok':(String(s.status).includes('WAIT')||String(s.status).includes('WARN')?'warn':'muted')}}">${{esc(s.status)}}</span></td><td>${{s.elapsed_s===null||s.elapsed_s===undefined?'—':fmt(s.elapsed_s,2)}}</td><td class="wrap" style="text-align:left">${{esc(s.reason||'')}}</td></tr>`).join('') + '</tbody></table></div>' : '<div class="chart-empty" style="height:120px">No pipeline run yet</div>';
+  const df = DATA.data_freshness || {{}};
+  el('dataFreshness').innerHTML = `<div><b>stock_bars:</b> ${{esc(df.stock_bars_latest||'—')}}</div><div><b>index_bars:</b> ${{esc(df.index_bars_latest||'—')}}</div><div><b>calendar:</b> ${{esc(df.calendar_latest||'—')}}</div><div><b>expected trading day:</b> ${{esc(df.latest_trading_day||'—')}}</div><div><b>readiness:</b> ${{esc(df.readiness_status||'unknown')}} · missing ${{df.missing_count===null||df.missing_count===undefined?'—':df.missing_count}}</div><div class="small" style="margin-top:4px">Datasets: ${{esc(JSON.stringify(df.datasets||{{}}))}}</div>`;
+  const ft = DATA.forward_timeline || [];
+  el('forwardTimeline').innerHTML = ft.length ? '<div class="table-wrap" style="max-height:180px"><table><thead><tr><th>Signal date</th><th>TRUE_PROSPECTIVE</th><th>BACKFILLED</th><th>Other</th></tr></thead><tbody>' + ft.map(x => `<tr><td>${{esc(x.date)}}</td><td>${{x.true_prospective}}</td><td>${{x.backfilled}}</td><td>${{x.other}}</td></tr>`).join('') + '</tbody></table></div>' : '<div class="chart-empty" style="height:120px">No forward observations yet</div>';
+  const be = DATA.broker_execution || {{}};
+  el('brokerExec').innerHTML = `<div class="small" style="margin-bottom:4px">${{esc(be.broker_model_note||'')}}</div><div>Orders today: <b>${{be.n_orders_today ?? 0}}</b> · filled <b>${{be.n_filled_today ?? 0}}</b> · rejected <b>${{be.n_rejected_today ?? 0}}</b> · deferred <b>${{be.n_deferred_today ?? 0}}</b></div><div>Trades today: <b>${{be.n_trades_today ?? 0}}</b> · fees ${{fmt(be.fees_today_cny||0,2)}} · slippage ${{fmt(be.slippage_today_cny||0,2)}}</div>`;
+  const rc = DATA.reconciliation || {{}};
+  el('reconcilePanel').innerHTML = `<div>Step status: <b>${{esc(rc.step_status||'—')}}</b> · failures <b>${{rc.n_failures ?? 0}}</b></div><div>Accounts: ${{esc(JSON.stringify(rc.status_counts||{{}}))}}</div><div>Blocked: ${{esc((rc.blocked_accounts||[]).join(', ')||'none')}}</div><div>Pending start: ${{esc((rc.pending_accounts||[]).join(', ')||'none')}}</div>`;
+  const sc = DATA.scheduler || {{}};
+  el('schedulerPanel').innerHTML = sc.available ? `<div>Lock: ${{(sc.lock||{{}}).locked ? 'HELD' : 'free'}} · plist installed: ${{sc.plist_installed ? 'yes' : 'no'}}</div><div>Times CST: ${{esc((sc.times_cst||[]).join(', '))}}</div><div>Heartbeat: ${{sc.heartbeat ? esc((sc.heartbeat.status||'') + ' ' + (sc.heartbeat.time_cst||'')) : 'none'}}</div><div class="small" style="margin-top:4px">${{esc(sc.note||'')}}</div>` : '<div class="chart-empty" style="height:120px">Scheduler status unavailable</div>';
+  const bk = DATA.backup || {{}};
+  el('backupPanel').innerHTML = bk.available ? `<div>Latest backup: <b>${{esc(bk.latest_backup_id)}}</b></div><div>Manifest: ${{bk.has_manifest ? 'present' : 'missing'}} · verified: ${{bk.verified===true?'yes':(bk.verified===false?'no':'—')}} · files ${{bk.n_files ?? '—'}}</div><div class="small">Created: ${{esc(bk.created_at || bk.mtime || '—')}}</div>` : '<div class="chart-empty" style="height:120px">No backups recorded yet — use `quantlab backup create`</div>';
+  const pa = DATA.execution_parity || {{}};
+  el('parityPanel').innerHTML = pa.available ? `<div>Status: <span class="pill ${{pa.status==='IDENTICAL'?'ok':'warn'}}">${{esc(pa.status)}}</span> · dates compared ${{pa.dates_compared ?? '—'}} · ratio ${{pa.parity_ratio===null||pa.parity_ratio===undefined?'—':fmt(pa.parity_ratio,4)}}</div><div>First divergence: ${{esc(pa.first_divergence_date||'none')}} · ${{esc(pa.first_divergence_stage||'none')}}</div>` : '<div class="chart-empty" style="height:120px">No parity run recorded yet — use `quantlab parity run`</div>';
+  const allA = (DATA.alerts || []);
+  const crit = allA.filter(a => String(a.severity||'').toUpperCase() === 'CRITICAL');
+  const shown = crit.concat(allA.filter(a => String(a.severity||'').toUpperCase() !== 'CRITICAL')).slice(0, 30);
+  el('overviewAlerts').innerHTML = shown.length ? shown.map(a => `<div class="alert-item ${{esc(a.severity)}}"><b>${{esc(a.severity)}}</b> · ${{esc(a.account_id)}} · ${{esc(a.rule_id)}} · ${{esc(a.message)}}</div>`).join('') : '<div class="chart-empty" style="height:120px">No risk alerts</div>';
+}}
 function init() {{
   el('modeBadge').textContent = DATA.mode;
   el('latestTradeDate').textContent = DATA.latest_trading_date || '—';
   el('latestQuoteDate').textContent = DATA.latest_quote_date || '—';
   el('generatedAt').textContent = DATA.generated_at;
+  renderOverview(); renderOpsPanels();
   if (!DATA.accounts.length) {{
     el('content').style.display='none'; el('emptyAll').style.display='block'; return;
   }}

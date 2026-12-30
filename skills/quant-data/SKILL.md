@@ -206,3 +206,7 @@ values and sha256 are kept. Dynamic failure gaps are partition-scoped as
       classification, anomalies, revisions and gaps.
 - [ ] Partial syncs resumed; no duplicate rows; data version reported.
 - [ ] `uv run ruff check .` and `uv run pytest -q` still pass after code changes.
+
+### Phase 7.1 additions
+- `uv run quantlab data readiness --date auto --write --json` (stock_bars/index_bars/corporate_actions/trade_calendar per expected trading date; required indices 000300/000905/000852/932000; statuses READY/PARTIAL/STALE/WAITING_FOR_PROVIDER/DEGRADED/BLOCKED).
+- `uv run quantlab data calendar-check --year 2026 --json` validates weekends/holidays/year rollover/cross-year horizon from stored calendar.
