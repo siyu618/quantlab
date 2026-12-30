@@ -19,3 +19,11 @@ htmlcov/
 
 # OS
 .DS_Store
+
+# Phase 8 web workspace
+/web/node_modules/
+/web/dist/
+/web/test-results/
+/web/playwright-report/
+/web/.vite/
+/web/coverage/
