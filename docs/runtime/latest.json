@@ -28,11 +28,11 @@
       "LEGACY_V2": 9
     }
   },
-  "generated_at": "2026-12-30T03:13:36.417927Z",
+  "generated_at": "2026-12-30T03:23:39.943654Z",
   "health_headline": {
     "code_version": {
-      "code_version": "0.1.0+daa7ca1bbd7b",
-      "git_commit": "daa7ca1bbd7b766cb4899a6062029a061b2872f6",
+      "code_version": "0.1.0+a7ec1c5c0814",
+      "git_commit": "a7ec1c5c081404a2295f36399c89db84c23a43c6",
       "package_version": "0.1.0"
     },
     "overall_state": "WAITING",
@@ -47,8 +47,8 @@
   "items": {
     "backup_latest": {
       "value": {
-        "mtime": "2026-12-29T23:27:31.974394Z",
-        "name": "phase7_1_pre_20261229T232731Z"
+        "mtime": "2026-12-30T03:23:17.089420Z",
+        "name": "backup_20261230T032316Z_phase7_1_pre_real_run"
       }
     },
     "daily_run_last_success": {

@@ -1,6 +1,6 @@
 # QuantLab Runtime Summary — FORWARD_PAPER
 
-- Generated: 2026-12-30T03:13:36.417927Z
+- Generated: 2026-12-30T03:23:39.943654Z
 - Layer: **FORWARD_PAPER** — real local paper-trading simulation state (not a broker, no real money)
 - Data version: dv_e724ee24c92f
 - Trading day: 2026-12-30
@@ -29,7 +29,7 @@
 | 17 | forward_evaluations | 9 |
 | 18 | forward_pending_lifecycle | 9 |
 | 19 | scheduler_gate | SKIP_BEFORE_CLOSE |
-| 20 | backup_latest | {"mtime": "2026-12-29T23:27:31.974394Z", "name": "phase7_1_pre_20261229T232731Z"} |
+| 20 | backup_latest | {"mtime": "2026-12-30T03:23:17.089420Z", "name": "backup_20261230T032316Z_phase7_1_pre_real_run"} |
 | 21 | health_overall | WAITING |
 | 22 | reconciliation_anomalies | 0 |
 
