@@ -109,6 +109,20 @@ def _scan_banned_file(path: Path) -> list[dict[str, str]]:
             text = path.read_text(encoding="utf-8")
     elif path.suffix.lower() == ".md":
         text = path.read_text(encoding="utf-8")
+    elif path.suffix.lower() == ".png":
+        try:
+            from PIL import Image
+
+            with Image.open(path) as img:
+                meta: list[str] = []
+                for k, v in (img.info or {}).items():
+                    meta.append(str(k))
+                    meta.append(str(v))
+                text = "\n".join(meta)
+        except Exception:  # noqa: BLE001
+            # invalid/non-PNG file: fall back to printable byte scan
+            data = path.read_bytes()[:200_000]
+            text = re.sub(rb"[^\x20-\x7e]+", b"\n", data).decode("ascii", errors="ignore")
     else:
         data = path.read_bytes()[:200_000]
         text = re.sub(rb"[^\x20-\x7e]+", b"\n", data).decode("ascii", errors="ignore")
