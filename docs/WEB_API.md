@@ -1,0 +1,219 @@
+# Web API Reference — `/api/v1`
+
+Read-only JSON API served by FastAPI. Interactive docs: `/api/docs`; schema:
+`/api/openapi.json`. All endpoints are `GET`; any `POST/PUT/PATCH/DELETE` returns
+HTTP 405 with `{"error":{"code":"read_only_violation", ...}}`. Bind address is
+always `127.0.0.1`.
+
+## Request conventions
+
+* **Data mode:** header `X-QuantLab-Mode: FORWARD_PAPER | HISTORICAL_REPLAY | DEMO`
+  (or query `?mode=`). Default = server default (CLI `--mode` / `--demo`).
+* **Replay window (HISTORICAL_REPLAY only):** header
+  `X-QuantLab-Replay-Window: 60d | 250d` or query `?replay_window=`.
+  Invalid mode/window → HTTP 400 `invalid_request`.
+* **Pagination:** `limit` (bounded per endpoint, typically ≤200/500) and `offset`
+  (≥0); responses include `page: {limit, offset, total, has_more, page}`.
+* **Sorting:** `sort=field` or `sort=-field` (descending); field allowlist per
+  endpoint; invalid → HTTP 400 `invalid_request`.
+* **Time range:** ISO dates `YYYY-MM-DD` query params validated with regex; invalid
+  → HTTP 422 `validation_error`.
+* **Units:** money CNY floats; returns decimal fractions (`0.0123` = +1.23%);
+  NAV ratio; dates `YYYY-MM-DD`; timestamps UTC ISO-8601 `Z`; market timezone
+  `Asia/Shanghai`; `query_time_cst` provided alongside UTC.
+* **Null semantics:** `null` = unavailable/unknown/not yet generated — never 0.
+* **CSV:** `format=csv` supported on positions (`/positions`,
+  `/accounts/{id}/positions`) with UTF-8 BOM, allowlisted columns and spreadsheet
+  formula-injection guard.
+
+## Response envelope
+
+Every 200 response includes:
+
+```json
+{
+  "data_mode": "FORWARD_PAPER",
+  "data_mode_label": "FORWARD_PAPER",
+  "replay_window": null,
+  "data_version": "dv_e724ee24c92f",
+  "latest_trading_day": "2026-12-29",
+  "latest_stock_date": "2026-12-29",
+  "latest_index_date": "2026-12-29",
+  "data_updated_at": "2026-12-29T14:26:11+00:00",
+  "artifact_version": "FORWARD_PAPER:60d:…",
+  "read_only": true,
+  "query_time": "2026-12-30T06:18:00.435173Z",
+  "query_time_cst": "2026-12-30T14:18:00.435173+08:00",
+  "market_timezone": "Asia/Shanghai",
+  "source": "paper.sqlite (read-only)",
+  "as_of": "2026-12-29"
+}
+```
+
+DEMO responses add `"synthetic_demo": true` and `"demo_label"`.
+
+## Error envelope
+
+```json
+{
+  "error": {"code": "account_not_found", "message": "account 'X' not found", "detail": {"id": "X"}, "status": 404},
+  "status": 404,
+  "data_mode": "FORWARD_PAPER",
+  "query_time": "2026-12-30T06:18:00Z",
+  "query_time_cst": "2026-12-30T14:18:00+08:00",
+  "market_timezone": "Asia/Shanghai"
+}
+```
+
+Codes: `validation_error` (422), `invalid_request`/`invalid_*` (400),
+`*_not_found`/`document_not_available` (404), `read_only_violation` (405),
+`internal_error` (500). Security headers on every response:
+`X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy:
+no-referrer`, `Permissions-Policy`, `Cross-Origin-Opener-Policy`; HTML responses
+also carry CSP; API `Cache-Control: no-store`.
+
+## Endpoint catalogue
+
+### Meta / overview
+
+| Method & path | Description | Key params |
+|---|---|---|
+| `GET /api/v1/meta/context` | mode labels, default mode, latest dates, data version, system state, version | — |
+| `GET /api/v1/meta/schemas` | Phase 7.1 domain schema registry + null semantics | — |
+| `GET /api/v1/meta/cache` | in-process cache stats (hits/misses/entries), TTL, key dimensions | — |
+| `GET /api/v1/overview` | Overview KPIs, NAV series, ranking, comparison, tasks, findings, issues, alerts | `range=1M|3M|6M|1Y|YTD|ALL`, optional `accounts=a,b` (tradable only) |
+
+### Paper trading
+
+| Endpoint | Description | Filters / params |
+|---|---|---|
+| `GET /accounts` | account summaries (tradable + benchmark) | `portfolio=tradable|benchmark`, `account_type`, `status`, `q`, `sort`, `limit`, `offset` |
+| `GET /accounts/{account_id}` | full account detail incl. reconciliation, counts, latest risk/alerts | — (404 if missing) |
+| `GET /accounts/{account_id}/positions` | positions for account; `format=csv` export | `q`, `industry`, `profit=positive|negative`, `valuation_status`, `frozen`, `include_zero`, `sort`, `limit`, `offset`, `format` |
+| `GET /accounts/{account_id}/performance` | NAV series + benchmark_nav | `start`, `end`, `range=1M|3M|6M|1Y|YTD|ALL` |
+| `GET /accounts/{account_id}/attribution` | attribution latest + history | `date` |
+| `GET /accounts/{account_id}/risk` | latest risk snapshot + alerts | `start`, `end` |
+| `GET /accounts/{account_id}/ledger` | ledger events for account | `event_type`, `start`, `end`, pagination |
+| `GET /positions` | all positions, enriched name/industry, facets, summary; `format=csv` | same filters as above |
+| `GET /orders` | order list + status_counts | `account_id`, `status`, `side`, `symbol`, `start`, `end`, `q`, `sort`, pagination |
+| `GET /orders/{order_id}` | order + events + trades + signal + timeline | — |
+| `GET /trades` | simulated fills + SQL summary totals | `account_id`, `side`, `symbol`, `start`, `end`, `q`, `sort`, pagination |
+| `GET /ledger` | ledger events, event type counts, reconciliation | `account_id`, `event_type`, `start`, `end`, `q`, `sort`, pagination |
+| `GET /reconciliation` | reconciliation checks only | `account_id` |
+| `GET /attribution` | attribution for selected/default (first tradable) account | `account_id`, `date`, pagination |
+| `GET /risk` | risk snapshots + alerts + accounts + methodology | `account_id`, `start`, `end`, `latest_only`, pagination |
+
+### Forward validation
+
+| Endpoint | Description | Params |
+|---|---|---|
+| `GET /forward` (alias `/forward/summary`) | split outcome metrics, strategies, separation, evaluation policy | — |
+| `GET /forward/strategies` | strategy metadata + counts | — |
+| `GET /forward/observations` | observation rows (no payload paths) | `provenance`, `strategy_id`, `status`, `start`, `end`, `q`, `sort`, pagination |
+| `GET /forward/observations/{observation_id}` | detail + timeline + events + strategy info | — |
+| `GET /forward/performance` | daily new predictions, cumulative valid observations, forward return curve, distribution; cross-section N/A when immature | — |
+
+### Alpha library
+
+| Endpoint | Description | Params |
+|---|---|---|
+| `GET /factors` | 64 registered factors merged with 2016–2025 metrics (nulls when absent) | `q`, `family`, `lifecycle`, `quality`, `sort`, pagination |
+| `GET /factors/{factor_id}` | 16 detail sections + raw metrics | — |
+| `GET /factors/compare` | 2–5 factors: metric table, signal correlation heatmap, pairwise similarity, yearly IC overlay; return-correlation/Top-N overlap N/A | `ids=a,b[,c…]` |
+| `GET /alphas` | Phase 6 alpha candidates with primary-metric pending-confirmation logic | `q`, `status`, `family`, `sort`, pagination |
+| `GET /alphas/{alpha_id}` | single alpha candidate detail | — |
+
+### Research center
+
+| Endpoint | Description | Params |
+|---|---|---|
+| `GET /research` | KPIs, refuted hypotheses, budget usage | — |
+| `GET /research/studies`, `/research/studies/{study_id}` | studies list/detail (V2 engine + V1 agent) | `q`, `status`, `origin`, `sort`, pagination |
+| `GET /research/hypotheses`, `/research/hypotheses/{id}` (alias `/hypotheses`) | hypotheses + relations/critic reviews/events | `q`, `status`, `refuted=true`, `sort`, pagination |
+| `GET /research/gaps`, `/research/gaps/{id}` (alias `/gaps`) | research gaps | `q`, `gap_type`, `status`, `sort`, pagination |
+| `GET /research/memory`, `/research/memory/{id}` (alias `/memory`) | research memory + relations | `q`, `kind`, `stage`, `factor`, pagination |
+| `GET /research/reviews`, `/research/reviews/{id}` | critic + independent reviews | `q`, `stage`, `verdict`, `source_type`, pagination |
+| `GET /research/ledger` | budgets, trial families, trial events, V1 attempts | `limit`, `offset` |
+
+### Experiments
+
+| Endpoint | Description | Params |
+|---|---|---|
+| `GET /experiments` | backtest runs (88) with layer split, facets, group descriptions | `q`, `layer=HISTORICAL_EXPLORATORY|HISTORICAL_VALIDATION`, `strategy`, `data_version`, `sort`, pagination |
+| `GET /experiments/{run_id}` | detail: metrics_full, nav (normalized, sampled), config, data_quality, summary_markdown, artifacts | — |
+| `GET /experiments/compare` | 2–6 runs: comparability warnings, parameter/metric/window/definition diffs, artifacts matrix, NAV overlay | `ids=a,b[,…]` |
+
+### Papers
+
+| Endpoint | Description | Params |
+|---|---|---|
+| `GET /papers` | paper registry list with evidence/comparison/linked counts | `q`, `status`, `topic`, `sort`, pagination |
+| `GET /papers/{paper_id}` | detail sections + evidence + comparisons + formulas | — |
+| `GET /papers/{paper_id}/evidence` | paginated evidence | `evidence_type`, pagination |
+| `GET /papers/{document_id}/document` | controlled PDF by registry document ID only | — (404 when unavailable / traversal) |
+
+### Data center
+
+| Endpoint | Description | Params |
+|---|---|---|
+| `GET /data/overview` (alias `/datasets/overview`) | warehouse KPIs, readiness, recent runs, dataset preview | — |
+| `GET /datasets` | all datasets + readiness/coverage/gaps counts + logical concept map | `q`, `group`, `status`, pagination |
+| `GET /datasets/{name}`, `/datasets/{name}/coverage` | dataset detail / partitions sample + calendar | name `[a-z_]+` |
+| `GET /datasets/gaps` | known data gaps | `dataset`, `q`, pagination |
+| `GET /datasets/quality` | validation reports, disclosures, readiness details, calendar, gap summary | — |
+| `GET /datasets/versions`, `/datasets/versions/diff` | data versions; manifest diff | `from`, `to` (404 if unknown) |
+| `GET /datasets/failures`, `/datasets/provider-latency`, `/datasets/suspension-classification` | partial jobs/run errors/readiness issues; provider latency; suspension/missing classification | — |
+| `GET /market/stocks`, `/market/indexes` | stock registry search; index catalogue | `q`, `exchange`, `board`, `industry`, `sort`, pagination |
+| `GET /market/stocks/{symbol}/bars` | single-symbol daily bars, backend filtered/paginated, MA, qfq/hfq | symbol 6 digits; `start`, `end`, `limit≤500`, `offset`, `order=asc|desc`, `adjust=none|qfq|hfq`, `ma=5,10,20,60` |
+| `GET /market/indexes/{symbol}/bars` | index daily bars | symbol 6 digits, same range/limit/order |
+
+### Operations / health / scheduler / backups / parity / search
+
+| Endpoint | Description | Params |
+|---|---|---|
+| `GET /operations` (alias `/operations/overview`) | combined ops overview (health states, latest run, scheduler, backup, parity, logs) | — |
+| `GET /operations/daily-runs`, `/operations/daily-runs/{run_id}` | run list / 17-step detail | `status`, `start`, `end`, `q`, pagination |
+| `GET /operations/scheduler` (alias `/scheduler`) | configured vs actually installed state, heartbeat, lock, next plan, doctor, log tail | — |
+| `GET /operations/logs` (alias `/logs`), `/operations/trace/{trace_id}` | sanitized structured logs + trace timeline | `q`, `level`, `component`, `event`, `trace_id`, `run_id`, `sort`, pagination |
+| `GET /health` (alias `/operations/health`) | health areas (data, stock/index, corporate actions, forward, paper, reconciliation, scheduler, backup) + metrics | `section=all|data|forward|paper|scheduler|account` |
+| `GET /backups` (alias `/operations/backups`) | backup list, manifest verification, integrity issues, restore drill record | — |
+| `GET /parity` (alias `/operations/parity`) | L1–L10 matrix, regression scope, engines, before/after tables, root causes, disclosures | — |
+| `GET /search` | grouped global search | `q` (1–120 chars), `types=a,b`, `limit≤20` |
+
+## Examples
+
+```bash
+# real forward paper (read-only)
+curl --noproxy '*' -H 'X-QuantLab-Mode: FORWARD_PAPER' http://127.0.0.1:8787/api/v1/overview?range=3M
+
+# historical replay 60d
+curl --noproxy '*' -H 'X-QuantLab-Mode: HISTORICAL_REPLAY' -H 'X-QuantLab-Replay-Window: 60d' \
+  'http://127.0.0.1:8787/api/v1/positions?limit=5&profit=negative'
+
+# isolated synthetic DEMO
+curl --noproxy '*' -H 'X-QuantLab-Mode: DEMO' http://127.0.0.1:8787/api/v1/forward
+
+# positions CSV export
+curl --noproxy '*' -H 'X-QuantLab-Mode: HISTORICAL_REPLAY' -o positions.csv \
+  'http://127.0.0.1:8787/api/v1/positions?format=csv&limit=500'
+
+# write attempt → 405 read_only_violation
+curl --noproxy '*' -X POST http://127.0.0.1:8787/api/v1/accounts
+```
+
+## Caching
+
+In-process TTL cache keyed by mode + replay window + source DB/artifact fingerprint
+(size/mtime incl. WAL sidecars) + endpoint params. Responses are `Cache-Control:
+no-store` to browsers while the server caches domain payloads internally (15 s
+default; metadata/health 20–60 s; storage walk 300 s). Cache stats at
+`/api/v1/meta/cache`.
+
+## Read-only & validation constraints
+
+* No endpoint accepts a filesystem path, SQL string, URL to fetch, PDF path, or
+  arbitrary document ID outside the paper registry.
+* Symbol parameters require 6 digits; dataset names `[a-z_]+`; dates `YYYY-MM-DD`;
+  enums validated by FastAPI `pattern=`; pagination bounds enforced.
+* Backup files and production DBs are never written; opening read-only SQLite with
+  empty/absent WAL uses `immutable=1` to avoid creating `-shm/-wal` sidecars.

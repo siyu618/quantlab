@@ -23,3 +23,5 @@ Rules: Asia/Shanghai dates; wait on missing data (no fake predictions/fills); re
 - One-command chain: `uv run quantlab daily run --date auto [--dry-run] [--no-update]` (gate → missed-day/unfinished resume → stock/index/reference update → readiness → fills/settlement/reconcile → forward/Track A → new signals → risk → report → dashboard → audit).
 - `daily doctor`, `daily resume`, `scheduler gate|simulate`; four-run WAITING_FOR_DATA recovery; no duplicate ops on repeat/failure/crash; structured trace via `logs`/`trace`.
 - Data readiness: `quantlab data readiness --date auto --write`; never judge readiness by MAX date alone.
+
+> **Phase 8:** read-only web workspace (`uv run quantlab web`, `quantlab web doctor`) exposes paper/forward/research/data/operations via FastAPI + React; see `skills/quant-web-workspace/SKILL.md` and `docs/WEB_WORKSPACE.md`.

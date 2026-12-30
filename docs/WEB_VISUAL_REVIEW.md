@@ -1,0 +1,155 @@
+# Web Visual Review — Two Rounds (Real Browser)
+
+Tooling: real headless Google Chrome via Playwright (channel `chrome`,
+`--no-proxy-server`), against the running FastAPI production-mode server
+(`127.0.0.1:8787`, real read-only production artifacts + HISTORICAL_REPLAY 60d/250d
++ DEMO isolated dataset). No visual PASS is claimed from code reading; every claim
+below was verified from captured screenshots (temporary QA sets in `/tmp/qa1`,
+`/tmp/qa2`, `/tmp/qa3` and committed sanitized set in `docs/screenshots/phase8/`).
+
+## Coverage matrix
+
+| Dimension | Coverage |
+|---|---|
+| Pages | 13 core pages: 01-overview, 02-paper-trading, 03-account-detail, 04-positions, 05-orders, 06-forward, 07-operations, 08-alpha-library, 09-factor-detail, 10-research, 11-experiments, 12-papers, 13-data-center; plus factor compare, experiment compare/detail, paper detail, settings, health, research studies, operations pipeline/scheduler/logs/health/backups/parity, data center coverage/failures/market, demo pages |
+| Viewports | 1440×900 (primary), 1920×1080, 1280×800, 390×844 mobile |
+| Themes | light, dark (CSS variables, charts re-themed), system preference |
+| Languages | 中文 (default) and English (complete dictionaries; key-set parity unit test) |
+| Data states | real FORWARD_PAPER empty/pending state; HISTORICAL_REPLAY 60d & 250d rich data; DEMO synthetic; delayed data (waiting for 2026-12-30 provider bars); failed task (demo pipeline); negative returns; many positions (211 replay positions); long names (paper titles, industry names); search empty; API error + retry |
+| Data modes | FORWARD_PAPER / HISTORICAL_REPLAY (60d, 250d) / DEMO |
+| Accessibility basics | semantic headings/labels, keyboard command palette, ESC closing drawers/dialogs, glyph+text status, colour convention switch, tab order, focus-visible outline, no colour-only meaning, responsive no horizontal overflow at tested widths |
+
+Overflow scan results after fixes: global horizontal overflow = 0 for every page at
+1440, 1920, 1280, 1440 dark, 1440 English, and 390 mobile (before fixes: 1280
+account/factor/paper detail overflowed 42–96 px from topbar controls; 390 mobile
+overflowed 88–142 px; research ledger overflowed 274 px).
+
+## Round 1 — function, layout and data integrity
+
+Screenshots captured across all 13 pages (1440) + demo mode + replay. Console errors
+and failed HTTP responses were collected: **0 console/page errors, 0 HTTP ≥400**
+across 55 route/mode combinations in round 1.
+
+Findings and fixes:
+
+1. **Topbar crowding at 1440** — under the fixed sidebar, an extra offset spacer
+   pushed the breadcrumb and squeezed context info into wrapping ("2026-12-\n29").
+   Removed spacer; made context strip responsive (full latest-day + data-update
+   info at ≥1420 px, compact date only at 1280–1419, hidden <1280); breadcrumb
+   truncated safely; search width responsive.
+2. **Missing i18n keys rendered raw** (`overview.benchmarkAccountCount`,
+   `overview.relative_equal_weight_return`, `overview.worst_account_max_drawdown`,
+   `overview.excess`) on Overview KPI strip/ranking. Added keys in zh + en; parity
+   test prevents key-set drift.
+3. **DEMO total-assets sublabel wrongly said "7 × ¥1,000,000"** (demo has 2 tradable
+   accounts). Overview now renders the backend `aggregation_method` string
+   (real: 7 tradable accounts; demo: 2 tradable accounts), keeping the benchmark-
+   exclusion statement accurate.
+4. **Operations overview health cards showed `[object Object]`** — `/operations/
+   overview` returned full health section objects while the UI expected state
+   strings. Backend now maps section → state for the overview card (full details
+   remain on the Health tab).
+5. **Legacy backup sorted first and displayed as 无效** — legacy manifest
+   `created_at` format `20261229T232731Z` sorted above ISO timestamps. Normalized
+   legacy timestamp to ISO; latest now correctly shows the real Phase 7.1 backup
+   (`backup_20261230T032316Z_phase7_1_pre_real_run`, integrity valid, 23 files
+   1.51 MB).
+6. **Paper formula mis-rendered by KaTeX** — real `understanding` formulas mix prose
+   and math (`Formation return R_i(t-J,t) = ...; signal at month t ...`), producing
+   squashed italic text. Added LaTeX detection: KaTeX renders only formula strings
+   containing LaTeX commands (demo formula verified with `.katex`); prose formulas
+   render as exact readable text blocks.
+7. **Alpha Library table too wide / families lower-case** — combined factor ID +
+   Chinese display name into one cell, narrowed expression/metric columns; mapped
+   research families to the proper names (Liquidity, Momentum, Reversal, Volatility,
+   Size, Volume, Price-Volume, Technical, Share Structure, Price, Risk Filter) from
+   real screening metrics instead of raw registry categories.
+8. **Positions table industry columns wrapped into 4–5 vertical lines** — rows were
+   ~100 px tall. Constrained name/industry widths with ellipsis + title tooltip;
+   rows now ~37 px, showing 15 positions per viewport.
+9. **Data Center KPI date range overflowed into the next KPI** — date range now two
+   lines at 11.5 px; data version wraps; dataset date columns `whitespace-nowrap`
+   with fixed widths; labels wrap instead of clipping.
+10. **Experiments table rows too tall / key columns off-screen** — set fixed widths
+    and nowrap for window/strategy/data-version columns, row height ~31 px; removed
+    less-critical costs/created columns from the default table to keep core metrics
+    and artifacts visible (detail page shows all fields; horizontal scroll remains
+    available).
+11. **Research ledger horizontal overflow (274 px)** — wrapped trial-family table in
+    `overflow-auto`.
+12. **Pipeline step detail empty on first load** — default selection now follows the
+    current step (failed/blocked/running/last success), so step detail shows
+    immediately on the 17-step timeline/DAG.
+13. **Attribution defaulted to benchmark B001** — backend now defaults to the first
+    tradable PAPER account (P001), where real forward state is `NO_PRIOR_DAY`
+    (honest first-day note) and replay state shows full per-symbol/industry data;
+    benchmarks remain selectable.
+14. **Account detail preview tables clipped at 1280** — root cause was the topbar
+    overflow above; after topbar responsive fix all overflow = 0 at 1280.
+15. **Command palette did not close on Escape** — added Escape handling on the
+    palette container and a window listener; E2E verifies Escape hides dialog.
+16. **Demo 250d/other modes console clean** — verified 0 console errors; rendered
+    N/A panels for forward cross-section charts with explicit reasons, and empty
+    states for pending paper accounts.
+
+## Round 2 — independent product-designer perspective
+
+Fresh captures after fixes: pages × {1440, 1920, 1280} + dark + en + mobile.
+Reviewed density, whitespace, typography hierarchy, chart readability, alignment,
+controls, navigation clarity, overflow, dark contrast and i18n.
+
+Findings and fixes:
+
+1. **Topbar at 1280 and 390 still overflowed** (42–96 px desktop, 88–142 px mobile)
+   after round-1 tweaks because full context info + search + buttons did not fit.
+   Final responsive rules: breadcrumb hidden < 640 px (page title carries context);
+   full context info shown ≥ 1420 px only; compact date at 1280–1419; mode select
+   max-width 150 px; language/theme/refresh icons compact on mobile; `⌘K` badge
+   hidden < 1420. Re-scan: overflow = 0 everywhere.
+2. **Mobile overview** — KPI grid collapses to 2 columns with the 7th KPI alone
+   (acceptable; keeps full labels readable); mode strip shows full mode + replay
+   window; chart controls wrap without clipping; legend scrolls with pager.
+3. **Demo forward page charts** — verified charts render (daily new predictions,
+   cumulative valid observations, forward return curve, return distribution, rolling
+   IC, IC decay, hit rate, stability) in DEMO mode while real FORWARD_PAPER honestly
+   shows N/A with reasons. Sample-size warning remains visible in both.
+4. **Dark mode contrast** — checked Overview, Paper positions, Alpha Library,
+   Operations parity, forward empty overview: text, muted labels, borders, chart
+   grids/tooltips and up/down colours (red-up convention preserved in dark via
+   lighter tones) meet readable contrast; no white flashes (theme applied pre-paint
+   by external `theme-init.js` under CSP).
+5. **English layout** — checked all 13 pages at 1440 en: no overflow except 7–11 px
+   on account detail / paper detail caused by topbar (fixed in point 1); long
+   English labels truncate with titles or wrap; settings language switch updates
+   headings immediately.
+6. **Explicit data-mode labelling** — every screenshot carries either the blue
+   `FORWARD_PAPER` strip, amber `HISTORICAL_REPLAY` strip with `60 个交易日`, or
+   violet `DEMO` strip with `合成测试数据` badge; there is no ambiguous "mixed" view.
+7. **Summary numbers on later-arriving metrics** — no null/NaN shown as 0: forward
+   valid evaluations = 0 (real recorded zero), pending returns = `—`; Overview
+   forward today PnL/cumulative = `—` with "尚未生成（未开始交易）"; replay values
+   formatted with sign glyph + text.
+8. **Pipeline page density** — run list + header metadata + timeline + step detail
+   all visible at 1440 with no nested scroll traps (timeline max-height 520 px,
+   step detail updates on click); current step selected by default.
+9. **Data Center dataset rows** — dataset labels wrap to two lines (bilingual
+   labels) making rows 53 px; acceptable for 19 datasets; all readiness/coverage
+   columns aligned right with tabular numerals.
+10. **Residual polish (not blocking)** — factor table lifecycle column requires
+    horizontal scroll at 1440 (visible via table scroll; all key metrics fit);
+    attribution chart legend may wrap with many series; Operations health cold load
+    ~3 s shows skeleton spinner. These are documented rather than hidden.
+
+## Sanitised committed screenshots
+
+All screenshots in `docs/screenshots/phase8/` are either:
+
+* **HISTORICAL_REPLAY** (labelled amber on every screenshot): simulated historical
+  replay only, never forward evidence;
+* **DEMO** (labelled violet + `合成测试数据`): synthetic data;
+* **real FORWARD_PAPER / research / warehouse metadata**: real read-only state with
+  no unpublished prediction tickers, no target weights, no raw market bars and no
+  holdings (forward pages show pending/empty state; Data Center shows metadata
+  counts only; market K-line screenshot uses DEMO synthetic bars).
+
+See `docs/PHASE8_GALLERY.md` for the embedded gallery with provenance per image.

@@ -308,3 +308,5 @@ After a completed study:
   exact commands, data version, observed numbers and limitations.
 - Before reporting to the user, run `uv run quantlab research search --query ...`
   to confirm the new run is discoverable for future sessions.
+
+> **Phase 8:** read-only web workspace (`uv run quantlab web`, `quantlab web doctor`) exposes paper/forward/research/data/operations via FastAPI + React; see `skills/quant-web-workspace/SKILL.md` and `docs/WEB_WORKSPACE.md`.
