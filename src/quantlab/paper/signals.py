@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import datetime as dt
 import hashlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,7 @@ from quantlab.forward.observation import (
 from quantlab.paper.data import MarketData
 from quantlab.paper.db import PaperStore
 from quantlab.paper.protocol import save_paper_prediction
-from quantlab.paper.util import cst_dt, iso_ts, sha256_json
+from quantlab.paper.util import atomic_write_text, cst_dt, iso_ts, sha256_json
 
 TRADABLE_STRATEGY_IDS = [
     "low_amount_top30", "min_float_market_cap_top30", "low_volatility_top30",
@@ -38,6 +39,107 @@ TRADABLE_STRATEGY_IDS = [
     "random_top30_seed20260101",
 ]
 ALL_STRATEGY_IDS = [s["strategy_id"] for s in STRATEGIES]
+
+
+def protocol_rebalance_config(protocol: dict[str, Any] | None) -> dict[str, Any]:
+    """Return the frozen protocol rebalance frequency configuration (backward compatible defaults)."""
+    p = protocol or {}
+    return {
+        "frequency": str(p.get("rebalance_frequency") or "weekly"),
+        "every_n": int(p.get("rebalance_every_n") or 5),
+        "custom_dates": [str(d) for d in (p.get("custom_rebalance_dates") or [])],
+    }
+
+
+def is_rebalance_signal_date(
+    signal_date: dt.date,
+    first_signal_date: dt.date | None,
+    calendar: list[dt.date],
+    *,
+    frequency: str = "weekly",
+    every_n: int | None = None,
+    custom_dates: list[str] | None = None,
+) -> bool:
+    """Frozen protocol frequency schedule: daily/weekly/biweekly/monthly/every_n_trading_days/custom_calendar."""
+    cal = list(calendar)
+    if signal_date not in cal:
+        return False
+    f = str(frequency or "weekly").strip().lower()
+    if f in ("custom", "custom_calendar", "custom_dates", "custom_calendar_dates"):
+        return signal_date.isoformat() in {str(d)[:10] for d in (custom_dates or [])}
+    if first_signal_date is None:
+        return False
+    if first_signal_date not in cal:
+        return False
+    diff = cal.index(signal_date) - cal.index(first_signal_date)
+    if diff < 0:
+        return False
+    if f == "daily":
+        return True
+    if f == "monthly":
+        idx = cal.index(signal_date)
+        if idx + 1 >= len(cal):
+            return True
+        return cal[idx + 1].month != signal_date.month
+    if f == "biweekly":
+        step = int(every_n or 10)
+        return diff % max(1, step) == 0
+    if f == "every_n_trading_days":
+        step = int(every_n or 5)
+        return diff % max(1, step) == 0
+    # weekly default
+    step = int(every_n or 5)
+    return diff % max(1, step) == 0
+
+
+def attach_track_a_cross_section(
+    paper_store: PaperStore,
+    payload: dict[str, Any],
+    *,
+    strategy_id: str,
+    signal_date: dt.date,
+    symbols: list[str],
+    values: np.ndarray,
+    eligible: np.ndarray,
+) -> dict[str, Any]:
+    """Freeze the full eligible cross-section (scores + universe) needed for full-market Rank IC.
+
+    The file is content-addressed by its canonical sha256 and referenced from the
+    prediction payload; it contains no volatile timestamps so regeneration is
+    deterministic.
+    """
+    scores: dict[str, float] = {}
+    for i in range(len(symbols)):
+        try:
+            v = float(values[i])
+        except Exception:  # noqa: BLE001
+            continue
+        if np.isfinite(v):
+            scores[str(symbols[i])] = round(v, 10)
+    eligible_syms = sorted(str(symbols[i]) for i in np.flatnonzero(eligible))
+    doc = {
+        "schema": "quantlab.track_a_cross_section.v1",
+        "strategy_id": strategy_id,
+        "signal_date": signal_date.isoformat(),
+        "universe_definition": UNIVERSE_DEFINITION,
+        "eligible_symbols": eligible_syms,
+        "scores": scores,
+        "n_eligible": len(eligible_syms),
+        "n_scores": len(scores),
+    }
+    text = json.dumps(doc, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    digest = hashlib.sha256(text.encode("utf-8")).hexdigest()
+    rel = f"track_a/cross_sections/{signal_date.isoformat()}_{strategy_id}_{digest[:12]}.json"
+    path = paper_store.path.parent / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if not path.exists():
+        atomic_write_text(path, text + "\n")
+    payload["full_cross_section_file"] = rel
+    payload["full_cross_section_sha256"] = digest
+    payload["full_cross_section_n"] = len(scores)
+    payload["eligible_symbols_count"] = len(eligible_syms)
+    payload["rank_ic_scope"] = "FULL_ELIGIBLE_UNIVERSE"
+    return payload
 
 
 def _publish_confirmation(store: Any, paper_store: PaperStore, res: dict[str, Any], payload: dict[str, Any], *, started: dt.datetime, computed: dt.datetime, persistence_started: dt.datetime) -> dict[str, Any] | None:
@@ -170,6 +272,7 @@ def compute_signals_for_date(
             "realized_execution": None,
             "realized_return": None,
         }
+        attach_track_a_cross_section(paper_store, payload, strategy_id=sid, signal_date=signal_date, symbols=symbols, values=values, eligible=eligible)
         started = dt.datetime.now(dt.UTC)
         computed = dt.datetime.now(dt.UTC)
         persistence_started = dt.datetime.now(dt.UTC)
@@ -307,6 +410,7 @@ def compute_signals_many(
                 "realized_execution": None,
                 "realized_return": None,
             }
+            attach_track_a_cross_section(paper_store, payload, strategy_id=sid, signal_date=d, symbols=symbols, values=values, eligible=eligible)
             started = dt.datetime.now(dt.UTC)
             computed = dt.datetime.now(dt.UTC)
             persistence_started = dt.datetime.now(dt.UTC)

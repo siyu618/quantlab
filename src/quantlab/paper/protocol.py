@@ -60,6 +60,7 @@ def protocol_definition(
     cash_settlement_days: int = 0,
     rebalance_frequency: str = "weekly",
     rebalance_every_n: int = 5,
+    custom_rebalance_dates: list[str] | None = None,
     benchmark_id: str = "000905",
     version: str = "1.0.0",
 ) -> dict[str, Any]:
@@ -97,10 +98,13 @@ def protocol_definition(
             "transfer_fee": "historical",
             "cash_settlement_days": int(cash_settlement_days),
         },
+        "rebalance_frequency": rebalance_frequency,
+        "rebalance_every_n": int(rebalance_every_n),
+        "custom_rebalance_dates": list(custom_rebalance_dates or []),
         "dual_track": {
-            "track_a_signal_observation": "next-open to next-next-open + 1/5/10/20d forward returns, Rank IC, quantile returns, missing ratio; no portfolio compounding",
-            "track_b_continuous_paper_account": "1,000,000 CNY per tradable strategy, continuous holdings, rebalance on frozen frequency, realistic local simulated fills/costs",
-            "daily_signal_note": "weekly strategies are NOT silently rebalanced daily; only frozen rebalance dates generate new targets",
+            "track_a_signal_observation": "daily factor observation: next-open to next-next-open + 1/5/10/20d forward returns, full-eligible-universe Rank IC (frozen cross-section), IC decay, quantile returns, signal stability, missing ratio; no portfolio compounding; never forces paper rebalance",
+            "track_b_continuous_paper_account": "1,000,000 CNY per tradable strategy, continuous holdings, rebalance on frozen protocol frequency (daily/weekly/biweekly/monthly/every_n_trading_days/custom_calendar), realistic local simulated fills/costs",
+            "daily_signal_note": "Track A daily observations never force Track B daily rebalance; only frozen rebalance dates generate new paper targets",
         },
         "benchmark_id": benchmark_id,
         "classification": {
@@ -119,6 +123,9 @@ def freeze_protocol(
     initial_capital: float = 1_000_000.0,
     broker_model: str = "THEORETICAL_OPEN",
     cash_settlement_days: int = 0,
+    rebalance_frequency: str = "weekly",
+    rebalance_every_n: int = 5,
+    custom_rebalance_dates: list[str] | None = None,
     effective_from: str | None = None,
     target_open_for_first_signal: str | None = None,
     calendar: list[dt.date] | None = None,
@@ -128,6 +135,8 @@ def freeze_protocol(
     payload = protocol_definition(
         initial_capital=initial_capital, broker_model=broker_model,
         cash_settlement_days=cash_settlement_days,
+        rebalance_frequency=rebalance_frequency, rebalance_every_n=rebalance_every_n,
+        custom_rebalance_dates=custom_rebalance_dates,
     )
     # attach frozen strategy content hashes from the registered forward ledger if available
     strat_hashes: dict[str, str] = {}

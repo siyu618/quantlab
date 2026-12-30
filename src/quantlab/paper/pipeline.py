@@ -45,7 +45,8 @@ from quantlab.paper.signals import (
     TRADABLE_STRATEGY_IDS,
     compute_signals_for_date,
     first_signal_date_for_protocol,
-    is_signal_schedule_date,
+    is_rebalance_signal_date,
+    protocol_rebalance_config,
 )
 from quantlab.paper.track_a import compute_track_a
 from quantlab.paper.util import (
@@ -126,6 +127,10 @@ class DailyPipeline:
         self.broker_config = BrokerConfig(model=self.config.broker_model, delisted_haircut=self.config.delisted_haircut)
         self.oms = OMS(self.paper_store, self.svc, self.data, self.broker_config, order_expiry_trading_days=self.config.order_expiry_trading_days)
         self.first_signal_date = first_signal_date_for_protocol(self.protocol, self.data.calendar())
+        sched = protocol_rebalance_config(self.protocol)
+        self.schedule_frequency = sched["frequency"]
+        self.schedule_every_n = sched["every_n"]
+        self.custom_rebalance_dates = sched["custom_dates"]
         self.log = get_logger("daily_pipeline")
 
     # ------------------------------------------------------------------ helpers
@@ -277,13 +282,14 @@ class DailyPipeline:
         prev_day = self.data.prev_trading_day(day)
         next_day = self.data.next_trading_day(day)
         latest = self.data.latest_dates()
-        accounts = self.paper_store.fetchall("SELECT account_id, strategy_id, status, inception_date, last_rebalance_signal_date FROM accounts ORDER BY account_id")
+        accounts = self.paper_store.fetchall("SELECT account_id, strategy_id, status, inception_date, last_rebalance_signal_date, rebalance_frequency, rebalance_every_n FROM accounts ORDER BY account_id")
         due_accounts = []
         if is_td and prev_day:
             for a in accounts:
                 if a["status"] in ("ACTIVE", "PENDING_START"):
-                    every_n = int(self.svc.get_account(a["account_id"]).get("rebalance_every_n") or 5)
-                    if is_signal_schedule_date(prev_day, self.first_signal_date, every_n, calendar):
+                    every_n = int(a.get("rebalance_every_n") or self.schedule_every_n)
+                    freq = a.get("rebalance_frequency") or self.schedule_frequency
+                    if is_rebalance_signal_date(prev_day, self.first_signal_date, calendar, frequency=freq, every_n=every_n, custom_dates=self.custom_rebalance_dates):
                         due_accounts.append(a["account_id"])
         readiness = self._readiness(day)
         run_records = self._open_run_records(day, calendar)
@@ -304,7 +310,8 @@ class DailyPipeline:
             "unfinished_runs": run_records["unfinished_runs"],
             "last_completed_run_date": run_records["last_completed_run_date"],
             "auto_update": bool(self.config.auto_update and self.updater is not None),
-            "rebalance_signal_date": prev_day.isoformat() if prev_day and is_signal_schedule_date(prev_day, self.first_signal_date, 5, calendar) else None,
+            "rebalance_signal_date": prev_day.isoformat() if prev_day and is_rebalance_signal_date(prev_day, self.first_signal_date, calendar, frequency=self.schedule_frequency, every_n=self.schedule_every_n, custom_dates=self.custom_rebalance_dates) else None,
+            "rebalance_frequency": {"frequency": self.schedule_frequency, "every_n": self.schedule_every_n, "custom_dates": self.custom_rebalance_dates},
             "due_accounts": due_accounts,
             "accounts": accounts,
             "steps": [{"step_no": i, "step_name": n} for i, n in enumerate(STEP_NAMES, start=1)],
@@ -710,8 +717,9 @@ class DailyPipeline:
                 acc_full = self.svc.get_account(aid)
             strategy_id = acc_full["strategy_id"]
             strategy_version = acc_full["strategy_version"]
-            N = int(acc_full.get("rebalance_every_n") or 5)
-            due = is_signal_schedule_date(prev_day, self.first_signal_date, N, rc["calendar"]) if prev_day else False
+            N = int(acc_full.get("rebalance_every_n") or self.schedule_every_n)
+            freq = acc_full.get("rebalance_frequency") or self.schedule_frequency
+            due = is_rebalance_signal_date(prev_day, self.first_signal_date, rc["calendar"], frequency=freq, every_n=N, custom_dates=self.custom_rebalance_dates) if prev_day else False
             if self.mode == MODE_FORWARD:
                 pred = self.paper_store.fetchone(
                     """SELECT * FROM paper_predictions WHERE strategy_id=? AND strategy_version=?
@@ -1061,9 +1069,8 @@ class DailyPipeline:
             return {"status": "SKIPPED", "gate": True, "reason": "signal computation disabled in pipeline config"}
         if next_day is None:
             return {"status": "SKIPPED", "gate": True, "reason": "no next trading day in calendar"}
-        N = 5
-        if not is_signal_schedule_date(day, self.first_signal_date, N, rc["calendar"]):
-            return {"status": "SKIPPED_NOT_REBALANCE_DAY", "gate": True, "reason": f"{day_s} is not a scheduled weekly signal date (first signal {self.first_signal_date})"}
+        if not is_rebalance_signal_date(day, self.first_signal_date, rc["calendar"], frequency=self.schedule_frequency, every_n=self.schedule_every_n, custom_dates=self.custom_rebalance_dates):
+            return {"status": "SKIPPED_NOT_REBALANCE_DAY", "gate": True, "reason": f"{day_s} is not a scheduled {self.schedule_frequency} signal date (first signal {self.first_signal_date})", "frequency": self.schedule_frequency}
         latest = self.data.latest_dates()
         if not latest.get("stock_bars") or latest["stock_bars"] < day_s:
             return {"status": "WAITING_FOR_DATA", "gate": False, "reason": f"warehouse stock bars not complete through {day_s}"}
@@ -1080,9 +1087,8 @@ class DailyPipeline:
         next_day = rc["next_day"]
         if next_day is None:
             return {"status": "SKIPPED", "gate": True, "reason": "no next trading day"}
-        N = 5
-        if not is_signal_schedule_date(day, self.first_signal_date, N, rc["calendar"]):
-            return {"status": "SKIPPED_NOT_REBALANCE_DAY", "gate": True, "reason": "not a signal date; carry existing holdings, no new predictions"}
+        if not is_rebalance_signal_date(day, self.first_signal_date, rc["calendar"], frequency=self.schedule_frequency, every_n=self.schedule_every_n, custom_dates=self.custom_rebalance_dates):
+            return {"status": "SKIPPED_NOT_REBALANCE_DAY", "gate": True, "reason": "not a signal date; carry existing holdings, no new predictions", "frequency": self.schedule_frequency}
         preds = self.paper_store.fetchall(
             "SELECT * FROM paper_predictions WHERE target_execution_date=? ORDER BY strategy_id", (next_day.isoformat(),)
         )
