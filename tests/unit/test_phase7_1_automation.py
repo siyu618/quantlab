@@ -438,3 +438,203 @@ def test_update_result_partial_and_nonretryable_semantics_and_default_updater(mo
     assert res3["dataset"] == "status_snapshot" and ups[-1]["datasets"] == ["status_snapshot"]
     updater(day, "reference")
     assert ups[-1]["datasets"] == ["reference"]
+    # P2-R1 cross-day: a new trading day's first attempt is NOT failed_only
+    updater_day2 = make_default_updater(store)
+    ups2: list[dict] = []
+
+    def fake2(store_arg, provider, opts, today_fn=None):
+        ups2.append({"failed_only": opts.failed_only, "end": str(opts.end), "datasets": list(opts.datasets)})
+        return {"job_id": "j3", "status": "succeeded", "counts": {"succeeded": 1}, "finished_at": "2026-12-30T17:00:00+08:00", "state": {"elapsed_s": 0.1}}
+
+    monkeypatch.setattr(fm, "run_sync_all", fake2)
+    r_d2 = updater_day2(day + dt.timedelta(days=1), "stock_bars")
+    assert r_d2["status"] == "succeeded" and ups2[0]["failed_only"] is False
+    assert ups2[0]["end"] == str(day + dt.timedelta(days=1))
+    # P2-R2 explicit retryable classification (not tautological)
+    ups3: list[dict] = []
+
+    def fake3(store_arg, provider, opts, today_fn=None):
+        ups3.append({"failed_only": opts.failed_only})
+        if len(ups3) == 1:
+            return {"job_id": "j4", "status": "failed", "counts": {}, "retryable": False, "finished_at": "2026-12-30T17:00:00+08:00", "state": {}}
+        return {"job_id": "j5", "status": "weird_unknown", "counts": {}, "finished_at": "2026-12-30T17:00:00+08:00", "state": {}}
+
+    monkeypatch.setattr(fm, "run_sync_all", fake3)
+    u3 = make_default_updater(store)
+    res_nr = u3(day, "stock_bars")
+    assert res_nr["status"] == "failed" and res_nr["retryable"] is False
+    # unknown status is treated as non-retryable failure
+    u4 = make_default_updater(store)
+    ups3.clear()
+    # first call returns failed retryable false -> still call once; test unknown with fresh fake
+    def fake4(store_arg, provider, opts, today_fn=None):
+        return {"job_id": "j6", "status": "weird_unknown", "counts": {}, "finished_at": "2026-12-30T17:00:00+08:00", "state": {}}
+
+    monkeypatch.setattr(fm, "run_sync_all", fake4)
+    res_unknown = u4(day, "stock_bars")
+    assert res_unknown["status"] == "failed" and res_unknown["retryable"] is False
+    # partial with failed task count is retryable
+    def fake5(store_arg, provider, opts, today_fn=None):
+        return {"job_id": "j7", "status": "partial", "counts": {"failed": 1}, "finished_at": "2026-12-30T17:00:00+08:00", "state": {}}
+
+    monkeypatch.setattr(fm, "run_sync_all", fake5)
+    res_partial = make_default_updater(store)(day, "stock_bars")
+    assert res_partial["status"] == "partial" and res_partial["retryable"] is True
+
+
+def _make_prod_shape_store(tmp_path: Path, *, n_syms: int = 700, missing_count: int = 5):
+    """Production-shaped isolated fixture: n_syms symbols, missing_count recently-traded symbols absent on base day."""
+    import polars as pl
+
+    from quantlab.config import Settings
+    from quantlab.storage.store import DataStore, partition_key_for, write_parquet_atomic
+
+    base = dt.date(2026, 12, 29)
+    prev_days = [base - dt.timedelta(days=k) for k in range(1, 6)]
+    store = DataStore(Settings(data_dir=tmp_path / "data", artifacts_dir=tmp_path / "art"))
+    store.init()
+    syms = [f"{i:06d}" for i in range(1, n_syms + 1)]
+    missing = set(syms[:missing_count])
+    trailing: list[dt.date] = []
+    d = base + dt.timedelta(days=1)
+    while len(trailing) < 20:
+        if d.weekday() < 5:
+            trailing.append(d)
+        d += dt.timedelta(days=1)
+    cal = sorted(prev_days + [base])
+    calendar_all = sorted(prev_days + [base] + trailing)
+    write_parquet_atomic(pl.DataFrame({"trade_date": calendar_all}, schema={"trade_date": pl.Date}), store.standard_path("trade_calendar", partition_key_for("trade_calendar")))
+    write_parquet_atomic(pl.DataFrame({
+        "symbol": syms, "name": [f"SIM{s}" for s in syms], "exchange": ["SZ"] * n_syms, "board": ["main"] * n_syms,
+        "list_date": [base - dt.timedelta(days=900)] * n_syms, "as_of_date": [base] * n_syms, "source": ["synthetic_test:prod_shape"] * n_syms,
+    }), store.standard_path("stock_list", partition_key_for("stock_list")))
+    write_parquet_atomic(pl.DataFrame(schema={"symbol": pl.String, "name": pl.String, "exchange": pl.String, "list_date": pl.Date, "delist_date": pl.Date, "source": pl.String}), store.standard_path("delistings", partition_key_for("delistings")))
+    schema = {"symbol": pl.String, "date": pl.Date, "open": pl.Float64, "high": pl.Float64, "low": pl.Float64, "close": pl.Float64, "volume": pl.Float64, "amount": pl.Float64, "pct_chg_pct": pl.Float64, "turnover_rate_pct": pl.Float64, "source": pl.String}
+    frames: dict[str, pl.DataFrame] = {}
+    for i, s in enumerate(syms):
+        rows = []
+        for d in cal:
+            rows.append({"symbol": s, "date": d, "open": 10.0, "high": 10.2, "low": 9.8, "close": 10.0 + i * 0.001, "volume": 1000.0, "amount": 10000.0, "pct_chg_pct": None, "turnover_rate_pct": None, "source": "synthetic_test:prod_shape"})
+        frames[s] = pl.DataFrame(rows, schema=schema)
+        to_write = frames[s].filter(pl.col("date") != base) if s in missing else frames[s]
+        write_parquet_atomic(to_write, store.standard_path("stock_bars", partition_key_for("stock_bars", symbol=s)))
+    idx_schema = schema
+    for idx, s in enumerate(("000300", "000905", "000852", "932000")):
+        write_parquet_atomic(pl.DataFrame([{"symbol": s, "date": base, "open": 3000.0 + idx, "high": 3010.0, "low": 2990.0, "close": 3005.0 + idx, "volume": 1e7, "amount": 1e10, "pct_chg_pct": None, "turnover_rate_pct": None, "source": "synthetic_test:prod_shape"}], schema=idx_schema), store.standard_path("index_bars", partition_key_for("index_bars", symbol=s)))
+    for s in syms[:30]:
+        write_parquet_atomic(pl.DataFrame([
+            {"symbol": s, "effective_date": dt.date(1900, 1, 1), "hfq_factor": 1.0, "source": "synthetic_test:prod_shape"},
+            {"symbol": s, "effective_date": base, "hfq_factor": 1.0, "source": "synthetic_test:prod_shape"},
+        ]), store.standard_path("adj_factors", partition_key_for("adj_factors", symbol=s)))
+        write_parquet_atomic(pl.DataFrame([{"symbol": s, "ex_date": base, "cash_dividend_per_share": 0.0, "bonus_shares_per_share": 0.0, "transfer_shares_per_share": 0.0, "record_date": None, "pay_date": None, "plan_progress": "synthetic", "source": "synthetic_test:prod_shape"}]), store.standard_path("stock_dividends", partition_key_for("stock_dividends", symbol=s)))
+    return store, syms, base, cal, frames
+
+
+def _restore_missing(store, frames, symbols):
+    from quantlab.storage.store import partition_key_for, write_parquet_atomic
+
+    for s in symbols:
+        write_parquet_atomic(frames[s], store.standard_path("stock_bars", partition_key_for("stock_bars", symbol=s)))
+
+
+def test_p1_5_partial_coverage_is_never_ready_and_blocks_trading(tmp_path: Path) -> None:
+    """P1-5: stock_bars PARTIAL (even 0.99 coverage) must not bypass readiness -> no trades."""
+    from quantlab.operations.readiness import assess_readiness
+    from quantlab.paper.pipeline import DailyPipeline
+    from quantlab.paper.protocol import latest_protocol
+
+    false_readiness = {"datasets": {
+        "stock_bars": {"readiness_status": "PARTIAL", "coverage_ratio": 0.99},
+        "index_bars": {"readiness_status": "READY", "coverage_ratio": 1.0},
+        "trade_calendar": {"readiness_status": "READY", "coverage_ratio": 1.0},
+    }}
+    assert DailyPipeline._core_ready(None, false_readiness) is False
+    false_readiness["datasets"]["stock_bars"]["coverage_ratio"] = 0.979
+    assert DailyPipeline._core_ready(None, false_readiness) is False
+    false_readiness["datasets"]["stock_bars"]["readiness_status"] = "READY"
+    assert DailyPipeline._core_ready(None, false_readiness) is True
+    # 5 missing of 700 => coverage 0.992857 >= old 0.98 threshold, but blocking PARTIAL (>0.5%)
+    store, syms, base, cal, frames = _make_prod_shape_store(tmp_path, n_syms=700, missing_count=5)
+    ps, _, _ = make_paper_env(store, effective_from=base, paper_path=tmp_path / "art" / "paper" / "paper.sqlite")
+    for sid in ["low_amount_top30", "min_float_market_cap_top30", "low_volatility_top30", "ivol_proxy_top30", "max_lottery_low_top30", "reversal20_negative_control", "random_top30_seed20260101"]:
+        freeze_simple_prediction(ps, strategy_id=sid, signal_date=cal[-2], target_date=base, targets={"000010": 0.5, "000011": 0.5}, mode="FORWARD_PAPER")
+    rd = assess_readiness(store, base, now=dt.datetime.combine(base, dt.time(22, 0), tzinfo=CST))
+    sb = rd["datasets"]["stock_bars"]
+    assert sb["readiness_status"] == "PARTIAL" and sb["coverage_ratio"] > 0.98
+    assert sb["extra"]["blocking_missing_count"] == 5
+    pipe = DailyPipeline(store, paper_store=ps, mode="FORWARD_PAPER", protocol=latest_protocol(ps), config=PipelineConfig(compute_signals=False, allow_before_close=True))
+    r1 = pipe.run(run_date=base)
+    assert r1["status"] == "WAITING_FOR_DATA"
+    assert {s["step_no"]: s["status"] for s in r1["steps"]}[2] == "WAITING_FOR_DATA"
+    assert ps.scalar("SELECT COUNT(*) FROM orders") == 0 and ps.scalar("SELECT COUNT(*) FROM trades") == 0
+    # updater restores missing 5 -> same run resumes and trades
+    def updater(d, ds):
+        if ds == "stock_bars":
+            _restore_missing(store, frames, list(syms[:5]))
+        return {"dataset": ds, "status": "succeeded"}
+
+    r2 = run_daily_automation(
+        store, run_date=base, mode="forward", paper_store=ps, auto_update=True, updater=updater,
+        compute_signals=False, update_sleep_fn=lambda _: None, auto_catch_up=False, post_run=False,
+        allow_before_close=True,
+    )
+    assert r2["status"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS") and r2["run_id"] == r1["run_id"]
+    assert ps.scalar("SELECT COUNT(*) FROM trades") > 0
+
+
+def test_p1_5_partial_progress_saved_resumable_without_trading(tmp_path: Path) -> None:
+    """P1-5 + C recovery: partial update progress is saved, no trading while still PARTIAL, then completes."""
+    store, syms, base, cal, frames = _make_prod_shape_store(tmp_path, n_syms=700, missing_count=20)
+    ps, _, _ = make_paper_env(store, effective_from=base, paper_path=tmp_path / "art" / "paper" / "paper.sqlite")
+    for sid in ["low_amount_top30", "min_float_market_cap_top30", "low_volatility_top30", "ivol_proxy_top30", "max_lottery_low_top30", "reversal20_negative_control", "random_top30_seed20260101"]:
+        freeze_simple_prediction(ps, strategy_id=sid, signal_date=cal[-2], target_date=base, targets={"000010": 0.5, "000011": 0.5}, mode="FORWARD_PAPER")
+    state = {"phase": 0}
+
+    def updater_partial(d, ds):
+        if ds == "stock_bars":
+            names = list(syms[:10]) if state["phase"] == 0 else list(syms[10:20])
+            state["phase"] += 1
+            _restore_missing(store, frames, names)
+        return {"dataset": ds, "status": "succeeded"}
+
+    r1 = run_daily_automation(
+        store, run_date=base, mode="forward", paper_store=ps, auto_update=True, updater=updater_partial,
+        compute_signals=False, update_sleep_fn=lambda _: None, auto_catch_up=False, post_run=False,
+        allow_before_close=True,
+    )
+    assert r1["status"] == "WAITING_FOR_DATA"
+    assert ps.scalar("SELECT COUNT(*) FROM orders") == 0 and ps.scalar("SELECT COUNT(*) FROM trades") == 0
+    # first 10 restored bars persisted (progress saved) but 10/700 blocking missing remain
+    import polars as pl
+
+    from quantlab.storage.store import partition_key_for
+    for s in list(syms[:10]):
+        df = pl.read_parquet(store.standard_path("stock_bars", partition_key_for("stock_bars", symbol=s)))
+        assert df.filter(pl.col("date") == base).height == 1
+    rd = __import__("quantlab.operations.readiness", fromlist=["assess_readiness"]).assess_readiness(store, base)
+    assert rd["datasets"]["stock_bars"]["readiness_status"] == "PARTIAL" and rd["datasets"]["stock_bars"]["extra"]["blocking_missing_count"] == 10
+    r2 = run_daily_automation(
+        store, run_date=base, mode="forward", paper_store=ps, auto_update=True, updater=updater_partial,
+        compute_signals=False, update_sleep_fn=lambda _: None, auto_catch_up=False, post_run=False,
+        allow_before_close=True,
+    )
+    assert r2["status"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS") and r2["run_id"] == r1["run_id"]
+    assert ps.scalar("SELECT COUNT(*) FROM trades") > 0
+
+
+def test_waiting_day_extra_lists_are_normalized(tmp_path: Path) -> None:
+    """P2-R7: WAITING/stale days keep readiness extras compact (counts, not repeated full lists)."""
+    from quantlab.operations.readiness import assess_readiness
+    store, syms, base, cal, frames = _make_prod_shape_store(tmp_path, n_syms=700, missing_count=0)
+    # append a future calendar trading day with no bars at all -> WAITING_FOR_PROVIDER
+    import polars as pl
+
+    from quantlab.storage.store import partition_key_for, write_parquet_atomic
+    future = dt.date(2026, 12, 30)
+    cal_df = pl.read_parquet(store.standard_path("trade_calendar", partition_key_for("trade_calendar")))
+    write_parquet_atomic(pl.concat([cal_df, pl.DataFrame({"trade_date": [future]}, schema={"trade_date": pl.Date})]), store.standard_path("trade_calendar", partition_key_for("trade_calendar")))
+    rd = assess_readiness(store, future, now=dt.datetime.combine(future, dt.time(12, 0), tzinfo=CST))
+    sb = rd["datasets"]["stock_bars"]
+    assert sb["readiness_status"] == "WAITING_FOR_PROVIDER"
+    assert sb["extra"]["non_trading_candidate_symbols"] == [] and sb["extra"]["blocking_missing_symbols"] == [] and sb["extra"]["unexplained_missing_symbols"] == []
+    assert sb["extra"]["missing_count_total"] == 700 and sb["extra"]["non_trading_candidate_count"] == 0

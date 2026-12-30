@@ -102,3 +102,15 @@ Tests: `tests/unit/test_phase7_1_scheduler.py` (5), `tests/unit/test_phase7_1_au
 * `shanghai_times_to_local` resolves a DST-aware host timezone (explicit, `TZ`,
   `/etc/localtime` ZoneInfo) and reports `host_timezone_source`, `dst_checked`,
   `timezone_reliable`; `scheduler doctor` adds an ERROR-severity reliability check.
+
+## Round-2 review fixes
+
+* P1-5: pipeline trades only on readiness `READY` (stock_bars/index_bars/trade_calendar);
+  no coverage-ratio tolerance, PARTIAL waits and retries update, partial progress saved.
+* Updater attempts are keyed per `(trading_date, dataset)`: a new day's first attempt is
+  never `failed_only=True` (multi-day catch-up fix); retries of the same day use
+  `failed_only=True`. Returned `retryable=false`/unknown statuses are non-retryable;
+  partial/failed task summaries are retryable.
+* Orphan prediction confirmation files are safely recovered by audit/signal skip path
+  (original confirmation time and stricter classification preserved); CLI post-run recovery
+  failures fall back to the skip message with `post_run_recovery_error`.

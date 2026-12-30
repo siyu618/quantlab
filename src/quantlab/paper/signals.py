@@ -255,6 +255,15 @@ def compute_signals_for_date(
                 (sid, version, target_date.isoformat()),
             )
             if existing is not None:
+                if mode == "FORWARD_PAPER":
+                    try:
+                        from quantlab.operations.publisher import (
+                            recover_orphan_confirmation_for_prediction,
+                        )
+
+                        recover_orphan_confirmation_for_prediction(store, paper_store, existing["prediction_id"])
+                    except Exception:  # noqa: BLE001
+                        pass
                 skipped_existing += 1
                 records.append({"strategy_id": sid, "status": "already_exists", "prediction_id": existing["prediction_id"], "source": existing["source"]})
                 continue
@@ -394,6 +403,15 @@ def compute_signals_many(
                     (sid, version, target_date.isoformat()),
                 )
                 if ex is not None:
+                    if mode == "FORWARD_PAPER":
+                        try:
+                            from quantlab.operations.publisher import (
+                                recover_orphan_confirmation_for_prediction,
+                            )
+
+                            recover_orphan_confirmation_for_prediction(store, paper_store, ex["prediction_id"])
+                        except Exception:  # noqa: BLE001
+                            pass
                     skipped += 1
                     records.append({"strategy_id": sid, "signal_date": d.isoformat(), "status": "already_exists", "prediction_id": ex["prediction_id"]})
                     continue

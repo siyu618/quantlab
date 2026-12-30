@@ -313,6 +313,14 @@ CREATE TABLE IF NOT EXISTS state_archive (
 """
 
 
+def read_only_uri(path: Path | str) -> str:
+    """SQLite read-only URI; adds immutable=1 when WAL is absent/empty to avoid sidecar writes."""
+    p = Path(path)
+    wal = Path(str(p) + "-wal")
+    wal_empty = (not wal.exists()) or wal.stat().st_size == 0
+    return f"file:{p}?mode=ro" + ("&immutable=1" if wal_empty else "")
+
+
 class PaperStore:
     """Thin SQLite wrapper. Connections are short-lived and use WAL + busy timeout."""
 
@@ -332,10 +340,7 @@ class PaperStore:
 
     def connect(self) -> sqlite3.Connection:
         if self.read_only:
-            wal = Path(str(self.path) + "-wal")
-            wal_empty = (not wal.exists()) or wal.stat().st_size == 0
-            uri = f"file:{self.path}?mode=ro" + ("&immutable=1" if wal_empty else "")
-            con = sqlite3.connect(uri, uri=True, timeout=30.0)
+            con = sqlite3.connect(read_only_uri(self.path), uri=True, timeout=30.0)
         else:
             con = sqlite3.connect(str(self.path), timeout=30.0)
         con.row_factory = sqlite3.Row

@@ -132,7 +132,9 @@ def _scan_banned_file(path: Path) -> list[dict[str, str]]:
 def _ro_connect(path: Path) -> sqlite3.Connection | None:
     if not path.exists():
         return None
-    con = sqlite3.connect(f"file:{path}?mode=ro", uri=True, timeout=10.0)
+    from quantlab.paper.db import read_only_uri
+
+    con = sqlite3.connect(read_only_uri(path), uri=True, timeout=10.0)
     con.row_factory = sqlite3.Row
     return con
 

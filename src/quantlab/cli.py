@@ -8114,11 +8114,18 @@ def daily_run_cmd(
                 from quantlab.operations.automation import recover_post_run
                 from quantlab.paper.protocol import default_paper_store
 
-                ps = default_paper_store(store)
-                rec = recover_post_run(store, run_date=gate["run_date"], paper_store=ps, mode="forward")
-                if rec.get("status") == "POST_RUN_RECOVERED":
+                rec = None
+                recovery_error = None
+                try:
+                    ps = default_paper_store(store)
+                    rec = recover_post_run(store, run_date=gate["run_date"], paper_store=ps, mode="forward")
+                except Exception as exc:  # noqa: BLE001
+                    recovery_error = f"{type(exc).__name__}: {exc}"
+                if rec is not None and rec.get("status") == "POST_RUN_RECOVERED":
                     _print_json(rec) if as_json else console.print(f"daily run post-run recovered for {rec['run_id']}")
                     return
+                if recovery_error:
+                    gate = {**gate, "post_run_recovery_error": recovery_error}
             _print_json(gate) if as_json else console.print(f"daily run skipped: {gate.get('action')} ({gate.get('reason')})")
             return
 

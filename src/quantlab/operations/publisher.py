@@ -196,7 +196,7 @@ def classify_publication(
     if comp is None or pc is None or ps is None:
         reasons.append("timing field (computed_at/payload_created_at/persistence_started_at) missing")
     if reasons:
-        return {"classification": "INVALID", "proof_grade": "PERSISTENCE_CONFIRMED_V3", "reasons": reasons, "missing_data_classification": missing_cls, "prospective_accepted": False}
+        return {"classification": "INVALID", "proof_grade": "INVALID", "reasons": reasons, "missing_data_classification": missing_cls, "prospective_accepted": False}
     assert comp is not None and pc is not None and ps is not None and sda is not None and tgt is not None
     if started is not None and started > comp:
         reasons.append("computed_at before started_at")
@@ -225,6 +225,26 @@ def classify_publication(
         "reasons": [f"persistence_confirmed_at {_iso(conf)} >= target_execution_time {_iso(tgt)} (crossed/open cutoff)"],
         "missing_data_classification": missing_cls, "prospective_accepted": False,
     }
+
+
+def _payload_weights_valid(payload: dict[str, Any]) -> bool:
+    """Validate target weights (finite, non-negative, sum to 1 within 1e-6; empty only for index/EW)."""
+    try:
+        from quantlab.forward.observation import STRATEGY_BY_ID
+
+        kind = (STRATEGY_BY_ID.get(str(payload.get("strategy_id"))) or {}).get("kind")
+    except Exception:  # noqa: BLE001
+        kind = None
+    w = payload.get("target_weights")
+    if kind in ("index", "theoretical_ew") and not w:
+        return True
+    if isinstance(w, dict) and w:
+        try:
+            vals = [float(v) for v in w.values()]
+            return all(v == v and v >= 0.0 for v in vals) and abs(sum(vals) - 1.0) <= 1e-6
+        except (TypeError, ValueError):
+            return False
+    return False
 
 
 def publish_paper_prediction_confirmation(
@@ -283,23 +303,7 @@ def publish_paper_prediction_confirmation(
             return rec_old
         return {"schema": "quantlab.prediction_publication_record.v1", "ledger": "paper", "prediction_id": prediction_id, "content_hash": ch, "confirmed": False, "classification": "INVALID", "proof_grade": "UNVERIFIED", "status": "existing_confirmation_unverifiable", "reasons": ["existing confirmation file does not match payload/confirmation invariants; refusing overwrite or upgrade"], "persistence_confirmed_at": None}
     if weights_valid is None:
-        try:
-            from quantlab.forward.observation import STRATEGY_BY_ID
-
-            kind = (STRATEGY_BY_ID.get(str(payload.get("strategy_id"))) or {}).get("kind")
-        except Exception:  # noqa: BLE001
-            kind = None
-        w = payload.get("target_weights")
-        if kind in ("index", "theoretical_ew") and not w:
-            weights_valid = True
-        elif isinstance(w, dict) and w:
-            try:
-                vals = [float(v) for v in w.values()]
-                weights_valid = all(v == v and v >= 0.0 for v in vals) and abs(sum(vals) - 1.0) <= 1e-6
-            except (TypeError, ValueError):
-                weights_valid = False
-        else:
-            weights_valid = False
+        weights_valid = _payload_weights_valid(payload)
     reasons: list[str] = []
     confirmed = False
     confirmed_at: dt.datetime | None = None
@@ -425,6 +429,108 @@ def _insert_publisher_record(store: Any, rec: dict[str, Any], ch: str) -> None:
         con.close()
 
 
+def _validate_orphan_confirmation_payload(rec: Any, row: dict[str, Any]) -> tuple[bool, dict[str, Any], str]:
+    """Validate an orphan confirmation file against the committed paper prediction row.
+
+    Returns (ok, normalized_record, reason). Never invents/upgrades confirmation time or
+    classification: the original confirmed timestamp and stricter classification are kept.
+    """
+    if not isinstance(rec, dict):
+        return False, {}, "confirmation file is not a JSON object"
+    if rec.get("confirmed") is not True:
+        return False, {}, "confirmation file is not confirmed"
+    pid = rec.get("prediction_id")
+    if not pid or pid != row.get("prediction_id"):
+        return False, {}, "prediction_id mismatch"
+    try:
+        payload = json.loads(row.get("payload_json") or "{}")
+    except Exception:  # noqa: BLE001
+        return False, {}, "stored payload unreadable"
+    ch = content_hash(payload, schema=str(payload.get("schema")))
+    if ch != row.get("content_hash") or rec.get("content_hash") != ch:
+        return False, {}, "content hash does not match committed prediction row"
+    required = ("target_execution_time", "source_data_available_at", "computed_at", "payload_created_at", "persistence_started_at", "persistence_confirmed_at")
+    missing = [k for k in required if not rec.get(k)]
+    if missing:
+        return False, {}, f"confirmation missing timing fields: {missing}"
+    cls = classify_publication(
+        source_data_available_at=rec.get("source_data_available_at"), computed_at=rec.get("computed_at"),
+        payload_created_at=rec.get("payload_created_at"), persistence_started_at=rec.get("persistence_started_at"),
+        persistence_confirmed_at=rec.get("persistence_confirmed_at"), target_execution_time=rec.get("target_execution_time"),
+        signal_date=payload.get("signal_date"), target_execution_date=payload.get("target_execution_date"),
+        has_weights=True, weights_valid=_payload_weights_valid(payload), started_at=rec.get("started_at"),
+    )
+    recomputed = cls["classification"]
+    original = rec.get("classification")
+    # never upgrade: keep the stricter of original vs recomputed; invalid always stays invalid
+    if recomputed == "INVALID" or original == "INVALID":
+        classification = "INVALID"
+    elif original == "BACKFILLED" or recomputed == "BACKFILLED":
+        classification = "BACKFILLED"
+    else:
+        classification = "TRUE_PROSPECTIVE"
+    proof_grade = "INVALID" if classification == "INVALID" else "PERSISTENCE_CONFIRMED_V3"
+    normalized = dict(rec)
+    normalized["classification"] = classification
+    normalized["proof_grade"] = proof_grade
+    normalized["payload_path"] = rec.get("payload_path") or str(publisher_dir_from_rec(rec))
+    if classification == "INVALID":
+        normalized["reasons"] = list(rec.get("reasons") or []) + cls.get("reasons", [])
+    return True, normalized, "ok"
+
+
+def publisher_dir_from_rec(rec: dict[str, Any]) -> str:
+    return str(rec.get("payload_path") or "")
+
+
+def recover_orphan_confirmations(store: Any, paper_store: Any, *, prediction_id: str | None = None) -> dict[str, Any]:
+    """Safe detection/recovery of orphan paper confirmation files (file written, publisher DB row missing).
+
+    Only files matching a committed paper prediction's content hash, confirmed flag and valid
+    timing are recovered; original persistence_confirmed_at and stricter classification are
+    preserved (never a retroactive upgrade). Invalid/mismatched files are reported and left untouched.
+    """
+    conf_dir = publisher_dir(store) / "confirmations"
+    if not conf_dir.exists():
+        return {"schema": "quantlab.orphan_confirmation_recovery.v1", "n_scanned": 0, "recovered": [], "invalid": [], "skipped_existing": 0}
+    existing = {(r["ledger"], r["prediction_id"]) for r in _read_publisher_records(store)}
+    files = sorted(conf_dir.glob(f"{prediction_id}.json" if prediction_id else "*.json"))
+    recovered, invalid, skipped = [], [], 0
+    for path in files:
+        try:
+            rec = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as exc:  # noqa: BLE001
+            invalid.append({"file": path.name, "reason": f"unreadable JSON: {type(exc).__name__}: {exc}"})
+            continue
+        pid = str(rec.get("prediction_id") or "") if isinstance(rec, dict) else ""
+        if not pid:
+            invalid.append({"file": path.name, "reason": "missing prediction_id"})
+            continue
+        if ("paper", pid) in existing:
+            skipped += 1
+            continue
+        row = paper_store.fetchone("SELECT * FROM paper_predictions WHERE prediction_id=?", (pid,))
+        if row is None:
+            invalid.append({"prediction_id": pid, "file": path.name, "reason": "no matching paper prediction row"})
+            continue
+        ok, normalized, reason = _validate_orphan_confirmation_payload(rec, row)
+        if not ok:
+            invalid.append({"prediction_id": pid, "file": path.name, "reason": reason})
+            continue
+        try:
+            _insert_publisher_record(store, normalized, normalized["content_hash"])
+        except Exception as exc:  # noqa: BLE001
+            invalid.append({"prediction_id": pid, "file": path.name, "reason": f"insert failed: {type(exc).__name__}: {exc}"})
+            continue
+        existing.add(("paper", pid))
+        recovered.append({"prediction_id": pid, "classification": normalized["classification"], "proof_grade": normalized["proof_grade"], "persistence_confirmed_at": normalized.get("persistence_confirmed_at")})
+    return {"schema": "quantlab.orphan_confirmation_recovery.v1", "n_scanned": len(files), "recovered": recovered, "invalid": invalid, "skipped_existing": skipped}
+
+
+def recover_orphan_confirmation_for_prediction(store: Any, paper_store: Any, prediction_id: str) -> dict[str, Any]:
+    return recover_orphan_confirmations(store, paper_store, prediction_id=prediction_id)
+
+
 def _read_publisher_records(store: Any, ledger: str | None = None) -> list[dict[str, Any]]:
     path = publisher_db_path(store)
     if not path.exists():
@@ -466,12 +572,22 @@ def _forward_grade(obs: dict[str, Any], payload: dict[str, Any] | None, conf: di
     return "UNVERIFIED", str(obs.get("provenance") or "UNKNOWN"), ["no persistence proof"]
 
 
-def audit_predictions(store: Any, *, paper_store: Any = None, forward_db_path: Path | str | None = None) -> dict[str, Any]:
-    """Audit both forward and paper predictions with conservative proof grades."""
+def audit_predictions(store: Any, *, paper_store: Any = None, forward_db_path: Path | str | None = None, recover_orphans: bool = True) -> dict[str, Any]:
+    """Audit both forward and paper predictions with conservative proof grades.
+
+    By default runs safe orphan-confirmation recovery first (original confirmation time and
+    stricter classification preserved; never a retroactive upgrade).
+    """
     from quantlab.paper.protocol import default_paper_store
 
     ps = paper_store or default_paper_store(store)
     fdb = Path(forward_db_path) if forward_db_path else (Path(store.settings.artifacts_dir) / "forward" / "forward.sqlite")
+    orphan_recovery = None
+    if recover_orphans:
+        try:
+            orphan_recovery = recover_orphan_confirmations(store, ps)
+        except Exception as exc:  # noqa: BLE001
+            orphan_recovery = {"schema": "quantlab.orphan_confirmation_recovery.v1", "error": f"{type(exc).__name__}: {exc}"}
     pub_records = {(r["ledger"], r["prediction_id"]): r for r in _read_publisher_records(store)}
     entries: list[dict[str, Any]] = []
     forward_by_obs: dict[str, dict[str, Any]] = {}
@@ -568,6 +684,7 @@ def audit_predictions(store: Any, *, paper_store: Any = None, forward_db_path: P
         "n_unverified": counts_by_grade.get("UNVERIFIED", 0),
         "n_invalid": counts_by_grade.get("INVALID", 0),
         "forward_ledger_present": fdb.exists(),
+        "orphan_confirmation_recovery": orphan_recovery,
         "legacy_grade_preserved": all(e["proof_grade"] != "LEGACY_V2" or e["classification"] != "INVALID" for e in entries if e["ledger"] == "forward"),
         "entries": entries,
         "rules": {
@@ -651,7 +768,16 @@ def verify_prediction(store: Any, prediction_id: str, *, paper_store: Any = None
             elif row.get("source") == "forward_ledger":
                 checks.append({"check": "imported_from_forward_ledger", "ok": True, "source_observation_id": row.get("source_observation_id")})
             else:
-                checks.append({"check": "publication_confirmation", "ok": False, "reason": "no publisher confirmation record (bare frozen_at is unverified)"})
+                orphan = publisher_dir(store) / "confirmations" / f"{prediction_id}.json"
+                if orphan.exists():
+                    try:
+                        ok_orphan, norm_orphan, reason_orphan = _validate_orphan_confirmation_payload(json.loads(orphan.read_text(encoding="utf-8")), row)
+                    except Exception as exc:  # noqa: BLE001
+                        ok_orphan, norm_orphan, reason_orphan = False, {}, f"{type(exc).__name__}: {exc}"
+                    checks.append({"check": "orphan_confirmation_file_present", "ok": True, "file": str(orphan), "recoverable": ok_orphan, "reason": reason_orphan, "classification": norm_orphan.get("classification") if ok_orphan else None})
+                    checks.append({"check": "publication_confirmation", "ok": False, "reason": "orphan confirmation file present but no publisher record; recoverable via prediction audit / safe recovery"})
+                else:
+                    checks.append({"check": "publication_confirmation", "ok": False, "reason": "no publisher confirmation record (bare frozen_at is unverified)"})
     if record is None:
         return {"schema": "quantlab.prediction_verify.v1", "prediction_id": prediction_id, "found": False, "verified": False, "checks": []}
     ok = all(c["ok"] for c in checks)

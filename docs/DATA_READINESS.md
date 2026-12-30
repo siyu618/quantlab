@@ -102,3 +102,17 @@ Regression tests: `test_production_shaped_isolated_missing_symbols_auto_recover`
 isolated fixture: 3 recently-traded absent symbols → READY with missing reported; 147 absent
 → PARTIAL), `test_update_result_partial_and_nonretryable_semantics_and_default_updater`,
 `test_corporate_actions_refreshed_when_core_ready`.
+
+## P1-5 round-2 fix: no coverage-threshold bypass
+
+`PipelineConfig.min_stock_coverage` was removed. `_core_ready` requires `stock_bars`,
+`index_bars` and `trade_calendar` all `READY`, matching the readiness status exactly; no
+unexplained `PARTIAL` (including 0.99 or 0.979 coverage) can bypass the gate or skip stock
+refetch. The only allowance is the evidence-based isolated non-trading candidate rule inside
+`assess_stock_bars` (≤0.5 % ratio, prior bar within 14 days, no suspension evidence — still
+reported in `missing_symbols` and counted in `extra`). Step 4 emits explicit warnings for
+isolated absent candidates and corporate_actions PARTIAL; unresolved PARTIAL returns
+`WAITING_FOR_DATA` without trading, saving partial update progress for the next retry.
+Readiness extra lists are capped at 200 entries with full counts (`*_count`); on
+WAITING/STALE days with no rows, extra symbol lists are empty and counts are reported to
+avoid duplicating the whole expected universe in step outputs.

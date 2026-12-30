@@ -12,7 +12,7 @@ for read-only copies of the replay DBs used in parity experiments (SQLite opened
 | layer | state | evidence |
 |---|---|---|
 | code complete | YES (including independent review P0/P1 + actionable P2 fixes) | `src/quantlab/operations/*`, extended `paper/*`, CLI, docs, skills |
-| synthetic tests pass | YES — **535 passed, 1 skipped** (`uv run pytest -o addopts="" -q`, 148.91s); `uv run ruff check .` clean | `tests/unit/test_phase7_1_*.py`, existing suite |
+| synthetic tests pass | YES — **541 passed, 1 skipped** (`uv run pytest -o addopts="" -q`); `uv run ruff check .` clean | `tests/unit/test_phase7_1_*.py`, existing suite |
 | historical replay parity | REAL isolated-copy parity ran: 60d all 7 accounts + 250d all 7 accounts (Experiments A and C with clean-room independent L1-L5); **0 divergent days at L1-L5**; pre-fix first divergences at L7 (cash reservation/order sequence) and L6 (ex-dividend sizing equity inflation); fresh after-fix 60d replay parity identical L1-L10 for all 7 accounts | `docs/EXECUTION_PARITY.md`; real result JSONs under `/tmp/p71_parity/` (not committed) |
 | isolated restore drill | synthetic tests PASS (accounts, cash, positions, orders, trades, NAV, ledger, daily run status, forward prediction count/hash/evaluations, payload hashes/path rewrite); **production has only a legacy pre-7.1 backup (not a valid 7.1 backup; verify reports `legacy_format=true`, `ok=false`)** — coordinator must run `backup create` + verify + isolated drill | `tests/unit/test_phase7_1_backup.py`, `docs/BACKUP_RECOVERY.md` |
 | scheduler isolated simulation | PASS 13/13 steps, `SYNTHETIC_TEST_ISOLATED`, no timer installed | `uv run quantlab scheduler simulate --json` |
@@ -128,7 +128,7 @@ finding→resolution table:
 
 ```bash
 uv run ruff check .                         # All checks passed!
-uv run pytest -o addopts="" -q              # 535 passed, 1 skipped in 148.91s
+uv run pytest -o addopts="" -q              # 541 passed, 1 skipped
 uv run quantlab scheduler simulate --json   # all_ok=true, 13/13, SYNTHETIC_TEST_ISOLATED, production_untouched=true
 uv run python scripts/browser_check_dashboard.py --mode production \
   --screenshot docs/runtime/screenshots/dashboard_overview_1440.png
@@ -139,16 +139,29 @@ uv run quantlab --data-dir /Users/zhiyutian/quantlab/data \
   --artifacts-dir /Users/zhiyutian/quantlab/artifacts runtime verify --dir docs/runtime --json
 ```
 
+## Round-2 independent review fixes (P1-5 + P2-R1..R12)
+
+See `docs/PHASE7_1_REVIEW.md` round-2 table. Key: removed the 98 % stock_bars coverage
+bypass (`_core_ready` now requires stock_bars/index/calendar READY, identical to readiness
+status); tests prove 0.99 and 0.979 PARTIAL never trade and 5/700 missing (0.9929 coverage)
+blocks then resumes after refetch, partial progress saved/resumable without trading, and
+production-shaped 3/700 evidence READY passes; step-4 readiness warnings explicit; updater
+attempts keyed per `(day, dataset)` and retryable classification no longer tautological;
+publisher missing-field INVALID grade fixed; orphan confirmation recovery wired into
+audit/verify/signal skip (original confirmation time and stricter classification preserved);
+WAITING-day readiness extras compact counts; immutable read-only WAL no-sidecar touches;
+CLI post-run recovery guarded; docs test counts/hygiene updated.
+
 ## Test count
 
 Baseline before Phase 7.1: 471 passed, 1 skipped. Phase 7.1 original build added 49 tests
-(520 passed, 1 skipped). Independent-review follow-up added 15 regression tests
-(535 passed, 1 skipped): 2 automation (production-shaped readiness, updater partial/failed
-retry path), 2 scheduler (DST default detection, calendar expiry), 1 backup (legacy
-manifest), 1 runtime verify (screenshots/extra/daily allowlist), 1 publisher
-(INVALID/weights/crash recovery), 8 review-fix/parity (T+1 impact, blocked run status,
-stale_days resume, corporate_actions refresh, protocol fallback + catch-up cap, post-run
-recovery, pre-fix L7 parity regression, clean-room IndependentSignalBuilder).
+(520 passed, 1 skipped). Round-1 review follow-up added 15 regression tests
+(535 passed, 1 skipped). Round-2 follow-up added 6 tests (541 passed, 1 skipped): 3
+automation (P1-5 0.99-partial gate, partial-progress resume, WAITING extra normalization),
+1 publisher (missing-field grade + orphan audit recovery), 2 review-fix (CLI recovery guard,
+immutable WAL sidecar). Per-file test functions: automation 12, backup 5, dashboard/webapi
+3, observability 3, parity 8, publisher 6, readiness 7, review_fixes 10, runtime_export 5,
+scheduler 7, track_ab 4 (70 Phase 7.1 test functions total).
 
 ## Remaining for coordinator
 

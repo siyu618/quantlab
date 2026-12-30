@@ -53,7 +53,7 @@ def make_default_updater(store: Any, *, concurrency: int = 4, rate_limit_s: floa
     ``failed_only=True`` to refetch only failed/partial tasks from checkpoints.
     """
 
-    attempts: dict[str, int] = {}
+    attempts: dict[tuple[str, str], int] = {}
 
     def updater(day: dt.date, dataset: str) -> dict[str, Any]:
         from quantlab.data.fullmarket import FullMarketOptions, run_sync_all
@@ -70,8 +70,9 @@ def make_default_updater(store: Any, *, concurrency: int = 4, rate_limit_s: floa
         if dataset not in mapping:
             raise NonRetryableUpdateError(f"unsupported update dataset {dataset!r}")
         tokens, extra = mapping[dataset]
-        attempt_no = attempts.get(dataset, 0) + 1
-        attempts[dataset] = attempt_no
+        attempt_key = (day.isoformat(), dataset)
+        attempt_no = attempts.get(attempt_key, 0) + 1
+        attempts[attempt_key] = attempt_no
         provider = AKShareProvider(retry=RetryConfig(), limiter=RateLimiter(rate_limit_s))
         opts = FullMarketOptions(
             update_mode=True, datasets=tokens, start=dt.date(2015, 1, 1), end=day,
@@ -98,11 +99,19 @@ def make_default_updater(store: Any, *, concurrency: int = 4, rate_limit_s: floa
             "latency_s": (summary.get("state") or {}).get("elapsed_s"),
             "attempt": attempt_no,
             "failed_only_recovery": attempt_no > 1,
-            "retryable": status not in ("failed", "partial") or failed > 0 or status in ("failed", "partial"),
+            "retryable": True,
         }
+        known_status = status in ("succeeded", "partial", "failed")
         if status in ("failed", "partial") or failed > 0:
             result["status"] = "failed" if status == "failed" else "partial"
             result["failed_tasks"] = failed or 1
+            # explicit failure classification: provider/task failures are retryable unless the
+            # sync summary explicitly marks them non-retryable; unknown statuses are not retried.
+            result["retryable"] = bool(known_status and summary.get("retryable", True) is not False)
+        elif not known_status:
+            result["status"] = "failed"
+            result["failed_tasks"] = 1
+            result["retryable"] = False
         return result
 
     return updater

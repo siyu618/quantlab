@@ -241,7 +241,9 @@ def health_forward(store: Any) -> dict[str, Any]:
     fdb = Path(store.settings.artifacts_dir) / "forward" / "forward.sqlite"
     if not fdb.exists():
         return {"state": "UNKNOWN", "present": False, "n_observations": 0}
-    con = sqlite3.connect(f"file:{fdb}?mode=ro", uri=True)
+    from quantlab.paper.db import read_only_uri
+
+    con = sqlite3.connect(read_only_uri(fdb), uri=True)
     con.row_factory = sqlite3.Row
     try:
         cols = {r[1] for r in con.execute("PRAGMA table_info(observations)").fetchall()}

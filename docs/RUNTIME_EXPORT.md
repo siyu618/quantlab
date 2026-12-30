@@ -51,8 +51,9 @@ Only explicit aggregate/normalized fields are written. Prohibited and automatica
 * absolute local paths (`/Users`, `/home`, `/private`, `/var`, `/tmp`, ...), usernames, emails;
 * SQLite database files/names.
 
-`verify` scans **all files recursively** — JSON string values/keys, markdown, printable
-PNG chunks including `screenshots/` and any extra file — enforces required files, exactly 22
+`verify` scans **all files recursively** — JSON string values/keys, markdown, PNG metadata
+(text chunks via PIL `img.info`; rendered pixel text is not OCR-scanned, production
+screenshot visually inspected) including `screenshots/` and any extra file — enforces required files, exactly 22
 items, allowed top-level keys for `latest.json` and every `daily/*.json`, layer consistency
 between daily and latest, unexpected-file rejection, and size limits (per file 350 KB,
 total 700 KB including all files).
@@ -77,4 +78,4 @@ unverified in health_summary); verify ok with 0 banned hits; screenshot is real 
 state (2026-12-29, 0 orders/trades, PENDING_START) — see `docs/runtime/` for exact numbers
 and file sizes after regeneration.
 
-Tests: `tests/unit/test_phase7_1_runtime_export.py` (4 tests).
+Tests: `tests/unit/test_phase7_1_runtime_export.py` (5 tests).

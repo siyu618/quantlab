@@ -22,17 +22,17 @@ the sanitized export preview (`docs/runtime/`).
 ## Test additions
 
 * `tests/unit/test_phase7_1_readiness.py` — 7 tests
-* `tests/unit/test_phase7_1_automation.py` — 7 tests
+* `tests/unit/test_phase7_1_automation.py` — 12 tests
 * `tests/unit/test_phase7_1_parity.py` — 8 tests
-* `tests/unit/test_phase7_1_publisher.py` — 4 tests
+* `tests/unit/test_phase7_1_publisher.py` — 6 tests
 * `tests/unit/test_phase7_1_track_ab.py` — 4 tests
-* `tests/unit/test_phase7_1_scheduler.py` — 5 tests
+* `tests/unit/test_phase7_1_scheduler.py` — 7 tests
 * `tests/unit/test_phase7_1_observability.py` — 3 tests
-* `tests/unit/test_phase7_1_runtime_export.py` — 4 tests
-* `tests/unit/test_phase7_1_backup.py` — 4 tests
+* `tests/unit/test_phase7_1_runtime_export.py` — 5 tests
+* `tests/unit/test_phase7_1_backup.py` — 5 tests
 * `tests/unit/test_phase7_1_dashboard_webapi.py` — 3 tests
 
-Total new: 64 test functions (49 initial Phase 7.1 + 15 independent-review regressions). Final full suite: 535 passed, 1 skipped; ruff clean. Baseline was 471 passed, 1 skipped.
+Total new: 70 test functions (49 initial Phase 7.1 + 15 round-1 regressions + 6 round-2 regressions). Final full suite: 541 passed, 1 skipped; ruff clean. Baseline was 471 passed, 1 skipped.
 
 ## Notes / deliberate boundaries
 
@@ -70,3 +70,17 @@ Total new: 64 test functions (49 initial Phase 7.1 + 15 independent-review regre
   read-only immutable WAL handling, delisting haircut disclosure.
 * `docs/PHASE7_1_REVIEW.md` updated with independent findings, resolution status and
   PROVISIONAL label until re-review.
+
+## Round-2 independent review follow-up (after b396d9f)
+
+* P1-5 fixed: removed 98% stock_bars coverage bypass; `_core_ready` requires stock/index/
+  calendar READY consistent with readiness status; step-4 explicit readiness warnings;
+  tests for 0.99/0.979 PARTIAL rejecting trading, 5/700 partial blocking then recovery,
+  partial progress saved/resumable, production-shaped evidence READY.
+* P2-R1/R2 fixed: updater attempts keyed per (day,dataset); explicit retryable classification.
+* P2-R3/R4 fixed: missing-field INVALID grade; orphan confirmation recovery wired into
+  audit/verify/signal skip with preserved confirmation time/stricter classification.
+* P2-R5..R12 addressed: PNG metadata wording, doc/test-count drift, WAITING extra lists
+  normalized/capped, parity hygiene note + sanitized aggregates, WAL immutable read-only
+  shared helper + test, CLI post-run recovery guarded, corporate_actions PARTIAL warning
+  explicit; production 7.1 backup remains coordinator prerequisite (disclosed).

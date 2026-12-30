@@ -284,11 +284,17 @@ def assess_stock_bars(
     recent = store.read_dataset("stock_bars", start=day - dt.timedelta(days=14), end=day - dt.timedelta(days=1))
     recent_symbols = {str(x) for x in recent["symbol"].to_list() if x} if recent.height and "symbol" in recent.columns else set()
     absent_sorted = sorted(absent)
-    non_trading_candidates = [x for x in absent_sorted if x in recent_symbols]
-    unexplained_missing = [x for x in absent_sorted if x not in recent_symbols]
-    ratio = len(non_trading_candidates) / max(len(tradeable_expected), 1)
-    isolated_ok = bool(non_trading_candidates) and ratio <= float(max_isolated_non_trading_ratio)
-    blocking_missing = list(unexplained_missing) + ([] if isolated_ok else list(non_trading_candidates))
+    if received:
+        non_trading_candidates_all = [x for x in absent_sorted if x in recent_symbols]
+        unexplained_missing_all = [x for x in absent_sorted if x not in recent_symbols]
+    else:
+        # no rows for the day: keep extra payloads compact (counts only) instead of repeating the
+        # whole expected universe in multiple lists on WAITING/STALE days.
+        non_trading_candidates_all = []
+        unexplained_missing_all = []
+    ratio = len(non_trading_candidates_all) / max(len(tradeable_expected), 1)
+    isolated_ok = bool(non_trading_candidates_all) and ratio <= float(max_isolated_non_trading_ratio)
+    blocking_missing_all = list(unexplained_missing_all) + ([] if isolated_ok else list(non_trading_candidates_all))
     missing = absent_sorted
     cov = len(received & tradeable_expected) / max(len(tradeable_expected), 1) if tradeable_expected else (1.0 if received else 0.0)
     now_c = _now_cst(now)
@@ -298,12 +304,12 @@ def assess_stock_bars(
     elif invalid > 0 or duplicates > 0:
         status = "DEGRADED"
         reason = f"invalid_rows={invalid}, duplicate_rows={duplicates}"
-    elif blocking_missing:
+    elif blocking_missing_all:
         status = "PARTIAL"
-        reason = f"{len(blocking_missing)} expected symbols missing on {day.isoformat()} (unexplained={len(unexplained_missing)}, non_trading_candidates={len(non_trading_candidates)} of {len(tradeable_expected)}, ratio={ratio:.5f} > {max_isolated_non_trading_ratio})"
+        reason = f"{len(blocking_missing_all)} expected symbols missing on {day.isoformat()} (unexplained={len(unexplained_missing_all)}, non_trading_candidates={len(non_trading_candidates_all)} of {len(tradeable_expected)}, ratio={ratio:.5f} > {max_isolated_non_trading_ratio})"
     elif missing:
         status = "READY"
-        reason = f"all trading symbols present; {len(non_trading_candidates)} recently-traded symbols absent on {day.isoformat()} (isolated non-trading/status-unknown candidates, reported in missing_symbols; status not fabricated)"
+        reason = f"all trading symbols present; {len(non_trading_candidates_all)} recently-traded symbols absent on {day.isoformat()} (isolated non-trading/status-unknown candidates, reported in missing_symbols; status not fabricated)"
     else:
         status = "READY"
         reason = "all expected non-suspended symbols present"
@@ -314,12 +320,17 @@ def assess_stock_bars(
         coverage_ratio=round(cov, 6), readiness_status=status, reason=reason,
         extra={
             "tradeable_expected": len(tradeable_expected), "n_rows_for_date": int(df.height),
-            "non_trading_candidate_symbols": non_trading_candidates,
-            "unexplained_missing_symbols": unexplained_missing,
-            "blocking_missing_symbols": blocking_missing,
+            "missing_count_total": len(absent_sorted),
+            "non_trading_candidate_count": len(non_trading_candidates_all),
+            "unexplained_missing_count": len(unexplained_missing_all),
+            "blocking_missing_count": len(blocking_missing_all),
+            "non_trading_candidate_symbols": non_trading_candidates_all[:200],
+            "unexplained_missing_symbols": unexplained_missing_all[:200],
+            "blocking_missing_symbols": blocking_missing_all[:200],
+            "lists_capped_at": 200,
             "isolated_non_trading_ratio": round(ratio, 6),
             "max_isolated_non_trading_ratio": float(max_isolated_non_trading_ratio),
-            "suspension_evidence_symbols": sorted(suspended),
+            "suspension_evidence_symbols": sorted(suspended)[:200],
         },
     )
 

@@ -331,3 +331,55 @@ def test_publisher_invalid_grade_invariant_weight_validation_and_crash_recovery(
     assert rec_c2["status"] == "recovered_existing_confirmation_no_retroactive_change"
     assert rec_c2["persistence_confirmed_at"] == rec_c["persistence_confirmed_at"]
     assert rec_c2["classification"] == "TRUE_PROSPECTIVE" and rec_c2["proof_grade"] == "PERSISTENCE_CONFIRMED_V3"
+
+
+def test_publisher_missing_timing_grade_invariant_and_orphan_audit_recovery(tmp_path: Path) -> None:
+    # P2-R3: confirmed record with missing required timing field must be INVALID grade (not V3)
+    bad = classify_publication(
+        source_data_available_at="2025-02-24T15:00:00+08:00", computed_at="2025-02-24T18:00:00+08:00",
+        payload_created_at="2025-02-24T18:00:01+08:00", persistence_started_at="2025-02-24T18:00:02+08:00",
+        persistence_confirmed_at="2025-02-24T18:00:05+08:00", target_execution_time=None,
+        signal_date="2025-02-24", target_execution_date="2025-02-25", has_weights=True, weights_valid=True,
+    )
+    assert bad["classification"] == "INVALID" and bad["proof_grade"] == "INVALID"
+    # P2-R4: crash after confirmation file, then audit recovers orphan safely (no explicit republish)
+    store, prov = seed_long_store(tmp_path)
+    ps = PaperStore(tmp_path / "art" / "paper" / "paper.sqlite")
+    res, payload = _save_prediction(ps, sid="low_amount_top30")
+    rec = publish_paper_prediction_confirmation(
+        store, ps, prediction_id=res["prediction_id"], payload=payload, target_execution_time=payload["target_execution_time"],
+        source_data_available_at=payload["source_data_available_at"],
+        started_at=dt.datetime(2025, 2, 24, 10, 0, tzinfo=dt.UTC), computed_at=dt.datetime(2025, 2, 24, 10, 0, 1, tzinfo=dt.UTC),
+        payload_created_at=dt.datetime(2025, 2, 24, 10, 0, 2, tzinfo=dt.UTC), persistence_started_at=dt.datetime(2025, 2, 24, 10, 0, 3, tzinfo=dt.UTC),
+        clock=_tick("2025-02-24T18:05:00+08:00"), fault_inject="crash_after_confirmation_file",
+    )
+    assert rec["status"] == "crash_after_confirmation_file_db_row_pending"
+    # verify detects the orphan and reports recoverable without mutating
+    v_before = verify_prediction(store, res["prediction_id"], paper_store=ps)
+    assert v_before["found"] and v_before["verified"] is False
+    assert any(c["check"] == "orphan_confirmation_file_present" and c.get("recoverable") is True for c in v_before["checks"])
+    # audit performs safe recovery: original confirmation time/classification preserved
+    au = audit_predictions(store, paper_store=ps)
+    assert au["orphan_confirmation_recovery"]["n_scanned"] >= 1
+    assert any(r["prediction_id"] == res["prediction_id"] for r in au["orphan_confirmation_recovery"]["recovered"])
+    entry = next(e for e in au["entries"] if e["prediction_id"] == res["prediction_id"] and e["ledger"] == "paper")
+    assert entry["proof_grade"] == "PERSISTENCE_CONFIRMED_V3" and entry["classification"] == "TRUE_PROSPECTIVE"
+    assert entry["persistence_confirmed_at"] == rec["persistence_confirmed_at"]
+    v_after = verify_prediction(store, res["prediction_id"], paper_store=ps)
+    assert v_after["verified"] is True
+    # repeat audit is idempotent (skips existing record, no duplicate)
+    au2 = audit_predictions(store, paper_store=ps)
+    assert au2["orphan_confirmation_recovery"]["recovered"] == []
+    assert au2["orphan_confirmation_recovery"]["skipped_existing"] >= 1
+    # invalid/mismatched orphan file is never recovered/upgraded
+    res_b, payload_b = _save_prediction(ps, sid="low_volatility_top30")
+    import quantlab.operations.publisher as pubmod
+
+    conf_dir = pubmod.publisher_dir(store) / "confirmations"
+    conf_dir.mkdir(parents=True, exist_ok=True)
+    bad_rec = {**rec, "prediction_id": res_b["prediction_id"], "content_hash": "0" * 64, "confirmed": True, "persistence_confirmed_at": "2025-02-24T18:05:00+08:00"}
+    (conf_dir / f"{res_b['prediction_id']}.json").write_text(json.dumps(bad_rec))
+    au3 = audit_predictions(store, paper_store=ps)
+    assert any(x["prediction_id"] == res_b["prediction_id"] for x in au3["orphan_confirmation_recovery"]["invalid"])
+    e_b = next(e for e in au3["entries"] if e["prediction_id"] == res_b["prediction_id"] and e["ledger"] == "paper")
+    assert e_b["proof_grade"] == "UNVERIFIED"

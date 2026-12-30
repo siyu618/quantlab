@@ -44,7 +44,7 @@ snapshots/payloads to an isolated tree, then runs `restore_drill` comparing:
 * paper accounts (status, cash buckets, equity, NAV), positions (quantity/market value),
   orders, trades, ledger, NAV history, daily run statuses.
 
-Tests: `tests/unit/test_phase7_1_backup.py` (4 tests) cover snapshot creation/manifest/hash
+Tests: `tests/unit/test_phase7_1_backup.py` (5 tests) cover snapshot creation/manifest/hash
 verification, list/status/retention, isolated restore drill comparisons, all corruption cases
 including restore refusal, and CLI dry-run/apply.
 
@@ -61,3 +61,5 @@ a valid Phase 7.1 backup; the coordinator should run `quantlab backup create`, v
 an isolated restore drill on production. Historical backups are never deleted
 automatically. The synthetic isolated drill passes (including payload hash verification and
 restored payload_path rewriting); the legacy backup was not modified.
+
+Round-2: backup source snapshot reads use shared immutable read-only URI when WAL is absent/empty; read-only open test verifies WAL/SHM sidecar mtimes untouched.

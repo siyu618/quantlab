@@ -58,7 +58,9 @@ def _sqlite_snapshot(src: Path, dst: Path) -> bool:
     dst.parent.mkdir(parents=True, exist_ok=True)
     if dst.exists():
         dst.unlink()
-    src_con = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=30.0)
+    from quantlab.paper.db import read_only_uri
+
+    src_con = sqlite3.connect(read_only_uri(src), uri=True, timeout=30.0)
     try:
         dst_con = sqlite3.connect(str(dst))
         try:

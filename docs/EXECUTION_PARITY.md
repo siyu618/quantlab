@@ -106,15 +106,16 @@ not at raw data, universe, factor, ranking or target construction.
 | P007 random_seed | 60 | 10 | 2026-12-16 | L7_FILLS | FILL 1 / ACCOUNTING 8 / ORDER_SIZING 1 | 0 |
 
 All 60-day first divergences are `L7_FILLS` with downstream `L8_FEES -> L9_CASH_POSITIONS
--> L10_NAV`. Example P002 2026-10-28: pre-fix paper filled 002731 BUY 94,200 (reference
-116,000), rejected 688121 BUY (`insufficient_cash`, reference filled 38,900), filled
-301616 BUY 800 (reference 600); fees 120.71 vs 125.32; cash 30,167.84 vs 30,149.28;
-NAV 0.893189 vs 0.893866. P007 2026-12-16: 002730 BUY 700 vs 2,000 and 688768 BUY 676 vs
-248; fees 866.95 vs 866.86; NAV diff 4.2e-5. No held-dividend ex-date on these 60d first
-divergence dates; root cause is the pre-fix OMS per-order cash-freeze cap + hash-derived
-order sequence vs the post-fix protocol (available-cash release before sequential execution
-and deterministic `(SELL, symbol, order_id)` order). P001 had no partial/cash-tight orders
-in this window and is identical at all ten levels.
+-> L10_NAV`. Aggregate evidence (no raw trade rows committed): P002 2026-10-28 had 14
+reference fills vs 13 pre-fix paper fills (one buy partially filled ~81 % of requested,
+one buy rejected insufficient cash, one filled 200 shares larger); fees 120.71 vs 125.32;
+cash 30,167.84 vs 30,149.28; NAV 0.893189 vs 0.893866. P007 2026-12-16 had two partial
+buy differences (one ~35 % filled vs full, one larger in paper); fees 866.95 vs 866.86;
+NAV diff 4.2e-5. No held-dividend ex-date on these 60d first divergence dates; root cause
+is the pre-fix OMS per-order cash-freeze cap + hash-derived order sequence vs the post-fix
+protocol (available-cash release before sequential execution and deterministic
+`(SELL, symbol, order_id)` order). P001 had no partial/cash-tight orders in this window
+and is identical at all ten levels.
 
 ### 250-day pre-fix Phase 7 replay copies (Experiment A and C agree)
 
@@ -134,12 +135,12 @@ Two real root causes are evidenced:
    (P003/P004/P005) and 2026-06-08 (P007). On an ex-dividend date the pre-fix pipeline
    credited dividend cash in step 5 and OMS sized orders from the temporarily inflated
    `accounts.total_equity` (previous-day stale market value + new cash dividend), double
-   counting the dividend in sizing equity. Example P003 2026-02-09: 3 held dividend payers
-   credited 1,680 CNY before sizing; paper ordered 001391 5,600 / 600008 11,000 / 603107
-   2,200 vs independent 5,500 / 10,900 / 2,100 (same signal close prices, same previous
-   marked equity 1,008,276.04). **Fixed** in current code: pipeline step 6 passes the last
-   marked `nav_history.total_equity` as `equity_override` to `OMS.apply_targets`; a fresh
-   replay is identical.
+   counting the dividend in sizing equity. Aggregate example P003 2026-02-09: 3 held
+   dividend payers credited 1,680 CNY before sizing (previous marked equity 1,008,276.04);
+   paper ordered one board lot more on each of 3 buys (2,600 shares total) than the
+   independent side at identical signal closes. **Fixed** in current code: pipeline step 6
+   passes the last marked `nav_history.total_equity` as `equity_override` to
+   `OMS.apply_targets`; a fresh replay is identical.
 2. **Pre-fix per-order cash reservation + order sequence (L7_FILLS)** — first seen
    2026-03-24 (P001/P002/P006) and in the 60d P002/P006/P007 dates. Matches the synthetic
    pre-fix regression (58,800/32,800 vs 59,000/32,700). **Fixed** in current code
@@ -196,3 +197,18 @@ model assumption, not a parity failure.
 
 `analyze_phase7_60d_gap(paper_db, account_id, comparison_json)` remains available as a
 read-only helper mapping the documented Phase 7 difference text to parity stages.
+
+
+## Evidence hygiene (round-2 review)
+
+The real experiment result JSONs were produced on isolated copies and live only in the
+temporary local directory `/tmp/p71_parity/` (NOT committed; docs retain compact aggregate
+summaries only — no raw trade rows or large artifacts). Final result directories are
+`final_60d_C`, `final_after60d_C` and `results_250d_C`; the earlier intermediate
+`results_60d_C/P002_C.json` (before float32 storage-precision emulation for
+`float_market_cap`) is superseded. A fresh 250d after-fix full replay was NOT re-run
+(disclosed); engine-side L1-L5 values were not present in the preserved Phase 7 comparison
+artifact, so engine L1-L10 was not recomputed (disclosed). `IndependentSignalBuilder` shares
+the raw panel loader/strategy registry and L1/L2 warehouse read path; eligibility, factor
+formulas, ranking/targets are clean-room and `float_market_cap` matches the frozen engine's
+float32 factor-panel storage precision (disclosed).

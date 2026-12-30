@@ -93,7 +93,6 @@ class PipelineConfig:
     update_base_delay_s: float = 1.0
     update_max_delay_s: float = 30.0
     update_sleep_fn: Any = None
-    min_stock_coverage: float = 0.98
 
 
 class DailyPipeline:
@@ -195,14 +194,11 @@ class DailyPipeline:
         )
 
     def _core_ready(self, readiness: dict[str, Any]) -> bool:
+        # Gate decision is identical to the readiness layer status: stock_bars must be READY
+        # (the evidence-based isolated non-trading candidate rule inside assess_stock_bars is the
+        # only allowance; unexplained PARTIAL data never trades regardless of coverage ratio).
         ds = readiness.get("datasets", {})
-        stock = ds.get("stock_bars", {})
-        stock_ok = stock.get("readiness_status") == "READY" or (
-            stock.get("readiness_status") == "PARTIAL" and float(stock.get("coverage_ratio") or 0.0) >= float(self.config.min_stock_coverage)
-        )
-        # a small number of missing/suspended symbols is recorded as a warning in step 4; missing
-        # required indices or an incomplete calendar still block the daily chain.
-        return stock_ok and all(ds.get(k, {}).get("readiness_status") == "READY" for k in ("index_bars", "trade_calendar"))
+        return all(ds.get(k, {}).get("readiness_status") == "READY" for k in ("stock_bars", "index_bars", "trade_calendar"))
 
 
     def _dataset_freshness(self) -> dict[str, Any]:
@@ -664,6 +660,16 @@ class DailyPipeline:
                 issues.append(f"index {sym} bar missing on {day.isoformat()}")
         if "000905" not in idx:
             return {"status": "WAITING_FOR_DATA", "gate": False, "reason": f"benchmark index 000905 bar missing for {day.isoformat()}"}
+        # explicit readiness warnings (never silent): isolated non-trading candidates are reported
+        # by readiness READY status but still warned here; corporate_actions gaps are explicit.
+        rd = self._readiness(day)
+        sb_extra = rd.get("datasets", {}).get("stock_bars", {}).get("extra", {})
+        n_nt = int(sb_extra.get("non_trading_candidate_count", len(sb_extra.get("non_trading_candidate_symbols") or [])))
+        if n_nt:
+            issues.append(f"{n_nt} recently-traded symbols absent on {day.isoformat()} (isolated non-trading candidates reported by readiness READY; status unknown)")
+        ca_status = rd.get("datasets", {}).get("corporate_actions", {}).get("readiness_status")
+        if ca_status not in (None, "READY"):
+            issues.append(f"corporate_actions readiness={ca_status} (missing adj factors understate value)")
         # duplicate check via cached frame if loaded
         dup_count = 0
         try:

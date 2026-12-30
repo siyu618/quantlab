@@ -61,7 +61,7 @@ engine are confirmed via the publisher; historical replay predictions are graded
 * `lineage` follows forward observation → publication confirmation → imported paper
   prediction → orders → trades → protocol link → publisher record.
 
-Tests: `tests/unit/test_phase7_1_publisher.py` (4 tests) covering prospective/backfilled
+Tests: `tests/unit/test_phase7_1_publisher.py` (6 tests) covering prospective/backfilled
 cutoff, fault injection, no-retroactive-upgrade, legacy grade preservation, imported paper
 lineage, and CLI.
 
@@ -80,3 +80,15 @@ lineage, and CLI.
   confirmation files are refused (no overwrite, no upgrade).
 * Read-only prediction CLI commands open the paper DB read-only (`immutable=1` when WAL is
   absent/empty) rather than creating/modifying a writable store.
+
+## Round-2 review fixes
+
+* Missing timing fields in `classify_publication` now return `proof_grade=INVALID`
+  (never V3 on INVALID).
+* `recover_orphan_confirmations` / `recover_orphan_confirmation_for_prediction` safely
+  recover orphan confirmation files (validated against committed paper prediction hash,
+  confirmed flag, timing; original confirmation time and stricter classification preserved;
+  invalid files reported, never upgraded). Wired into `audit_predictions` by default,
+  `verify_prediction` reporting (no mutation), and the signal-engine existing-prediction
+  skip path.
+* Read-only SQLite opens use `immutable=1` when WAL is absent/empty.

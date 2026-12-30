@@ -90,16 +90,22 @@ def test_stale_days_step10_resume_does_not_double_increment(tmp_path: Path) -> N
     ps, _, _ = make_paper_env(store, effective_from=start)
     for sid in TRADABLE:
         freeze_simple_prediction(ps, strategy_id=sid, signal_date=cal[269], target_date=start, targets={"000001": 1.0}, mode="FORWARD_PAPER")
-    from tests.phase7_helpers import make_services
-    _ = make_services
-    pipe = DailyPipeline(store, paper_store=ps, mode="FORWARD_PAPER", protocol=latest_protocol(ps), config=PipelineConfig(compute_signals=False, min_stock_coverage=0.0))
+    pipe = DailyPipeline(store, paper_store=ps, mode="FORWARD_PAPER", protocol=latest_protocol(ps), config=PipelineConfig(compute_signals=False))
     r1 = pipe.run(run_date=start)
     assert r1["status"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS")
     day2 = cal[271]
-    # remove 000001 bar on day2 so the held position becomes stale
+    # remove 000001 bar on day2 and record actual suspension evidence -> readiness stays READY,
+    # held position becomes stale-valued (readiness must not be bypassed by a coverage threshold)
+    from quantlab import schemas
     pth = store.standard_path("stock_bars", partition_key_for("stock_bars", symbol="000001"))
     df = pl.read_parquet(pth)
     write_parquet_atomic(df.filter(pl.col("date") != day2), pth)
+    susp = pl.DataFrame([{
+        "symbol": "000001", "name": "SIM000001", "exchange": "SZ", "market": "sz_main",
+        "suspend_start": day2, "suspend_end": day2, "resume_date": cal[272],
+        "duration_label": "停牌", "reason": "synthetic test", "source": "synthetic_test:suspensions", "coverage_note": "test",
+    }], schema=schemas.SPECS["suspensions"].schema)
+    write_parquet_atomic(susp, store.standard_path("suspensions", partition_key_for("suspensions")))
     r2 = pipe.run(run_date=day2)
     assert r2["status"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS", "COMPLETED_WITH_ERRORS")
     stale_first = ps.scalar("SELECT stale_days FROM positions WHERE account_id='P001' AND symbol='000001'")
@@ -301,3 +307,47 @@ def test_independent_signal_builder_clean_room_levels() -> None:
     r1 = b.targets("random_top30_seed20260101", sig)
     r2 = b.targets("random_top30_seed20260101", sig)
     assert r1["ranking"] == r2["ranking"] and len(r1["ranking"]) == 3
+
+
+def test_cli_post_run_recovery_failure_falls_back_to_skip(tmp_path: Path, monkeypatch) -> None:
+    from typer.testing import CliRunner
+
+    from quantlab.cli import app
+    from quantlab.paper import scheduler as sched_mod
+
+    store, prov = seed_long_store(tmp_path)
+    make_paper_env(store, effective_from=prov.dates[270], paper_path=Path(store.settings.artifacts_dir) / "paper" / "paper.sqlite")
+    monkeypatch.setattr(sched_mod, "scheduler_should_run", lambda *a, **k: {"should_run": False, "action": "SKIP_ALREADY_COMPLETED", "reason": "same-day run already COMPLETED", "run_date": prov.dates[270].isoformat()})
+    import quantlab.operations.automation as auto_mod
+
+    def boom(*a, **k):
+        raise RuntimeError("simulated recovery failure")
+
+    monkeypatch.setattr(auto_mod, "recover_post_run", boom)
+    runner = CliRunner()
+    r = runner.invoke(app, ["--data-dir", str(store.settings.data_dir), "--artifacts-dir", str(store.settings.artifacts_dir), "daily", "run", "--date", "auto", "--json"])
+    assert r.exit_code == 0, r.output
+    out = json.loads(r.output)
+    assert out["action"] == "SKIP_ALREADY_COMPLETED" and "simulated recovery failure" in out["post_run_recovery_error"]
+
+
+def test_readonly_uri_immutable_avoids_wal_sidecar_touch(tmp_path: Path) -> None:
+    from quantlab.paper.account import AccountService
+    from quantlab.paper.db import PaperStore, read_only_uri
+
+    p = tmp_path / "paper.sqlite"
+    ps = PaperStore(p)
+    AccountService(ps).open_account(account_id="P001", strategy_id="x", strategy_version="1.0.0", initial_capital=1000, inception_date="2024-01-02")
+    uri = read_only_uri(p)
+    assert "immutable=1" in uri  # clean WAL absent/empty
+    wal = Path(str(p) + "-wal")
+    shm = Path(str(p) + "-shm")
+    wal.write_bytes(b"")
+    shm.write_bytes(b"")
+    old = 1_700_000_000
+    import os
+    os.utime(wal, (old, old))
+    os.utime(shm, (old, old))
+    ro = PaperStore(p, read_only=True)
+    assert ro.scalar("SELECT COUNT(*) FROM accounts") == 1
+    assert int(wal.stat().st_mtime) == old and int(shm.stat().st_mtime) == old

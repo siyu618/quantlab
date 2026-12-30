@@ -1,11 +1,12 @@
 # Phase 7.1 Review — PROVISIONAL (independent review findings incorporated; re-review pending)
 
-**Status: PROVISIONAL.** The first independent review of commit `dff0e23` returned
-`FIX REQUIRED` (report: `/tmp/phase7_1_independent_review.md`). Findings P0-1, P1-1..P1-4
-and the actionable P2s were addressed in the follow-up commits on this branch (see table
-below). This document remains **provisional until the independent reviewer re-reviews the
-fixed branch and confirms the resolutions**. The earlier self-review text is retained after
-the resolution table so that the scope and residual risks stay visible.
+**Status: PROVISIONAL.** Round-1 independent review of `dff0e23` returned `FIX REQUIRED`
+(`/tmp/phase7_1_independent_review.md`); P0-1, P1-1..P1-4 and actionable P2s were fixed
+(`724198d`, `3f51dc8`, `b396d9f`). Round-2 independent review of `b396d9f` returned
+`FIX REQUIRED (narrow)` with P0=0, one new P1 (P1-5 coverage-threshold readiness bypass) and
+P2-R1..R12 (`/tmp/phase7_1_independent_review_round2.md`); these are addressed in the
+round-2 fix commits (table below). This document remains **provisional until the independent
+reviewer re-reviews the fixed branch (round 3) and confirms the resolutions**.
 
 ## Independent review findings — resolution status
 
@@ -33,6 +34,24 @@ the resolution table so that the scope and residual risks stay visible.
 | P2-15 WAL sidecar read-only discipline | read-only PaperStore opens with `immutable=1` when WAL is absent/empty; prediction audit CLI opens paper DB read-only; runtime export does not init DataStore. Production content untouched (no writes); read-only export/screenshot regenerated. | code; runtime tests |
 | P2-16 operational edges | catch-up capped (`max_catch_up_days=10` default); post-run recovery after crash (`recover_post_run`, CLI gate); calendar expiry returns `SKIP_CALENDAR_EXPIRED`; `next_trigger_after` still weekday-based (holidays gated by calendar). | `test_post_run_recovery_after_crash_and_catchup_gate`, `test_scheduler_gate_calendar_expired` |
 | P2-17 restore drill scope | restore rewrites restored DB payload paths, verifies payload hashes in drill, defaults production guard to `~/quantlab/artifacts`. | backup tests |
+
+## Round-2 independent review findings — resolution status
+
+| finding | resolution | evidence |
+|---|---|---|
+| **P1-5 `_core_ready` accepted PARTIAL ≥98% coverage** | `min_stock_coverage` removed; `_core_ready` now requires `stock_bars`, `index_bars`, `trade_calendar` all `READY`, identical to the readiness status (the evidence-based isolated non-trading candidate rule inside `assess_stock_bars` is the only allowance). No unexplained PARTIAL (including 0.99/0.979 coverage) bypasses the gate or skips refetch; step 4 now emits explicit readiness warnings (isolated absent candidates count, corporate_actions PARTIAL) instead of the false "recorded in step 4" comment. Tests cover 0.99/0.979 PARTIAL rejection, 5-missing-of-700 (coverage 0.9929) blocking with zero trades then updater recovery, 20-missing partial progress saved/resumed without trading, and production-shaped 3/700 evidence READY passing. | `test_p1_5_partial_coverage_is_never_ready_and_blocks_trading`, `test_p1_5_partial_progress_saved_resumable_without_trading`, `test_production_shaped_isolated_missing_symbols_auto_recover` |
+| **P2-R1 cross-day `failed_only` updater** | attempt counters keyed by `(day.isoformat(), dataset)` so each new trading day's first attempt is `failed_only=False`; same-day retries still use per-symbol failed-only recovery. | extended `test_update_result_partial_and_nonretryable_semantics_and_default_updater` (day 2 first attempt false) |
+| **P2-R2 tautological `retryable`** | default updater now classifies returned failures explicitly: task/partial failures retryable unless summary marks `retryable=false`; unknown status / zero-failure failed status non-retryable. | same test (`retryable=false` summary, unknown status, partial with failed tasks) |
+| **P2-R3 INVALID-with-V3 early branch** | `classify_publication` missing-field early return now `proof_grade=INVALID`; added direct test for missing `target_execution_time`. | `test_publisher_missing_timing_grade_invariant_and_orphan_audit_recovery` |
+| **P2-R4 orphan confirmation recovery** | Added `recover_orphan_confirmations` / `recover_orphan_confirmation_for_prediction`: validates orphan confirmation file against committed paper prediction payload/hash/confirmed flag/timing, preserves original `persistence_confirmed_at` and stricter classification (never upgrades), inserts publisher row safely; invalid/mismatched files reported not recovered. Wired into `audit_predictions` (default `recover_orphans=True`, result includes `orphan_confirmation_recovery`), `verify_prediction` (detects/report recoverable orphan without mutation), and signal engine existing-prediction skip path. | publisher test above (audit recovers orphan, idempotent second audit, invalid orphan stays UNVERIFIED) |
+| **P2-R5 PNG scanning** | Clarified docs: verification scans PNG metadata (`PIL img.info`/text chunks) for banned content; rendered pixel text was visually inspected for the committed production screenshot (no OCR available). Pixel-level OCR remains a disclosed limitation. | `docs/RUNTIME_EXPORT.md` |
+| **P2-R6 docs/comment drift** | Fixed test counts (publisher 6, backup 5, runtime 5, etc.), removed false step-4 warning comment, removed undocumented `min_stock_coverage`, updated totals. | docs |
+| **P2-R7 WAITING readiness payload bloat** | `assess_stock_bars` keeps full lists capped at 200 entries with explicit count fields; on WAITING/STALE (no rows) days extra symbol lists are empty with counts only (`missing_count_total`, `*_count`). | `test_waiting_day_extra_lists_are_normalized` |
+| **P2-R8 parity hygiene** | Docs compact/sanitized (no raw trade rows or large artifacts committed; symbol-level examples reduced to aggregate counts/differences); explicitly note `/tmp/p71_parity` is temporary/uncommitted, `final_60d_C`/`final_after60d_C` supersede stale intermediate `results_60d_C/P002_C.json`, fresh 250d after-fix full replay NOT run, engine-side L1-L5 not recomputed (disclosed), float32 emulation for `float_market_cap` disclosed. | `docs/EXECUTION_PARITY.md` |
+| **P2-R9 production 7.1 backup** | Remains a disclosed coordinator prerequisite; legacy backup honestly reported as unverified/not 7.1. | docs |
+| **P2-R10 WAL sidecar** | Added shared `read_only_uri` (`immutable=1` when WAL absent/empty) used by `PaperStore(read_only=True)`, runtime export SQLite reads, health forward read, backup source snapshot. Test verifies empty WAL/SHM sidecar mtimes are untouched by read-only open. | `test_readonly_uri_immutable_avoids_wal_sidecar_touch` |
+| **P2-R11 CLI post-run recovery unguarded** | `recover_post_run` call wrapped in try/except; failure falls back to skip output with `post_run_recovery_error` instead of raising. | `test_cli_post_run_recovery_failure_falls_back_to_skip` |
+| **P2-R12 corporate_actions PARTIAL warning** | Remains explicit: step 4 adds `corporate_actions readiness=PARTIAL (...)` warning and step 3 returns `COMPLETED_WITH_WARNINGS` with explicit warning when the refresh still leaves PARTIAL; readiness overall stays PARTIAL and docs disclose. | `test_corporate_actions_refreshed_when_core_ready`, code |
 
 ## Original self-review (pre-independent-review; kept for context)
 
