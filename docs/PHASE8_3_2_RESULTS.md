@@ -435,8 +435,13 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
   rather than fabricating it.
 * **Scheduler remains NOT_INSTALLED / NOT_ENABLED**; unattended operation is not
   yet active. Installing requires explicit owner authorization.
-* **Final production 8787 deployment pending coordinator** after review/merge;
-  this branch only deployed to isolated 8790/8792.
+* **Final production 8787 deployment completed by coordinator**: snapshot-previous
+  `rel_previous_9001082`, backup `backup_20261231T163808Z_before_phase8_3_2_deploy`,
+  `ops deploy --apply` `DEPLOYED` release `rel_12adfb013ff8_42e3d5be_1f7b0cd2`
+  (old PID 30465 stopped gracefully; new PID 82024), `ops verify` + deploy verify
+  script `ok=true` with DB bytes unchanged and `CONSISTENT`; live browser smoke
+  28/28 routes 200/0 overflow across 390/1280/1440/1920; scheduler remains
+  `NOT_INSTALLED` (no plist). See `PHASE8_3_2_REVIEW.md` for full records.
 * Other unchanged gaps: 2026-12-31 forward evaluation pending data; data gaps
   (217 recorded); Codex sandbox limitations; 2016–2025 exploratory research;
   model answer latency dominated by external LLM.

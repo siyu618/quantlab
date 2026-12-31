@@ -170,7 +170,14 @@ Reviewer C (round 2): FIX REQUIRED — 0 P0 / 1 remaining P1 / 3 P2.
   Full pytest re-run at real 2027-01-01 00:17 CST: 676 passed, 2 skipped; ruff
   clean; frontend typecheck/lint clean, Vitest 59.
 
-Additional reviews/fixes may follow; final independent PASS is still required.
+**Final independent review sign-off (round 3, at `12adfb0`):**
+- Reviewer A (Runtime & DevOps): **PASS** — P1-4/P1-6 product fixes verified; P2s fixed; wall-clock test fixed with `now=`/`FIXED_NOW`; merged-main full pytest **676 passed / 2 skipped**, ruff clean.
+- Reviewer B (Quant & Accounting): **PASS** — no accounting/quant regression; numbers, two-track forward counts, reconciliation classification and historical DB hashes verified unchanged.
+- Reviewer C (Frontend & AI): **PASS** — compaction keeps all six scheduler slots; clean-deploy AI acceptance 10/10, 43 tool calls, median 24.84 s; popovers in viewport; DEMO health sections clean; 31 unique screenshots / 56 checks / 0 failed.
+- Reviewer D (Data & Security): **PASS** — private paths removed, acceptance sanitized, read-only paper store, production DBs/sidecars untouched, no launchd, runtime export verify ok 0 banned hits.
+- Coordinator merged branch to `main` at `12adfb0`, reran merged-main verification (backend 676 passed/2 skipped, ruff clean, frontend typecheck/Vitest 59/lint 0 errors/89 warnings), and completed the production 8787 deployment (see below).
+
+**Production deployment record:** `ops snapshot-previous --commit 9001082 --frontend-dist "$HOME/quantlab/web/dist" --apply` created rollback release `rel_previous_9001082`; dry-run `DRY_RUN_OK` with `rollback_target.available=true`; safety backup `backup_20261231T163808Z_before_phase8_3_2_deploy` verified; `ops deploy --apply --port 8787` returned `DEPLOYED`/`SUCCESS`, release `rel_12adfb013ff8_42e3d5be_1f7b0cd2`, old PID 30465 `STOPPED_GRACEFULLY`, new PID 82024 healthy/smoke ok; `ops verify` `ok=true`, `verify_phase8_3_2_deploy.py` `ok=true` (DB bytes unchanged, consistency `CONSISTENT`, frontend==backend==`12adfb0`), live `/api/v1/benchmark-check` 200 with derived v2 (P001 1.021064→1.025369 + restatement reason), live `/api/v1/forward` exposes separate `tracks`, scheduler `NOT_INSTALLED`/no plist, no timers installed. Live browser smoke 390/1280/1440/1920 × 7 pages: 28/28 routes HTTP 200, overflow 0, no console errors (3 mobile routes retried once after cold load). If a docs-only evidence commit follows, `ops deploy --apply` is re-run so running commit == main HEAD; functional code remains `12adfb0`.
 
 ## Residual risks / known issues
 
@@ -179,17 +186,14 @@ Additional reviews/fixes may follow; final independent PASS is still required.
    and PAPER `benchmark_nav` (stored 1.021064 vs derived 1.025369). This is
    surfaced honestly; a future separately authorized restatement/migration is
    required if a PASS reconciliation is desired without suppressing alerts.
-2. **Final production 8787 deployment not performed** (coordinator pending);
-   current production process still old code `9001082` and health will now
-   correctly report loaded commit vs source HEAD once new code is deployed.
-3. **Scheduler not installed/enabled**; unattended daily automation is available
+   Classification now separates `accounting_ok=true`, `publishable_absolute=true`,
+   `excess_publishable=false`, `n_benchmark_restatement_errors=11`.
+2. **Scheduler not installed/enabled**; unattended daily automation is available
    as a runbook but not active (requires owner authorization).
-4. Historical daily-run code versions remain `UNKNOWN` (never fabricated).
-5. Final isolated real screenshots and AI acceptance were generated on a clean
+3. Historical daily-run code versions remain `UNKNOWN` (never fabricated).
+4. Final isolated real screenshots and AI acceptance were generated on a clean
    isolated deploy of commit `ebf03f15d78c` (`CONSISTENT`, clean tree, real data
-   copy); the docs/evidence commit follows and the coordinator's production
-   deploy will run from the merged commit (restart required to move off old
-   `9001082`).
-6. AI acceptance model answers can contain minor wording inaccuracies; stored
+   copy); production was deployed from merged `main` `12adfb0`.
+5. AI acceptance model answers can contain minor wording inaccuracies; stored
    verbatim (secrets/paths scrubbed, standalone ticker/index codes redacted),
    tool calls are fully recorded.

@@ -223,3 +223,11 @@ against temporary artifact directories; production 8787 PID 30465 (old code
   process detection, dirty-at-start consistency, eager startup capture and
   scheduler label/timeout/status are covered by unit tests
   (`tests/unit/test_phase8_3_2_runtime_ops.py`).
+
+## 6. Production 8787 deployment record (2027-01-01 00:38 CST)
+
+- Pre-deploy: `ops snapshot-previous --commit 9001082 --frontend-dist "$HOME/quantlab/web/dist" --apply` → `rel_previous_9001082`; dry-run `DRY_RUN_OK` with `rollback_target.available=true` (`source=preserved_previous_release`); safety backup `backup_20261231T163808Z_before_phase8_3_2_deploy` verified.
+- Deploy: `ops deploy --apply --port 8787` → `DEPLOYED` / `SUCCESS`, release `rel_12adfb013ff8_42e3d5be_1f7b0cd2`, old PID 30465 `STOPPED_GRACEFULLY`, new PID 82024 healthy, candidate smoke on isolated port ok, rollback available.
+- Post-deploy: `ops verify --port 8787` `ok=true`; `scripts/verify_phase8_3_2_deploy.py --port 8787` `ok=true` with `source_head_commit=process_start_commit=frontend_build_commit=12adfb0`, `consistency_state=CONSISTENT`, DB hashes/mtimes unchanged (`paper 1a930e74…`, `forward a08bc81a…`, `daily 840ccabd…`), scheduler `NOT_INSTALLED` and no launchd plist. Live `/api/v1/benchmark-check?date=2026-12-31` 200 (derived v2, restatement reasons), `/api/v1/forward` exposes separate `tracks` (legacy + V3 daily), `/api/v1/health` 200.
+- Browser: real Chrome 390/1280/1440/1920 × 7 pages (Overview, Paper, Forward, Operations, Health, AI Assistant, Jobs) = 28/28 HTTP 200, 0 horizontal overflow, 0 console errors (3 mobile routes retried once after cold load).
+- Docs/evidence-only commits after deployment are redeployed with `ops deploy --apply` so running commit equals `main` HEAD; no DB migrations, trades or historical rewrites occur.
