@@ -42,11 +42,16 @@ TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED", "IDLE", "ERROR"}
 
 
 
-TICKER_RE = re.compile(r"(?<!\d)\d{6}(?!\d)")
+TICKER_RE = re.compile(r"(?<![\d.])\d{6}(?!\d)")
 
 
 def redact_tickers(text: str) -> str:
-    """Redact bare 6-digit security/index codes (no raw tickers in committed acceptance evidence)."""
+    """Redact bare 6-digit security/index codes (no raw tickers in committed acceptance evidence).
+
+    Decimal fractions (e.g. NAV 1.000000) and ISO fractional seconds
+    (e.g. 2026-12-31T15:15:46.123456Z) are preceded by a dot and are never
+    treated as ticker codes.
+    """
     return TICKER_RE.sub("[REDACTED_SYMBOL]", text)
 
 

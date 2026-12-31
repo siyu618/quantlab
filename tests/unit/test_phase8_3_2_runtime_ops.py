@@ -1387,3 +1387,24 @@ def test_ops_daily_surfaces_reconciliation_reason_and_recent_error(tmp_path: Pat
     assert rr["accounting_ok"] is True and rr["benchmark_restatement_ok"] is False
     assert d["recent_error"] and d["recent_error"]["source"] == "reconciliation"
     assert "Independent reconciliation ERROR" in d["recent_error"]["error"]
+
+
+def test_ai_acceptance_ticker_redaction_preserves_decimals_and_timestamps() -> None:
+    import importlib.util
+
+    script = Path(__file__).resolve().parents[2] / "scripts" / "phase83_2_ai_acceptance.py"
+    spec = importlib.util.spec_from_file_location("phase83_2_ai_acceptance", script)
+    mod = importlib.util.module_from_spec(spec)
+    assert spec and spec.loader
+    spec.loader.exec_module(mod)
+    text = (
+        "600519 sh000300 932000 000905 300750 688981 830799; "
+        "NAV 1.000000 -> 1.025369; ts 2026-12-31T15:15:46.123456Z; "
+        "returns 0.012345 and 1.000000Z"
+    )
+    out = mod.redact_tickers(text)
+    assert out.count("[REDACTED_SYMBOL]") == 7
+    assert "1.000000" in out and "1.025369" in out
+    assert "15:15:46.123456Z" in out
+    assert "0.012345" in out and "1.000000Z" in out
+    assert "600519" not in out and "932000" not in out
