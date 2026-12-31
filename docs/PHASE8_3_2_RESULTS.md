@@ -307,8 +307,8 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
 
 ## 11. Tests & regression evidence
 
-* Backend: `ruff check .` clean; `pytest` **665 collected → 663 passed, 2 skipped**
-  (baseline 630 passed / 2 skipped + 33 new tests in
+* Backend: `ruff check .` clean; `pytest` **666 collected → 664 passed, 2 skipped**
+  (baseline 630 passed / 2 skipped + 34 new tests in
   `tests/unit/test_phase8_3_2_runtime_ops.py`). New tests cover eager startup
   capture/real Git HEAD moved after start, dirty-at-start, process/frontend
   version mismatch, deploy dry-run/lock/active-job refusal/failure rollback/
@@ -321,7 +321,11 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
   reconciliation accounting-vs-benchmark-restatement classification, legacy/V3
   forward separation + settings-only missed cadence, historical placeholder
   restatement, job manifest types/cancel/interrupt, runtime export
-  sanitization/v2 summary, Web ops endpoints/CLI.
+  sanitization/v2 summary, Web ops endpoints/CLI, cold benchmark-check smoke
+  timeout. Clean isolated deploy at review-fix commits (`d578178`, then
+  `a3bf75e`) returned `DEPLOYED`, `CONSISTENT`, verify `ok=true`, database bytes
+  unchanged, rollback target available, and redeploy same release returned
+  `UNCHANGED_ALREADY_DEPLOYED` (`idempotent_noop=true`).
 * Frontend: `npm run typecheck` clean, `npm run lint` 0 errors (pre-existing
   warnings only), `npm test` **55 passed** (50 baseline + 5 new ops panel tests),
   `npm run build` succeeds (production bundle + `build-info.json`), Playwright
