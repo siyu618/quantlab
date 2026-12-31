@@ -116,11 +116,11 @@ test('session persists across refresh, new chat, history switch and rename', asy
   await expect(history).toBeVisible();
   const rows = history.locator('div.cursor-pointer');
   await expect(rows.first()).toBeVisible();
-  await rows.last().click();
+  await history.locator('div.cursor-pointer', { hasText: '有多少个账户' }).first().click();
   await expect(page.getByTestId('message-assistant').last()).toContainText('账户', { timeout: 15000 });
   // rename current session
   await page.getByRole('button', { name: '历史会话' }).click();
-  await history.getByTitle('重命名').last().click();
+  await history.locator('div.cursor-pointer', { hasText: '有多少个账户' }).first().getByTitle('重命名').click();
   const renameInput = history.locator('input').first();
   await renameInput.fill('重命名后的会话');
   await renameInput.press('Enter');

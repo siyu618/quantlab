@@ -193,7 +193,7 @@ function Topbar({ onOpenSearch, onOpenMobile, onOpenAssistant }: { onOpenSearch:
   return (
     <header className="sticky top-0 z-40 h-[52px] border-b border-border bg-surface/95 backdrop-blur flex items-center gap-1.5 px-2.5">
       <button type="button" className="btn btn-ghost btn-sm lg:hidden" onClick={onOpenMobile} aria-label="Open navigation"><Menu size={17} /></button>
-      <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-1 text-[12.5px] min-w-0 shrink-0 max-w-[160px] xl:max-w-[200px]">
+      <nav aria-label="Breadcrumb" className="hidden sm:flex items-center gap-1 text-[12.5px] min-w-0 shrink-0 max-w-[110px] xl:max-w-[150px] overflow-hidden">
         {crumbs.map((c, i) => (
           <span key={i} className="flex items-center gap-1 min-w-0">
             {i > 0 && <ChevronRight size={12} className="text-muted/60 shrink-0" />}
@@ -320,10 +320,10 @@ export function Shell() {
   return (
     <div className="min-h-screen bg-bg">
       <Sidebar mobileOpen={mobileOpen} onCloseMobile={() => setMobileOpen(false)} />
-      <div className={clsx('min-h-screen flex flex-col transition-[margin] duration-150 assistant-shift', sidebarCollapsed ? 'lg:ml-[56px]' : 'lg:ml-[216px]')}>
+      <div className={clsx('min-h-screen flex flex-col transition-[margin] duration-150', sidebarCollapsed ? 'lg:ml-[56px]' : 'lg:ml-[216px]')}>
         <Topbar onOpenSearch={() => setSearchOpen(true)} onOpenMobile={() => setMobileOpen(true)} onOpenAssistant={() => { if (assistant) assistant.togglePanel(); }} />
         <DataModeBar />
-        <main className="flex-1 min-w-0">
+        <main className="flex-1 min-w-0 assistant-shift">
           <Outlet />
         </main>
         <footer className="border-t border-border px-4 py-2 text-[10.5px] text-muted flex items-center justify-between gap-3 flex-wrap">

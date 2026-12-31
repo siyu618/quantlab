@@ -103,6 +103,23 @@ def _validate_args(spec: ToolSpec, args: dict[str, Any]) -> dict[str, Any]:
         raise ValueError("arguments must be a JSON object")
     schema = spec.input_schema or {}
     props = schema.get("properties") or {}
+    # tolerate model wrappers: {"arguments": {...}} or {"tool": ..., "arguments": {...}}
+    if "arguments" in args and "arguments" not in props:
+        nested = args.get("arguments")
+        if isinstance(nested, str):
+            try:
+                nested = json.loads(nested)
+            except Exception:  # noqa: BLE001
+                nested = None
+        if isinstance(nested, dict):
+            merged = {k: v for k, v in args.items() if k not in ("arguments", "tool", "name")}
+            merged.update(nested)
+            args = merged
+    # common argument aliases
+    if "query" in args and "query" not in props and "q" in props and "q" not in args:
+        args = {**args, "q": args.pop("query")}
+    if "id" in args and "id" not in props and "factor_id" in props and "factor_id" not in args:
+        args = {**args, "factor_id": args.pop("id")}
     out: dict[str, Any] = {}
     for k, v in args.items():
         if k not in props:
@@ -265,7 +282,7 @@ class ToolRegistry:
     def _register_accounts(self) -> None:
         reg = self._add
         reg(ToolSpec(
-            "get_account_summary", "Account totals, per-account daily PnL/NAV, cash/market value identity, order/trade/fee aggregates and reconciliation checks for the latest trading date (or a given date).",
+            "get_account_summary", "Account totals, per-account daily PnL/NAV, cash/market value identity, order/trade/fee aggregates, execution audit, market_reference (CSI500 000905 / CSI300 / CSI2000 open & close returns from local index_bars) and reconciliation checks for the latest trading date (or a given date).",
             _obj({"account_id": _s("optional account id"), "date": _s("YYYY-MM-DD; default latest nav date"), "include_fees": _b("include commission/transfer/stamp/slippage aggregates (default true)")}),
             _obj(), "READ", required_context=["Account", "Overview"], handler=self._get_account_summary,
         ))
@@ -275,7 +292,7 @@ class ToolRegistry:
             _obj(), "READ", required_context=["Account", "Position"], handler=self._get_account_positions,
         ))
         reg(ToolSpec(
-            "get_account_performance", "NAV / cumulative return / drawdown / benchmark comparison for an account.",
+            "get_account_performance", "NAV / cumulative return / drawdown / benchmark comparison for an account, plus market_reference (CSI500/CSI300/CSI2000 open-to-close and prev-close-to-close returns from local index_bars).",
             _obj({"account_id": _s("required account id"), "range": _s("1M|3M|6M|1Y|YTD|ALL")}, ["account_id"]),
             _obj(), "ANALYZE", required_context=["Account"], handler=self._get_account_performance,
         ))
@@ -305,7 +322,7 @@ class ToolRegistry:
             _obj(), "READ", required_context=["Order"], handler=self._get_rejected_orders,
         ))
         reg(ToolSpec(
-            "compare_accounts", "Compare accounts side by side on PnL, return, drawdown, fees, positions and benchmark relative performance.",
+            "compare_accounts", "Compare accounts side by side on PnL, return, drawdown, fees, positions, benchmark relative performance and market_reference index returns (CSI500 000905 etc from index_bars).",
             _obj({"account_ids": _arr("optional list of account ids; default all PAPER accounts"), "date": _s("optional YYYY-MM-DD")}),
             _obj(), "ANALYZE", required_context=["Overview", "Account"], handler=self._compare_accounts,
         ))
@@ -423,6 +440,140 @@ class ToolRegistry:
                 b[k] = round(b[k], 2)
         return out
 
+    def _market_reference(self, wctx: Any, date: str | None) -> dict[str, Any] | None:
+        """Read-only index-bar reference for same-period comparison (CSI500 000905 / CSI300 / CSI2000)."""
+        if wctx.mode == "DEMO" or not date:
+            return None
+        out: dict[str, Any] = {"date": date[:10], "indices": {}, "note": "computed from standardized index_bars raw prices (close-to-close and open-to-close); benchmark account B002 may lag if mark-to-market not updated"}
+        try:
+            import polars as pl
+
+            base = wctx.mode_ctx.standardized_dir / "index_bars"
+            for sym, label in (("000905", "CSI500"), ("000300", "CSI300"), ("932000", "CSI2000")):
+                p = base / f"symbol={sym}.parquet"
+                if not p.exists():
+                    continue
+                df = pl.read_parquet(p).sort("date")
+                df = df.filter(pl.col("date") <= dt.date.fromisoformat(date[:10]))
+                if df.height == 0:
+                    continue
+                last = df.tail(1).to_dicts()[0]
+                prev = df.tail(2).head(1).to_dicts()[0] if df.height >= 2 else None
+                o, c = _num(last.get("open")), _num(last.get("close"))
+                pc = _num(prev.get("close")) if prev else None
+                out["indices"][sym] = {
+                    "label": label, "date": str(last.get("date")), "open": o, "close": c, "prev_close": pc,
+                    "return_close_to_close": round((c / pc - 1.0), 8) if (c and pc) else None,
+                    "return_open_to_close": round((c / o - 1.0), 8) if (c and o) else None,
+                }
+        except Exception as exc:  # noqa: BLE001
+            out["error"] = type(exc).__name__
+        return out
+
+    def _execution_audit(self, wctx: Any, date: str | None, accounts: list[dict[str, Any]] | None = None, trades: list[dict[str, Any]] | None = None, orders: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+        """Deterministic read-only audit of orders/fills/fees/cash for a date."""
+        if wctx.mode == "DEMO" or not date:
+            return {"available": False, "reason": "DEMO mode synthetic data has no real execution audit"}
+        trade_rows = [t for t in (trades or []) if str(t.get("trading_date"))[:10] == date[:10]]
+        order_rows = [o for o in (orders or []) if str(o.get("trading_date"))[:10] == date[:10]]
+        try:
+            import polars as pl
+        except Exception:  # noqa: BLE001
+            pl = None  # type: ignore[assignment]
+        meta = wctx.stock_meta()
+        lot_violations: list[dict[str, Any]] = []
+        fee_mismatch = 0
+        stamp_on_buy = 0
+        buy_notional = 0.0
+        for t in trade_rows:
+            sym = str(t.get("symbol"))
+            qty = int(t.get("quantity") or 0)
+            side = str(t.get("side") or "").upper()
+            notional = _num(t.get("notional")) or 0.0
+            board = str((meta.get(sym) or {}).get("board") or "")
+            bad_lot = False
+            if qty <= 0:
+                bad_lot = True
+            elif sym.startswith("688") or board.lower() == "star":
+                bad_lot = qty < 200
+            elif sym.startswith(("8", "4", "92")) or board.lower() == "bse":
+                bad_lot = qty < 100
+            else:
+                bad_lot = (qty % 100) != 0
+            if bad_lot:
+                lot_violations.append({"symbol": sym, "quantity": qty, "board": board or "unknown"})
+            comm = _num(t.get("commission")) or 0.0
+            transfer = _num(t.get("transfer_fee")) or 0.0
+            stamp = _num(t.get("stamp_duty")) or 0.0
+            total = _num(t.get("total_cost")) or 0.0
+            exp_comm = max(5.0, notional * 0.0003)
+            if abs(comm - exp_comm) > max(0.02, notional * 0.00001) or abs(total - (comm + transfer + stamp)) > 0.02:
+                fee_mismatch += 1
+            if side == "BUY":
+                buy_notional += notional
+                if stamp > 0:
+                    stamp_on_buy += 1
+        # fill vs reference / day high-low (raw bars read-only if available)
+        slippage_bps: list[float] = []
+        above_high: list[dict[str, Any]] = []
+        below_low: list[dict[str, Any]] = []
+        bars_checked = 0
+        bar_map: dict[str, tuple[float | None, float | None]] = {}
+        if pl is not None:
+            bars_dir = wctx.mode_ctx.standardized_dir / "stock_bars"
+            d = dt.date.fromisoformat(date[:10])
+            for sym in sorted({str(o.get("symbol")) for o in order_rows}):
+                if not re.match(r"^[0-9]{6}$", sym):
+                    continue
+                p = bars_dir / f"symbol={sym}.parquet"
+                if not p.exists():
+                    continue
+                try:
+                    df = pl.read_parquet(p, columns=["date", "high", "low"]).filter(pl.col("date") == d)
+                    if df.height:
+                        row = df.row(0, named=True)
+                        bar_map[sym] = (_num(row.get("high")), _num(row.get("low")))
+                except Exception:  # noqa: BLE001
+                    continue
+        for o in order_rows:
+            ref = _num(o.get("reference_price"))
+            fill = _num(o.get("average_fill_price"))
+            if ref and fill and ref > 0:
+                slippage_bps.append((fill / ref - 1.0) * 10000.0)
+            sym = str(o.get("symbol"))
+            if sym in bar_map and fill is not None:
+                hi, lo = bar_map[sym]
+                bars_checked += 1
+                if hi is not None and fill > hi + 1e-9:
+                    above_high.append({"order_id": o.get("order_id"), "symbol": sym, "fill": fill, "high": hi, "bps_above_high": round((fill / hi - 1.0) * 10000.0, 2)})
+                if lo is not None and fill < lo - 1e-9:
+                    below_low.append({"order_id": o.get("order_id"), "symbol": sym, "fill": fill, "low": lo, "bps_below_low": round((1.0 - fill / lo) * 10000.0, 2)})
+        status_counts: dict[str, int] = {}
+        for o in order_rows:
+            st = str(o.get("status"))
+            status_counts[st] = status_counts.get(st, 0) + 1
+        accts = [a for a in (accounts or []) if a.get("account_type") == "PAPER"] or (accounts or [])
+        min_cash = min((_num(a.get("available_cash")) or 0.0 for a in accts), default=None)
+        neg_cash = [a.get("account_id") for a in accts if (_num(a.get("available_cash")) or 0.0) < -0.005]
+        idem = [t.get("idempotency_key") for t in trade_rows if t.get("idempotency_key")]
+        return {
+            "available": True, "date": date[:10],
+            "orders": {"n": len(order_rows), "status_counts": status_counts, "n_filled": status_counts.get("FILLED", 0)},
+            "trades": {"n": len(trade_rows), "buy_count": sum(1 for t in trade_rows if str(t.get("side")).upper() == "BUY"), "sell_count": sum(1 for t in trade_rows if str(t.get("side")).upper() == "SELL"), "buy_notional_cny": round(buy_notional, 2), "duplicate_idempotency_keys": len(idem) - len(set(idem))},
+            "checks": {
+                "lot_violations": len(lot_violations), "lot_violations_sample": lot_violations[:5],
+                "fee_mismatch_count": fee_mismatch, "stamp_duty_on_buy_count": stamp_on_buy,
+                "negative_cash_accounts": neg_cash, "min_available_cash_cny": round(min_cash, 2) if min_cash is not None else None,
+                "fill_vs_reference_bps": {"min": round(min(slippage_bps), 2) if slippage_bps else None, "max": round(max(slippage_bps), 2) if slippage_bps else None, "mean": round(sum(slippage_bps) / len(slippage_bps), 2) if slippage_bps else None},
+                "bars_checked": bars_checked, "fills_above_day_high": len(above_high), "fills_above_high_sample": above_high[:5], "fills_below_day_low": len(below_low), "fills_below_low_sample": below_low[:5],
+            },
+            "caveats": [
+                "All fills are THEORETICAL_OPEN simulation at 2026-12-30 open x (1 + slippage); 100% filled does NOT imply real-market fillability.",
+                "No auction volume / queue / participation / calibrated impact was modeled; historical limit prices and opening auction volume are data gaps.",
+                "Limit-status dataset does not cover 2026-12-30; suspension/ST tri-state limits apply (ST SH/BJ unknown).",
+            ],
+        }
+
     def _get_account_summary(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         data = self._accounts_data(wctx)
         date = str(args.get("date") or data["latest_date"] or wctx.latest_complete_trading_day() or "")[:10]
@@ -488,6 +639,8 @@ class ToolRegistry:
             "all_identities_ok": all(c["ok"] for c in identity_checks) if identity_checks else None,
         }
         citations = [{"type": "paper_accounts", "source": data["data_source"], "date": date, "route": "/paper"}]
+        market_ref = self._market_reference(wctx, date)
+        execution_audit = self._execution_audit(wctx, date, accounts=accounts, trades=data["trades"], orders=data["orders"])
         summary = (
             f"{len(paper)} 个 PAPER 账户在 {date} 合计日盈亏 {round(sum_daily, 2):,.2f} 元（权益 {round(total_equity, 2):,.2f} / 初始 {round(initial, 2):,.2f}）。"
             + (f" 费用合计：佣金 {fee_summary['commission_cny']:,.2f}、过户费 {fee_summary['transfer_fee_cny']:,.2f}、印花税 {fee_summary['stamp_duty_cny']:,.2f}、滑点 {fee_summary['slippage_cost_cny']:,.2f}。" if fee_summary else "")
@@ -500,6 +653,7 @@ class ToolRegistry:
                 "benchmark_accounts": [a for a in out_accounts if a.get("account_type") != "PAPER"],
                 "totals": {"n_paper_accounts": len(paper), "sum_daily_pnl_cny": round(sum_daily, 2), "sum_total_equity_cny": round(total_equity, 2), "sum_initial_capital_cny": round(initial, 2), "sum_cumulative_pnl_cny": round(total_equity - initial, 2)},
                 "fee_summary": fee_summary, "order_status_counts": order_status_counts,
+                "execution_audit": execution_audit, "market_reference": market_ref,
                 "reconciliation": reconciliation, "data_source": data["data_source"],
             },
             "citations": citations,
@@ -513,7 +667,7 @@ class ToolRegistry:
         if res is None:
             raise LookupError(f"account {args['account_id']} not found")
         items = (res.get("items") or [])[:limit]
-        total_mv = sum((_num(p.get("market_value")) or 0.0) for p in items)
+        total_mv = sum((_num(p.get("market_value_cny", p.get("market_value"))) or 0.0) for p in items)
         summary = f"账户 {args['account_id']} 返回 {len(items)} 条持仓（显示上限 {limit}，共 {res.get('total')} 条），市值合计 {total_mv:,.2f}。"
         return {"summary": summary, "data": {"account_id": args["account_id"], "total": res.get("total"), "items": items}, "citations": [{"type": "positions", "id": str(args["account_id"]), "source": "paper.sqlite (read-only)", "route": f"/paper/accounts/{args['account_id']}"}]}
 
@@ -527,12 +681,15 @@ class ToolRegistry:
         # Keep compact summary; do not dump full nav points
         metrics = data.get("metrics") or data.get("summary") or {}
         points = data.get("points") or data.get("series") or []
+        latest_pt = points[-1] if isinstance(points, list) and points else None
+        ref_date = str((latest_pt or {}).get("date") or (latest_pt or {}).get("trading_date") or wctx.latest_complete_trading_day() or "")[:10]
         out = {
             "account_id": args["account_id"], "range": args.get("range") or "ALL",
             "metrics": metrics if isinstance(metrics, dict) else {},
             "n_points": len(points) if isinstance(points, list) else None,
             "benchmark": data.get("benchmark"),
-            "latest_point": points[-1] if isinstance(points, list) and points else None,
+            "market_reference": self._market_reference(wctx, ref_date),
+            "latest_point": latest_pt,
             "first_point": points[0] if isinstance(points, list) and points else None,
         }
         summary = f"账户 {args['account_id']} 区间 {(args.get('range') or 'ALL')} 表现：{json.dumps(metrics, ensure_ascii=False, default=str)[:260] if metrics else '详细指标见数据'}。"
@@ -578,7 +735,30 @@ class ToolRegistry:
     def _get_account_attribution(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         from quantlab.web.services import paper as svc_paper
 
-        res = svc_paper.attribution(wctx, account_id=args.get("account_id"), date=args.get("date"), limit=5)
+        aid_arg = args.get("account_id")
+        if aid_arg and str(aid_arg).upper() == "ALL":
+            rows_out = []
+            accs = self._accounts_data(wctx)["accounts"]
+            for a in accs:
+                if a.get("account_type") != "PAPER":
+                    continue
+                rr = svc_paper.attribution(wctx, account_id=str(a["account_id"]), date=args.get("date"), limit=1)
+                if rr and rr.get("available"):
+                    lt = rr.get("latest") or {}
+                    pnl = lt.get("actual_daily_pnl_cny", lt.get("actual_daily_pnl"))
+                    if pnl is None:
+                        pnl = a.get("daily_pnl")
+                    rows_out.append({
+                        "account_id": a["account_id"], "strategy_id": a.get("strategy_id"), "trading_date": lt.get("trading_date"),
+                        "account_daily_pnl_cny": pnl,
+                        "actual_daily_pnl_cny": pnl,
+                        "residual_cny": lt.get("residual_cny", lt.get("residual")) if lt.get("residual_cny") is not None else pnl,
+                        "status": lt.get("status"),
+                        "components": lt.get("components"), "note": lt.get("note"), "latest": lt,
+                    })
+            summary = f"全部 {len(rows_out)} 个 PAPER 账户归因（首个交易日无前一日持仓时 status=NO_PRIOR_DAY，residual=actual_daily_pnl）。"
+            return {"summary": summary, "data": {"accounts": rows_out}, "citations": [{"type": "attribution", "source": "attribution table (paper.sqlite read-only)", "route": "/paper?tab=attribution"}]}
+        res = svc_paper.attribution(wctx, account_id=aid_arg, date=args.get("date"), limit=5)
         if not res or not res.get("available"):
             return {"summary": "尚无归因数据可用。", "data": {"available": False}, "citations": []}
         latest = res.get("latest") or {}
@@ -621,8 +801,13 @@ class ToolRegistry:
         for o in items:
             st = str(o.get("status"))
             status_counts[st] = status_counts.get(st, 0) + 1
-        summary = f"返回 {len(items)} 条订单（共 {res.get('total')}），状态分布 {status_counts}。"
-        return {"summary": summary, "data": {"total": res.get("total"), "status_counts": status_counts, "items": items[:limit]}, "citations": [{"type": "orders", "source": "paper.sqlite (read-only)", "route": "/paper?tab=orders"}]}
+        date = args.get("date")
+        audit = None
+        if wctx.mode != "DEMO":
+            acct_data = self._accounts_data(wctx)
+            audit = self._execution_audit(wctx, str(date or acct_data.get("latest_date") or "")[:10], accounts=acct_data["accounts"], trades=acct_data["trades"], orders=acct_data["orders"])
+        summary = f"返回 {len(items)} 条订单（共 {res.get('total')}），状态分布 {status_counts}。" + (f" 执行审计：成交 {audit['trades']['n']} 笔，费用不匹配 {audit['checks']['fee_mismatch_count']}，手数违规 {audit['checks']['lot_violations']}，高于当日最高价 {audit['checks']['fills_above_day_high']}。" if audit and audit.get("available") else "")
+        return {"summary": summary, "data": {"total": res.get("total"), "status_counts": status_counts, "items": items[:limit], "execution_audit": audit}, "citations": [{"type": "orders", "source": "paper.sqlite (read-only)", "route": "/paper?tab=orders"}]}
 
     def _get_rejected_orders(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         from quantlab.web.services import paper as svc_paper
@@ -665,8 +850,11 @@ class ToolRegistry:
                 "status": a.get("status"),
             })
         rows_sorted = sorted(rows, key=lambda x: (-(x["cumulative_pnl"] or 0.0)))
-        summary = "账户对比：" + "；".join(f"{r['account_id']}({r['strategy_id']}) 累计 {r['cumulative_pnl']:,.2f}" for r in rows_sorted[:8])
-        return {"summary": summary, "data": {"date": args.get("date") or data["latest_date"], "accounts": rows_sorted, "fee_summary": fee}, "citations": [{"type": "accounts", "source": data["data_source"], "route": "/paper"}]}
+        cdate = str(args.get("date") or data["latest_date"] or "")[:10]
+        market_ref = self._market_reference(wctx, cdate)
+        csi = ((market_ref or {}).get("indices") or {}).get("000905") if isinstance(market_ref, dict) else None
+        summary = "账户对比：" + "；".join(f"{r['account_id']}({r['strategy_id']}) 累计 {r['cumulative_pnl']:,.2f}" for r in rows_sorted[:8]) + (f"；中证500 {cdate} 开→收 {csi.get('return_open_to_close'):.4%} / 前收到收 {csi.get('return_close_to_close'):.4%}" if csi and csi.get("return_open_to_close") is not None else "")
+        return {"summary": summary, "data": {"date": cdate, "accounts": rows_sorted, "fee_summary": fee, "market_reference": market_ref}, "citations": [{"type": "accounts", "source": data["data_source"], "route": "/paper"}]}
 
     # ----------------------------------------------------------------- forward
     def _register_forward(self) -> None:
@@ -956,8 +1144,21 @@ class ToolRegistry:
         limit = max(1, min(int(args.get("limit") or 10), 30))
         res = svc_r.list_studies(wctx, q=args.get("query"), limit=limit)
         items = [{"study_id": x.get("study_id") or x.get("id"), "title": sanitize_text(x.get("title") or x.get("name"), max_len=160), "status": x.get("status"), "origin": x.get("origin"), "updated_at": x.get("updated_at"), "verdict": x.get("verdict")} for x in (res.get("items") or [])[:limit]]
-        summary = f"检索到 {len(items)} 项研究（共 {res.get('total')}）。"
-        return {"summary": summary, "data": {"total": res.get("total"), "items": items}, "citations": [{"type": "research_search", "source": "research sqlite/artifacts (read-only)", "route": "/research"}]}
+        experiments: list[dict[str, Any]] = []
+        try:
+            from quantlab.web.services import experiments as svc_e
+
+            er = svc_e.list_experiments(wctx, q=args.get("query") or None, limit=min(limit, 10))
+            for x in (er.get("items") or [])[:10]:
+                experiments.append({
+                    "run_id": x.get("run_id"), "strategy": x.get("strategy"), "layer": x.get("layer"),
+                    "status": x.get("status"), "created_at": x.get("created_at"),
+                    "metrics": {k: v for k, v in (x.get("metrics") or {}).items() if k in ("total_return", "cagr", "sharpe", "max_drawdown", "calmar", "volatility", "final_equity")} if isinstance(x.get("metrics"), dict) else None,
+                })
+        except Exception:  # noqa: BLE001
+            experiments = []
+        summary = f"检索到 {len(items)} 项研究（共 {res.get('total')}），相关实验 {len(experiments)} 个" + ("：" + ", ".join(str(e.get('run_id')) for e in experiments[:5]) if experiments else "") + "。"
+        return {"summary": summary, "data": {"total": res.get("total"), "items": items, "experiments": experiments}, "citations": [{"type": "research_search", "source": "research/experiment artifacts (read-only)", "route": "/research"}]}
 
     def _get_research_details(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         from quantlab.web.services import research as svc_r
@@ -1170,7 +1371,32 @@ class ToolRegistry:
         gaps = svc_d.gaps(wctx, limit=20)
         meta = wctx.warehouse_meta()
         data = {"quality": sanitize_deep(q), "gaps_total": gaps.get("total"), "gaps_sample": sanitize_deep((gaps.get("items") or [])[:15]), "validation": meta.get("validation"), "gaps_count_meta": meta.get("gaps_count")}
-        summary = f"数据质量：缺口总数 {gaps.get('total', meta.get('gaps_count'))}，验证状态 {meta.get('validation')}。"
+        pipeline_checks = None
+        if wctx.mode != "DEMO":
+            try:
+                run = self._paper_rows(wctx, "SELECT run_id, run_date, status FROM daily_runs ORDER BY run_date DESC LIMIT 1")
+                if run:
+                    rid = run[0]["run_id"]
+                    steps = {int(r["step_no"]): r for r in self._paper_rows(wctx, "SELECT step_no, status, outputs_json, reason FROM run_steps WHERE run_id=?", (rid,))}
+                    def _out(no: int) -> dict[str, Any]:
+                        try:
+                            return json.loads((steps.get(no) or {}).get("outputs_json") or "{}")
+                        except Exception:  # noqa: BLE001
+                            return {}
+                    s4 = _out(4)
+                    s5 = _out(5)
+                    ca_applied = [a for a in (s5.get("accounts") or []) if a.get("corporate_actions_applied")]
+                    pipeline_checks = {
+                        "run_id": rid, "run_date": run[0].get("run_date"), "run_status": run[0].get("status"),
+                        "step2_reason": (steps.get(2) or {}).get("reason"),
+                        "step4_anomaly_count": s4.get("anomaly_count"), "step4_issues": s4.get("issues"),
+                        "step5_corporate_actions_applied_accounts": len(ca_applied),
+                        "step12": _out(12), "step13_status": (steps.get(13) or {}).get("status"), "step14_status": (steps.get(14) or {}).get("status"),
+                    }
+            except Exception as exc:  # noqa: BLE001
+                pipeline_checks = {"error": type(exc).__name__}
+        data["pipeline_checks"] = pipeline_checks
+        summary = f"数据质量：缺口总数 {gaps.get('total', meta.get('gaps_count'))}，验证状态 {meta.get('validation')}" + (f"，最新流水线异常 {pipeline_checks.get('step4_anomaly_count')} 项（{'; '.join((pipeline_checks.get('step4_issues') or [])[:2])}）" if pipeline_checks and pipeline_checks.get("step4_issues") else "") + "。"
         return {"summary": summary, "data": data, "citations": [{"type": "data_quality", "source": "warehouse metadata + gaps (read-only)", "route": "/data-center?tab=quality"}]}
 
     def _get_pipeline_status(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:

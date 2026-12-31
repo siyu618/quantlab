@@ -486,6 +486,15 @@ class JobManager:
             ev_mod.emit_event(self.store, "job_cancelled", job_id=job_id, session_id=job.get("session_id"), payload={"status": "CANCELLED"})
             return
         if not result.get("ok"):
+            if str(result.get("error_code")) == "WAITING_FOR_USER":
+                ts = now_iso()
+                self.store.execute("UPDATE jobs SET status='WAITING_FOR_USER', current_step=?, error_code=NULL, error_message=?, updated_at=? WHERE job_id=?", ("waiting_for_user", str(result.get("error") or "waiting for user decision")[:500], ts, job_id))
+                self.add_log(job_id, "WARN", f"job paused WAITING_FOR_USER: {result.get('error')}")
+                ev_mod.emit_event(self.store, "job_waiting_for_user", job_id=job_id, session_id=job.get("session_id"), payload={"status": "WAITING_FOR_USER", "current_step": "waiting_for_user", "message": result.get("error")})
+                waiting_job = self.get_job(job_id)
+                if waiting_job:
+                    notify_job_state(self.store, waiting_job)
+                return
             self._finish_failed(job_id, str(result.get("error_code") or "JOB_FAILED"), str(result.get("error") or "job failed"), result=result)
             return
         # collect artifacts (isolated job dir only)

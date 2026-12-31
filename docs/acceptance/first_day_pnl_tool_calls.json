@@ -1,0 +1,2031 @@
+{
+  "schema": "quantlab.acceptance.first_day_pnl_tool_calls.v1",
+  "note": "Sanitized tool call records from the real Web AI Assistant session (Claude Code runtime, local QuantLab tools). Per-symbol holdings/ticker lists and absolute local paths removed; aggregate values and IDs preserved.",
+  "tool_calls": [
+    {
+      "tool_call_id": "tc_8980cb2456834c",
+      "tool_name": "get_account_performance",
+      "status": "OK",
+      "permission_level": "ANALYZE",
+      "duration_ms": 16,
+      "started_at": "2026-12-31T01:43:53.810610Z",
+      "completed_at": "2026-12-31T01:43:53.826963Z",
+      "summary": "账户 P001 区间 2026-12-30 表现：详细指标见数据。",
+      "error_code": null,
+      "trace_id": "turn_3e08f86d2b9942",
+      "result_summary": {
+        "metrics": {}
+      }
+    },
+    {
+      "tool_call_id": "tc_582cbb5f00414b",
+      "tool_name": "compare_accounts",
+      "status": "OK",
+      "permission_level": "ANALYZE",
+      "duration_ms": 33,
+      "started_at": "2026-12-31T01:43:50.424271Z",
+      "completed_at": "2026-12-31T01:43:50.457348Z",
+      "summary": "账户对比：P003(low_volatility_top30) 累计 5,611.18；P005(max_lottery_low_top30) 累计 5,581.59；B001(theoretical_ew_market) 累计 0.00；B002(csi500_index) 累计 0.00；P004(ivol_proxy_top30) 累计 -4,215.90；P006(reversal20_negative_control) 累计 -4,420.29；P001(low_amount_top30) 累计 -10,558.23；P007(random_top30_seed20260101) 累计 -14,073.10；中证500 2026-12-30 开→收 0.4216% / 前收到收 -0.0732%",
+      "error_code": null,
+      "trace_id": "turn_3e08f86d2b9942",
+      "result_summary": {
+        "date": "2026-12-30",
+        "accounts": [
+          {
+            "account_id": "P003",
+            "strategy_id": "low_volatility_top30",
+            "account_type": "PAPER",
+            "total_equity": 1005611.18,
+            "daily_pnl": 5611.18,
+            "cumulative_pnl": 5611.18,
+            "daily_return": 0.00561118,
+            "fees_cny": 305.3,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P005",
+            "strategy_id": "max_lottery_low_top30",
+            "account_type": "PAPER",
+            "total_equity": 1005581.59,
+            "daily_pnl": 5581.59,
+            "cumulative_pnl": 5581.59,
+            "daily_return": 0.00558159,
+            "fees_cny": 304.06,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "B001",
+            "strategy_id": "theoretical_ew_market",
+            "account_type": "BENCHMARK_THEORETICAL",
+            "total_equity": 1000000.0,
+            "daily_pnl": 0.0,
+            "cumulative_pnl": 0.0,
+            "daily_return": 0.0,
+            "fees_cny": null,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "B002",
+            "strategy_id": "csi500_index",
+            "account_type": "BENCHMARK_THEORETICAL",
+            "total_equity": 1000000.0,
+            "daily_pnl": 0.0,
+            "cumulative_pnl": 0.0,
+            "daily_return": 0.0,
+            "fees_cny": null,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P004",
+            "strategy_id": "ivol_proxy_top30",
+            "account_type": "PAPER",
+            "total_equity": 995784.1,
+            "daily_pnl": -4215.9,
+            "cumulative_pnl": -4215.9,
+            "daily_return": -0.0042159,
+            "fees_cny": 307.26,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P006",
+            "strategy_id": "reversal20_negative_control",
+            "account_type": "PAPER",
+            "total_equity": 995579.71,
+            "daily_pnl": -4420.29,
+            "cumulative_pnl": -4420.29,
+            "daily_return": -0.00442029,
+            "fees_cny": 293.27,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P001",
+            "strategy_id": "low_amount_top30",
+            "account_type": "PAPER",
+            "total_equity": 989441.77,
+            "daily_pnl": -10558.23,
+            "cumulative_pnl": -10558.23,
+            "daily_return": -0.01055823,
+            "fees_cny": 306.85,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P007",
+            "strategy_id": "random_top30_seed20260101",
+            "account_type": "PAPER",
+            "total_equity": 985926.9,
+            "daily_pnl": -14073.1,
+            "cumulative_pnl": -14073.1,
+            "daily_return": -0.0140731,
+            "fees_cny": 304.8,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P002",
+            "strategy_id": "min_float_market_cap_top30",
+            "account_type": "PAPER",
+            "total_equity": 983840.54,
+            "daily_pnl": -16159.46,
+            "cumulative_pnl": -16159.46,
+            "daily_return": -0.01615946,
+            "fees_cny": 299.43,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          }
+        ],
+        "fee_summary": {
+          "n_trades": 210,
+          "buy_count": 210,
+          "sell_count": 0,
+          "buy_notional_cny": 6841860.56,
+          "sell_notional_cny": 0.0,
+          "total_notional_cny": 6841860.56,
+          "commission_cny": 2052.62,
+          "transfer_fee_cny": 68.35,
+          "stamp_duty_cny": 0.0,
+          "slippage_cost_cny": 3428.36,
+          "impact_cost_cny": 0.0,
+          "total_cost_cny": 2120.97,
+          "by_account": {
+            "P001": {
+              "n_trades": 30,
+              "notional_cny": 989703.91,
+              "commission_cny": 296.94,
+              "transfer_fee_cny": 9.91,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 494.91,
+              "total_cost_cny": 306.85
+            },
+            "P002": {
+              "n_trades": 30,
+              "notional_cny": 965924.19,
+              "commission_cny": 289.77,
+              "transfer_fee_cny": 9.66,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 483.29,
+              "total_cost_cny": 299.43
+            },
+            "P003": {
+              "n_trades": 30,
+              "notional_cny": 984828.52,
+              "commission_cny": 295.46,
+              "transfer_fee_cny": 9.84,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 491.52,
+              "total_cost_cny": 305.3
+            },
+            "P004": {
+              "n_trades": 30,
+              "notional_cny": 991254.43,
+              "commission_cny": 297.37,
+              "transfer_fee_cny": 9.89,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 496.41,
+              "total_cost_cny": 307.26
+            },
+            "P005": {
+              "n_trades": 30,
+              "notional_cny": 980878.45,
+              "commission_cny": 294.28,
+              "transfer_fee_cny": 9.78,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 489.85,
+              "total_cost_cny": 304.06
+            },
+            "P006": {
+              "n_trades": 30,
+              "notional_cny": 946043.92,
+              "commission_cny": 283.83,
+              "transfer_fee_cny": 9.44,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 480.2,
+              "total_cost_cny": 293.27
+            },
+            "P007": {
+              "n_trades": 30,
+              "notional_cny": 983227.14,
+              "commission_cny": 294.97,
+              "transfer_fee_cny": 9.83,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 492.18,
+              "total_cost_cny": 304.8
+            }
+          }
+        },
+        "market_reference": {
+          "date": "2026-12-30",
+          "indices": {
+            "000905": {
+              "label": "CSI500",
+              "date": "2026-12-30",
+              "open": 6284.892,
+              "close": 6311.386,
+              "prev_close": 6316.007,
+              "return_close_to_close": -0.00073163,
+              "return_open_to_close": 0.00421551
+            },
+            "000300": {
+              "label": "CSI300",
+              "date": "2026-12-30",
+              "open": 3902.053,
+              "close": 3950.52,
+              "prev_close": 3912.007,
+              "return_close_to_close": 0.00984482,
+              "return_open_to_close": 0.0124209
+            },
+            "932000": {
+              "label": "CSI2000",
+              "date": "2026-12-30",
+              "open": 2486.43,
+              "close": 2436.82,
+              "prev_close": 2495.75,
+              "return_close_to_close": -0.02361214,
+              "return_open_to_close": -0.0199523
+            }
+          },
+          "note": "computed from standardized index_bars raw prices (close-to-close and open-to-close); benchmark account B002 may lag if mark-to-market not updated"
+        }
+      }
+    },
+    {
+      "tool_call_id": "tc_0acba28acac44a",
+      "tool_name": "get_account_performance",
+      "status": "OK",
+      "permission_level": "ANALYZE",
+      "duration_ms": 19,
+      "started_at": "2026-12-31T01:43:47.102968Z",
+      "completed_at": "2026-12-31T01:43:47.122268Z",
+      "summary": "账户 B002 区间 2026-12-29:2026-12-30 表现：详细指标见数据。",
+      "error_code": null,
+      "trace_id": "turn_3e08f86d2b9942",
+      "result_summary": {
+        "metrics": {}
+      }
+    },
+    {
+      "tool_call_id": "tc_9a97fb5aeb5143",
+      "tool_name": "get_account_summary",
+      "status": "OK",
+      "permission_level": "READ",
+      "duration_ms": 194,
+      "started_at": "2026-12-31T01:43:43.651229Z",
+      "completed_at": "2026-12-31T01:43:43.845864Z",
+      "summary": "7 个 PAPER 账户在 2026-12-30 合计日盈亏 -38,234.21 元（权益 6,961,765.79 / 初始 7,000,000.00）。 费用合计：佣金 2,052.62、过户费 68.35、印花税 0.00、滑点 3,428.36。 订单状态：{'FILLED': 210}。",
+      "error_code": null,
+      "trace_id": "turn_3e08f86d2b9942",
+      "result_summary": {
+        "date": "2026-12-30",
+        "totals": {
+          "n_paper_accounts": 7,
+          "sum_daily_pnl_cny": -38234.21,
+          "sum_total_equity_cny": 6961765.79,
+          "sum_initial_capital_cny": 7000000.0,
+          "sum_cumulative_pnl_cny": -38234.21
+        },
+        "fee_summary": {
+          "n_trades": 210,
+          "buy_count": 210,
+          "sell_count": 0,
+          "buy_notional_cny": 6841860.56,
+          "sell_notional_cny": 0.0,
+          "total_notional_cny": 6841860.56,
+          "commission_cny": 2052.62,
+          "transfer_fee_cny": 68.35,
+          "stamp_duty_cny": 0.0,
+          "slippage_cost_cny": 3428.36,
+          "impact_cost_cny": 0.0,
+          "total_cost_cny": 2120.97,
+          "by_account": {
+            "P001": {
+              "n_trades": 30,
+              "notional_cny": 989703.91,
+              "commission_cny": 296.94,
+              "transfer_fee_cny": 9.91,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 494.91,
+              "total_cost_cny": 306.85
+            },
+            "P002": {
+              "n_trades": 30,
+              "notional_cny": 965924.19,
+              "commission_cny": 289.77,
+              "transfer_fee_cny": 9.66,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 483.29,
+              "total_cost_cny": 299.43
+            },
+            "P003": {
+              "n_trades": 30,
+              "notional_cny": 984828.52,
+              "commission_cny": 295.46,
+              "transfer_fee_cny": 9.84,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 491.52,
+              "total_cost_cny": 305.3
+            },
+            "P004": {
+              "n_trades": 30,
+              "notional_cny": 991254.43,
+              "commission_cny": 297.37,
+              "transfer_fee_cny": 9.89,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 496.41,
+              "total_cost_cny": 307.26
+            },
+            "P005": {
+              "n_trades": 30,
+              "notional_cny": 980878.45,
+              "commission_cny": 294.28,
+              "transfer_fee_cny": 9.78,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 489.85,
+              "total_cost_cny": 304.06
+            },
+            "P006": {
+              "n_trades": 30,
+              "notional_cny": 946043.92,
+              "commission_cny": 283.83,
+              "transfer_fee_cny": 9.44,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 480.2,
+              "total_cost_cny": 293.27
+            },
+            "P007": {
+              "n_trades": 30,
+              "notional_cny": 983227.14,
+              "commission_cny": 294.97,
+              "transfer_fee_cny": 9.83,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 492.18,
+              "total_cost_cny": 304.8
+            }
+          }
+        },
+        "order_status_counts": {
+          "FILLED": 210
+        },
+        "reconciliation": {
+          "sum_account_daily_pnl_cny": -38234.21,
+          "sum_nav_history_daily_pnl_cny": -38234.21,
+          "accounts_vs_nav_history_diff_cny": 0.0,
+          "accounts_vs_nav_history_matches": true,
+          "sum_total_equity_cny": 6961765.79,
+          "sum_initial_capital_cny": 7000000.0,
+          "sum_cumulative_pnl_cny": -38234.21,
+          "identity_checks": [
+            {
+              "account_id": "P001",
+              "cash_plus_market_value": 989441.77,
+              "total_equity": 989441.77,
+              "diff": 0.0,
+              "ok": true
+            },
+            {
+              "account_id": "P002",
+              "cash_plus_market_value": 983840.54,
+              "total_equity": 983840.54,
+              "diff": 0.0,
+              "ok": true
+            },
+            {
+              "account_id": "P003",
+              "cash_plus_market_value": 1005611.18,
+              "total_equity": 1005611.18,
+              "diff": 0.0,
+              "ok": true
+            },
+            {
+              "account_id": "P004",
+              "cash_plus_market_value": 995784.1,
+              "total_equity": 995784.1,
+              "diff": -0.0,
+              "ok": true
+            },
+            {
+              "account_id": "P005",
+              "cash_plus_market_value": 1005581.59,
+              "total_equity": 1005581.59,
+              "diff": 0.0,
+              "ok": true
+            },
+            {
+              "account_id": "P006",
+              "cash_plus_market_value": 995579.71,
+              "total_equity": 995579.71,
+              "diff": 0.0,
+              "ok": true
+            },
+            {
+              "account_id": "P007",
+              "cash_plus_market_value": 985926.9,
+              "total_equity": 985926.9,
+              "diff": 0.0,
+              "ok": true
+            }
+          ],
+          "all_identities_ok": true
+        },
+        "execution_audit": {
+          "available": true,
+          "date": "2026-12-30",
+          "orders": {
+            "n": 210,
+            "status_counts": {
+              "FILLED": 210
+            },
+            "n_filled": 210
+          },
+          "trades": {
+            "n": 210,
+            "buy_count": 210,
+            "sell_count": 0,
+            "buy_notional_cny": 6841860.56,
+            "duplicate_idempotency_keys": 0
+          },
+          "checks": {
+            "lot_violations": 0,
+            "lot_violations_sample": [],
+            "fee_mismatch_count": 0,
+            "stamp_duty_on_buy_count": 0,
+            "negative_cash_accounts": [],
+            "min_available_cash_cny": 8438.31,
+            "fill_vs_reference_bps": {
+              "min": -1150.0,
+              "max": 571.38,
+              "mean": -80.92
+            },
+            "bars_checked": 210,
+            "fills_above_day_high": 23,
+            "fills_above_high_sample": [
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              },
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              },
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              },
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              },
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              }
+            ],
+            "fills_below_day_low": 0,
+            "fills_below_low_sample": []
+          },
+          "caveats": [
+            "All fills are THEORETICAL_OPEN simulation at 2026-12-30 open x (1 + slippage); 100% filled does NOT imply real-market fillability.",
+            "No auction volume / queue / participation / calibrated impact was modeled; historical limit prices and opening auction volume are data gaps.",
+            "Limit-status dataset does not cover 2026-12-30; suspension/ST tri-state limits apply (ST SH/BJ unknown)."
+          ]
+        },
+        "market_reference": {
+          "date": "2026-12-30",
+          "indices": {
+            "000905": {
+              "label": "CSI500",
+              "date": "2026-12-30",
+              "open": 6284.892,
+              "close": 6311.386,
+              "prev_close": 6316.007,
+              "return_close_to_close": -0.00073163,
+              "return_open_to_close": 0.00421551
+            },
+            "000300": {
+              "label": "CSI300",
+              "date": "2026-12-30",
+              "open": 3902.053,
+              "close": 3950.52,
+              "prev_close": 3912.007,
+              "return_close_to_close": 0.00984482,
+              "return_open_to_close": 0.0124209
+            },
+            "932000": {
+              "label": "CSI2000",
+              "date": "2026-12-30",
+              "open": 2486.43,
+              "close": 2436.82,
+              "prev_close": 2495.75,
+              "return_close_to_close": -0.02361214,
+              "return_open_to_close": -0.0199523
+            }
+          },
+          "note": "computed from standardized index_bars raw prices (close-to-close and open-to-close); benchmark account B002 may lag if mark-to-market not updated"
+        },
+        "data_source": "paper.sqlite (read-only)",
+        "accounts": [
+          {
+            "account_id": "P001",
+            "strategy_id": "low_amount_top30",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 989441.77,
+            "daily_pnl": -10558.23,
+            "cumulative_pnl": -10558.23,
+            "nav": 0.989442,
+            "available_cash": 9989.24,
+            "market_value": 979452.53,
+            "nav_daily_pnl": -10558.23,
+            "nav_daily_return": -0.010558
+          },
+          {
+            "account_id": "P002",
+            "strategy_id": "min_float_market_cap_top30",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 983840.54,
+            "daily_pnl": -16159.46,
+            "cumulative_pnl": -16159.46,
+            "nav": 0.983841,
+            "available_cash": 33776.38,
+            "market_value": 950064.16,
+            "nav_daily_pnl": -16159.46,
+            "nav_daily_return": -0.016159
+          },
+          {
+            "account_id": "P003",
+            "strategy_id": "low_volatility_top30",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 1005611.18,
+            "daily_pnl": 5611.18,
+            "cumulative_pnl": 5611.18,
+            "nav": 1.005611,
+            "available_cash": 14866.18,
+            "market_value": 990745.0,
+            "nav_daily_pnl": 5611.18,
+            "nav_daily_return": 0.005611
+          },
+          {
+            "account_id": "P004",
+            "strategy_id": "ivol_proxy_top30",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 995784.1,
+            "daily_pnl": -4215.9,
+            "cumulative_pnl": -4215.9,
+            "nav": 0.995784,
+            "available_cash": 8438.31,
+            "market_value": 987345.79,
+            "nav_daily_pnl": -4215.9,
+            "nav_daily_return": -0.004216
+          },
+          {
+            "account_id": "P005",
+            "strategy_id": "max_lottery_low_top30",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 1005581.59,
+            "daily_pnl": 5581.59,
+            "cumulative_pnl": 5581.59,
+            "nav": 1.005582,
+            "available_cash": 18817.49,
+            "market_value": 986764.1,
+            "nav_daily_pnl": 5581.59,
+            "nav_daily_return": 0.005582
+          },
+          {
+            "account_id": "P006",
+            "strategy_id": "reversal20_negative_control",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 995579.71,
+            "daily_pnl": -4420.29,
+            "cumulative_pnl": -4420.29,
+            "nav": 0.99558,
+            "available_cash": 53662.81,
+            "market_value": 941916.9,
+            "nav_daily_pnl": -4420.29,
+            "nav_daily_return": -0.00442
+          },
+          {
+            "account_id": "P007",
+            "strategy_id": "random_top30_seed20260101",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 985926.9,
+            "daily_pnl": -14073.1,
+            "cumulative_pnl": -14073.1,
+            "nav": 0.985927,
+            "available_cash": 16468.06,
+            "market_value": 969458.84,
+            "nav_daily_pnl": -14073.1,
+            "nav_daily_return": -0.014073
+          },
+          {
+            "account_id": "B001",
+            "strategy_id": "theoretical_ew_market",
+            "account_type": "BENCHMARK_THEORETICAL",
+            "status": "ACTIVE",
+            "total_equity": 1000000.0,
+            "daily_pnl": 0.0,
+            "cumulative_pnl": 0.0,
+            "nav": 1.0,
+            "available_cash": 0.0,
+            "market_value": 1000000.0,
+            "nav_daily_pnl": 0.0,
+            "nav_daily_return": 0.0
+          },
+          {
+            "account_id": "B002",
+            "strategy_id": "csi500_index",
+            "account_type": "BENCHMARK_THEORETICAL",
+            "status": "ACTIVE",
+            "total_equity": 1000000.0,
+            "daily_pnl": 0.0,
+            "cumulative_pnl": 0.0,
+            "nav": 1.0,
+            "available_cash": 0.0,
+            "market_value": 1000000.0,
+            "nav_daily_pnl": 0.0,
+            "nav_daily_return": 0.0
+          }
+        ],
+        "benchmark_accounts": [
+          {
+            "account_id": "B001",
+            "strategy_id": "theoretical_ew_market",
+            "account_type": "BENCHMARK_THEORETICAL",
+            "status": "ACTIVE",
+            "total_equity": 1000000.0,
+            "daily_pnl": 0.0,
+            "cumulative_pnl": 0.0,
+            "nav": 1.0,
+            "available_cash": 0.0,
+            "market_value": 1000000.0,
+            "nav_daily_pnl": 0.0,
+            "nav_daily_return": 0.0
+          },
+          {
+            "account_id": "B002",
+            "strategy_id": "csi500_index",
+            "account_type": "BENCHMARK_THEORETICAL",
+            "status": "ACTIVE",
+            "total_equity": 1000000.0,
+            "daily_pnl": 0.0,
+            "cumulative_pnl": 0.0,
+            "nav": 1.0,
+            "available_cash": 0.0,
+            "market_value": 1000000.0,
+            "nav_daily_pnl": 0.0,
+            "nav_daily_return": 0.0
+          }
+        ]
+      }
+    },
+    {
+      "tool_call_id": "tc_cdbacd9cfdcd43",
+      "tool_name": "get_execution_parity",
+      "status": "OK",
+      "permission_level": "READ",
+      "duration_ms": 3,
+      "started_at": "2026-12-31T01:42:33.461571Z",
+      "completed_at": "2026-12-31T01:42:33.464799Z",
+      "summary": "执行一致性整体：PARTIAL（all_passed=False）；注意为 PARTIAL，legacy 引擎并非全量一致。",
+      "error_code": null,
+      "trace_id": "turn_4daafd2dbd604a",
+      "result_summary": {
+        "available": true
+      }
+    },
+    {
+      "tool_call_id": "tc_2ca43a280fbd44",
+      "tool_name": "compare_accounts",
+      "status": "OK",
+      "permission_level": "ANALYZE",
+      "duration_ms": 25,
+      "started_at": "2026-12-31T01:42:27.373966Z",
+      "completed_at": "2026-12-31T01:42:27.399234Z",
+      "summary": "账户对比：P003(low_volatility_top30) 累计 5,611.18；B001(theoretical_ew_market) 累计 0.00；B002(csi500_index) 累计 0.00；P001(low_amount_top30) 累计 -10,558.23；P002(min_float_market_cap_top30) 累计 -16,159.46",
+      "error_code": null,
+      "trace_id": "turn_4daafd2dbd604a",
+      "result_summary": {
+        "date": "2026-12-30",
+        "accounts": [
+          {
+            "account_id": "P003",
+            "strategy_id": "low_volatility_top30",
+            "account_type": "PAPER",
+            "total_equity": 1005611.18,
+            "daily_pnl": 5611.18,
+            "cumulative_pnl": 5611.18,
+            "daily_return": 0.00561118,
+            "fees_cny": 305.3,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "B001",
+            "strategy_id": "theoretical_ew_market",
+            "account_type": "BENCHMARK_THEORETICAL",
+            "total_equity": 1000000.0,
+            "daily_pnl": 0.0,
+            "cumulative_pnl": 0.0,
+            "daily_return": 0.0,
+            "fees_cny": null,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "B002",
+            "strategy_id": "csi500_index",
+            "account_type": "BENCHMARK_THEORETICAL",
+            "total_equity": 1000000.0,
+            "daily_pnl": 0.0,
+            "cumulative_pnl": 0.0,
+            "daily_return": 0.0,
+            "fees_cny": null,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P001",
+            "strategy_id": "low_amount_top30",
+            "account_type": "PAPER",
+            "total_equity": 989441.77,
+            "daily_pnl": -10558.23,
+            "cumulative_pnl": -10558.23,
+            "daily_return": -0.01055823,
+            "fees_cny": 306.85,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P002",
+            "strategy_id": "min_float_market_cap_top30",
+            "account_type": "PAPER",
+            "total_equity": 983840.54,
+            "daily_pnl": -16159.46,
+            "cumulative_pnl": -16159.46,
+            "daily_return": -0.01615946,
+            "fees_cny": 299.43,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          }
+        ],
+        "fee_summary": {
+          "n_trades": 210,
+          "buy_count": 210,
+          "sell_count": 0,
+          "buy_notional_cny": 6841860.56,
+          "sell_notional_cny": 0.0,
+          "total_notional_cny": 6841860.56,
+          "commission_cny": 2052.62,
+          "transfer_fee_cny": 68.35,
+          "stamp_duty_cny": 0.0,
+          "slippage_cost_cny": 3428.36,
+          "impact_cost_cny": 0.0,
+          "total_cost_cny": 2120.97,
+          "by_account": {
+            "P001": {
+              "n_trades": 30,
+              "notional_cny": 989703.91,
+              "commission_cny": 296.94,
+              "transfer_fee_cny": 9.91,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 494.91,
+              "total_cost_cny": 306.85
+            },
+            "P002": {
+              "n_trades": 30,
+              "notional_cny": 965924.19,
+              "commission_cny": 289.77,
+              "transfer_fee_cny": 9.66,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 483.29,
+              "total_cost_cny": 299.43
+            },
+            "P003": {
+              "n_trades": 30,
+              "notional_cny": 984828.52,
+              "commission_cny": 295.46,
+              "transfer_fee_cny": 9.84,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 491.52,
+              "total_cost_cny": 305.3
+            },
+            "P004": {
+              "n_trades": 30,
+              "notional_cny": 991254.43,
+              "commission_cny": 297.37,
+              "transfer_fee_cny": 9.89,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 496.41,
+              "total_cost_cny": 307.26
+            },
+            "P005": {
+              "n_trades": 30,
+              "notional_cny": 980878.45,
+              "commission_cny": 294.28,
+              "transfer_fee_cny": 9.78,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 489.85,
+              "total_cost_cny": 304.06
+            },
+            "P006": {
+              "n_trades": 30,
+              "notional_cny": 946043.92,
+              "commission_cny": 283.83,
+              "transfer_fee_cny": 9.44,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 480.2,
+              "total_cost_cny": 293.27
+            },
+            "P007": {
+              "n_trades": 30,
+              "notional_cny": 983227.14,
+              "commission_cny": 294.97,
+              "transfer_fee_cny": 9.83,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 492.18,
+              "total_cost_cny": 304.8
+            }
+          }
+        }
+      }
+    },
+    {
+      "tool_call_id": "tc_0b813c7029074a",
+      "tool_name": "get_pipeline_status",
+      "status": "OK",
+      "permission_level": "READ",
+      "duration_ms": 3326,
+      "started_at": "2026-12-31T01:42:19.425392Z",
+      "completed_at": "2026-12-31T01:42:22.751953Z",
+      "summary": "每日流水线最新运行：day_forward_paper_20261230 状态 COMPLETED_WITH_WARNINGS；自动化调度器已安装=False。",
+      "error_code": null,
+      "trace_id": "turn_4daafd2dbd604a",
+      "result_summary": {
+        "overview": {
+          "health": {
+            "overall_state": "WAITING",
+            "sections": {
+              "data": "WAITING",
+              "forward": "HEALTHY",
+              "paper": "HEALTHY",
+              "scheduler": "WAITING",
+              "account": "HEALTHY"
+            },
+            "run_state": {
+              "pipeline_run_id": "day_forward_paper_20261230",
+              "trading_date": "2026-12-30",
+              "started_at": "2026-12-29T14:27:12.944901Z",
+              "completed_at": "2026-12-30T23:54:59.547964Z",
+              "duration": 120466.603,
+              "status": "COMPLETED_WITH_WARNINGS",
+              "step_status": {
+                "1": "…",
+                "2": "…",
+                "3": "…",
+                "4": "…",
+                "5": "…",
+                "6": "…",
+                "7": "…",
+                "8": "…",
+                "9": "…",
+                "10": "…",
+                "11": "…",
+                "12": "…",
+                "13": "…",
+                "14": "…",
+                "15": "…",
+                "16": "…",
+                "17": "…"
+              },
+              "data_version": "dv_5d0a2d11d41b",
+              "code_version": "0.1.0+49cf72a256b4",
+              "retry_count": 24,
+              "last_success": "2026-12-30",
+              "last_failure": null,
+              "next_retry": null,
+              "error_code": null,
+              "error_summary": null,
+              "affected_accounts": [
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…"
+              ],
+              "blocked_reason": null,
+              "blocked_accounts": [],
+              "trace_id": "tr_day_forward_paper_20261230",
+              "steps": [
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…"
+              ]
+            },
+            "code_version": {
+              "package_version": "0.1.0",
+              "git_commit": "49cf72a256b482466b10e9848e293987a7249bb0",
+              "code_version": "0.1.0+49cf72a256b4"
+            }
+          },
+          "scheduler": {
+            "installed": false,
+            "installed_state": "NOT_INSTALLED",
+            "heartbeat": {
+              "present": true,
+              "status": "COMPLETED_WITH_WARNINGS",
+              "run_id": "day_forward_paper_20261230",
+              "time_utc": "2026-12-30T23:55:03.597923Z",
+              "time_cst": "2026-12-31T07:55:03.[symbol]+08:00",
+              "pid": 70006,
+              "detail": {
+                "auto_update": "…",
+                "mode": "…",
+                "run_date": "…",
+                "trigger": "…"
+              },
+              "age_seconds": 6439.1
+            },
+            "last_run": {
+              "run_id": "day_forward_paper_20261230",
+              "trading_date": "2026-12-30",
+              "mode": "FORWARD_PAPER",
+              "status": "COMPLETED_WITH_WARNINGS",
+              "ui_status": "DEGRADED",
+              "started_at": "2026-12-29T14:27:12.944901Z",
+              "finished_at": "2026-12-30T23:54:59.547964Z",
+              "data_version": "dv_5d0a2d11d41b",
+              "error": null
+            },
+            "next_plan": {
+              "retry_times_cst": [
+                "…",
+                "…",
+                "…",
+                "…",
+                "…",
+                "…"
+              ],
+              "timezone": "Asia/Shanghai",
+              "note": "configured retry plan; actual execution requires a scheduler/service"
+            },
+            "consecutive_failures": 0
+          },
+          "parity": {
+            "overall_status": "PARTIAL",
+            "all_passed": false
+          }
+        },
+        "run_detail": {
+          "run": {
+            "run_id": null,
+            "run_date": null,
+            "status": "COMPLETED_WITH_WARNINGS",
+            "started_at": "2026-12-29T14:27:12.944901Z",
+            "finished_at": null
+          },
+          "steps": []
+        }
+      }
+    },
+    {
+      "tool_call_id": "tc_17923c2eb4644d",
+      "tool_name": "get_account_performance",
+      "status": "OK",
+      "permission_level": "ANALYZE",
+      "duration_ms": 55,
+      "started_at": "2026-12-31T01:42:14.460325Z",
+      "completed_at": "2026-12-31T01:42:14.515948Z",
+      "summary": "账户 P001 区间 2026-12-29:2026-12-30 表现：详细指标见数据。",
+      "error_code": null,
+      "trace_id": "turn_4daafd2dbd604a",
+      "result_summary": {
+        "metrics": {}
+      }
+    },
+    {
+      "tool_call_id": "tc_01304824e83840",
+      "tool_name": "get_account_performance",
+      "status": "OK",
+      "permission_level": "ANALYZE",
+      "duration_ms": 3,
+      "started_at": "2026-12-31T01:42:00.453767Z",
+      "completed_at": "2026-12-31T01:42:00.456864Z",
+      "summary": "账户 B002 区间 2026-12-29:2026-12-30 表现：详细指标见数据。",
+      "error_code": null,
+      "trace_id": "turn_4daafd2dbd604a",
+      "result_summary": {
+        "metrics": {}
+      }
+    },
+    {
+      "tool_call_id": "tc_b9e01148652049",
+      "tool_name": "get_data_coverage",
+      "status": "OK",
+      "permission_level": "READ",
+      "duration_ms": 849,
+      "started_at": "2026-12-31T01:41:55.865784Z",
+      "completed_at": "2026-12-31T01:41:56.715102Z",
+      "summary": "数据集 index_bars：行数 None，日期 None..None。",
+      "error_code": null,
+      "trace_id": "turn_4daafd2dbd604a",
+      "result_summary": {
+        "available": true
+      }
+    },
+    {
+      "tool_call_id": "tc_759d615d455940",
+      "tool_name": "get_account_risk",
+      "status": "OK",
+      "permission_level": "READ",
+      "duration_ms": 5,
+      "started_at": "2026-12-31T01:40:43.733487Z",
+      "completed_at": "2026-12-31T01:40:43.739144Z",
+      "summary": "风险快照覆盖 9 个账户，风险告警 2 条。",
+      "error_code": null,
+      "trace_id": "turn_4bd1a6c3562240",
+      "result_summary": {}
+    },
+    {
+      "tool_call_id": "tc_934813c6c05740",
+      "tool_name": "get_account_positions",
+      "status": "OK",
+      "permission_level": "READ",
+      "duration_ms": 9,
+      "started_at": "2026-12-31T01:40:38.600644Z",
+      "completed_at": "2026-12-31T01:40:38.610548Z",
+      "summary": "账户 P002 返回 30 条持仓（显示上限 35，共 30 条），市值合计 0.00。",
+      "error_code": null,
+      "trace_id": "turn_4bd1a6c3562240",
+      "result_summary": {
+        "total": 30
+      }
+    },
+    {
+      "tool_call_id": "tc_af71225dd2984c",
+      "tool_name": "get_data_quality",
+      "status": "OK",
+      "permission_level": "ANALYZE",
+      "duration_ms": 7,
+      "started_at": "2026-12-31T01:40:34.255752Z",
+      "completed_at": "2026-12-31T01:40:34.263509Z",
+      "summary": "数据质量：缺口总数 2063，验证状态 {'failed': 6, 'passed_with_warnings': 7}，最新流水线异常 2 项（4 recently-traded symbols absent on 2026-12-30 (isolated non-trading candidates reported by readiness READY; status unknown); corporate_actions readiness=PARTIAL (missing adj factors understate value)）。",
+      "error_code": null,
+      "trace_id": "turn_4bd1a6c3562240",
+      "result_summary": {
+        "gaps_total": 2063,
+        "gaps_count_meta": 2063,
+        "validation": {
+          "failed": 6,
+          "passed_with_warnings": 7
+        },
+        "pipeline_checks": {
+          "run_id": "day_forward_paper_20261230",
+          "run_date": "2026-12-30",
+          "run_status": "COMPLETED_WITH_WARNINGS",
+          "step2_reason": "data not yet ready for 2026-12-30: stale=['index_bars'] readiness={'stock_bars': 'READY', 'index_bars': 'STALE', 'corporate_actions': 'PARTIAL', 'trade_calendar': 'READY'}; auto update will run",
+          "step4_anomaly_count": 2,
+          "step4_issues": [
+            "4 recently-traded symbols absent on 2026-12-30 (isolated non-trading candidates reported by readiness READY; status unknown)",
+            "corporate_actions readiness=PARTIAL (missing adj factors understate value)"
+          ],
+          "step5_corporate_actions_applied_accounts": 0,
+          "step12": {
+            "evaluate_result": {
+              "n_evaluated": 8,
+              "n_failed": 0,
+              "n_insufficient": 10,
+              "n_pending_or_existing": 0,
+              "n_waiting": 10
+            },
+            "evaluated": 8,
+            "matured_observation_ids": [
+              "7eff63e9c6906988",
+              "af1146d3d4afc1a5",
+              "1b20623b5d60c264",
+              "6bc21babe957cd15",
+              "5de5e34ae7c9a2bf",
+              "1e74650ce698408d",
+              "d993a208b5f4a679",
+              "dcdda09adc476442",
+              "293a683d56547a4b"
+            ],
+            "track_a": {
+              "n_evaluated": 8,
+              "n_predictions": 9
+            }
+          },
+          "step13_status": "SKIPPED_NOT_REBALANCE_DAY",
+          "step14_status": "SKIPPED_NOT_REBALANCE_DAY"
+        }
+      }
+    },
+    {
+      "tool_call_id": "tc_07ad9d576d774e",
+      "tool_name": "get_system_health",
+      "status": "OK",
+      "permission_level": "READ",
+      "duration_ms": 3807,
+      "started_at": "2026-12-31T01:40:25.780330Z",
+      "completed_at": "2026-12-31T01:40:29.587523Z",
+      "summary": "系统健康总体状态：WAITING；运行态 {'pipeline_run_id': 'day_forward_paper_20261230', 'trading_date': '2026-12-30', 'started_at': '2026-12-29T14:27:12.944901Z', 'completed_at': '2026-12-30T23:54:59.547964Z', 'duration': [symbol].603, 'status': 'COMPLETED_WITH_WARNINGS', 'step_status': {'1': 'COMPLETED', '2': 'NEEDS_UPDATE', '3': 'COMPLETED_WITH_WARNINGS', '4': 'COMPLETED_WITH_WARNINGS', '5': 'COMPLETED', '6': 'COMPLETED', '7': 'COMPLETED', '8': 'COMPLETED', '9': 'COMPLETED', '10': 'COMPLETED', '11': 'COMPLETED',",
+      "error_code": null,
+      "trace_id": "turn_4bd1a6c3562240",
+      "result_summary": {
+        "available": true,
+        "metrics": {
+          "latest_trading_day": "2026-12-30",
+          "latest_stock_date": "2026-12-30",
+          "latest_index_date": "2026-12-30",
+          "missing_count": 5580,
+          "consecutive_success_days": 2,
+          "consecutive_failures": 0,
+          "update_delay_days": 1,
+          "prediction_latency_s": null,
+          "reconciliation_anomalies": 0,
+          "duplicate_orders": 0,
+          "duplicate_trades": 0,
+          "unsettled_items": 0,
+          "long_suspended_holdings": 0,
+          "db_size_bytes": 322883751,
+          "disk_free_bytes": 456066162688,
+          "latest_backup": {
+            "name": "backup_20261230T235628Z_after_1230_real_run",
+            "mtime": "2026-12-30T23:56:28.693144Z",
+            "manifest_schema": "quantlab.backup_manifest.v1",
+            "format": "quantlab.backup_manifest.v1",
+            "verification_ok": true,
+            "verified": true,
+            "legacy_format": false,
+            "verification_mode": "hash_only_manifest"
+          },
+          "task_duration_s": 58.804,
+          "peak_memory_mb": 4599.36
+        }
+      }
+    },
+    {
+      "tool_call_id": "tc_4f78f50d868c41",
+      "tool_name": "get_order_details",
+      "status": "OK",
+      "permission_level": "READ",
+      "duration_ms": 105,
+      "started_at": "2026-12-31T01:40:22.807514Z",
+      "completed_at": "2026-12-31T01:40:22.912638Z",
+      "summary": "返回 15 条订单（共 210），状态分布 {'FILLED': 15}。 执行审计：成交 210 笔，费用不匹配 0，手数违规 0，高于当日最高价 23。",
+      "error_code": null,
+      "trace_id": "turn_4bd1a6c3562240",
+      "result_summary": {
+        "total": 210,
+        "status_counts": {
+          "FILLED": 15
+        },
+        "execution_audit": {
+          "available": true,
+          "date": "2026-12-30",
+          "orders": {
+            "n": 210,
+            "status_counts": {
+              "FILLED": 210
+            },
+            "n_filled": 210
+          },
+          "trades": {
+            "n": 210,
+            "buy_count": 210,
+            "sell_count": 0,
+            "buy_notional_cny": 6841860.56,
+            "duplicate_idempotency_keys": 0
+          },
+          "checks": {
+            "lot_violations": 0,
+            "lot_violations_sample": [],
+            "fee_mismatch_count": 0,
+            "stamp_duty_on_buy_count": 0,
+            "negative_cash_accounts": [],
+            "min_available_cash_cny": 8438.31,
+            "fill_vs_reference_bps": {
+              "min": -1150.0,
+              "max": 571.38,
+              "mean": -80.92
+            },
+            "bars_checked": 210,
+            "fills_above_day_high": 23,
+            "fills_above_high_sample": [
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              },
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              },
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              },
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              },
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              }
+            ],
+            "fills_below_day_low": 0,
+            "fills_below_low_sample": []
+          },
+          "caveats": [
+            "All fills are THEORETICAL_OPEN simulation at 2026-12-30 open x (1 + slippage); 100% filled does NOT imply real-market fillability.",
+            "No auction volume / queue / participation / calibrated impact was modeled; historical limit prices and opening auction volume are data gaps.",
+            "Limit-status dataset does not cover 2026-12-30; suspension/ST tri-state limits apply (ST SH/BJ unknown)."
+          ]
+        },
+        "items_count": 15
+      }
+    },
+    {
+      "tool_call_id": "tc_23234191558545",
+      "tool_name": "get_rejected_orders",
+      "status": "OK",
+      "permission_level": "READ",
+      "duration_ms": 6,
+      "started_at": "2026-12-31T01:40:20.034094Z",
+      "completed_at": "2026-12-31T01:40:20.040604Z",
+      "summary": "未发现被拒绝、递延或取消的订单。",
+      "error_code": null,
+      "trace_id": "turn_4bd1a6c3562240",
+      "result_summary": {
+        "total": 0
+      }
+    },
+    {
+      "tool_call_id": "tc_375ce1dd81204f",
+      "tool_name": "get_account_attribution",
+      "status": "OK",
+      "permission_level": "ANALYZE",
+      "duration_ms": 4,
+      "started_at": "2026-12-31T01:40:17.423217Z",
+      "completed_at": "2026-12-31T01:40:17.427466Z",
+      "summary": "账户 P002 2026-12-30 归因：日盈亏 None，残差 None，核对通过=None。",
+      "error_code": null,
+      "trace_id": "turn_4bd1a6c3562240",
+      "result_summary": {}
+    },
+    {
+      "tool_call_id": "tc_7897304fcd804a",
+      "tool_name": "get_account_daily_pnl",
+      "status": "OK",
+      "permission_level": "ANALYZE",
+      "duration_ms": 13,
+      "started_at": "2026-12-31T01:40:14.447967Z",
+      "completed_at": "2026-12-31T01:40:14.461344Z",
+      "summary": "2026-12-30 账户日盈亏合计 -38,234.21 元（nav_history 核对 -38,234.21 元，差 0.00 元）。",
+      "error_code": null,
+      "trace_id": "turn_4bd1a6c3562240",
+      "result_summary": {
+        "per_account": [
+          {
+            "account_id": "P001",
+            "strategy_id": "low_amount_top30",
+            "daily_pnl_cny": -10558.23,
+            "total_equity_cny": 989441.77,
+            "nav": 0.989442
+          },
+          {
+            "account_id": "P002",
+            "strategy_id": "min_float_market_cap_top30",
+            "daily_pnl_cny": -16159.46,
+            "total_equity_cny": 983840.54,
+            "nav": 0.983841
+          },
+          {
+            "account_id": "P003",
+            "strategy_id": "low_volatility_top30",
+            "daily_pnl_cny": 5611.18,
+            "total_equity_cny": 1005611.18,
+            "nav": 1.005611
+          },
+          {
+            "account_id": "P004",
+            "strategy_id": "ivol_proxy_top30",
+            "daily_pnl_cny": -4215.9,
+            "total_equity_cny": 995784.1,
+            "nav": 0.995784
+          },
+          {
+            "account_id": "P005",
+            "strategy_id": "max_lottery_low_top30",
+            "daily_pnl_cny": 5581.59,
+            "total_equity_cny": 1005581.59,
+            "nav": 1.005582
+          },
+          {
+            "account_id": "P006",
+            "strategy_id": "reversal20_negative_control",
+            "daily_pnl_cny": -4420.29,
+            "total_equity_cny": 995579.71,
+            "nav": 0.99558
+          },
+          {
+            "account_id": "P007",
+            "strategy_id": "random_top30_seed20260101",
+            "daily_pnl_cny": -14073.1,
+            "total_equity_cny": 985926.9,
+            "nav": 0.985927
+          }
+        ],
+        "reconciliation": {
+          "date": "2026-12-30",
+          "sum_accounts_daily_pnl_cny": -38234.21,
+          "sum_nav_history_daily_pnl_cny": -38234.21,
+          "diff_cny": 0.0,
+          "matches": true,
+          "per_account_nav_daily_pnl": {
+            "B001": 0.0,
+            "B002": 0.0,
+            "P001": -10558.23,
+            "P002": -16159.46,
+            "P003": 5611.18,
+            "P004": -4215.9,
+            "P005": 5581.59,
+            "P006": -4420.29,
+            "P007": -14073.1
+          }
+        }
+      }
+    },
+    {
+      "tool_call_id": "tc_ed49de0954b44a",
+      "tool_name": "compare_accounts",
+      "status": "OK",
+      "permission_level": "ANALYZE",
+      "duration_ms": 23,
+      "started_at": "2026-12-31T01:40:11.075547Z",
+      "completed_at": "2026-12-31T01:40:11.098618Z",
+      "summary": "账户对比：P003(low_volatility_top30) 累计 5,611.18；P005(max_lottery_low_top30) 累计 5,581.59；P004(ivol_proxy_top30) 累计 -4,215.90；P006(reversal20_negative_control) 累计 -4,420.29；P001(low_amount_top30) 累计 -10,558.23；P007(random_top30_seed20260101) 累计 -14,073.10；P002(min_float_market_cap_top30) 累计 -16,159.46",
+      "error_code": null,
+      "trace_id": "turn_4bd1a6c3562240",
+      "result_summary": {
+        "date": "2026-12-30",
+        "accounts": [
+          {
+            "account_id": "P003",
+            "strategy_id": "low_volatility_top30",
+            "account_type": "PAPER",
+            "total_equity": 1005611.18,
+            "daily_pnl": 5611.18,
+            "cumulative_pnl": 5611.18,
+            "daily_return": 0.00561118,
+            "fees_cny": 305.3,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P005",
+            "strategy_id": "max_lottery_low_top30",
+            "account_type": "PAPER",
+            "total_equity": 1005581.59,
+            "daily_pnl": 5581.59,
+            "cumulative_pnl": 5581.59,
+            "daily_return": 0.00558159,
+            "fees_cny": 304.06,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P004",
+            "strategy_id": "ivol_proxy_top30",
+            "account_type": "PAPER",
+            "total_equity": 995784.1,
+            "daily_pnl": -4215.9,
+            "cumulative_pnl": -4215.9,
+            "daily_return": -0.0042159,
+            "fees_cny": 307.26,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P006",
+            "strategy_id": "reversal20_negative_control",
+            "account_type": "PAPER",
+            "total_equity": 995579.71,
+            "daily_pnl": -4420.29,
+            "cumulative_pnl": -4420.29,
+            "daily_return": -0.00442029,
+            "fees_cny": 293.27,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P001",
+            "strategy_id": "low_amount_top30",
+            "account_type": "PAPER",
+            "total_equity": 989441.77,
+            "daily_pnl": -10558.23,
+            "cumulative_pnl": -10558.23,
+            "daily_return": -0.01055823,
+            "fees_cny": 306.85,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P007",
+            "strategy_id": "random_top30_seed20260101",
+            "account_type": "PAPER",
+            "total_equity": 985926.9,
+            "daily_pnl": -14073.1,
+            "cumulative_pnl": -14073.1,
+            "daily_return": -0.0140731,
+            "fees_cny": 304.8,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          },
+          {
+            "account_id": "P002",
+            "strategy_id": "min_float_market_cap_top30",
+            "account_type": "PAPER",
+            "total_equity": 983840.54,
+            "daily_pnl": -16159.46,
+            "cumulative_pnl": -16159.46,
+            "daily_return": -0.01615946,
+            "fees_cny": 299.43,
+            "performance_metrics": {},
+            "status": "ACTIVE"
+          }
+        ],
+        "fee_summary": {
+          "n_trades": 210,
+          "buy_count": 210,
+          "sell_count": 0,
+          "buy_notional_cny": 6841860.56,
+          "sell_notional_cny": 0.0,
+          "total_notional_cny": 6841860.56,
+          "commission_cny": 2052.62,
+          "transfer_fee_cny": 68.35,
+          "stamp_duty_cny": 0.0,
+          "slippage_cost_cny": 3428.36,
+          "impact_cost_cny": 0.0,
+          "total_cost_cny": 2120.97,
+          "by_account": {
+            "P001": {
+              "n_trades": 30,
+              "notional_cny": 989703.91,
+              "commission_cny": 296.94,
+              "transfer_fee_cny": 9.91,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 494.91,
+              "total_cost_cny": 306.85
+            },
+            "P002": {
+              "n_trades": 30,
+              "notional_cny": 965924.19,
+              "commission_cny": 289.77,
+              "transfer_fee_cny": 9.66,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 483.29,
+              "total_cost_cny": 299.43
+            },
+            "P003": {
+              "n_trades": 30,
+              "notional_cny": 984828.52,
+              "commission_cny": 295.46,
+              "transfer_fee_cny": 9.84,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 491.52,
+              "total_cost_cny": 305.3
+            },
+            "P004": {
+              "n_trades": 30,
+              "notional_cny": 991254.43,
+              "commission_cny": 297.37,
+              "transfer_fee_cny": 9.89,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 496.41,
+              "total_cost_cny": 307.26
+            },
+            "P005": {
+              "n_trades": 30,
+              "notional_cny": 980878.45,
+              "commission_cny": 294.28,
+              "transfer_fee_cny": 9.78,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 489.85,
+              "total_cost_cny": 304.06
+            },
+            "P006": {
+              "n_trades": 30,
+              "notional_cny": 946043.92,
+              "commission_cny": 283.83,
+              "transfer_fee_cny": 9.44,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 480.2,
+              "total_cost_cny": 293.27
+            },
+            "P007": {
+              "n_trades": 30,
+              "notional_cny": 983227.14,
+              "commission_cny": 294.97,
+              "transfer_fee_cny": 9.83,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 492.18,
+              "total_cost_cny": 304.8
+            }
+          }
+        }
+      }
+    },
+    {
+      "tool_call_id": "tc_40a5f50d27eb46",
+      "tool_name": "get_account_summary",
+      "status": "OK",
+      "permission_level": "READ",
+      "duration_ms": 130,
+      "started_at": "2026-12-31T01:40:07.877122Z",
+      "completed_at": "2026-12-31T01:40:08.008063Z",
+      "summary": "7 个 PAPER 账户在 2026-12-30 合计日盈亏 -38,234.21 元（权益 6,961,765.79 / 初始 7,000,000.00）。 费用合计：佣金 2,052.62、过户费 68.35、印花税 0.00、滑点 3,428.36。 订单状态：{'FILLED': 210}。",
+      "error_code": null,
+      "trace_id": "turn_4bd1a6c3562240",
+      "result_summary": {
+        "date": "2026-12-30",
+        "totals": {
+          "n_paper_accounts": 7,
+          "sum_daily_pnl_cny": -38234.21,
+          "sum_total_equity_cny": 6961765.79,
+          "sum_initial_capital_cny": 7000000.0,
+          "sum_cumulative_pnl_cny": -38234.21
+        },
+        "fee_summary": {
+          "n_trades": 210,
+          "buy_count": 210,
+          "sell_count": 0,
+          "buy_notional_cny": 6841860.56,
+          "sell_notional_cny": 0.0,
+          "total_notional_cny": 6841860.56,
+          "commission_cny": 2052.62,
+          "transfer_fee_cny": 68.35,
+          "stamp_duty_cny": 0.0,
+          "slippage_cost_cny": 3428.36,
+          "impact_cost_cny": 0.0,
+          "total_cost_cny": 2120.97,
+          "by_account": {
+            "P001": {
+              "n_trades": 30,
+              "notional_cny": 989703.91,
+              "commission_cny": 296.94,
+              "transfer_fee_cny": 9.91,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 494.91,
+              "total_cost_cny": 306.85
+            },
+            "P002": {
+              "n_trades": 30,
+              "notional_cny": 965924.19,
+              "commission_cny": 289.77,
+              "transfer_fee_cny": 9.66,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 483.29,
+              "total_cost_cny": 299.43
+            },
+            "P003": {
+              "n_trades": 30,
+              "notional_cny": 984828.52,
+              "commission_cny": 295.46,
+              "transfer_fee_cny": 9.84,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 491.52,
+              "total_cost_cny": 305.3
+            },
+            "P004": {
+              "n_trades": 30,
+              "notional_cny": 991254.43,
+              "commission_cny": 297.37,
+              "transfer_fee_cny": 9.89,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 496.41,
+              "total_cost_cny": 307.26
+            },
+            "P005": {
+              "n_trades": 30,
+              "notional_cny": 980878.45,
+              "commission_cny": 294.28,
+              "transfer_fee_cny": 9.78,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 489.85,
+              "total_cost_cny": 304.06
+            },
+            "P006": {
+              "n_trades": 30,
+              "notional_cny": 946043.92,
+              "commission_cny": 283.83,
+              "transfer_fee_cny": 9.44,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 480.2,
+              "total_cost_cny": 293.27
+            },
+            "P007": {
+              "n_trades": 30,
+              "notional_cny": 983227.14,
+              "commission_cny": 294.97,
+              "transfer_fee_cny": 9.83,
+              "stamp_duty_cny": 0.0,
+              "slippage_cost_cny": 492.18,
+              "total_cost_cny": 304.8
+            }
+          }
+        },
+        "order_status_counts": {
+          "FILLED": 210
+        },
+        "reconciliation": {
+          "sum_account_daily_pnl_cny": -38234.21,
+          "sum_nav_history_daily_pnl_cny": -38234.21,
+          "accounts_vs_nav_history_diff_cny": 0.0,
+          "accounts_vs_nav_history_matches": true,
+          "sum_total_equity_cny": 6961765.79,
+          "sum_initial_capital_cny": 7000000.0,
+          "sum_cumulative_pnl_cny": -38234.21,
+          "identity_checks": [
+            {
+              "account_id": "P001",
+              "cash_plus_market_value": 989441.77,
+              "total_equity": 989441.77,
+              "diff": 0.0,
+              "ok": true
+            },
+            {
+              "account_id": "P002",
+              "cash_plus_market_value": 983840.54,
+              "total_equity": 983840.54,
+              "diff": 0.0,
+              "ok": true
+            },
+            {
+              "account_id": "P003",
+              "cash_plus_market_value": 1005611.18,
+              "total_equity": 1005611.18,
+              "diff": 0.0,
+              "ok": true
+            },
+            {
+              "account_id": "P004",
+              "cash_plus_market_value": 995784.1,
+              "total_equity": 995784.1,
+              "diff": -0.0,
+              "ok": true
+            },
+            {
+              "account_id": "P005",
+              "cash_plus_market_value": 1005581.59,
+              "total_equity": 1005581.59,
+              "diff": 0.0,
+              "ok": true
+            },
+            {
+              "account_id": "P006",
+              "cash_plus_market_value": 995579.71,
+              "total_equity": 995579.71,
+              "diff": 0.0,
+              "ok": true
+            },
+            {
+              "account_id": "P007",
+              "cash_plus_market_value": 985926.9,
+              "total_equity": 985926.9,
+              "diff": 0.0,
+              "ok": true
+            }
+          ],
+          "all_identities_ok": true
+        },
+        "execution_audit": {
+          "available": true,
+          "date": "2026-12-30",
+          "orders": {
+            "n": 210,
+            "status_counts": {
+              "FILLED": 210
+            },
+            "n_filled": 210
+          },
+          "trades": {
+            "n": 210,
+            "buy_count": 210,
+            "sell_count": 0,
+            "buy_notional_cny": 6841860.56,
+            "duplicate_idempotency_keys": 0
+          },
+          "checks": {
+            "lot_violations": 0,
+            "lot_violations_sample": [],
+            "fee_mismatch_count": 0,
+            "stamp_duty_on_buy_count": 0,
+            "negative_cash_accounts": [],
+            "min_available_cash_cny": 8438.31,
+            "fill_vs_reference_bps": {
+              "min": -1150.0,
+              "max": 571.38,
+              "mean": -80.92
+            },
+            "bars_checked": 210,
+            "fills_above_day_high": 23,
+            "fills_above_high_sample": [
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              },
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              },
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              },
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              },
+              {
+                "order_id": "…",
+                "symbol": "…",
+                "fill": "…",
+                "high": "…",
+                "bps_above_high": "…"
+              }
+            ],
+            "fills_below_day_low": 0,
+            "fills_below_low_sample": []
+          },
+          "caveats": [
+            "All fills are THEORETICAL_OPEN simulation at 2026-12-30 open x (1 + slippage); 100% filled does NOT imply real-market fillability.",
+            "No auction volume / queue / participation / calibrated impact was modeled; historical limit prices and opening auction volume are data gaps.",
+            "Limit-status dataset does not cover 2026-12-30; suspension/ST tri-state limits apply (ST SH/BJ unknown)."
+          ]
+        },
+        "market_reference": {
+          "date": "2026-12-30",
+          "indices": {
+            "000905": {
+              "label": "CSI500",
+              "date": "2026-12-30",
+              "open": 6284.892,
+              "close": 6311.386,
+              "prev_close": 6316.007,
+              "return_close_to_close": -0.00073163,
+              "return_open_to_close": 0.00421551
+            },
+            "000300": {
+              "label": "CSI300",
+              "date": "2026-12-30",
+              "open": 3902.053,
+              "close": 3950.52,
+              "prev_close": 3912.007,
+              "return_close_to_close": 0.00984482,
+              "return_open_to_close": 0.0124209
+            },
+            "932000": {
+              "label": "CSI2000",
+              "date": "2026-12-30",
+              "open": 2486.43,
+              "close": 2436.82,
+              "prev_close": 2495.75,
+              "return_close_to_close": -0.02361214,
+              "return_open_to_close": -0.0199523
+            }
+          },
+          "note": "computed from standardized index_bars raw prices (close-to-close and open-to-close); benchmark account B002 may lag if mark-to-market not updated"
+        },
+        "data_source": "paper.sqlite (read-only)",
+        "accounts": [
+          {
+            "account_id": "P001",
+            "strategy_id": "low_amount_top30",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 989441.77,
+            "daily_pnl": -10558.23,
+            "cumulative_pnl": -10558.23,
+            "nav": 0.989442,
+            "available_cash": 9989.24,
+            "market_value": 979452.53,
+            "nav_daily_pnl": -10558.23,
+            "nav_daily_return": -0.010558
+          },
+          {
+            "account_id": "P002",
+            "strategy_id": "min_float_market_cap_top30",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 983840.54,
+            "daily_pnl": -16159.46,
+            "cumulative_pnl": -16159.46,
+            "nav": 0.983841,
+            "available_cash": 33776.38,
+            "market_value": 950064.16,
+            "nav_daily_pnl": -16159.46,
+            "nav_daily_return": -0.016159
+          },
+          {
+            "account_id": "P003",
+            "strategy_id": "low_volatility_top30",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 1005611.18,
+            "daily_pnl": 5611.18,
+            "cumulative_pnl": 5611.18,
+            "nav": 1.005611,
+            "available_cash": 14866.18,
+            "market_value": 990745.0,
+            "nav_daily_pnl": 5611.18,
+            "nav_daily_return": 0.005611
+          },
+          {
+            "account_id": "P004",
+            "strategy_id": "ivol_proxy_top30",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 995784.1,
+            "daily_pnl": -4215.9,
+            "cumulative_pnl": -4215.9,
+            "nav": 0.995784,
+            "available_cash": 8438.31,
+            "market_value": 987345.79,
+            "nav_daily_pnl": -4215.9,
+            "nav_daily_return": -0.004216
+          },
+          {
+            "account_id": "P005",
+            "strategy_id": "max_lottery_low_top30",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 1005581.59,
+            "daily_pnl": 5581.59,
+            "cumulative_pnl": 5581.59,
+            "nav": 1.005582,
+            "available_cash": 18817.49,
+            "market_value": 986764.1,
+            "nav_daily_pnl": 5581.59,
+            "nav_daily_return": 0.005582
+          },
+          {
+            "account_id": "P006",
+            "strategy_id": "reversal20_negative_control",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 995579.71,
+            "daily_pnl": -4420.29,
+            "cumulative_pnl": -4420.29,
+            "nav": 0.99558,
+            "available_cash": 53662.81,
+            "market_value": 941916.9,
+            "nav_daily_pnl": -4420.29,
+            "nav_daily_return": -0.00442
+          },
+          {
+            "account_id": "P007",
+            "strategy_id": "random_top30_seed20260101",
+            "account_type": "PAPER",
+            "status": "ACTIVE",
+            "total_equity": 985926.9,
+            "daily_pnl": -14073.1,
+            "cumulative_pnl": -14073.1,
+            "nav": 0.985927,
+            "available_cash": 16468.06,
+            "market_value": 969458.84,
+            "nav_daily_pnl": -14073.1,
+            "nav_daily_return": -0.014073
+          },
+          {
+            "account_id": "B001",
+            "strategy_id": "theoretical_ew_market",
+            "account_type": "BENCHMARK_THEORETICAL",
+            "status": "ACTIVE",
+            "total_equity": 1000000.0,
+            "daily_pnl": 0.0,
+            "cumulative_pnl": 0.0,
+            "nav": 1.0,
+            "available_cash": 0.0,
+            "market_value": 1000000.0,
+            "nav_daily_pnl": 0.0,
+            "nav_daily_return": 0.0
+          },
+          {
+            "account_id": "B002",
+            "strategy_id": "csi500_index",
+            "account_type": "BENCHMARK_THEORETICAL",
+            "status": "ACTIVE",
+            "total_equity": 1000000.0,
+            "daily_pnl": 0.0,
+            "cumulative_pnl": 0.0,
+            "nav": 1.0,
+            "available_cash": 0.0,
+            "market_value": 1000000.0,
+            "nav_daily_pnl": 0.0,
+            "nav_daily_return": 0.0
+          }
+        ],
+        "benchmark_accounts": [
+          {
+            "account_id": "B001",
+            "strategy_id": "theoretical_ew_market",
+            "account_type": "BENCHMARK_THEORETICAL",
+            "status": "ACTIVE",
+            "total_equity": 1000000.0,
+            "daily_pnl": 0.0,
+            "cumulative_pnl": 0.0,
+            "nav": 1.0,
+            "available_cash": 0.0,
+            "market_value": 1000000.0,
+            "nav_daily_pnl": 0.0,
+            "nav_daily_return": 0.0
+          },
+          {
+            "account_id": "B002",
+            "strategy_id": "csi500_index",
+            "account_type": "BENCHMARK_THEORETICAL",
+            "status": "ACTIVE",
+            "total_equity": 1000000.0,
+            "daily_pnl": 0.0,
+            "cumulative_pnl": 0.0,
+            "nav": 1.0,
+            "available_cash": 0.0,
+            "market_value": 1000000.0,
+            "nav_daily_pnl": 0.0,
+            "nav_daily_return": 0.0
+          }
+        ]
+      }
+    }
+  ]
+}

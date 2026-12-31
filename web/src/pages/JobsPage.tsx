@@ -149,7 +149,7 @@ export default function JobsPage() {
               </div>
             )}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
-              <Panel className="lg:col-span-2" title={<><ListChecks size={14} /> {t('jobs.detailTitle')}</>}>
+              <Panel className="lg:col-span-2 min-w-0" title={<><ListChecks size={14} /> {t('jobs.detailTitle')}</>}>
                 <div className="p-3 space-y-2.5">
                   <div className="flex items-center gap-2 flex-wrap">
                     <StatusBadge status={job.status} />
@@ -166,7 +166,7 @@ export default function JobsPage() {
                     <div><div className="text-muted">{t('jobs.currentStep')}</div><div className="mono">{job.current_step || '—'}</div></div>
                     <div><div className="text-muted">data_version</div><div className="mono">{job.data_version || '—'}</div></div>
                     <div><div className="text-muted">retry_count</div><div className="mono">{job.retry_count}/{job.max_retries}</div></div>
-                    <div><div className="text-muted">{t('jobs.resources')}</div><div className="mono">{JSON.stringify(job.resource_usage || {})}</div></div>
+                    <div className="min-w-0"><div className="text-muted">{t('jobs.resources')}</div><div className="mono break-all text-[10.5px]">{(job.resource_usage && Object.keys(job.resource_usage).length) ? Object.entries(job.resource_usage).map(([k, v]) => `${k}=${v}`).join(' · ') : '—'}</div></div>
                   </div>
                   {job.report_link && <div><a className="btn btn-primary btn-sm" href={job.report_link} target="_blank" rel="noopener noreferrer"><FileText size={12} /> {t('jobs.openReport')}</a></div>}
                   <div className="text-[10.5px] text-muted">{t('jobs.modelNote')}</div>
@@ -189,7 +189,7 @@ export default function JobsPage() {
             </div>
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-3">
               <Panel title={<><Clock3 size={14} /> {t('jobs.timeline')}</>}>
-                <div className="p-3 max-h-72 overflow-y-auto space-y-1.5 text-[11.5px]">
+                <div className="p-3 max-h-72 overflow-y-auto overflow-x-hidden space-y-1.5 text-[11.5px] min-w-0">
                   {(job.events || []).length === 0 && <div className="text-muted">{t('jobs.noEvents')}</div>}
                   {(job.events || []).map((ev: any) => (
                     <div key={ev.sequence} className="flex gap-2">
@@ -202,7 +202,7 @@ export default function JobsPage() {
                 </div>
               </Panel>
               <Panel title={<><Terminal size={14} /> {t('jobs.logs')}</>}>
-                <div className="p-3 max-h-72 overflow-y-auto space-y-0.5 text-[11px] mono">
+                <div className="p-3 max-h-72 overflow-y-auto overflow-x-hidden space-y-0.5 text-[11px] mono break-all">
                   {(job.logs || []).length === 0 && <div className="text-muted font-sans">{t('jobs.noLogs')}</div>}
                   {(job.logs || []).map((l: any) => (
                     <div key={l.seq} className={l.level === 'ERROR' ? 'text-danger' : l.level === 'WARN' ? 'text-warn' : 'text-muted'}>

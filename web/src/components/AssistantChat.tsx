@@ -89,15 +89,15 @@ function PlanCard({ plan, status, decided, onApprove, t }: { plan: any; status: 
         <div className="panel-title text-[12.5px]"><FileText size={14} /> {plan.title || t('assistant.plan')}</div>
         <Badge variant={pending ? 'warn' : decided === 'EXECUTE' ? 'ok' : 'neutral'}>{pending ? t('assistant.planPending') : decided === 'EXECUTE' ? t('assistant.planExecuted') : decided === 'CANCEL' ? t('assistant.planCancelled') : decided === 'MODIFY' ? t('assistant.planModified') : status}</Badge>
       </div>
-      <div className="p-3 text-[12px] space-y-1.5">
+      <div className="p-3 text-[12px] space-y-1.5 min-w-0 break-words">
         <div><span className="text-muted">{t('assistant.planHypothesis')}: </span>{plan.hypothesis || '—'}</div>
-        <div className="grid grid-cols-2 gap-x-4 gap-y-1">
-          <div><span className="text-muted">{t('assistant.planData')}: </span><span className="mono">{plan.data_range || '—'}</span></div>
-          <div><span className="text-muted">{t('assistant.planExperiments')}: </span><span className="mono">{plan.n_experiments ?? '—'}</span></div>
-          <div><span className="text-muted">{t('assistant.planFactors')}: </span>{Array.isArray(plan.factors) ? plan.factors.join(', ') : (plan.factors || '—')}</div>
-          <div><span className="text-muted">{t('assistant.planControls')}: </span>{plan.controls || '—'}</div>
-          <div><span className="text-muted">{t('assistant.planEstimate')}: </span><span className="mono">~{est.estimated_runtime_minutes ?? '—'} min / {est.estimated_memory_gb ?? '—'} GB</span></div>
-          <div><span className="text-muted">{t('assistant.planCost')}: </span>{est.cost_model?.backtest_cost || '—'}</div>
+        <div className="grid grid-cols-2 gap-x-3 gap-y-1 min-w-0">
+          <div className="min-w-0 break-words"><span className="text-muted">{t('assistant.planData')}: </span><span className="mono">{plan.data_range || '—'}</span></div>
+          <div className="min-w-0 break-words"><span className="text-muted">{t('assistant.planExperiments')}: </span><span className="mono">{plan.n_experiments ?? '—'}</span></div>
+          <div className="min-w-0 break-words"><span className="text-muted">{t('assistant.planFactors')}: </span>{Array.isArray(plan.factors) ? plan.factors.join(', ') : (plan.factors || '—')}</div>
+          <div className="min-w-0 break-words"><span className="text-muted">{t('assistant.planControls')}: </span>{plan.controls || '—'}</div>
+          <div className="min-w-0 break-words"><span className="text-muted">{t('assistant.planEstimate')}: </span><span className="mono">~{est.estimated_runtime_minutes ?? '—'} min / {est.estimated_memory_gb ?? '—'} GB</span></div>
+          <div className="min-w-0 break-words col-span-2"><span className="text-muted">{t('assistant.planCost')}: </span>{est.cost_model?.backtest_cost || '—'}</div>
         </div>
         {plan.research_stage && <div><span className="text-muted">stage: </span><Badge variant="warn">{plan.research_stage}</Badge></div>}
         {Array.isArray(plan.limitations) && plan.limitations.length > 0 && (
@@ -254,7 +254,7 @@ export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActiv
 
   const promptList = quickPromptsFor(loc.pathname, t);
   const agents = a.agents || [];
-  const selectedAgent = a.currentSession?.agent_runtime || agents.find((x) => x.available && !x.synthetic_demo_only)?.runtime_id || 'mock';
+  const selectedAgent = a.currentSession?.agent_runtime || (mode === 'DEMO' ? 'mock' : agents.find((x) => x.available && !x.synthetic_demo_only)?.runtime_id) || 'mock';
   const openJobs = () => { if (variant === 'panel') a.closePanel(); navigate('/jobs'); };
 
   return (
@@ -389,7 +389,7 @@ export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActiv
               {isUser ? (
                 <div className="max-w-[88%] rounded-md bg-brand text-white px-3 py-2 text-[12.5px] whitespace-pre-wrap break-words">{content}</div>
               ) : (
-                <div className="space-y-1.5">
+                <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center gap-1.5 text-[10.5px] text-muted">
                     <Bot size={12} /> {m.meta?.runtime || a.currentSession?.agent_runtime || 'agent'}
                     {m.status && m.status !== 'FINAL' && <StatusBadge status={m.status} label={m.status === 'WAITING_FOR_USER' ? t('assistant.waitingYou') : m.status === 'CANCELLED' ? t('assistant.stopped') : undefined} />}
@@ -400,7 +400,7 @@ export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActiv
                       {turnTools.map((c) => <ToolCallCard key={c.tool_call_id} call={c} t={t} />)}
                     </div>
                   )}
-                  {content ? <div className="rounded-md border border-border bg-surface px-3 py-2"><Markdown content={content} /></div> : (m.status === 'STREAMING' && !a.liveText && <div className="text-[11.5px] text-muted flex items-center gap-1"><Spinner className="!w-3 !h-3" /> {t('assistant.thinking')}</div>)}
+                  {content ? <div className="rounded-md border border-border bg-surface px-3 py-2 min-w-0 overflow-hidden"><Markdown content={content} /></div> : (m.status === 'STREAMING' && !a.liveText && <div className="text-[11.5px] text-muted flex items-center gap-1"><Spinner className="!w-3 !h-3" /> {t('assistant.thinking')}</div>)}
                   {plan && <PlanCard plan={plan} status={planStillPending ? 'WAITING_FOR_USER' : (decided || 'DECIDED')} decided={planStillPending ? null : decided} t={t} onApprove={async (decision, ack) => { await a.approvePlan(m.meta.plan_id, decision, ack); }} />}
                   {!plan && m.meta?.plan_id && planStillPending && (
                     <div className="text-[11.5px] text-warn">{t('assistant.waitingYou')} — <button type="button" className="link" onClick={() => { a.refreshSession(); }}>{t('common.refresh')}</button></div>
@@ -430,7 +430,7 @@ export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActiv
                 {a.liveTools.map((c: any) => <ToolCallCard key={c.tool_call_id} call={c} t={t} />)}
               </div>
             )}
-            {a.liveText ? <div className="rounded-md border border-border bg-surface px-3 py-2"><Markdown content={a.liveText} /></div> : <div className="text-[11.5px] text-muted flex items-center gap-1"><Spinner className="!w-3 !h-3" /> {t('assistant.thinking')}</div>}
+            {a.liveText ? <div className="rounded-md border border-border bg-surface px-3 py-2 min-w-0 overflow-hidden"><Markdown content={a.liveText} /></div> : <div className="text-[11.5px] text-muted flex items-center gap-1"><Spinner className="!w-3 !h-3" /> {t('assistant.thinking')}</div>}
           </div>
         )}
         {a.error && <div className="rounded border border-danger/40 bg-danger/5 px-2.5 py-1.5 text-[11.5px] text-danger flex items-center gap-2" role="alert"><XCircle size={13} /> <span className="flex-1">{a.error}</span><button type="button" className="btn btn-ghost btn-sm !h-6 !px-1" onClick={() => a.setError(null)}><X size={12} /></button></div>}

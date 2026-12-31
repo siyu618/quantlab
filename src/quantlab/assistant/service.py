@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import re
 import threading
 import time
 import uuid
@@ -36,7 +37,7 @@ from quantlab.web.services.context import WorkspaceContext
 from quantlab.web.sqlite_ro import ro_connection
 
 MAX_CONCURRENT_AGENTS = 2
-MAX_TOOL_ROUNDS = 12
+MAX_TOOL_ROUNDS = 20
 MAX_TOOL_RESULT_CHARS = 6000
 
 SYSTEM_PROMPT = """You are the QuantLab AI Research Assistant embedded in a local, read-only quantitative research workspace.
@@ -54,6 +55,9 @@ CRITICAL RULES:
 8. Tables: use Markdown tables for structured data; use KaTeX ($...$ or $$...$$) for formulas when helpful.
 9. For a research/backtest request: first check related history/memory and duplicates, validate capability/data, then build a Research Plan with hypothesis, data range, universe, factors, controls, experiment count, cost model, runtime/resource estimate and limitations.
 10. If the runtime or a capability is unavailable, state the honest gap; never fake success.
+11. When the user asks to create a backtest/research plan, call `submit_backtest_job` or `submit_research_job` DIRECTLY with {topic, factors, start, end, top_n, rebalance}; it deterministically generates, validates and compiles the spec and returns a plan card for user approval. Do NOT repeatedly call list_factors / describe_factor first (avoid unnecessary tool loops). Only use validate_research_spec / compile_research_spec when the user supplied an explicit spec.
+12. ALWAYS use the exact JSON format {"quantlab_tool_request": {"tool": "...", "arguments": {...}}} for tool requests; never emit XML/DSML tags. The "arguments" value must be a single JSON object containing the tool's parameters directly (never nest another "arguments" key, never leave it empty if the tool requires parameters). You may issue one tool per turn; do not repeat the same search query.
+13. Keep tool use efficient: do not repeat an identical tool call; if a tool errors, fix the arguments or proceed with other evidence. Aim to finish within 3-6 tool calls; if information or a capability is genuinely missing after reasonable checks, state the gap honestly in the final answer instead of looping.
 """
 
 
@@ -61,10 +65,67 @@ def _today_cst() -> str:
     return dt.datetime.now(dt.timezone(dt.timedelta(hours=8))).isoformat()
 
 
+def _parse_jsonish(raw: str) -> Any:
+    s = (raw or "").strip()
+    if not s:
+        return {}
+    try:
+        v = json.loads(s)
+        if isinstance(v, str):
+            try:
+                return json.loads(v)
+            except Exception:  # noqa: BLE001
+                return v
+        return v
+    except Exception:  # noqa: BLE001
+        if s.startswith("{") and s.endswith("}"):
+            try:
+                return json.loads(s.replace("'", '"'))
+            except Exception:  # noqa: BLE001
+                return None
+        return s
+
+
 def extract_tool_request(text: str) -> dict[str, Any] | None:
-    """Extract the first valid {"quantlab_tool_request": {"tool": ..., "arguments": {...}}} object."""
+    """Extract the first valid {"quantlab_tool_request": {"tool": ..., "arguments": {...}}} object.
+
+    Also tolerates XML-style pseudo tool calls some model backends emit (e.g. DSML
+    ``<invoke name="quantlab_tool_request"> ... <parameter name="tool"> ...``).
+    """
     if not text:
         return None
+    if "quantlab_tool_request" in text and not text.lstrip().startswith("{") and ('name="quantlab_tool_request"' in text or "name='quantlab_tool_request'" in text):
+        # XML/DSML fallback: only accept the exact whitelisted tool-request schema
+        def _param(name: str) -> str | None:
+            m = re.search(rf'<parameter\s+name=["\']{name}["\'][^>]*>(.*?)</parameter>', text, re.S)
+            if not m:
+                m = re.search(rf'parameter name=["\']{name}["\'][^>]*>(.*?)(?:</parameter>|<parameter|$)', text, re.S)
+            if m:
+                v = m.group(1).strip()
+                return v.replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+            return None
+        tool_name = _param("tool")
+        args_raw = _param("arguments")
+        if tool_name:
+            args = _parse_jsonish(args_raw or "")
+            if isinstance(args, dict):
+                return {"tool": tool_name.strip().strip('"'), "arguments": args}
+    # Generic XML/DSML invoke where the invoke name itself is the tool name (some model backends)
+    m_inv = re.search(r'(?:<[^>]{0,40})?invoke\s+name=["\']([A-Za-z_][A-Za-z0-9_]*)["\'][^>]*>(.*?)(?:(?:<[^>]{0,40})?/invoke>|$)', text, re.S)
+    if m_inv and m_inv.group(1) != "quantlab_tool_request":
+        name = m_inv.group(1)
+        body = m_inv.group(2)
+        args: dict[str, Any] = {}
+        for pm in re.finditer(r'(?:<[^>]{0,40})?parameter\s+name=["\']([A-Za-z_][A-Za-z0-9_]*)["\'][^>]*>(.*?)(?:(?:<[^>]{0,40})?/parameter>|$)', body, re.S):
+            val = pm.group(2).split("</")[0].split("<｜")[0].strip().replace("&quot;", '"').replace("&lt;", "<").replace("&gt;", ">").replace("&amp;", "&")
+            parsed = _parse_jsonish(val)
+            args[pm.group(1)] = parsed if parsed is not None else val
+        for pm in re.finditer(r'parameter\s+name=["\']([A-Za-z_][A-Za-z0-9_]*)["\'][^>]*>(.*?)(?=<parameter|</invoke>|$)', body, re.S):
+            if pm.group(1) not in args:
+                val = pm.group(2).split("</parameter>")[0].split("</")[0].split("<｜")[0].strip()
+                parsed = _parse_jsonish(val)
+                args[pm.group(1)] = parsed if parsed is not None else val
+        return {"tool": name, "arguments": args}
     idx = text.find("quantlab_tool_request")
     if idx < 0:
         return None
@@ -122,12 +183,39 @@ class AssistantService:
             self.jobs = JobManager(self.store, self.runtime_dir, self.settings, mode=self.config.default_mode, replay_window=self.config.replay_window)
             self.tools = ToolRegistry(self)
 
+    def recover_interrupted_sessions(self) -> dict[str, Any]:
+        """On workspace startup: leftover active turns from a crashed/restarted process are
+        marked FAILED (or CANCELLED if cancelling) — never silently success, never stuck RUNNING."""
+        rows = self.store.query(
+            "SELECT * FROM sessions WHERE active_turn_id IS NOT NULL OR status IN ('INITIALIZING','RUNNING','WAITING_FOR_TOOL','CANCELLING')"
+        )
+        recovered: list[str] = []
+        for r in rows:
+            sid = str(r["session_id"])
+            status = "CANCELLED" if r["status"] == "CANCELLING" else "FAILED"
+            ts = now_iso()
+            meta = {}
+            try:
+                meta = json.loads(r.get("meta_json") or "{}")
+            except Exception:  # noqa: BLE001
+                meta = {}
+            meta["interrupted_turn"] = {"turn_id": r.get("active_turn_id"), "previous_status": r["status"], "recovered_at": ts, "note": "process restarted while turn was active; marked interrupted (never success)"}
+            self.store.execute("UPDATE sessions SET status=?, active_turn_id=NULL, meta_json=?, updated_at=? WHERE session_id=?", (status, json.dumps(meta, ensure_ascii=False, default=str), ts, sid))
+            for m in self.store.query("SELECT message_id FROM messages WHERE session_id=? AND status='STREAMING'", (sid,)):
+                self.store.execute("UPDATE messages SET status='ERROR', content = CASE WHEN content='' THEN ? ELSE content || ? END WHERE message_id=?", ("_会话在运行中被中断（服务重启）。_", "\n\n_会话在运行中被中断（服务重启）。_", m["message_id"]))
+            ev_mod.emit_event(self.store, "agent_error", session_id=sid, payload={"error_code": "INTERRUPTED_ON_RESTART", "error": "active turn interrupted by restart; marked interrupted (never success)"})
+            ev_mod.emit_event(self.store, "turn_completed", session_id=sid, payload={"turn_id": r.get("active_turn_id"), "status": "INTERRUPTED", "error_code": "INTERRUPTED_ON_RESTART"})
+            recovered.append(sid)
+        return {"recovered_sessions": recovered}
+
     def start(self) -> None:
         self.ensure_initialized()
         if self._started:
             return
         self._started = True
         assert self.jobs is not None
+        with __import__("contextlib").suppress(Exception):
+            self.recover_interrupted_sessions()
         self.jobs.start()
 
     def shutdown(self) -> None:

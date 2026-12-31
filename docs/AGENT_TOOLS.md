@@ -1,4 +1,64 @@
-# Agent Tools (Phase 4)
+# Agent Tools — Phase 8.3 Web Agent Tool Registry
+
+Code: `src/quantlab/assistant/tools.py` (`ToolRegistry`, `ToolSpec`). Discovery:
+`GET /api/v1/assistant/tools` (47 tools), `POST /api/v1/assistant/tools/<name>` is not exposed
+(execution happens inside audited agent turns or service tests). Every tool returns structured
+JSON + concise `summary` + `citations` + `data_mode`/`data_version`/`as_of`.
+
+## Contract
+
+* `tool_name`, `description`, `input_schema` (strict JSON schema, additionalProperties=false),
+  `output_schema`, `permission_level`, `timeout_s`, `estimated_cost`, `side_effect`,
+  `required_context`, `audit_policy` are exposed for every tool.
+* Permission levels: `READ`, `ANALYZE`, `RESEARCH_WRITE`, `SYSTEM_ADMIN` (not exposed to Web
+  Agent), `FORBIDDEN` (never registered — no shell/SQL/filesystem/Python tool exists).
+* Argument validation rejects unknown arguments, wrong types and missing required args;
+  wrappers like `{"arguments": {...}}` and `query→q` aliases are tolerated for model quirks.
+* Every invocation writes `tool_invocations` (arguments sanitized/bounded, result JSON bounded,
+  summary, permission, status, error_code, started/completed timestamps, duration_ms, trace_id)
+  and an `audit_log` row. Secrets/absolute paths are scrubbed before storage.
+* No stub/empty tools: all 47 handlers read real local read-only sources (or create/inspect
+  job state). Numbers are never fabricated.
+
+## Tools (47)
+
+| Group | Tools (permission) |
+|---|---|
+| Account (9) | `get_account_summary` (READ), `get_account_positions` (READ), `get_account_performance` (ANALYZE), `get_account_daily_pnl` (ANALYZE), `get_account_attribution` (ANALYZE; supports `account_id=ALL`), `get_account_risk` (READ), `get_order_details` (READ; includes deterministic execution audit), `get_rejected_orders` (READ), `compare_accounts` (ANALYZE) |
+| Forward (5) | `get_forward_summary` (READ), `get_forward_observations` (READ), `get_forward_evaluations` (READ), `get_prediction_lineage` (READ), `get_forward_quality` (ANALYZE) |
+| Factor (7) | `list_factors` (READ), `describe_factor` (READ), `get_factor_metrics` (ANALYZE), `compare_factors` (ANALYZE), `get_factor_correlation` (ANALYZE), `get_factor_lineage` (READ), `get_factor_research` (ANALYZE) |
+| Research (8) | `search_research` (READ; also returns matching experiment run ids), `get_research_details` (READ), `search_memory` (READ), `find_related_research` (ANALYZE), `list_hypotheses` (READ), `get_research_gaps` (READ), `get_experiment_details` (READ), `compare_experiments` (ANALYZE) |
+| Papers (5) | `search_papers` (READ), `get_paper_summary` (READ), `get_paper_equations` (READ), `get_replication_status` (READ), `check_replication_feasibility` (ANALYZE) |
+| Data/Ops (7) | `get_data_coverage` (READ), `get_data_quality` (ANALYZE; includes latest pipeline step anomalies), `get_pipeline_status` (READ), `get_job_status` (READ), `get_system_health` (READ), `get_backup_status` (READ), `get_execution_parity` (READ) |
+| Controlled research (6) | `validate_research_spec` (ANALYZE), `compile_research_spec` (ANALYZE), `estimate_research_cost` (ANALYZE), `submit_research_job` (RESEARCH_WRITE; plan-only, requires user approval), `submit_backtest_job` (RESEARCH_WRITE; plan-only), `cancel_research_job` (RESEARCH_WRITE) |
+
+## Research write behaviour and budget
+
+* `submit_*_job` creates a deterministic Research Plan (spec generator → `validate_spec_v2`
+  → `compile_spec_v2` → `estimate_cost`) and stops the turn in `WAITING_FOR_USER`. No job is
+  created until the user clicks Execute (`POST /assistant/research/plans/{id}/approve`).
+* Default budget: **max 30 backtest configs / run, max 60 min runtime, heavy concurrency 1,
+  max memory 20 GB**. Spec generation clips variations to ≤30 configs; over-budget plans
+  return `within_budget=false` and Execute requires `budget_acknowledged=true` (HTTP 409
+  `budget_ack_required` otherwise). Estimates are labelled deterministic heuristics, not
+  measured promises.
+* Research jobs run in isolated subprocesses with isolated output dirs and isolated lineage;
+  the memory-write node is removed so production research memory is never modified. Paper
+  accounts, frozen predictions and production reports are never touched.
+
+## Example outputs
+
+`get_account_summary` returns per-account PnL/NAV/cash, fee aggregates (commission, transfer
+fee, stamp duty, slippage, total), execution audit (order status counts, lot/fee checks,
+fill-vs-day-high/low counts, theoretical-open caveats), index `market_reference`
+(CSI500/CSI300/CSI2000 open→close & prev-close→close from `index_bars`), and exact
+accounts-vs-nav_history reconciliation. `get_order_details` includes the same deterministic
+execution audit. `get_data_quality` includes latest `run_steps` anomalies/corporate-action
+application counts (read-only).
+
+---
+
+# Agent Tools — Phase 4 Interface (preserved)
 
 Stable Python API + CLI for an agent runtime (Claude Code / Codex / Orca). Discovery
 without reading source: `uv run quantlab tools list --json`,

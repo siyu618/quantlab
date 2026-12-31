@@ -546,6 +546,7 @@ class CodexAdapter(BaseAdapter):
             "runtime_id": self.runtime_id,
             "streaming": True,
             "resume": True,
+            "resume_verified": "codex exec resume <thread_id> --json -c sandbox_mode=\"read-only\" (verified CLI 0.180.0)",
             "session_id": True,
             "structured_output": "codex exec --json JSONL events",
             "tools": False,
@@ -563,16 +564,14 @@ class CodexAdapter(BaseAdapter):
         return d
 
     def _build_args(self, req: TurnRequest, cwd: Path) -> list[str]:
-        base = [self.binary or "codex", "exec"]
-        if req.runtime_session_id:
-            base += ["resume", req.runtime_session_id]
-        base += ["--json", "--sandbox", "read-only", "--skip-git-repo-check", "-C", str(cwd), "--config", 'approval_policy="never"']
         if req.model and req.model not in ("default", ""):
             raise ValueError("codex model selection is limited to the verified default model")
-        if not req.runtime_session_id:
-            base += ["-"]
-        else:
-            base += ["-"]
+        base = [self.binary or "codex", "exec"]
+        if req.runtime_session_id:
+            # `codex exec resume` does not accept --sandbox/-C; sandbox is enforced via config
+            base += ["resume", req.runtime_session_id, "--json", "--skip-git-repo-check", "-c", 'sandbox_mode="read-only"', "-c", 'approval_policy="never"', "-"]
+            return base
+        base += ["--json", "--sandbox", "read-only", "--skip-git-repo-check", "-C", str(cwd), "--config", 'approval_policy="never"', "-"]
         return base
 
     def send_message(self, req: TurnRequest, on_event: Callable[[RuntimeEvent], None] | None = None) -> TurnResult:
@@ -771,13 +770,15 @@ class MockAdapter(BaseAdapter):
         has_tool_result = "TOOL_RESULT" in text_in and "{" in text_in
         first_token_ms: int | None = None
 
+        delay_s = float(os.environ.get("QUANTLAB_MOCK_STREAM_DELAY_S", "0") or 0) or 0.005
+
         def emit_chunk(s: str) -> None:
             nonlocal first_token_ms
             if first_token_ms is None:
                 first_token_ms = int((time.time() - started) * 1000)
             if on_event:
                 on_event(RuntimeEvent("text_delta", text=s, session_id=sid))
-            time.sleep(0.005)
+            time.sleep(delay_s)
 
         if req.cancel_event is not None and req.cancel_event.is_set():
             return TurnResult(self.runtime_id, sid, "", error="cancelled", error_code="CANCELLED", cancelled=True, duration_ms=int((time.time() - started) * 1000))

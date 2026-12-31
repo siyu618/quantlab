@@ -52,13 +52,13 @@ export default function AssistantWorkspacePage() {
           </div>
         </Panel>
 
-        <Panel className="min-h-[520px] xl:min-h-0 !p-0 overflow-hidden" noPadding>
+        <Panel className="min-h-[520px] xl:min-h-0 !p-0 overflow-hidden min-w-0" noPadding>
           <div className="h-[calc(100vh-250px)] min-h-[500px]">
             <ChatCore variant="page" />
           </div>
         </Panel>
 
-        <div className="space-y-3">
+        <div className="space-y-3 min-w-0">
           <Panel title={<><Sparkles size={14} /> {t('assistant.agentStatus')}</>}>
             <div className="space-y-2 p-3">
               {(a.agents || []).map((ag: any) => (
@@ -81,8 +81,14 @@ export default function AssistantWorkspacePage() {
               <div className="flex justify-between gap-2"><span className="text-muted">{t('assistant.toolsUsed')}</span><span className="mono">{a.currentSession?.tool_calls?.length ?? 0}</span></div>
               <div className="flex justify-between gap-2"><span className="text-muted">tokens</span><span className="mono">{(a.currentSession?.total_input_tokens || 0) + (a.currentSession?.total_output_tokens || 0)}</span></div>
               {a.currentSession?.meta?.last_turn?.timings && (
-                <div className="pt-1 border-t border-border text-[10.5px] text-muted">
-                  <div>{t('assistant.timings')}: {JSON.stringify(a.currentSession.meta.last_turn.timings)}</div>
+                <div className="pt-1 border-t border-border text-[10.5px] text-muted space-y-0.5">
+                  <div>{t('assistant.timings')}</div>
+                  {(() => {
+                    const tm = a.currentSession.meta.last_turn.timings || {};
+                    return ['first_event_ms', 'first_visible_token_ms', 'first_tool_ms', 'end_to_end_ms', 'tool_count', 'resume_count', 'rounds'].filter((k) => tm[k] != null).map((k) => (
+                      <div key={k} className="flex justify-between gap-2"><span className="truncate">{k}</span><span className="mono break-all">{String(tm[k])}</span></div>
+                    ));
+                  })()}
                 </div>
               )}
             </div>

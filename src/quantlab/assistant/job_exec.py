@@ -119,6 +119,9 @@ def run_research_engine(req: dict[str, Any], out_dir: Path, prog: Progress) -> d
 def run_demo_job(req: dict[str, Any], out_dir: Path, prog: Progress) -> dict[str, Any]:
     """Synthetic DEMO job (clearly labelled; no real market data/engine run)."""
     params = req.get("params") or {}
+    if params.get("demo_waiting_for_user"):
+        prog.update(0.4, "waiting_for_user", "DEMO synthetic job waiting for user decision")
+        return {"ok": False, "error_code": "WAITING_FOR_USER", "error": str(params.get("demo_waiting_for_user") if isinstance(params.get("demo_waiting_for_user"), str) else "DEMO synthetic job requires explicit user decision before continuing")}
     sleep_s = float(params.get("demo_sleep_seconds") or 0.0)
     if sleep_s > 0:
         steps = max(1, int(sleep_s / 0.2))
@@ -258,7 +261,8 @@ def main(argv: list[str]) -> int:
             res = {"ok": False, "error_code": "UNKNOWN_JOB_TYPE", "error": f"unknown job type {job_type}"}
     except Exception as exc:  # noqa: BLE001
         res = {"ok": False, "error_code": getattr(exc, "code", "JOB_EXECUTION_ERROR"), "error": f"{type(exc).__name__}: {exc}", "trace": traceback.format_exc()[-1500:]}
-    prog.update(1.0, "finished", "job execution finished")
+    if res.get("error_code") != "WAITING_FOR_USER":
+        prog.update(1.0, "finished", "job execution finished")
     _write_json(out_dir / "result.json", res)
     return 0 if res.get("ok") else 1
 

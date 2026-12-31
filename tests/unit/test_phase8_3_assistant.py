@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import json
-import os
 import subprocess
 import sys
 import time
@@ -12,8 +11,17 @@ from pathlib import Path
 import pytest
 from fastapi.testclient import TestClient
 
-from quantlab.assistant.research_spec import build_research_spec, estimate_cost, spec_to_yaml, validate_spec_entry
-from quantlab.assistant.runtime import ClaudeCodeAdapter, CodexAdapter, ProcessRegistry, RuntimeManager, TurnRequest
+from quantlab.assistant.research_spec import (
+    build_research_spec,
+    estimate_cost,
+    spec_to_yaml,
+)
+from quantlab.assistant.runtime import (
+    ClaudeCodeAdapter,
+    CodexAdapter,
+    ProcessRegistry,
+    TurnRequest,
+)
 from quantlab.assistant.security import scrub_secrets
 from quantlab.web.app import create_app
 from quantlab.web.config import WebConfig
@@ -297,8 +305,8 @@ def test_tools_real_data_shapes_in_synthetic_forward_paper_and_financial_reconci
     cfg = make_workspace(tmp_path)  # synthetic FORWARD_PAPER workspace (TEST DATA)
     c = _client(cfg)
     try:
-        r = c.get("/api/v1/auth/bootstrap")
-        h = {"X-QuantLab-CSRF": r.json()["csrf_token"], "X-QuantLab-Mode": "FORWARD_PAPER"}
+        _r = c.get("/api/v1/auth/bootstrap")
+        _h = {"X-QuantLab-CSRF": _r.json()["csrf_token"], "X-QuantLab-Mode": "FORWARD_PAPER"}
         svc = c.app.state.assistant
         svc.ensure_initialized()
         wctx = svc.wctx("FORWARD_PAPER")
@@ -345,7 +353,7 @@ def test_tools_real_data_shapes_in_synthetic_forward_paper_and_financial_reconci
 def test_research_spec_validate_compile_estimate_and_budget(tmp_path: Path) -> None:
     c = _client(_demo_cfg(tmp_path))
     try:
-        h, _ = _auth(c)
+        _h, _ = _auth(c)
         svc = c.app.state.assistant
         svc.ensure_initialized()
         wctx = svc.wctx("DEMO")
@@ -543,7 +551,10 @@ def test_secret_scrubbing_and_duplicate_turn_guard(tmp_path: Path) -> None:
 
 
 def test_daily_observation_module_synthetic_missed_signal_never_backfilled(tmp_path: Path) -> None:
-    from quantlab.paper.daily_observation import daily_observation_status, generate_daily_observations
+    from quantlab.paper.daily_observation import (
+        daily_observation_status,
+        generate_daily_observations,
+    )
 
     cfg = make_workspace(tmp_path)
     from quantlab.storage.store import DataStore
@@ -558,3 +569,38 @@ def test_daily_observation_module_synthetic_missed_signal_never_backfilled(tmp_p
     assert all(d["true_prospective"] == 0 for d in st["days"])
     # isolated directory only; no paper.sqlite / forward.sqlite modification
     assert (Path(cfg.settings.artifacts_dir) / "paper" / "daily_observation" / "daily.sqlite").exists()
+
+
+def test_extract_tool_request_tolerates_xml_fallback_and_rejects_garbage() -> None:
+    from quantlab.assistant.service import extract_tool_request
+
+    assert extract_tool_request('{"quantlab_tool_request": {"tool": "get_forward_summary", "arguments": {}}}') == {"tool": "get_forward_summary", "arguments": {}}
+    xml = '<invoke name="quantlab_tool_request"><parameter name="tool">list_factors</parameter><parameter name="arguments">{"limit": 5}</parameter></invoke>'
+    assert extract_tool_request(xml) == {"tool": "list_factors", "arguments": {"limit": 5}}
+    assert extract_tool_request("plain markdown answer") is None
+    assert extract_tool_request("{not json}") is None
+
+
+def test_interrupted_session_recovery_on_startup_never_marks_success(tmp_path: Path) -> None:
+    c = _client(_demo_cfg(tmp_path))
+    try:
+        h, _ = _auth(c)
+        svc = c.app.state.assistant
+        svc.ensure_initialized()
+        sid = c.post("/api/v1/assistant/sessions", json={"title": "crash", "mode": "DEMO"}, headers=h).json()["session"]["session_id"]
+        now = "2026-12-31T00:00:00Z"
+        svc.store.execute("UPDATE sessions SET status='RUNNING', active_turn_id='turn_crashed' WHERE session_id=?", (sid,))
+        svc.store.execute("INSERT INTO messages (message_id, session_id, sequence, role, content, status, turn_id, created_at, meta_json) VALUES (?,?,?,?,?,?,?,?,?)", ("msg_crash", sid, 1, "assistant", "partial", "STREAMING", "turn_crashed", now, "{}"))
+        res = svc.recover_interrupted_sessions()
+        assert sid in res["recovered_sessions"]
+        sess = c.get(f"/api/v1/assistant/sessions/{sid}").json()["session"]
+        assert sess["status"] == "FAILED" and sess["active_turn_id"] is None
+        msg = sess["messages"][-1]
+        assert msg["status"] == "ERROR" and "中断" in msg["content"]
+        assert sess["meta"]["interrupted_turn"]["turn_id"] == "turn_crashed"
+        ev = c.get(f"/api/v1/assistant/sessions/{sid}/events?max_seconds=0.1&close_on_terminal=false").text
+        assert "INTERRUPTED_ON_RESTART" in ev
+        # second recovery is a no-op
+        assert svc.recover_interrupted_sessions()["recovered_sessions"] == []
+    finally:
+        c.close()

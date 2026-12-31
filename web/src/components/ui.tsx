@@ -44,6 +44,8 @@ const STATUS_VARIANT: Record<string, 'neutral' | 'blue' | 'up' | 'down' | 'warn'
   WAITING_FOR_PROVIDER: 'warn', SKIPPED: 'neutral', DRAFT: 'neutral', OPEN: 'blue', RESEARCHED: 'blue', PENDING_CONFIRMATION: 'warn',
   PARTIAL: 'warn', PARTIALLY_FILLED: 'warn', DEFERRED: 'warn', WARNING: 'warn', ALERT: 'warn', NOT_INSTALLED: 'neutral',
   INSUFFICIENT_DATA: 'warn', INCONCLUSIVE: 'warn', UNKNOWN: 'neutral',
+  WAITING_FOR_USER: 'warn', WAITING_FOR_TOOL: 'blue', CANCELLING: 'warn', STARTING: 'blue', QUEUED: 'neutral',
+  SUCCEEDED: 'ok', INTERRUPTED: 'warn',
   FAILED: 'danger', FAIL: 'danger', BLOCKED: 'danger', RECONCILIATION_BLOCKED: 'danger', REJECTED: 'danger', CANCELLED: 'neutral',
   INVALID: 'danger', NOT_VALIDATED: 'neutral', NOT_FULL_PARITY: 'warn', NOT_RUN: 'neutral',
 };
@@ -54,6 +56,7 @@ const STATUS_GLYPH: Record<string, string> = {
   RUNNING: '◐', WAITING: '◷', WAITING_FOR_DATA: '◷', WAITING_FOR_PROVIDER: '◷', PENDING: '○', PENDING_START: '○', SKIPPED: '–',
   WARNING: '!', DEGRADED: '!', ALERT: '!', PARTIAL: '!', COMPLETED_WITH_WARNINGS: '!', PARTIALLY_FILLED: '!', DEFERRED: '!',
   INSUFFICIENT_DATA: '?', INCONCLUSIVE: '?', PENDING_CONFIRMATION: '?', OPEN: '○', DRAFT: '○', NOT_INSTALLED: '–',
+  WAITING_FOR_USER: '◷', WAITING_FOR_TOOL: '◐', CANCELLING: '◷', STARTING: '◐', QUEUED: '○', SUCCEEDED: '✓', INTERRUPTED: '!',
 };
 
 export function StatusBadge({ status, label, className }: { status?: string | null; label?: string; className?: string }) {
