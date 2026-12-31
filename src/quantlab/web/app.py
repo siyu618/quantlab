@@ -19,11 +19,26 @@ from quantlab.paper.util import iso_ts
 from quantlab.web.cache import TTLCache
 from quantlab.web.config import WebConfig, query_time_payload
 from quantlab.web.dependencies import resolve_mode
-from quantlab.web.routers import alpha, data, forward, meta, operations, paper, papers, research
+from quantlab.web.routers import (
+    alpha,
+    assistant,
+    data,
+    forward,
+    meta,
+    operations,
+    paper,
+    papers,
+    research,
+)
 from quantlab.web.serializers.common import error_payload, sanitize_text
 
 API_PREFIX = "/api/v1"
 SAFE_METHODS = {"GET", "HEAD", "OPTIONS"}
+EXEC_PREFIXES = ("/api/v1/assistant", "/api/v1/jobs", "/api/v1/notifications", "/api/v1/auth")
+
+
+def _is_exec_path(path: str) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in EXEC_PREFIXES)
 
 
 def _error_response(request: Request, status: int, code: str, message: str, detail: Any = None) -> JSONResponse:
@@ -81,11 +96,25 @@ def _render_local_docs(openapi: dict[str, Any]) -> str:
 def _install_security_headers(app: FastAPI) -> None:
     @app.middleware("http")
     async def security_headers(request: Request, call_next: Any) -> Any:
-        # Read-only by construction: refuse non-safe HTTP methods on the API surface.
-        if request.url.path.startswith(API_PREFIX) and request.method.upper() not in SAFE_METHODS:
+        path = request.url.path
+        if _is_exec_path(path):
+            # Separate authenticated execution layer (Phase 8.3): Host/body-size checks here,
+            # auth + CSRF + Origin are enforced by router dependencies.
+            svc = getattr(request.app.state, "assistant", None)
+            if svc is not None:
+                svc.ensure_initialized()
+                if not svc.security.check_host(request.headers.get("host")):
+                    return _error_response(request, 403, "host_not_allowed", "Host header is not in the local allow-list")
+                cl = request.headers.get("content-length")
+                if request.method.upper() not in SAFE_METHODS and cl:
+                    try:
+                        if int(cl) > svc.security.max_body_bytes:
+                            return _error_response(request, 413, "request_too_large", "request body exceeds size limit")
+                    except ValueError:
+                        return _error_response(request, 400, "invalid_content_length", "invalid Content-Length")
+        elif request.method.upper() not in SAFE_METHODS:
+            # Existing workspace API remains strictly read-only.
             return _error_response(request, 405, "read_only_violation", f"method {request.method} is not allowed; the web workspace API is strictly read-only")
-        if request.method.upper() not in SAFE_METHODS and request.url.path not in ("/",):
-            return _error_response(request, 405, "read_only_violation", f"method {request.method} is not allowed; the web workspace is strictly read-only")
         response = await call_next(request)
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
@@ -119,6 +148,12 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
     )
     app.state.web_config = config
     app.state.cache = TTLCache(maxsize=512, default_ttl=config.cache_ttl_s)
+    from quantlab.assistant.service import AssistantService
+
+    assistant_service = AssistantService(config)
+    app.state.assistant = assistant_service
+    app.router.on_startup.append(assistant_service.start)
+    app.router.on_shutdown.append(assistant_service.shutdown)
 
     if config.dev_origins:
         app.add_middleware(
@@ -129,7 +164,7 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
             allow_headers=["Content-Type", "X-QuantLab-Mode", "X-QuantLab-Replay-Window"],
         )
 
-    for r in (meta.router, paper.router, forward.router, alpha.router, research.router, papers.router, data.router, operations.router):
+    for r in (meta.router, paper.router, forward.router, alpha.router, research.router, papers.router, data.router, operations.router, assistant.router):
         app.include_router(r, prefix=API_PREFIX)
 
     @app.get("/healthz", include_in_schema=False)

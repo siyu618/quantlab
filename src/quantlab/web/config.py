@@ -52,6 +52,7 @@ class WebConfig:
     cache_ttl_s: float = 15.0
     static_cache_ttl_s: float = 300.0
     dev_origins: list[str] = field(default_factory=list)
+    runtime_dir: Path | None = None
 
     def __post_init__(self) -> None:
         if self.default_mode not in MODES:

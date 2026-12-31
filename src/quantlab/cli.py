@@ -9292,6 +9292,122 @@ def web_doctor(
         raise typer.Exit(code=1)
 
 
+# ----------------------------------------------------------------- Phase 8.3 agent / jobs CLI
+
+
+agent_app = typer.Typer(help="Phase 8.3 agent runtime discovery/health (Claude Code, Codex CLI, Mock).", no_args_is_help=True)
+app.add_typer(agent_app, name="agent")
+jobs_app = typer.Typer(help="Phase 8.3 Job Center (list/status).", no_args_is_help=True)
+app.add_typer(jobs_app, name="jobs")
+
+
+def _runtime_dir_for(state: Any) -> Path:
+    from quantlab.web.config import WebConfig
+
+    cfg = WebConfig(settings=state.settings)
+    return Path(cfg.runtime_dir) if cfg.runtime_dir else (Path(state.settings.artifacts_dir) / "web_agent")
+
+
+@agent_app.command("doctor")
+def agent_doctor_cmd(
+    ctx: typer.Context,
+    as_json: bool = typer.Option(False, "--json"),
+    require_real: bool = typer.Option(False, "--require-real", help="Exit non-zero if neither Claude Code nor Codex CLI is available."),
+) -> None:
+    """Discover local agent runtimes, versions, capabilities and sandbox policy."""
+    from quantlab.assistant.runtime import RuntimeManager
+
+    state = _state(ctx)
+    rm = RuntimeManager(_runtime_dir_for(state) / "sandbox")
+    health = rm.health()
+    discover = rm.discover()
+    real_available = [r["runtime_id"] for r in health["runtimes"] if r["runtime_id"] in ("claude_code", "codex_cli") and r["available"]]
+    out = {
+        "ok": bool(real_available) or not require_real,
+        "real_runtimes_available": real_available,
+        "runtimes": discover,
+        "health": health,
+        "mock_policy": "mock is DEMO/tests only; never a silent fallback",
+        "permissions_note": "CLI adapters never use --dangerously-skip-permissions / bypass flags; tools are whitelisted server-side.",
+        "runtime_dir": str(_runtime_dir_for(state)),
+    }
+    if as_json:
+        _print_json(out)
+    else:
+        console.print(f"agent doctor: real_available={real_available} active_processes={health['active_processes']}")
+        for r in discover:
+            console.print(f"  [{ 'AVAILABLE' if r['available'] else 'UNAVAILABLE' }] {r['runtime_id']} {r.get('version') or ''} — {r.get('reason') or r.get('capabilities', {}).get('tool_isolation', '')}")
+        console.print(f"  mock_policy: {out['mock_policy']}")
+    if require_real and not real_available:
+        raise typer.Exit(code=1)
+
+
+@jobs_app.command("list")
+def jobs_list_cmd(
+    ctx: typer.Context,
+    status: str | None = typer.Option(None, "--status"),
+    job_type: str | None = typer.Option(None, "--job-type"),
+    limit: int = typer.Option(30, "--limit"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """List persisted Job Center jobs."""
+    from quantlab.assistant.jobs import JobManager
+    from quantlab.assistant.store import AssistantStore
+
+    state = _state(ctx)
+    rdir = _runtime_dir_for(state)
+    store = AssistantStore(rdir / "assistant.sqlite")
+    jm = JobManager(store, rdir, state.settings)
+    res = jm.list_jobs(status=status, job_type=job_type, limit=limit)
+    if as_json:
+        _print_json(res)
+        return
+    console.print(f"jobs: {res['total']} total; waiting_for_user={res['waiting_for_user_count']}; counts={res['counts']}")
+    for j in res["items"]:
+        console.print(f"  {j['job_id']} [{j['job_type']}] {j['status']} progress={round((j['progress'] or 0) * 100)}% step={j.get('current_step')} title={j.get('title')}")
+
+
+@jobs_app.command("status")
+def jobs_status_cmd(
+    ctx: typer.Context,
+    job_id: str | None = typer.Argument(None),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Show Job Center summary or one job's status/detail."""
+    from quantlab.assistant.jobs import JobManager
+    from quantlab.assistant.store import AssistantStore
+
+    state = _state(ctx)
+    rdir = _runtime_dir_for(state)
+    store = AssistantStore(rdir / "assistant.sqlite")
+    jm = JobManager(store, rdir, state.settings)
+    if job_id:
+        job = jm.job_detail(job_id)
+        if job is None:
+            if as_json:
+                _print_json({"ok": False, "error": f"job {job_id} not found"})
+            else:
+                console.print(f"job {job_id} not found")
+            raise typer.Exit(code=1)
+        if as_json:
+            _print_json(job)
+        else:
+            console.print(f"{job['job_id']} [{job['job_type']}] {job['status']} progress={round((job['progress'] or 0) * 100)}% step={job.get('current_step')} elapsed={job.get('elapsed_s')}s")
+            if job.get("error_code"):
+                console.print(f"  error: {job['error_code']} {job.get('error_message')}")
+            for a in job.get("artifacts") or []:
+                console.print(f"  artifact: {a['name']} ({a['kind']}, {a.get('size_bytes')} bytes)")
+        return
+    res = jm.list_jobs(limit=20)
+    out = {"total": res["total"], "counts": res["counts"], "waiting_for_user": res["waiting_for_user"], "jobs": res["items"]}
+    if as_json:
+        _print_json(out)
+    else:
+        console.print(f"jobs status: total={out['total']} counts={out['counts']} waiting_for_user={len(out['waiting_for_user'])}")
+        for j in out["jobs"][:10]:
+            console.print(f"  {j['job_id']} [{j['job_type']}] {j['status']} {round((j['progress'] or 0) * 100)}% {j.get('current_step') or ''}")
+
+
 __all__ = ["app"]
 
 
