@@ -40,8 +40,11 @@ The loaded commit and real OS process start time (`ps -o lstart`,
 startup (`quantlab/__init__.py`), never lazily on the first request.
 
 `ops doctor` / `ops status` / `ops deploy --dry-run` / `ops verify` /
+`ops scheduler status` / health & operations Web GETs /
 `verify_phase8_3_2_deploy.py` are strictly read-only: they create no files or
-directories in `artifacts/` (verified by tests). Run them from the repo root or
+directories in `artifacts/` and never construct a writable `PaperStore` (the
+scheduler gate/status/health paths read the paper db read-only when present and
+skip it when absent; verified by tests). Run them from the repo root or
 pass the global `--data-dir` / `--artifacts-dir` options explicitly.
 `verify_phase8_3_2_deploy.py` checks `/healthz`, `/api/v1/ops/runtime`,
 `/api/v1/forward`, `/api/v1/benchmark-check`, `/` and confirms production
@@ -58,7 +61,7 @@ cd web && npm ci && cd ..
 # 0b) FIRST ops deploy only: preserve the previous manually-started build as a
 #     rollback release (git archive of the old commit + old built frontend; no checkout/reset)
 uv run quantlab ops snapshot-previous --commit 9001082 \
-    --frontend-dist /Users/zhiyutian/quantlab/web/dist --apply --json
+    --frontend-dist "$HOME/quantlab/web/dist" --apply --json
 
 # 1) read-only pre-flight (creates no files/directories)
 uv run quantlab ops doctor --json
@@ -173,8 +176,9 @@ identity/consistency, two-track forward summary, derived benchmark restatement
 fields, run manifests headline and 17 v2 items. **Snapshot note:** `docs/runtime`
 is refreshed for the current trading day in place (`daily/<current-date>.*`),
 while earlier days and screenshots remain untouched; the committed export was
-generated at commit `dea5850` (docs-only commit `34bf3f4` followed) and should be
-re-exported after merge/final deploy so it reflects the merged commit.
+generated at clean commit `1c7419751d05` (docs-only commit `7a80804` followed;
+identical code) and should be re-exported after merge/final deploy so it
+reflects the merged commit.
 
 ## 6. Troubleshooting: old process vs source HEAD
 

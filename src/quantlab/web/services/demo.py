@@ -1202,7 +1202,7 @@ def operations_overview(ctx: Any) -> dict[str, Any]:
     lg = logs_list(ctx, limit=5)
     return _env(ctx, {
         "available": True,
-        "health": {"overall_state": h["overall_state"], "sections": h["sections"], "run_state": h["run_state"], "code_version": h["code_version"]},
+        "health": {"overall_state": h["overall_state"], "sections": {k: (v.get("state") if isinstance(v, dict) else v) for k, v in (h["sections"] or {}).items()}, "run_state": h["run_state"], "code_version": h["code_version"]},
         "daily_runs": {"recent": r["items"], "total": r["total"], "latest": r["latest"]},
         "scheduler": {"installed": s["installed"], "installed_state": s["installed_state"], "heartbeat": s["heartbeat"], "last_run": s["last_run"], "next_plan": s["next_plan"], "consecutive_failures": s["consecutive_failures"]},
         "backups": {"n_backups": b["n_backups"], "latest": b["latest"]},

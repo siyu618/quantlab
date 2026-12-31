@@ -162,6 +162,24 @@ def record_run_manifest(
             out = dict(existing)
             out["manifest_reused"] = True
             return out
+        cur_warnings = warnings if warnings is not None else existing.get("warnings", [])
+        cur_error = error_reason if error_reason is not None else existing.get("error_reason")
+        cur_outputs = output_artifacts if output_artifacts is not None else existing.get("output_artifacts", [])
+        cur_snapshot = input_snapshot if input_snapshot is not None else existing.get("input_snapshot", {})
+        # idempotent: repeated post-run/recovery with identical outcome must not append duplicate revisions
+        unchanged = (
+            existing.get("status") == status
+            and existing.get("end_time") == (end_time if end_time is not None else existing.get("end_time"))
+            and list(existing.get("warnings") or []) == list(cur_warnings or [])
+            and existing.get("error_reason") == cur_error
+            and list(existing.get("output_artifacts") or []) == list(cur_outputs or [])
+            and existing.get("input_snapshot") == cur_snapshot
+            and existing.get("code_version") == exec_code
+        )
+        if unchanged:
+            out = dict(existing)
+            out["manifest_reused"] = True
+            return out
         # append-only update: preserve original immutable fields and record revision
         merged = dict(existing)
         revs = list(existing.get("updates") or [])

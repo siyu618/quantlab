@@ -1378,14 +1378,25 @@ def _flush_delta(store: Any, st: dict[str, Any], *, session_id: str, trace_id: s
     )
 
 
-def _shrink_lists(obj: Any, limit: int, *, depth: int = 0) -> tuple[Any, bool]:
+# Scheduler/config slot lists are small and operationally critical: never shrink them and
+# never let a model mistake a truncated list for a complete one.
+_PROTECTED_LIST_KEYS = frozenset({
+    "scheduler_times_cst", "next_retry_times_cst", "source_times", "times",
+    "local_times", "local_start_calendar",
+})
+
+
+def _shrink_lists(obj: Any, limit: int, *, depth: int = 0, protect_keys: frozenset[str] = frozenset()) -> tuple[Any, bool]:
     changed = False
     if depth > 12:
         return "…", False
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
-            nv, ch = _shrink_lists(v, limit, depth=depth + 1)
+            if k in protect_keys and isinstance(v, list):
+                out[k] = v  # protected config list: kept complete
+                continue
+            nv, ch = _shrink_lists(v, limit, depth=depth + 1, protect_keys=protect_keys)
             out[k] = nv
             changed = changed or ch
         return out, changed
@@ -1393,15 +1404,53 @@ def _shrink_lists(obj: Any, limit: int, *, depth: int = 0) -> tuple[Any, bool]:
         if len(obj) > limit:
             changed = True
             items = obj[:limit]
+            omitted = len(obj) - limit
         else:
             items = obj
+            omitted = 0
         out_list = []
         for v in items:
-            nv, ch = _shrink_lists(v, limit, depth=depth + 1)
+            nv, ch = _shrink_lists(v, limit, depth=depth + 1, protect_keys=protect_keys)
             out_list.append(nv)
             changed = changed or ch
+        if omitted:
+            # Inline sentinel travels with the list itself (cannot be cut off or missed).
+            out_list.append(f"… (+{omitted} more items truncated)")
         return out_list, changed
     return obj, changed
+
+
+def _collect_protected_lists(obj: Any, protect_keys: frozenset[str], *, path: str = "", depth: int = 0) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if depth > 12:
+        return out
+    if isinstance(obj, dict):
+        for k, v in obj.items():
+            p = f"{path}.{k}" if path else str(k)
+            if k in protect_keys and isinstance(v, list):
+                out[p] = v
+            else:
+                out.update(_collect_protected_lists(v, protect_keys, path=p, depth=depth + 1))
+    elif isinstance(obj, list):
+        for i, v in enumerate(obj[:5]):
+            out.update(_collect_protected_lists(v, protect_keys, path=f"{path}[{i}]", depth=depth + 1))
+    return out
+
+
+def _scalar_projection(obj: Any, protect_keys: frozenset[str], *, depth: int = 0) -> Any:
+    if depth > 8:
+        return "…"
+    if isinstance(obj, dict):
+        return {
+            k: _scalar_projection(v, protect_keys, depth=depth + 1)
+            for k, v in obj.items()
+            if not (k in protect_keys and isinstance(v, list))
+        }
+    if isinstance(obj, list):
+        return [] if not obj else f"[{len(obj)} items omitted]"
+    if isinstance(obj, str):
+        return obj[:300] + ("…" if len(obj) > 300 else "")
+    return obj
 
 
 def _shrink_strings(obj: Any, limit: int, *, depth: int = 0) -> tuple[Any, bool]:
@@ -1431,8 +1480,11 @@ def _compact_result_for_model(res_for_model: dict[str, Any]) -> str:
     """Serialize a tool result for the model within a bounded context budget.
 
     Preserves numeric aggregates/dicts (totals, fee_summary, reconciliation,
-    execution_audit, market_reference, citations) intact; only long lists/strings
-    are shortened if the serialized result would exceed MAX_TOOL_RESULT_CHARS.
+    execution_audit, market_reference, citations) and complete scheduler/config
+    slot lists intact. When lists must be shortened, a sentinel string is
+    appended inside each list so truncated data can never read as complete. The
+    final fallback is structured (metadata + protected lists + scalar projection),
+    never a cut JSON preview built from silently shrunk lists.
     """
     text = json.dumps(_bounded_result_for_model(res_for_model), ensure_ascii=False, default=str)
     if len(text) <= MAX_TOOL_RESULT_CHARS:
@@ -1452,7 +1504,7 @@ def _compact_result_for_model(res_for_model: dict[str, Any]) -> str:
         return text2
     out = stripped
     for limit in (10, 5, 3, 1):
-        shrunk, changed = _shrink_lists(out, limit)
+        shrunk, changed = _shrink_lists(out, limit, protect_keys=_PROTECTED_LIST_KEYS)
         out = shrunk
         if changed and isinstance(out, dict):
             out["_lists_truncated_to"] = limit
@@ -1464,13 +1516,45 @@ def _compact_result_for_model(res_for_model: dict[str, Any]) -> str:
     text = json.dumps(out, ensure_ascii=False, default=str)
     if len(text) <= MAX_TOOL_RESULT_CHARS:
         return text
-    # Final fallback must still be valid JSON (never cut a JSON document mid-structure).
-    preview = text[: max(200, MAX_TOOL_RESULT_CHARS - 300)]
-    while True:
-        wrapped = json.dumps({"truncated": True, "original_chars": len(text), "preview": preview, "note": "truncated to context budget; valid JSON preserved"}, ensure_ascii=False, default=str)
-        if len(wrapped) <= MAX_TOOL_RESULT_CHARS or len(preview) <= 200:
-            return wrapped
-        preview = preview[: max(200, len(preview) - 500)]
+    # Final fallback: structured summary — never a cut JSON preview with list-shrunk data.
+    protected = _collect_protected_lists(res_for_model, _PROTECTED_LIST_KEYS)
+    scalars = _scalar_projection(res_for_model, _PROTECTED_LIST_KEYS)
+    omitted: list[str] = []
+    wrapped: dict[str, Any] = {
+        "truncated": True,
+        "original_chars": len(text),
+        "note": (
+            "tool result exceeded context budget: non-critical lists are omitted/marked; "
+            "protected scheduler/config lists are preserved in full (see protected_lists). "
+            "Query a smaller section for full detail."
+        ),
+        "tool": res_for_model.get("tool"),
+        "tool_call_id": res_for_model.get("tool_call_id"),
+        "ok": res_for_model.get("ok"),
+        "summary": str(res_for_model.get("summary") or "")[:1200],
+        "data_mode": res_for_model.get("data_mode"),
+        "data_version": res_for_model.get("data_version"),
+        "as_of": res_for_model.get("as_of"),
+        "citations": (res_for_model.get("citations") or [])[:8],
+        "protected_lists": protected,
+        "data_scalars": scalars,
+        "_omitted_sections": omitted,
+    }
+    while len(json.dumps(wrapped, ensure_ascii=False, default=str)) > MAX_TOOL_RESULT_CHARS:
+        ds = wrapped.get("data_scalars")
+        if isinstance(ds, dict) and ds:
+            biggest = max(ds, key=lambda k: len(json.dumps(ds[k], ensure_ascii=False, default=str)))
+            ds.pop(biggest, None)
+            omitted.append(str(biggest))
+            continue
+        if wrapped.get("citations"):
+            wrapped["citations"] = wrapped["citations"][:-1]
+            continue
+        if len(str(wrapped.get("summary") or "")) > 200:
+            wrapped["summary"] = str(wrapped["summary"])[:200]
+            continue
+        break
+    return json.dumps(wrapped, ensure_ascii=False, default=str)
 
 
 def _loads(text: Any, default: Any) -> Any:
@@ -1500,11 +1584,19 @@ def _bounded_result_for_model(obj: Any, depth: int = 0) -> Any:
     if depth > 12:
         return "…"
     if isinstance(obj, str):
-        return obj[:4000]
+        return obj[:4000] + ("…" if len(obj) > 4000 else "")
     if isinstance(obj, dict):
-        return {str(k)[:100]: _bounded_result_for_model(v, depth + 1) for k, v in list(obj.items())[:100]}
+        items = list(obj.items())
+        out = {str(k)[:100]: _bounded_result_for_model(v, depth + 1) for k, v in items[:100]}
+        if len(items) > 100:
+            out["_keys_truncated"] = len(items) - 100
+        return out
     if isinstance(obj, (list, tuple)):
-        return [_bounded_result_for_model(v, depth + 1) for v in list(obj)[:40]]
+        items = list(obj)
+        out_list = [_bounded_result_for_model(v, depth + 1) for v in items[:40]]
+        if len(items) > 40:
+            out_list.append(f"… (+{len(items) - 40} more items truncated)")
+        return out_list
     return obj
 
 

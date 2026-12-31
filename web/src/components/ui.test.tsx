@@ -49,6 +49,32 @@ describe('UI primitives', () => {
     rerender(<MemoryRouter><AppStateProvider><I18nProvider><DataTable columns={cols} rows={[]} empty="nothing here" /></I18nProvider></AppStateProvider></MemoryRouter>);
     expect(screen.getByText('nothing here')).toBeInTheDocument();
   });
+  it('StatusBadge reason popover is fixed and clamped inside the viewport for right-edge badges', () => {
+    const origW = window.innerWidth;
+    const origH = window.innerHeight;
+    const origRect = HTMLElement.prototype.getBoundingClientRect;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(window, 'innerHeight', { value: 844, configurable: true });
+    HTMLElement.prototype.getBoundingClientRect = function () {
+      return { left: 360, right: 410, top: 100, bottom: 120, width: 50, height: 20, x: 360, y: 100, toJSON: () => ({}) } as DOMRect;
+    };
+    try {
+      wrap(<StatusBadge status="NOT_INSTALLED" reason="scheduler is not installed" />);
+      const trigger = screen.getByRole('button');
+      fireEvent.click(trigger);
+      const pop = screen.getByTestId('status-reason-popover');
+      expect(pop.style.position).toBe('fixed');
+      expect(parseFloat(pop.style.left)).toBeLessThanOrEqual(390 - 340 - 12);
+      expect(parseFloat(pop.style.left)).toBeGreaterThanOrEqual(12);
+      expect(parseFloat(pop.style.top)).toBeGreaterThanOrEqual(8);
+      fireEvent.mouseDown(document.body);
+      expect(screen.queryByTestId('status-reason-popover')).toBeNull();
+    } finally {
+      HTMLElement.prototype.getBoundingClientRect = origRect;
+      Object.defineProperty(window, 'innerWidth', { value: origW, configurable: true });
+      Object.defineProperty(window, 'innerHeight', { value: origH, configurable: true });
+    }
+  });
   it('Settings colour-convention preview shows static per-option colours independent of selection', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(

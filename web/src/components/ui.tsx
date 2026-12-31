@@ -3,7 +3,7 @@ import {
   AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, CircleDashed, Clock3, Info, Loader2,
   RefreshCw, X, XCircle,
 } from 'lucide-react';
-import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { useT } from '../i18n';
 import { ApiError } from '../api/client';
 import { DASH, fmtPct } from '../lib/format';
@@ -65,6 +65,39 @@ const STATUS_GLYPH: Record<string, string> = {
 export function StatusBadge({ status, label, className, reason }: { status?: string | null; label?: string; className?: string; reason?: string | null }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const anchorRef = useRef<HTMLSpanElement | null>(null);
+  const popRef = useRef<HTMLSpanElement | null>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const place = () => {
+      const a = anchorRef.current?.getBoundingClientRect();
+      if (!a) return;
+      const vw = window.innerWidth || 1440;
+      const vh = window.innerHeight || 900;
+      const w = Math.min(340, Math.max(200, vw - 24));
+      const h = popRef.current?.offsetHeight || 120;
+      const left = Math.max(12, Math.min(a.left, vw - w - 12));
+      let top = a.bottom + 4;
+      if (top + h > vh - 8) top = Math.max(8, a.top - h - 4);
+      setPos({ left, top });
+    };
+    place();
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === 'Escape') setOpen(false); };
+    const onDown = (ev: MouseEvent) => {
+      if (anchorRef.current && ev.target instanceof Node && !anchorRef.current.contains(ev.target)) setOpen(false);
+    };
+    window.addEventListener('resize', place);
+    window.addEventListener('scroll', place, true);
+    document.addEventListener('keydown', onKey);
+    document.addEventListener('mousedown', onDown);
+    return () => {
+      window.removeEventListener('resize', place);
+      window.removeEventListener('scroll', place, true);
+      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('mousedown', onDown);
+    };
+  }, [open]);
   const raw = String(status || 'UNKNOWN');
   const variant = STATUS_VARIANT[raw] ?? 'neutral';
   const glyph = STATUS_GLYPH[raw] ?? '·';
@@ -88,7 +121,7 @@ export function StatusBadge({ status, label, className, reason }: { status?: str
     setOpen((v) => !v);
   };
   return (
-    <span className="relative inline-flex items-center align-middle" data-testid="status-badge-clickable">
+    <span ref={anchorRef} className="relative inline-flex items-center align-middle" data-testid="status-badge-clickable">
       <span
         role="button"
         tabIndex={0}
@@ -114,10 +147,12 @@ export function StatusBadge({ status, label, className, reason }: { status?: str
       </span>
       {open && (
         <span
+          ref={popRef}
           role="dialog"
           aria-label={t('ops.reasonDetail')}
           data-testid="status-reason-popover"
-          className="absolute left-0 top-full mt-1 z-[90] w-[340px] max-w-[calc(100vw-24px)] rounded-md border border-border bg-surface p-2.5 shadow-lg text-left whitespace-normal normal-case font-sans text-[11.5px] leading-[18px] text-ink cursor-default"
+          style={{ position: 'fixed', left: pos?.left ?? 12, top: pos?.top ?? 0, width: 'min(340px, calc(100vw - 24px))', visibility: pos ? 'visible' : 'hidden' }}
+          className="z-[90] rounded-md border border-border bg-surface p-2.5 shadow-lg text-left whitespace-normal normal-case font-sans text-[11.5px] leading-[18px] text-ink cursor-default"
           onClick={(e) => e.stopPropagation()}
         >
           <span className="flex items-center justify-between gap-2 mb-1">

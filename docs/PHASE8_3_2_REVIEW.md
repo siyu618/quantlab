@@ -127,6 +127,31 @@ Reviewer C (Frontend/AI): pending/not yet incorporated at the time of this draft
 | C P2-7 worktree drift during review | P2 | Final commit ordering: code commit → clean isolated deploy → acceptance + screenshots + runtime export generated while worktree clean → docs/evidence commit; coordinator final deploy from merged commit. |
 | C P2-8 acceptance redaction over-matched decimals, timestamps, SHAs and ids | P2 | Initial ticker regex redacted any 6 digits (corrupting `1.000000` NAVs and fractional seconds); narrowed to standalone/prefixed codes with lookarounds and added unit test; re-ran acceptance and screenshots on a clean deploy of final commit `1c7419751d05`. |
 
+### Independent review round 2 (at commit 7a80804)
+
+Reviewer A: FIX REQUIRED — 0 P0 / 2 remaining P1 / 4 new P2.
+Reviewer B: PASS. Reviewer D: PASS (4 residual P2). Reviewer C: pending.
+
+| Reviewer finding | Severity | Resolution |
+|---|---|---|
+| A P1-4 / D N2 `scheduler_status`→`scheduler_should_run`→`default_paper_store` constructed writable `PaperStore` (mkdir, WAL, schema, commit) creating `paper/paper.sqlite` from `ops scheduler status` / Web `/health` / `/operations/overview` and opening production paper db read-write | P1 | `scheduler_should_run` now opens a read-only `PaperStore` only when `paper.sqlite` exists (pure `default_paper_store_path`), skipping the db entirely when absent; `collect_health` uses `read_only_paper_store`; `scheduler_status` gate same. Tests assert fresh `ops scheduler status`/health creates no `paper/paper.sqlite`/no `artifacts/paper`, chmod-555 artifacts dir raises no PermissionError, existing db bytes + WAL/SHM mtimes unchanged, and Web `/health`,`/operations/overview` do not recreate a removed db. |
+| A P1-6 first 8787 deploy rollback target ignored preserved `previous_release_id` while unmanaged service running; deploy step 4 restored nothing; `_extract_release_from_cmd` missed `<release>/web_dist` | P1 | `rollback_target_info` running branch now falls back to `state.previous_release_id` (`preserved_previous_release`) and `prior_snapshot` releases; `_extract_release_from_cmd` recognizes `<release>/web_dist` (both `--frontend-dir X` and `=X`) and nested dirs. Real 8787 preflight check with temp artifacts + preserved snapshot (commit 9001082, real old dist): `rollback_target.available=true`, `source=preserved_previous_release`; test simulates unmanaged running service → snapshot-previous → failed new start → restores snapshot (`FAILED_ROLLED_BACK`, state current = snapshot). |
+| A P2-1 `_extract_release_from_cmd` web_dist | P2 | Fixed and unit-tested with actual release path. |
+| A P2-2 release fingerprint excluded `configs/` | P2 | `source_fingerprint` hashes `src/` + `configs/`; config-only change yields new release id and copied configs (test). |
+| A P2-3 repeated `_post_run`/`recover_post_run` appended duplicate manifest revisions | P2 | `record_run_manifest(update=True)` returns existing manifest (`manifest_reused=true`) when status/end_time/warnings/error/outputs/input_snapshot/code_version unchanged; waiting→completed still appends exactly one revision (tests). |
+| A P2-4 `snapshot_previous_release` stamped `build-info.json` into old bundle lacking it | P2 | `create_release(record_build_info=False)` for snapshots preserves copied bundle metadata as-is; no `build-info.json` created for old bundle, `build_id=null`, honest `frontend_matches_commit=false` + warning; original build-info preserved when present (tests). |
+| D N1 absolute `/Users/...` paths in RUNTIME_OPERATIONS / RESULTS / CLAUDE.md | P2 | Replaced with `"$HOME/quantlab/web/dist"` in all three docs. |
+| D N3 stale `dea5850` export-commit note (RUNTIME_OPERATIONS, RESULTS §7) | P2 | Updated to clean commit `1c7419751d05` (docs commit `7a80804` follows, identical code). |
+
+Reviewer C (round 2): FIX REQUIRED — 0 P0 / 1 remaining P1 / 3 P2.
+
+| Reviewer finding | Severity | Resolution |
+|---|---|---|
+| C P1-A acceptance Q5/Q9/Q10 quoted five scheduler slots and `source_times:["16:30"]`; `_compact_result_for_model` silently shrank lists (limits 5/3/1) and health fallback emitted a cut JSON preview built from list-shrunk data | P1 | Compaction now protects scheduler/config slot lists (`scheduler_times_cst`, `next_retry_times_cst`, `source_times`, `times`, `local_times`, `local_start_calendar`) from shrinking; every truncated list carries an inline `… (+N more items truncated)` sentinel (also in bounded pre-step); final fallback is structured JSON (`truncated/original_chars/summary/protected_lists/data_scalars`) with no cut preview. Tests assert real `get_daily_operations` + `get_system_health` tool results preserve all six slots (16:30–20:00) through compaction and that no list is silently shortened. Acceptance re-run on clean deploy of final commit; Q5/Q9/Q10 verified. |
+| C P2-1 status reason popovers overflowed viewport at right-edge badges (1440/390) | P2 | `StatusBadge` popover is `position: fixed` with viewport-clamped left/top (measured after render; flips above if bottom overflow), outside click + Escape close; Vitest test asserts clamped position; capture script opens every clickable badge and asserts popover inside viewport and zero horizontal overflow. |
+| C P2-2 DEMO Operations overview rendered `[object Object]` for health sections | P2 | Frontend normalizes object-shaped section states (`v.state`) and DEMO `operations_overview` returns string states like the real API; Vitest page test asserts no `[object Object]`; capture asserts no `[object Object]` on DEMO overview and real operations. |
+| C P2-3 Q10 typo "parserity" | P2 | Model output recorded verbatim (not edited); re-run on clean final deploy. |
+
 Additional reviews/fixes may follow; final independent PASS is still required.
 
 ## Residual risks / known issues

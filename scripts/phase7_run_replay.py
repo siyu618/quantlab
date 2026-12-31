@@ -12,7 +12,11 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from quantlab.config import Settings  # noqa: E402
-from quantlab.paper.replay import compare_replay_with_engine, resume_replay, run_replay  # noqa: E402
+from quantlab.paper.replay import (  # noqa: E402
+    compare_replay_with_engine,
+    resume_replay,
+    run_replay,
+)
 from quantlab.storage.store import DataStore  # noqa: E402
 
 

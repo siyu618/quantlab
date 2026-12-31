@@ -1412,3 +1412,305 @@ def test_ai_acceptance_ticker_redaction_preserves_decimals_and_timestamps() -> N
     assert "f859ce342bac92d70f2919ba1cce883393bec29b" in out
     assert "tc_ac883393cae74a" in out
     assert "600519" not in out and "932000" not in out
+
+
+def test_readonly_scheduler_and_health_never_create_or_write_paper_db(tmp_path: Path) -> None:
+    """Read paths must not construct a writable PaperStore (no paper.sqlite / WAL / schema writes)."""
+    import hashlib
+    import stat
+
+    from quantlab.operations.health import collect_health, health_scheduler
+    from quantlab.paper import scheduler as sched_mod
+    from quantlab.paper.protocol import PaperStore, default_paper_store_path
+
+    art = tmp_path / "arts_fresh"
+    art.mkdir()
+    st = _store(art, tmp_path / "data_fresh")
+    # fresh artifacts: scheduler status/gate and health sections create nothing (no paper.sqlite)
+    gate = sched_mod.scheduler_should_run(st, now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
+    assert gate["action"] in ("RUN_NEW", "SKIP_ALREADY_COMPLETED", "SKIP_NOT_TRADING_DAY")
+    st_res = sched_mod.scheduler_status(st)
+    assert st_res["schema"] == "quantlab.paper_scheduler_status.v1"
+    health_scheduler(st, None, now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
+    collect_health(st, "scheduler", now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
+    assert not default_paper_store_path(st).exists()
+    assert not (art / "paper").exists()
+    assert [p for p in art.rglob("*")] == []
+    # read-only artifacts dir (chmod 555) must not raise PermissionError from scheduler status
+    art_ro = tmp_path / "arts_ro"
+    art_ro.mkdir()
+    art_ro.chmod(stat.S_IRUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
+    try:
+        st_ro = _store(art_ro, tmp_path / "data_ro")
+        res_ro = sched_mod.scheduler_status(st_ro)
+        assert res_ro["gate"]["action"] in ("RUN_NEW", "SKIP_ALREADY_COMPLETED", "SKIP_NOT_TRADING_DAY")
+        assert not (art_ro / "paper").exists()
+    finally:
+        art_ro.chmod(0o755)
+    # existing db: read path leaves db bytes + WAL/SHM mtimes untouched
+    art2 = tmp_path / "arts_existing"
+    st2 = _store(art2, tmp_path / "data_existing")
+    ps = PaperStore(default_paper_store_path(st2))
+    with ps.transaction() as con:
+        con.execute("INSERT OR IGNORE INTO accounts (account_id, strategy_id, strategy_version, initial_capital, created_at, updated_at) VALUES ('A1','s','1.0','1000000','2026-12-31T00:00:00Z','2026-12-31T00:00:00Z')")
+    db = default_paper_store_path(st2)
+    sides = [Path(str(db) + s) for s in ("-wal", "-shm")]
+    before = {"bytes": db.read_bytes(), "sha": hashlib.sha256(db.read_bytes()).hexdigest(), "mt": db.stat().st_mtime_ns,
+              "sides": {str(s): (s.stat().st_size, s.stat().st_mtime_ns) if s.exists() else None for s in sides}}
+    g2 = sched_mod.scheduler_should_run(st2, now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
+    assert g2["action"] in ("RUN_NEW", "SKIP_ALREADY_COMPLETED", "SKIP_NOT_TRADING_DAY", "RESUME_EXISTING_RUN")
+    sched_mod.scheduler_status(st2)
+    health_scheduler(st2, None, now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
+    collect_health(st2, "scheduler", now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
+    assert db.read_bytes() == before["bytes"] and hashlib.sha256(db.read_bytes()).hexdigest() == before["sha"]
+    assert db.stat().st_mtime_ns == before["mt"]
+    after_sides = {str(s): (s.stat().st_size, s.stat().st_mtime_ns) if s.exists() else None for s in sides}
+    assert after_sides == before["sides"]
+
+
+def test_web_health_and_operations_do_not_create_missing_paper_db(tmp_path: Path) -> None:
+    from tests.phase8_helpers import client_for, make_workspace
+
+    cfg = make_workspace(tmp_path)
+    arts = Path(cfg.settings.artifacts_dir)
+    db = arts / "paper" / "paper.sqlite"
+    for suffix in ("", "-wal", "-shm"):
+        p = Path(str(db) + suffix)
+        if p.exists():
+            p.unlink()
+    before = {p.relative_to(arts).as_posix() for p in arts.rglob("*")}
+    client = client_for(cfg)
+    for url in ("/api/v1/health", "/api/v1/operations/overview", "/api/v1/ops/daily", "/api/v1/ops/overview"):
+        r = client.get(url)
+        assert r.status_code == 200, (url, r.status_code)
+    after = {p.relative_to(arts).as_posix() for p in arts.rglob("*")}
+    assert after == before, sorted(after - before)
+    assert not db.exists() and not Path(str(db) + "-wal").exists() and not Path(str(db) + "-shm").exists()
+
+
+def test_rollback_target_recognizes_preserved_snapshot_for_running_unmanaged_service(tmp_path: Path, monkeypatch) -> None:
+    repo, st, frontend = _deploy_fixture(tmp_path)
+    c1 = _git(repo, "rev-parse", "HEAD")
+    port = dep_mod.choose_free_port()
+    fake_owner = {"port": port, "listening": True, "is_quantlab": True, "foreign_process": False, "quantlab_processes": [{"pid": 999999, "command": "/venv/bin/python /venv/bin/quantlab --data-dir d --artifacts-dir a web --port " + str(port)}]}
+    monkeypatch.setattr(dep_mod, "port_owner", lambda p: fake_owner)
+    # before snapshot: blocked
+    plan0 = dep_mod.deploy(st, repo_root=repo, port=port, dry_run=True)
+    assert plan0["status"] == "DRY_RUN_BLOCKED" and plan0["rollback_target"]["available"] is False
+    # snapshot-previous creates a preserved release for the unmanaged running service
+    snap = dep_mod.snapshot_previous_release(st, commit=c1, repo_root=repo, frontend_dist=frontend, dry_run=False)
+    assert snap["status"] == "CREATED"
+    rid = snap["release_id"]
+    # old fixture frontend has no build-info.json; snapshot must not stamp one into the copied bundle
+    assert not (dep_mod.release_dir(st, rid) / "web_dist" / "build-info.json").exists()
+    meta = json.loads((dep_mod.release_dir(st, rid) / "release.json").read_text())
+    assert meta["build_id"] is None and meta["frontend_matches_commit"] is False and meta.get("warning")
+    state = dep_mod.load_state(st)
+    assert state["previous_release_id"] == rid
+    rb = dep_mod.rollback_target_info(st, state, fake_owner, port)
+    assert rb["available"] is True and rb["release_id"] == rid and rb["source"] == "preserved_previous_release"
+    plan1 = dep_mod.deploy(st, repo_root=repo, port=port, dry_run=True)
+    assert plan1["status"] == "DRY_RUN_OK" and plan1["rollback_target"]["available"] is True
+    # command line with standard <release>/web_dist layout is recognized
+    wd = dep_mod.release_dir(st, rid) / "web_dist"
+    assert dep_mod._extract_release_from_cmd(f"python -m quantlab web --port {port} --frontend-dir {wd}") == rid
+    assert dep_mod._extract_release_from_cmd(f"python -m quantlab web --port {port} --frontend-dir={wd}") == rid
+
+
+def test_snapshot_previous_build_info_preserved_when_present(tmp_path: Path) -> None:
+    repo, st, frontend = _deploy_fixture(tmp_path)
+    c1 = _git(repo, "rev-parse", "HEAD")
+    info = {"schema": "quantlab.build_info.v1", "commit": "oldcommit0000", "build_id": "old-build", "build_timestamp": "2026-12-30T00:00:00Z"}
+    (frontend / "build-info.json").write_text(json.dumps(info))
+    snap = dep_mod.snapshot_previous_release(st, commit=c1, repo_root=repo, frontend_dist=frontend, dry_run=False)
+    assert snap["status"] == "CREATED"
+    copied = dep_mod.release_dir(st, snap["release_id"]) / "web_dist" / "build-info.json"
+    assert copied.exists()
+    assert json.loads(copied.read_text())["commit"] == "oldcommit0000"  # original bundle metadata preserved, not fabricated
+    assert snap["release"]["frontend_build_commit"] == "oldcommit0000"
+
+
+def test_unmanaged_snapshot_rollback_restores_previous_when_new_release_fails_to_start(tmp_path: Path, monkeypatch) -> None:
+    repo, st, frontend = _deploy_fixture(tmp_path)
+    c1 = _git(repo, "rev-parse", "HEAD")
+    port = dep_mod.choose_free_port()
+    fake_owner = {"port": port, "listening": True, "is_quantlab": True, "foreign_process": False, "quantlab_processes": [{"pid": 999999, "command": "/venv/bin/python /venv/bin/quantlab --data-dir d --artifacts-dir a web --port " + str(port)}]}
+    monkeypatch.setattr(dep_mod, "port_owner", lambda p: fake_owner)
+    snap = dep_mod.snapshot_previous_release(st, commit=c1, repo_root=repo, frontend_dist=frontend, dry_run=False)
+    rid = snap["release_id"]
+    # new commit to deploy
+    (repo / "src" / "quantlab" / "__init__.py").write_text("__version__='0.1.1'\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "c2")
+    calls: list[dict] = []
+
+    def fake_start(store, release, *, port, smoke=True, candidate=False, **kw):
+        calls.append({"release_id": release["release_id"], "port": port, "candidate": candidate})
+        if candidate:
+            return {"healthy": True, "pid": 6000, "smoke": {"ok": True}, "release_id": release["release_id"], "port": port}
+        if release["release_id"] == rid:
+            return {"healthy": True, "pid": 6001, "smoke": {"ok": True}, "release_id": release["release_id"], "port": port}
+        return {"healthy": False, "pid": 6002, "error": "target start failed", "release_id": release["release_id"], "port": port}
+
+    monkeypatch.setattr(dep_mod, "start_release_service", fake_start)
+    monkeypatch.setattr(dep_mod, "stop_process", lambda *a, **k: {"ok": True, "status": "STOPPED_GRACEFULLY"})
+    monkeypatch.setattr(dep_mod, "stop_service_on_port", lambda *a, **k: {"ok": True, "status": "STOPPED", "stopped": []})
+    res = dep_mod.deploy(st, repo_root=repo, port=port, dry_run=False, skip_frontend_build=True)
+    assert res["status"] == "FAILED_ROLLED_BACK", res.get("status")
+    assert res["deployment_result"] == "ROLLED_BACK" and res["rollback"]["ok"] is True
+    assert res["rollback"]["release_id"] == rid
+    assert any(c["release_id"] == rid and c["port"] == port and not c["candidate"] for c in calls)
+    state = dep_mod.load_state(st)
+    assert state["current"]["release_id"] == rid
+
+
+def test_release_fingerprint_includes_configs(tmp_path: Path) -> None:
+    repo, st, frontend = _deploy_fixture(tmp_path)
+    c1 = _git(repo, "rev-parse", "HEAD")
+    r1 = dep_mod.create_release(st, repo_root=repo, commit=c1, branch="master", dirty=False, frontend_dist=frontend)
+    fp1 = dep_mod.source_fingerprint(repo)
+    cfg = repo / "configs" / "paper" / "scheduler.yaml"
+    cfg.write_text("label: changed\ntimes: ['16:45']\n")
+    fp2 = dep_mod.source_fingerprint(repo)
+    assert fp2 != fp1
+    r2 = dep_mod.create_release(st, repo_root=repo, commit=c1, branch="master", dirty=True, frontend_dist=frontend)
+    assert r2["release_id"] != r1["release_id"] and not r2.get("reused")
+    assert "16:45" in (dep_mod.release_dir(st, r2["release_id"]) / "configs" / "paper" / "scheduler.yaml").read_text()
+
+
+def test_repeated_record_run_manifest_update_is_idempotent(tmp_path: Path) -> None:
+    st = _store(tmp_path / "artifacts")
+    kw = dict(run_id="r_dup", run_type="DAILY_RUN", trigger="t", status="COMPLETED_WITH_WARNINGS", end_time="2026-12-31T02:00:00Z", warnings=["w"], error_reason=None, output_artifacts=["automation_summary.json"], input_snapshot={"mode": "FORWARD_PAPER"})
+    m1 = record_run_manifest(st, update=True, **kw)
+    assert m1["status"] == "COMPLETED_WITH_WARNINGS" and not m1.get("updates")
+    m2 = record_run_manifest(st, update=True, **kw)
+    assert len(m2.get("updates") or []) == 0 and m2.get("manifest_reused") is True
+    m3 = record_run_manifest(st, update=True, **{**kw, "status": "FAILED", "error_reason": "boom"})
+    assert len(m3["updates"]) == 1 and m3["status"] == "FAILED"
+    m4 = record_run_manifest(st, update=True, **{**kw, "status": "FAILED", "error_reason": "boom"})
+    assert len(m4["updates"]) == 1
+    # waiting -> completed still records exactly one revision (not duplicate on repeat)
+    w = dict(kw, run_id="r_wait", status="WAITING_FOR_DATA", warnings=[], end_time=None)
+    record_run_manifest(st, update=True, **w)
+    record_run_manifest(st, update=True, **w)
+    c = record_run_manifest(st, update=True, **{**w, "status": "COMPLETED_WITH_WARNINGS", "end_time": "2026-12-31T03:00:00Z"})
+    assert len(c["updates"]) == 1
+
+
+def test_model_tool_compaction_preserves_all_scheduler_slots_and_marks_truncation() -> None:
+    from quantlab.assistant.service import MAX_TOOL_RESULT_CHARS, _compact_result_for_model
+
+    slots = ["16:30", "17:00", "17:30", "18:00", "19:00", "20:00"]
+    # large daily-operations-like payload: list shrinking path
+    payload = {
+        "tool": "get_daily_operations", "tool_call_id": "tc_1", "ok": True, "summary": "daily ops",
+        "data_mode": "FORWARD_PAPER", "data_version": "dv_x", "as_of": "2026-12-31", "citations": [],
+        "data": {
+            "scheduler_times_cst": slots, "next_retry_times_cst": slots,
+            "timezone_conversion": {"source_times": slots, "local_times": slots},
+            "big_items": [{"i": i, "note": "x" * 120} for i in range(300)],
+        },
+    }
+    txt = _compact_result_for_model(payload)
+    assert len(txt) <= MAX_TOOL_RESULT_CHARS
+    obj = json.loads(txt)
+    assert obj["data"]["scheduler_times_cst"] == slots
+    assert obj["data"]["next_retry_times_cst"] == slots
+    assert obj["data"]["timezone_conversion"]["source_times"] == slots
+    assert obj["data"]["timezone_conversion"]["local_times"] == slots
+    big = obj["data"]["big_items"]
+    assert len(big) < 300 and isinstance(big[-1], str) and "more items truncated" in big[-1]
+    assert len(big) == 41  # bounded pre-step keeps 40 + inline truncation sentinel
+
+    # huge health-like payload: structured fallback (never a cut preview of list-shrunk data)
+    health_payload = {
+        "tool": "get_system_health", "tool_call_id": "tc_2", "ok": True, "summary": "health",
+        "data_mode": "FORWARD_PAPER", "data_version": "dv_x", "as_of": "2026-12-31", "citations": [{"type": "x"}],
+        "data": {
+            "scheduler_times_cst": slots,
+            "sections": {
+                "scheduler": {"state": "WAITING", "summary": {"timezone_conversion": {"source_times": slots, "local_times": slots}}},
+                **{f"section_{i}": {"state": "HEALTHY", "items": [{"k": "v" * 300, "j": i, "n": k} for k in range(6)], "detail": "d" * 600} for i in range(40)},
+            },
+        },
+    }
+    txt2 = _compact_result_for_model(health_payload)
+    assert len(txt2) <= MAX_TOOL_RESULT_CHARS
+    obj2 = json.loads(txt2)
+    assert obj2["truncated"] is True and "preview" not in obj2
+    prot = obj2["protected_lists"]
+    assert prot["data.scheduler_times_cst"] == slots
+    assert prot["data.sections.scheduler.summary.timezone_conversion.source_times"] == slots
+    assert prot["data.sections.scheduler.summary.timezone_conversion.local_times"] == slots
+    # no raw silently-shortened lists remain in scalar projection
+    ds = obj2["data_scalars"]
+    if "data" in ds:
+        assert isinstance(ds["data"]["sections"]["section_0"]["items"], str)
+        assert "items omitted" in ds["data"]["sections"]["section_0"]["items"]
+    else:
+        assert "data" in (obj2.get("_omitted_sections") or [])
+
+
+def test_compact_real_tool_results_include_all_six_scheduler_slots(tmp_path: Path) -> None:
+    from quantlab.assistant.service import _compact_result_for_model
+    from tests.phase8_helpers import client_for, make_workspace
+
+    slots = ["16:30", "17:00", "17:30", "18:00", "19:00", "20:00"]
+    cfg = make_workspace(tmp_path)
+    _make_daily_db(cfg.settings.artifacts_dir / "paper" / "daily_observation" / "daily.sqlite")
+    # workspace fixture writes a 1-slot synthetic scheduler report; use the real six-slot config
+    (cfg.settings.artifacts_dir / "paper" / "reports" / "scheduler_status.json").write_text(json.dumps({
+        "config": {"label": "com.quantlab.paper.daily", "timezone": "Asia/Shanghai", "times": slots, "max_retries_per_day": 6, "mode": "forward"},
+        "launchd_plist_installed": False,
+        "lock": {"exists": False, "locked": False},
+        "next_retry_times_cst": slots,
+    }), encoding="utf-8")
+    c = client_for(cfg)
+    try:
+        svc = c.app.state.assistant
+        svc.ensure_initialized()
+        wctx = svc.wctx("FORWARD_PAPER")
+        for tool in ("get_daily_operations", "get_system_health"):
+            rr = svc.tools.execute(tool, {}, svc=svc, wctx=wctx, session_id="slots")
+            assert rr["ok"] is True, (tool, rr)
+            res_for_model = {
+                "tool": tool, "tool_call_id": "tc_x", "ok": rr.get("ok"), "summary": rr.get("summary"),
+                "data_mode": rr.get("data_mode"), "data_version": rr.get("data_version"),
+                "as_of": rr.get("as_of"), "citations": rr.get("citations"), "data": rr.get("data"),
+            }
+            txt = _compact_result_for_model(res_for_model)
+            obj = json.loads(txt)
+            text = json.dumps(obj, ensure_ascii=False)
+            # all six scheduler slots survive compaction for both known field names
+            assert all(s in text for s in slots), (tool, txt[:500])
+            # helper walk: any occurrence of scheduler_times_cst / source_times lists must be complete
+            def slot_lists(o: Any) -> list[tuple[str, Any]]:
+                out_found: list[tuple[str, Any]] = []
+
+                def walk(x: Any) -> None:
+                    if isinstance(x, dict):
+                        for k, v in x.items():
+                            if k in ("scheduler_times_cst", "source_times") and isinstance(v, list):
+                                out_found.append((k, v))
+                            walk(v)
+                    elif isinstance(x, list):
+                        for v in x:
+                            walk(v)
+
+                walk(o)
+                for pk, pv in (o.get("protected_lists") or {}).items() if isinstance(o, dict) else []:
+                    leaf = str(pk).split(".")[-1]
+                    if leaf in ("scheduler_times_cst", "source_times"):
+                        out_found.append((leaf, pv))
+                return out_found
+
+            found = slot_lists(obj)
+            assert found, tool
+            for k, v in found:
+                if k == "scheduler_times_cst":
+                    assert v == slots, (tool, k, v)
+                else:
+                    # source_times only occurs for the six-slot scheduler config
+                    assert v == slots or v == [], (tool, k, v)
+    finally:
+        c.close()

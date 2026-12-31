@@ -49,8 +49,19 @@ def paper_root(store: Any) -> Path:
     return root
 
 
+def default_paper_store_path(store: Any) -> Path:
+    """Pure path to the paper database — never creates directories."""
+    return Path(store.settings.artifacts_dir) / "paper" / "paper.sqlite"
+
+
 def default_paper_store(store: Any) -> PaperStore:
+    """Writable paper store for write paths (creates db/schema if missing)."""
     return PaperStore(paper_root(store) / "paper.sqlite")
+
+
+def read_only_paper_store(store: Any) -> PaperStore:
+    """Read-only paper store (never creates directories, WAL/schema, or the db file)."""
+    return PaperStore(default_paper_store_path(store), read_only=True)
 
 
 def protocol_definition(

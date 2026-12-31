@@ -403,10 +403,10 @@ def _combine_state(states: list[str]) -> str:
 
 def collect_health(store: Any, section: str = "all", *, paper_store: Any = None, now: dt.datetime | None = None, deep_reconcile: bool = False) -> dict[str, Any]:
     """Collect health snapshot for all or one section."""
-    from quantlab.paper.protocol import default_paper_store
+    from quantlab.paper.protocol import read_only_paper_store
 
     now_cst = (now or cst_now()).astimezone(CST)
-    ps = paper_store or default_paper_store(store)
+    ps = paper_store or read_only_paper_store(store)
     sections: dict[str, Any] = {}
     if section in ("all", "data"):
         sections["data"] = health_data(store, now=now_cst)

@@ -63,9 +63,12 @@ function OverviewTab({ onGo }: { onGo: (tab: string) => void }) {
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
         <Panel title={<><Activity size={14} /> {t('operations.health')}</>} actions={<StatusBadge status={health.overall_state} reason={health.run_state?.blocked_reason || health.run_state?.error_summary || undefined} />}>
           <div className="space-y-1.5">
-            {Object.entries(health.sections || {}).map(([k, v]) => (
-              <div key={k} className="flex justify-between items-center text-[12px]"><span className="text-muted">{HEALTH_SECTION_KEYS[k] ? t(HEALTH_SECTION_KEYS[k]) : localizeKnown(k, lang)}</span><StatusBadge status={String(v)} /></div>
-            ))}
+            {Object.entries(health.sections || {}).map(([k, v]) => {
+              const sectionState = typeof v === 'string' ? v : (v && typeof v === 'object' ? String((v as any).state ?? 'UNKNOWN') : 'UNKNOWN');
+              return (
+                <div key={k} className="flex justify-between items-center text-[12px]"><span className="text-muted">{HEALTH_SECTION_KEYS[k] ? t(HEALTH_SECTION_KEYS[k]) : localizeKnown(k, lang)}</span><StatusBadge status={sectionState} /></div>
+              );
+            })}
           </div>
           <div className="mt-2 text-[11px] text-muted mono">{health.code_version?.code_version || DASH}</div>
           <Button size="sm" variant="ghost" className="mt-1.5 -ml-1" onClick={() => onGo('health')}>{t('common.details')} <ArrowRight size={12} /></Button>

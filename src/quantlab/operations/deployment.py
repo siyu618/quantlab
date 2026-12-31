@@ -492,7 +492,12 @@ def _tree_fingerprint(root: Path | str, *, exclude_names: set[str] | None = None
 
 
 def source_fingerprint(repo_root: Path | str) -> str:
-    return _tree_fingerprint(Path(repo_root) / "src")
+    """Deterministic fingerprint of source + configs (both are copied into a release)."""
+    base = Path(repo_root)
+    src_fp = _tree_fingerprint(base / "src")
+    cfg_dir = base / "configs"
+    cfg_fp = _tree_fingerprint(cfg_dir) if cfg_dir.exists() else "missing"
+    return hashlib.sha256(f"src:{src_fp};configs:{cfg_fp}".encode()).hexdigest()
 
 
 def frontend_fingerprint(frontend_dist: Path | str) -> str:
@@ -513,11 +518,14 @@ def create_release(
     build_id: str | None = None,
     python_version: str | None = None,
     release_id: str | None = None,
+    record_build_info: bool = True,
 ) -> dict[str, Any]:
     """Create an immutable release snapshot (source + configs + built frontend).
 
-    The release id is deterministic from commit + source content + frontend bundle content, so
-    deploying identical code/bundle twice reuses the same snapshot (no duplicate releases).
+    The release id is deterministic from commit + source/configs content + frontend bundle
+    content, so deploying identical code/bundle twice reuses the same snapshot (no duplicate
+    releases). ``record_build_info=False`` preserves the copied bundle's build-info as-is
+    (used by snapshot-previous: never stamp metadata into an older bundle that had none).
     """
     ts = build_timestamp or iso_ts()
     src_src = Path(repo_root) / "src"
@@ -544,11 +552,14 @@ def create_release(
     if cfg_src.exists():
         _copy_tree(cfg_src, root / "configs")
     _copy_tree(fe, root / "web_dist")
-    # record build metadata in the release frontend bundle
-    fe_info = write_build_metadata(
-        commit=commit, branch=branch, dirty=dirty, build_timestamp=ts, build_id=build_id,
-        frontend_dir=root / "web_dist",
-    )
+    # record build metadata in the release frontend bundle (skipped for prior snapshots)
+    if record_build_info:
+        fe_info = write_build_metadata(
+            commit=commit, branch=branch, dirty=dirty, build_timestamp=ts, build_id=build_id,
+            frontend_dir=root / "web_dist",
+        )
+    else:
+        fe_info = frontend_build_info(root / "web_dist")
     meta = {
         "schema": RELEASE_SCHEMA,
         "release_id": rid,
@@ -768,11 +779,13 @@ def _extract_release_from_cmd(cmd: str) -> str | None:
             fe = t.split("=", 1)[1]
         if fe:
             p = Path(fe)
-            cand = p.parent
-            if cand.name == "web_dist" and (cand / "release.json").exists():
+            cand = p.parent if p.name == "web_dist" else p
+            if (cand / "release.json").exists():
                 return cand.name
-            if (p / "release.json").exists():
-                return p.name
+            # tolerate a frontend dir nested inside the release (e.g. <release>/dist)
+            for anc in list(p.parents)[:3]:
+                if (anc / "release.json").exists():
+                    return anc.name
     return None
 
 
@@ -798,6 +811,13 @@ def rollback_target_info(store: Any, state: dict[str, Any], service: dict[str, A
             rid = (((rt.get("runtime") or {}).get("loaded_process") or {}).get("deploy_id"))
             if rid and rid in by_id:
                 return {"available": True, "release_id": rid, "release": by_id[rid], "source": "running_deploy_id"}
+        # 4) preserved previous release (e.g. snapshot-previous for an unmanaged running service)
+        prev_id = state.get("previous_release_id")
+        if prev_id in by_id:
+            return {"available": True, "release_id": prev_id, "release": by_id[prev_id], "source": "preserved_previous_release"}
+        for r in releases:
+            if r.get("usable", True) and r.get("prior_snapshot"):
+                return {"available": True, "release_id": r.get("release_id"), "release": r, "source": "preserved_prior_snapshot"}
         return {"available": False, "release_id": None, "release": None, "source": None, "reason": "running service is not managed by ops and has no preserved release snapshot"}
     # nothing running: report any preserved previous/current release (rollback target informational)
     for key in (state.get("previous_release_id"), cur.get("release_id")):
@@ -873,8 +893,8 @@ def snapshot_previous_release(
         ts = iso_ts()
         meta = create_release(
             store, repo_root=tmpdir, commit=str(commit), branch=branch or gi.get("branch"), dirty=False,
-            frontend_dist=fe, build_timestamp=ts, build_id=f"{str(commit)[:12]}-previous-snapshot", release_id=rid,
-            python_version=sys.version.split()[0],
+            frontend_dist=fe, build_timestamp=ts, build_id=None, release_id=rid,
+            python_version=sys.version.split()[0], record_build_info=False,
         )
         meta["source_repo"] = str(repo)
         meta["prior_snapshot"] = True

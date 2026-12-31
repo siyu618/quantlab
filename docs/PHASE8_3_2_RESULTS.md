@@ -56,7 +56,12 @@ Isolated verification (temp artifacts copy, production `data/` read-only):
   pure; directories are created only in real write functions. Unit tests assert
   `ops doctor/status/verify/deploy --dry-run/rollback --dry-run/restart
   --dry-run`, manifest/backup/scheduler read APIs and all Web ops GETs create no
-  files/directories.
+  files/directories. `scheduler_should_run`/`scheduler_status`/health read paths
+  open `PaperStore(read_only=True)` only when the db exists and never construct
+  a writable store; tests assert `ops scheduler status`/health/Web `/health`,
+  `/operations/overview` create no `paper/paper.sqlite` (fresh or read-only
+  artifacts dir, no PermissionError) and leave existing db bytes and WAL/SHM
+  sidecars untouched.
 * `ops deploy --dry-run`: `DRY_RUN_OK` on clean fixture; blocked on uncommitted
   changes unless explicit `--allow-dirty`; blocked by held deploy lock; blocked
   by active `RUNNING` job; foreign port blocked. Active jobs/daily lock are
@@ -64,8 +69,9 @@ Isolated verification (temp artifacts copy, production `data/` read-only):
   `DRY_RUN_BLOCKED`, apply `BLOCKED_ACTIVE_JOBS`; no service stopped) and
   `restart` dry-run.
 * **Release identity/idempotency**: `release_id = rel_<commit12>_<srcfp8>_<fefp8>`
-  (content fingerprints). Re-deploying identical code/bundle reuses the snapshot
-  and, when it is already the healthy current service, returns `DEPLOYED` /
+  (content fingerprints; source fingerprint hashes `src/` **and** `configs/`).
+  Re-deploying identical code/bundle reuses the snapshot and, when it is
+  already the healthy current service, returns `DEPLOYED` /
   `UNCHANGED_ALREADY_DEPLOYED` with `idempotent_noop=true` (no restart).
 * **Process detection** recognises `python -m quantlab … web` and the console
   script form `python /venv/bin/quantlab … web` from `uv run quantlab web`;
@@ -78,8 +84,12 @@ Isolated verification (temp artifacts copy, production `data/` read-only):
   `FAILED_NO_ROLLBACK_AVAILABLE`, never “rolled back”). New
   `ops snapshot-previous --commit <rev> [--frontend-dist PATH] --apply` uses
   `git archive` (no checkout/reset) to create a preserved previous release and
-  sets `previous_release_id` for a real rollback target before the first 8787
-  deploy.
+  sets `previous_release_id`; `rollback_target_info` recognizes that preserved
+  snapshot while an unmanaged service is running (also `prior_snapshot`
+  releases and `<release>/web_dist` command lines), so preflight shows
+  `rollback_target.available=true` and a failed first start restores the
+  snapshot. The snapshot preserves the copied frontend bundle's metadata as-is
+  (no fabricated `build-info.json` for older bundles that had none).
 * Real isolated deploy on `127.0.0.1:8790`: `DEPLOYED`, candidate smoke passed;
   second deploy stopped previous PID gracefully and preserved
   `previous_release_id`; `ops rollback --apply` → `ROLLED_BACK` /
@@ -258,7 +268,8 @@ Runtime Export: v1 `latest.json` keeps its 26-item contract; versioned
 summary (including live missed-schedule counts), derived benchmark restatement
 fields and run manifests headline; `verify_runtime_export` passes with 0 banned
 hits (no paths/SQLite/tickers/holdings/secrets). `docs/runtime` was refreshed
-at commit `dea5850` (`CONSISTENT` then; branch HEAD `34bf3f4` is docs-only), and
+at clean commit `1c7419751d05` (`CONSISTENT`; docs commit `7a80804` follows with
+identical code), and
 same-day `daily/2026-12-31.*` is refreshed in place while older days
 (`2026-12-30`, screenshots) remain untouched — documented design choice
 (current-day snapshot, not append-only per day). A further refresh is expected
@@ -341,8 +352,8 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
 
 ## 11. Tests & regression evidence
 
-* Backend: `ruff check .` clean; `pytest` **669 collected → 667 passed, 2 skipped**
-  in 253.47 s (baseline 630 passed / 2 skipped + 37 new tests in
+* Backend: `ruff check .` clean; `pytest` **678 collected → 676 passed, 2 skipped**
+  in 237.78 s (baseline 630 passed / 2 skipped + 46 tests in
   `tests/unit/test_phase8_3_2_runtime_ops.py`). New tests cover eager startup
   capture/real Git HEAD moved after start, dirty-at-start, process/frontend
   version mismatch, deploy dry-run/lock/active-job refusal/failure rollback/
@@ -356,17 +367,22 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
   forward separation + settings-only missed cadence, historical placeholder
   restatement, job manifest types/cancel/interrupt, runtime export
   sanitization/v2 summary, Web ops endpoints/CLI, cold benchmark-check smoke
-  timeout, and (C fixes) ticker redaction preserving decimals/SHAs/timestamps.
+  timeout, (C fixes) ticker redaction preserving decimals/SHAs/timestamps, and
+  (round-2) read-only PaperStore for scheduler/health, preserved-snapshot
+  rollback target + unmanaged restore, configs fingerprint, manifest dedupe,
+  snapshot build-info preservation, and model-result compaction preserving all
+  six scheduler slots with explicit truncation sentinels.
   Clean isolated deploy at final code commit `1c7419751d05`
   (`rel_1c7419751d05_f67be97a_3b1848e9`) returned `DEPLOYED`, `CONSISTENT`
   (process-start/source/frontend all `1c74197…`), verify `ok=true`, database
   bytes unchanged, rollback target available; earlier review-fix deploys
   (`d578178`, `a3bf75e`, `9126ee8`) also verified idempotent no-op.
 * Frontend: `npm run typecheck` clean, `npm run lint` 0 errors (pre-existing
-  warnings only), `npm test` **57 passed** (12 files; 50 baseline + 7 new/updated
-  ops/status tests), `npm run build` succeeds (production bundle +
-  `build-info.json` at `1c7419751d05`), Playwright E2E **28 passed** (40.2 s),
-  visual QA capture **31 unique screenshots / 46 checks / 0 failed**.
+  warnings only), `npm test` **59 passed** (13 files; 50 baseline + 9 new/updated
+  ops/status/popover/demo tests), `npm run build` succeeds (production bundle
+  at the final review commit), Playwright E2E **28 passed**, visual QA capture
+  refreshed on the clean final commit (31 unique screenshots, zero overflow,
+  popover-in-viewport and no-`[object Object]` checks).
 
 ## 12. Evidence separation, protection & unresolved risks
 
@@ -418,7 +434,7 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
    `docs/PHASE8_3_2_REVIEW.md`.
 2. Merge to `main`; ensure clean tree; `cd web && npm ci`.
 3. Production deploy (first ops deploy has no preserved release yet):
-   `uv run quantlab ops snapshot-previous --commit 9001082 --frontend-dist /Users/zhiyutian/quantlab/web/dist --apply --json`
+   `uv run quantlab ops snapshot-previous --commit 9001082 --frontend-dist "$HOME/quantlab/web/dist" --apply --json`
    (creates preserved `rel_previous_9001082` from git archive + old built
    frontend; no checkout/reset), then `uv run quantlab ops doctor --json`
    (run from repo root or pass `--data-dir/--artifacts-dir`),

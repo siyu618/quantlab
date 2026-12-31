@@ -376,8 +376,6 @@ def next_trigger_after(now_cst: dt.datetime, times: list[str]) -> dt.date | None
 
 def scheduler_should_run(store: Any, *, now: dt.datetime | None = None, paper_store: Any | None = None) -> dict[str, Any]:
     """Gate used by triggers: trading day + market-close + lock + safe skip after same-day success."""
-    from quantlab.paper.protocol import default_paper_store
-
     cfg = load_scheduler_config(store)
     now_cst = (now.astimezone(SHANGHAI_TZ) if now is not None and now.tzinfo else (now.replace(tzinfo=dt.UTC).astimezone(SHANGHAI_TZ) if isinstance(now, dt.datetime) else dt.datetime.now(dt.UTC).astimezone(SHANGHAI_TZ)))
     day = now_cst.date()
@@ -395,10 +393,18 @@ def scheduler_should_run(store: Any, *, now: dt.datetime | None = None, paper_st
     lk = lock_status(store)
     if lk.get("locked"):
         return {**base, "should_run": False, "action": "SKIP_LOCKED", "reason": "another run holds the single-instance lock", "lock": lk}
-    ps = paper_store if paper_store is not None else default_paper_store(store)
     run_id = f"day_forward_paper_{day.strftime('%Y%m%d')}"
+    run = None
     try:
-        run = ps.fetchone("SELECT run_id, status FROM daily_runs WHERE run_id=?", (run_id,))
+        if paper_store is not None:
+            ps = paper_store
+        else:
+            # Read path: never construct a writable PaperStore. Missing db => no prior run.
+            from quantlab.paper.protocol import default_paper_store_path, read_only_paper_store
+
+            ps = read_only_paper_store(store) if default_paper_store_path(store).exists() else None
+        if ps is not None:
+            run = ps.fetchone("SELECT run_id, status FROM daily_runs WHERE run_id=?", (run_id,))
     except Exception:  # noqa: BLE001
         run = None
     if run is not None:

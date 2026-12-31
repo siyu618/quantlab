@@ -51,6 +51,34 @@ async function shot(page, name, { fullPage = false, wait = 350, locator = null }
   return { overflow, errors };
 }
 
+async function checkPopoversFit(page, label) {
+  const badges = page.getByTestId('status-badge-clickable');
+  const n = Math.min(await badges.count(), 10);
+  let tested = 0;
+  for (let i = 0; i < n; i++) {
+    const trigger = badges.nth(i).locator('[role="button"]').first();
+    if (!(await trigger.count())) continue;
+    await trigger.scrollIntoViewIfNeeded().catch(() => undefined);
+    await trigger.click({ timeout: 2000 }).catch(() => undefined);
+    await page.waitForTimeout(80);
+    const fit = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid="status-reason-popover"]');
+      const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+      if (!el) return { open: false, overflow };
+      const r = el.getBoundingClientRect();
+      return { open: true, left: r.left, right: r.right, top: r.top, bottom: r.bottom, vw: window.innerWidth, vh: window.innerHeight, overflow };
+    });
+    if (fit.open) {
+      tested += 1;
+      check(fit.left >= -1 && fit.right <= fit.vw + 1 && fit.top >= -1 && fit.bottom <= fit.vh + 1 && fit.overflow <= 1,
+        `${label} popover #${i} inside viewport (left=${Math.round(fit.left)} right=${Math.round(fit.right)} vw=${fit.vw} overflow=${fit.overflow})`);
+    }
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(30);
+  }
+  return tested;
+}
+
 async function clippedValues(page, selector) {
   return await page.evaluate((sel) => [...document.querySelectorAll(sel)]
     .filter((el) => el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1)
@@ -126,7 +154,9 @@ async function clippedValues(page, selector) {
   check(rtText.includes('NOT_INSTALLED') || rtText.includes('未安装'), 'real operations shows scheduler NOT_INSTALLED (not configured=installed)');
   check(rtText.includes('RESTATED_DERIVED_BENCHMARK_VIEW'), 'real operations integrity shows derived benchmark view');
   check(!rtText.includes('/Users/'), 'real operations page exposes no absolute local paths');
+  check(!rtText.includes('[object Object]'), 'real operations page has no [object Object] rendering');
   await shot(page, '11-operations-runtime-1440-real.png', { fullPage: true });
+  await checkPopoversFit(page, 'real operations runtime 1440');
 
   await page.goto(`${REAL}/operations?tab=overview`, { waitUntil: 'networkidle' });
   await page.getByText(/运行时版本与一致性|Runtime Version & Consistency/).first().waitFor({ state: 'visible', timeout: 15000 }).catch(() => undefined);
@@ -158,6 +188,7 @@ for (const width of [390, 1280, 1920]) {
   await page.getByText(/运行时版本与一致性|Runtime Version & Consistency/).first().waitFor({ state: 'visible', timeout: 12000 });
   const res2 = await shot(page, `16-operations-runtime-${width}-demo.png`);
   check(res2.overflow <= 1, `operations runtime no horizontal overflow at ${width} (overflowX=${res2.overflow})`);
+  if (width === 390) await checkPopoversFit(page, 'DEMO operations runtime 390');
   await page.goto(`${DEMO}/forward?mode=DEMO`, { waitUntil: 'networkidle' });
   await page.getByText('CONTINUOUS_PAPER_ACCOUNT_FORWARD').first().waitFor({ state: 'visible', timeout: 12000 });
   const res3 = await shot(page, `17-forward-${width}-demo.png`);
@@ -166,8 +197,11 @@ for (const width of [390, 1280, 1920]) {
     // default Operations tab + all remaining Operations tabs must not overflow at 390
     await page.goto(`${DEMO}/operations?mode=DEMO`, { waitUntil: 'networkidle' });
     await page.getByText(/运维中心|Operations/).first().waitFor({ state: 'visible', timeout: 12000 });
+    const ovBody = await page.locator('body').textContent();
+    check(!ovBody.includes('[object Object]'), 'DEMO operations overview renders health sections without [object Object]');
     const resOv = await shot(page, '23-operations-overview-390-demo.png', { fullPage: true });
     check(resOv.overflow <= 1, `operations overview no horizontal overflow at 390 (overflowX=${resOv.overflow})`);
+    await checkPopoversFit(page, 'DEMO operations overview 390');
     for (const tab of ['overview', 'pipeline', 'scheduler', 'logs', 'health', 'backups', 'parity']) {
       await page.goto(`${DEMO}/operations?tab=${tab}&mode=DEMO`, { waitUntil: 'networkidle' });
       await page.waitForTimeout(350);
