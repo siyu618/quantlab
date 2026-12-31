@@ -1,0 +1,84 @@
+import { render, screen, waitFor } from '@testing-library/react';
+import { MemoryRouter, Route, Routes } from 'react-router-dom';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { AppStateProvider } from '../state/AppState';
+import { I18nProvider } from '../i18n';
+
+const mockFetch = vi.fn();
+vi.mock('../api/assistant', () => ({
+  assistantFetch: (...args: any[]) => mockFetch(...args),
+  bootstrapAuth: vi.fn(),
+  downloadText: vi.fn(),
+  openSessionEvents: vi.fn(),
+  resetAssistantAuth: vi.fn(),
+  AssistantApiError: class extends Error {},
+}));
+
+import JobsPage from './JobsPage';
+
+function wrap(entry: string) {
+  return render(
+    <MemoryRouter initialEntries={[entry]}>
+      <AppStateProvider>
+        <I18nProvider>
+          <Routes>
+            <Route path="/jobs" element={<JobsPage />} />
+            <Route path="/jobs/:jobId" element={<JobsPage />} />
+          </Routes>
+        </I18nProvider>
+      </AppStateProvider>
+    </MemoryRouter>,
+  );
+}
+
+const JOB = {
+  job_id: 'job_1', job_type: 'BACKTEST', title: '低波动回测', status: 'WAITING_FOR_USER', progress: 0.5, current_step: 'awaiting_approval',
+  elapsed_s: 12, submitted_at: '2026-12-31T00:00:00Z', completed_at: null, error_code: null, error_message: '等待用户确认', session_id: 'ses_1',
+  retry_count: 0, max_retries: 2, data_version: 'dv_x', synthetic_demo: true, artifacts: [], logs: [], events: [], tool_calls: [], dag: null, plan: {}, params: {},
+};
+
+describe('JobsPage (Job Center)', () => {
+  beforeEach(() => { mockFetch.mockReset(); });
+
+  it('lists jobs and shows prominent waiting-for-user banner', async () => {
+    mockFetch.mockResolvedValueOnce({
+      items: [JOB], total: 1,
+      counts: { WAITING_FOR_USER: 1, SUCCEEDED: 2 },
+      waiting_for_user: [JOB], waiting_for_user_count: 1,
+    });
+    wrap('/jobs');
+    await waitFor(() => expect(screen.getByTestId('jobs-waiting-banner')).toBeInTheDocument());
+    expect(screen.getAllByText(/低波动回测/).length).toBeGreaterThan(0);
+    expect(screen.getByTestId('job-count-WAITING_FOR_USER').textContent).toContain('1');
+    expect(screen.getByTestId('job-count-SUCCEEDED').textContent).toContain('2');
+  });
+
+  it('shows detail with artifacts, logs, timeline and cancel action', async () => {
+    const detail = {
+      ...JOB, status: 'RUNNING', error_message: null,
+      artifacts: [{ artifact_id: 'art_1', kind: 'plan', name: 'plan.json', size_bytes: 10, sha256: 'abcdef123456' }],
+      logs: [{ seq: 1, ts: '2026-12-31T00:00:01Z', level: 'INFO', message: 'job started' }],
+      events: [{ sequence: 1, event_type: 'job_started', timestamp: '2026-12-31T00:00:01Z', payload: { status: 'RUNNING' } }],
+      tool_calls: [{ tool_call_id: 'tc1', tool_name: 'validate_research_spec', status: 'OK', summary: 'valid', duration_ms: 5 }],
+      report_link: '/api/v1/jobs/job_1/artifacts/art_1',
+    };
+    mockFetch.mockResolvedValue({ ok: true, job: detail });
+    wrap('/jobs/job_1');
+    await waitFor(() => expect(screen.getByText(/job started/)).toBeInTheDocument());
+    expect(screen.getByText('plan.json')).toBeInTheDocument();
+    expect(screen.getByText('validate_research_spec')).toBeInTheDocument();
+    expect(screen.getAllByText(/job_started/).length).toBeGreaterThan(0);
+    expect(screen.getByRole('link', { name: /打开报告链接/ })).toHaveAttribute('href', '/api/v1/jobs/job_1/artifacts/art_1');
+    expect(screen.getByRole('button', { name: /取消/ })).toBeInTheDocument();
+  });
+
+  it('renders error state and retries', async () => {
+    mockFetch.mockRejectedValueOnce(new Error('network down'));
+    wrap('/jobs');
+    await waitFor(() => expect(screen.getByText('network down')).toBeInTheDocument());
+    mockFetch.mockResolvedValueOnce({ items: [], total: 0, counts: {}, waiting_for_user: [], waiting_for_user_count: 0 });
+    const { getByRole } = { getByRole: () => screen.getAllByRole('button').find((b) => b.textContent?.includes('重试'))! };
+    getByRole().click();
+    await waitFor(() => expect(screen.getByText('暂无任务')).toBeInTheDocument());
+  });
+});

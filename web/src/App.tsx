@@ -2,6 +2,8 @@ import { Route, Routes } from 'react-router-dom';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { Shell } from './components/Layout';
 import AccountDetailPage from './pages/AccountDetailPage';
+import AssistantWorkspacePage from './pages/AssistantWorkspacePage';
+import JobsPage from './pages/JobsPage';
 import AlphaLibraryPage, { FactorComparePage } from './pages/AlphaLibraryPage';
 import DataCenterPage from './pages/DataCenterPage';
 import ExperimentsPage, { ExperimentComparePage, ExperimentDetailPage } from './pages/ExperimentsPage';
@@ -21,6 +23,9 @@ export default function App() {
     <Routes>
       <Route element={<Shell />}>
         <Route index element={<ErrorBoundary><OverviewPage /></ErrorBoundary>} />
+        <Route path="assistant" element={<ErrorBoundary><AssistantWorkspacePage /></ErrorBoundary>} />
+        <Route path="jobs" element={<ErrorBoundary><JobsPage /></ErrorBoundary>} />
+        <Route path="jobs/:jobId" element={<ErrorBoundary><JobsPage /></ErrorBoundary>} />
         <Route path="paper" element={<ErrorBoundary><PaperPage /></ErrorBoundary>} />
         <Route path="paper/accounts/:accountId" element={<ErrorBoundary><AccountDetailPage /></ErrorBoundary>} />
         <Route path="forward" element={<ErrorBoundary><ForwardPage /></ErrorBoundary>} />

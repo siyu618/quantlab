@@ -216,6 +216,7 @@ class AssistantService:
         if include_messages:
             out["messages"] = self.list_messages(row["session_id"])
             out["pending_plans"] = self.list_plans(session_id=row["session_id"], status="WAITING_FOR_USER")
+            out["plans"] = self.list_plans(session_id=row["session_id"], limit=30)
             out["tool_calls"] = self.store.query(
                 "SELECT tool_call_id, tool_name, summary, permission_level, status, error_code, started_at, completed_at, duration_ms FROM tool_invocations WHERE session_id=? ORDER BY started_at DESC LIMIT 100",
                 (row["session_id"],),
@@ -441,7 +442,6 @@ class AssistantService:
                 raise LookupError("session vanished")
             adapter = self._rt(row)
             info = adapter.discover()
-            self.store.execute("UPDATE sessions SET status='READY', updated_at=? WHERE session_id=?", (now_iso(), session_id))
             if not info.get("available"):
                 reason = str(info.get("reason") or "runtime unavailable")
                 error_code = "RUNTIME_UNAVAILABLE"

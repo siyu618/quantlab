@@ -4,6 +4,7 @@ import { ArrowUpRight, BarChart3, CircleAlert, DatabaseZap, FlaskConical, ListCh
 import { useApiQuery } from '../api/hooks';
 import LazyChart from '../charts/LazyChart';
 import { DataTable, type DataColumn } from '../components/DataTable';
+import { AIBriefing } from '../components/AIBriefing';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Sparkline } from '../components/Sparkline';
 import { Badge, Button, EmptyState, ErrorState, InfoNote, Kpi, LoadingPanel, Panel, Segmented, StatusBadge, ToneValue } from '../components/ui';
@@ -228,6 +229,7 @@ export default function OverviewPage() {
         }
       />
       <div className="space-y-3.5">
+        <AIBriefing data={data} />
         {mode === 'HISTORICAL_REPLAY' && (
           <InfoNote tone="muted">{t('overview.replayRangeHint', { window: replayWindow })}</InfoNote>
         )}
