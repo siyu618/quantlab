@@ -50,7 +50,12 @@ def _ro_connect(path: Path | str, timeout: float = 30.0) -> sqlite3.Connection:
 
 
 def backup_root(store: Any) -> Path:
-    root = Path(store.settings.artifacts_dir) / "backups"
+    """Pure path builder (never creates directories; read paths must not write)."""
+    return Path(store.settings.artifacts_dir) / "backups"
+
+
+def ensure_backup_root(store: Any) -> Path:
+    root = backup_root(store)
     root.mkdir(parents=True, exist_ok=True)
     return root
 
@@ -128,7 +133,7 @@ def _collect_forward_payloads(fdb: Path) -> list[Path]:
 def create_backup(store: Any, *, label: str | None = None, backup_id: str | None = None) -> dict[str, Any]:
     """Create a consistent snapshot backup under artifacts/backups/<id>/ (never overwrites/deletes)."""
     arts = Path(store.settings.artifacts_dir)
-    root = backup_root(store)
+    root = ensure_backup_root(store)
     bid = backup_id or _new_backup_id(label)
     target = root / bid
     if target.exists():
@@ -354,7 +359,7 @@ def list_backups(store: Any, *, retention_days: int = 30, keep_latest: int = 5) 
     root = backup_root(store)
     entries = []
     now = dt.datetime.now(dt.UTC)
-    for p in sorted(root.iterdir()):
+    for p in sorted(root.iterdir()) if root.exists() else []:
         if not p.is_dir():
             continue
         manifest_p = p / "manifest.json"
@@ -396,7 +401,8 @@ def list_backups(store: Any, *, retention_days: int = 30, keep_latest: int = 5) 
     entries.sort(key=lambda e: e["created_at"], reverse=True)
     total = sum(e["bytes"] for e in entries)
     prune_candidates = [e["backup_id"] for i, e in enumerate(entries) if i >= keep_latest and e["age_days"] > retention_days]
-    disk_free = shutil.disk_usage(str(root)).free
+    disk_probe = root if root.exists() else (Path(store.settings.artifacts_dir) if Path(store.settings.artifacts_dir).exists() else Path.cwd())
+    disk_free = shutil.disk_usage(str(disk_probe)).free
     return {
         "schema": "quantlab.backup_list.v1",
         "backup_root": str(root),

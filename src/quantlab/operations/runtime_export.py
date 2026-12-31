@@ -788,7 +788,7 @@ def export_runtime(
             "calculation_version": (authority or {}).get("calculation_version") if isinstance(authority, dict) else None,
             "available": bool((authority or {}).get("available")) if isinstance(authority, dict) else False,
             "trading_date": (authority or {}).get("trading_date") if isinstance(authority, dict) else None,
-            "placeholders_count": len((authority or {}).get("placeholders") or []) if isinstance(authority, dict) else 0,
+            "placeholders_count": (((authority or {}).get("placeholder_rows_count")) if isinstance(authority, dict) and (authority or {}).get("placeholder_rows_count") is not None else (len((authority or {}).get("placeholders") or []) if isinstance(authority, dict) else 0)),
             "original_paper_db_modified": False,
             "aggregate": ((authority or {}).get("aggregate") or {}) if isinstance(authority, dict) else None,
         },

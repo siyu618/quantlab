@@ -20,7 +20,7 @@ from quantlab.operations.forward_summary import forward_summary as build_forward
 from quantlab.web.config import clean_number
 from quantlab.web.serializers.common import envelope
 
-SOURCE = "runtime identity (process start snapshot) + paper.sqlite + forward.sqlite + daily.sqlite + warehouse meta (read-only)"
+SOURCE = "runtime identity (process start snapshot) + paper ledger + forward ledger + daily observation ledger + warehouse meta (read-only)"
 
 
 def _artifacts_ctx(ctx: Any) -> Any:
@@ -98,10 +98,26 @@ def forward_tracks(ctx: Any) -> dict[str, Any]:
         }, source="DEMO synthetic dataset")
     summary = build_forward_summary(_artifacts_ctx(ctx))
     summary.setdefault("available", True)
+    _web_sanitize_tracks(summary)
     summary["mode_context"] = ctx.mode
     if ctx.mode == "HISTORICAL_REPLAY":
         summary["mode_note"] = "HISTORICAL_REPLAY mode: forward tracks are shown for reference only and are never replay performance"
     return envelope(ctx, summary, source=SOURCE, as_of=((summary.get("tracks") or {}).get(TRACK_DAILY_V3) or {}).get("latest_signal_date"))
+
+
+def _web_sanitize_tracks(summary: dict[str, Any]) -> None:
+    """Replace relative storage filenames in web-facing labels (no *.sqlite / raw DB filenames in API text)."""
+    labels = {TRACK_LEGACY: "legacy forward observation ledger", TRACK_DAILY_V3: "daily factor observation V3 ledger"}
+    tracks = summary.get("tracks") or {}
+    for key, t in tracks.items():
+        if not isinstance(t, dict):
+            continue
+        if t.get("source"):
+            t["source"] = labels.get(key, "read-only ledger")
+        if t.get("note"):
+            t["note"] = str(t["note"]).replace("forward.sqlite", "forward ledger").replace("daily.sqlite", "daily observation ledger").replace("paper.sqlite", "paper ledger")
+        if t.get("data_version_note"):
+            t["data_version_note"] = str(t["data_version_note"]).replace("forward.sqlite", "forward ledger")
 
 
 def _next_trigger_iso(times: list[str], now_cst: dt.datetime) -> tuple[str | None, str | None]:
@@ -194,7 +210,7 @@ def daily_operations(ctx: Any) -> dict[str, Any]:
         "last_trigger_source": trigger or "UNKNOWN",
         "data_readiness": readiness.get("overall_status") or "UNKNOWN",
         "data_expected_date": readiness.get("expected_trading_date"),
-        "reconciliation_result": {"status": recon.get("status"), "ok": recon.get("ok"), "date": recon.get("date"), "summary": recon.get("summary"), "n_errors": len(recon.get("errors") or []), "n_warnings": len(recon.get("warnings") or [])},
+        "reconciliation_result": {"status": recon.get("status"), "ok": recon.get("ok"), "date": recon.get("date"), "summary": recon.get("summary"), "n_errors": len(recon.get("errors") or []), "n_warnings": len(recon.get("warnings") or []), "accounting_ok": recon.get("accounting_ok"), "benchmark_restatement_ok": recon.get("benchmark_restatement_ok"), "n_accounting_errors": recon.get("n_accounting_errors"), "n_benchmark_restatement_errors": recon.get("n_benchmark_restatement_errors"), "publishable_absolute": recon.get("publishable_absolute"), "excess_publishable": recon.get("excess_publishable")},
         "recent_error": recent_error,
         "backup_status": {
             "latest_backup_id": latest_backup.get("backup_id") if latest_backup else None,
@@ -205,7 +221,7 @@ def daily_operations(ctx: Any) -> dict[str, Any]:
         },
         "scheduler": {"installed_state": sched.get("installed_state"), "heartbeat": hb, "last_run": sched.get("last_run")},
         "daily_runs": runs[:5],
-    }, source="paper.sqlite daily_runs + scheduler heartbeat + readiness + reconciliation + backups (read-only)")
+    }, source="paper ledger daily_runs + scheduler heartbeat + readiness + reconciliation + backups (read-only)")
 
 
 def data_integrity(ctx: Any) -> dict[str, Any]:
@@ -295,7 +311,7 @@ def manifests(ctx: Any) -> dict[str, Any]:
         return envelope(ctx, {"schema": "quantlab.run_manifest_headline.v1", "recorded_count": 0, "inferred_count": 0, "items": [], "synthetic_demo": True}, source="DEMO synthetic dataset")
     res = manifests_headline(_artifacts_ctx(ctx))
     res.setdefault("available", True)
-    return envelope(ctx, res, source="artifacts/run_manifests + paper.sqlite daily_runs + daily_observation rows (read-only)")
+    return envelope(ctx, res, source="run manifests + paper ledger daily_runs + daily observation rows (read-only)")
 
 
 def deployment_info(ctx: Any) -> dict[str, Any]:

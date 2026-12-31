@@ -4,7 +4,8 @@
 - Server: `http://127.0.0.1:8790` (isolated deployment, production data copied read-only)
 - Runtime: `claude_code` (real adapter; no mock)
 - Questions: 10 · answered 10 · with tool calls 10 · total tool calls 40
-- Answers are recorded verbatim (secrets/absolute paths scrubbed) — never hardcoded; each question created a fresh session.
+- Redaction: 6-digit security/index codes are replaced with `[REDACTED_SYMBOL]` in answers and tool records; aggregate counts, dates and account ids (P/B/D) preserved.
+- Answers are recorded verbatim (except secret/path/ticker redaction) — never hardcoded; each question created a fresh session.
 
 ## q1_runtime_version — 当前 QuantLab 实际运行的版本是什么？与 Git HEAD 是否一致？
 
@@ -23,9 +24,9 @@
 | 源码 Git HEAD commit | `4fd322309112322f8ead58bfdf789bdfccdf888a` |
 | 前端构建 commit | `4fd322309112322f8ead58bfdf789bdfccdf888a` |
 | 分支 | `siyu618/phase8-3-2-runtime-operations` |
-| 构建 ID / 时间 | `4fd322309112-2026-12-31T13:47:56.478838Z` |
-| 部署 ID | `rel_20261231T134756Z_4fd32230` |
-| 进程启动时间 / PID | `2026-12-31T13:48:02.307219Z` / 91329（CPython 3.11.5，Darwin，production） |
+| 构建 ID / 时间 | `4fd322309112-2026-12-31T13:47:56.[REDACTED_SYMBOL]Z` |
+| 部署 ID | `rel_20261231T[REDACTED_SYMBOL]Z_4fd32230` |
+| 进程启动时间 / PID | `2026-12-31T13:48:02.[REDACTED_SYMBOL]Z` / 91329（CPython 3.11.5，Darwin，production） |
 | 一致性状态 | `CONSISTENT`（consistent=true，source_ahead=false，frontend_outdated=false，mixed_version_risk=false，restart_required=false，warnings 为空） |
 | package_version | `0.1.0` |
 | 执行模型版本 | `THEORETICAL_OPEN_V2` |
@@ -86,8 +87,8 @@ Tools used: `get_runtime_identity`
 
 ## 三、结算结果的可信度提示（不可忽略）
 
-- 独立账务核验：`reconciliation_result.status = ERROR`，`n_pass=0 / n_fail=9`，`n_errors=11, n_warnings=2`，`paper_accounts_ok=false`（get_account_summary tc_78d4a5fa27534b；get_daily_operations tc_eeef271b514448）。合计口径：7 个 PAPER 账户权益 6,991,399.56、日盈亏 29,633.77 元；但账务合法性标记为不可发布（`publishable_absolute=False, excess_publishable=False`）。
-- 基准为 `RESTATED_DERIVED_BENCHMARK_VIEW`（quantlab.paper_benchmark.v2），因 B001 first-day placeholder 被保留（stored nav 1.019393 vs derived 1.005853），过额为派生重述口径，非原表改写。
+- 独立账务核验：`reconciliation_result.status = ERROR`，`n_pass=0 / n_fail=9`，`n_errors=11, n_warnings=2`，`paper_accounts_ok=false`（get_account_summary tc_78d4a5fa27534b；get_daily_operations tc_eeef271b[REDACTED_SYMBOL]）。合计口径：7 个 PAPER 账户权益 6,991,399.56、日盈亏 29,633.77 元；但账务合法性标记为不可发布（`publishable_absolute=False, excess_publishable=False`）。
+- 基准为 `RESTATED_DERIVED_BENCHMARK_VIEW`（quantlab.paper_benchmark.v2），因 B001 first-day placeholder 被保留（stored nav 1.[REDACTED_SYMBOL] vs derived 1.[REDACTED_SYMBOL]），过额为派生重述口径，非原表改写。
 - 版本一致性存在冲突：`get_runtime_identity`（13:48:23Z）返回 `CONSISTENT`，而 13:48:51Z 的 `get_pipeline_status` 返回 `RESTART_REQUIRED`（“working tree changed on disk after process start”）。说明在查询间隔内工作区又发生改动，进一步削弱把当前 commit 反推为结算版本的做法。
 - 同一数据版本 `dv_3d1780008440` 下，12-30 那次日运行（`day_forward_paper_20261230`，`dv_5d0a2d11d41b`，config_hash `985eee9d…`）的 code_version 同样是 UNKNOWN。
 
@@ -97,7 +98,7 @@ Tools used: `get_runtime_identity`
 2. 对 12-31 而言，唯一可判定的版本证据是：`THEORETICAL_OPEN_V2` + `paper_continuous_v1__6ba0c2406808` + config_hash `2b7a65e1…` + `dv_3d1780008440`；如需精确 commit，可按 `get_execution_replay` 在隔离环境中用冻结状态重放该日（重放会标注所用版本），但那是重放，不等同于原始结算进程。
 3. 鉴于对账 11 项错误且 `paper_accounts_ok=false`，12-31 的组合绝对收益（0.4257%）与算术超额（-1.6808%）**不建议对外引用**。
 
-**证据引用**：`get_run_manifests`(tc_893070916a3845)、`get_runtime_identity`(tc_85e69e3a09754a)、`get_daily_operations`(tc_eeef271b514448)、`get_pipeline_status`(tc_c163423ab52647)、`get_account_summary`(tc_78d4a5fa27534b)；data_mode=FORWARD_PAPER，data_version=`dv_3d1780008440`，as_of=2026-12-31。
+**证据引用**：`get_run_manifests`(tc_893070916a3845)、`get_runtime_identity`(tc_85e69e3a09754a)、`get_daily_operations`(tc_eeef271b[REDACTED_SYMBOL])、`get_pipeline_status`(tc_c[REDACTED_SYMBOL]ab52647)、`get_account_summary`(tc_78d4a5fa27534b)；data_mode=FORWARD_PAPER，data_version=`dv_3d1780008440`，as_of=2026-12-31。
 
 Tools used: `get_daily_operations`, `get_pipeline_status`, `quantlab_tool_requests`, `get_run_manifests`, `get_runtime_identity`, `get_account_summary`
 
@@ -107,29 +108,29 @@ Tools used: `get_daily_operations`, `get_pipeline_status`, `quantlab_tool_reques
 
 ## 结论
 
-2026-12-31 中证500（账本基准 `B002`）的“原始累计收益”没算错某一天的价格，而是**漏掉了建账首日 2026-12-30 的基准涨跌**：原始导航账本（`nav_history`）在首日写入的是 `1.000000` 占位值，而基准 v2 衍生视图用本地标准化 `index_bars` 重算，把 12-29 收盘当作基点。所以 12-31 的**单日收益完全一致**（都是 $+2.1064\%$），差异只体现在**净值水平／累计收益**上。
+2026-12-31 中证500（账本基准 `B002`）的“原始累计收益”没算错某一天的价格，而是**漏掉了建账首日 2026-12-30 的基准涨跌**：原始导航账本（`nav_history`）在首日写入的是 `1.[REDACTED_SYMBOL]` 占位值，而基准 v2 衍生视图用本地标准化 `index_bars` 重算，把 12-29 收盘当作基点。所以 12-31 的**单日收益完全一致**（都是 $+2.1064\%$），差异只体现在**净值水平／累计收益**上。
 
 ## 证据（tool `get_benchmark_check`, tool_call_id `tc_fa85ac7e170a4a`, data_mode=FORWARD_PAPER, data_version=dv_3d1780008440, as_of=2026-12-31；tool `get_data_integrity`, tool_call_id `tc_864e5afb22aa48`）
 
 | 项目（2026-12-31） | 原始账本存储值 | 基准 v2 衍生/权威值 |
 |---|---|---|
-| B002 中证500 基准净值 | 1.021064 | 1.025369 |
-| B002 前一日（2026-12-30）基准净值 | 1.000000（占位） | 1.004216 |
+| B002 中证500 基准净值 | 1.[REDACTED_SYMBOL] | 1.[REDACTED_SYMBOL] |
+| B002 前一日（2026-12-30）基准净值 | 1.[REDACTED_SYMBOL]（占位） | 1.[REDACTED_SYMBOL] |
 | 匹配区间日收益 `authoritative_daily_return` | — | 0.021064311388972135 |
-| 单位净值口径 | 1.000000 → 1.021064 | 1.004216 → 1.025369 |
+| 单位净值口径 | 1.[REDACTED_SYMBOL] → 1.[REDACTED_SYMBOL] | 1.[REDACTED_SYMBOL] → 1.[REDACTED_SYMBOL] |
 
 关键点：
 
-1. **单日收益相同**：`original_stored_nav`=1.021064 与 `derived_nav`=1.025369 的差为 $0.004305$，恰好等于 12-30 的基准涨幅 $1.004216-1=0.4216\%$。衍生口径为 $1.025369 / 1.004216 - 1 = 2.106431\%$，与权威日收益 `0.021064311388972135` 一致。
-2. **原始累计收益=把首日涨幅吃掉了**：原始账本 12-30 记为 `1.0`，因此 12-31 的“累计”看起来等于当天的 $+2.1064\%$；正确口径应从 12-29 收盘起算，累计为 $1.004216 \times 1.021064 = 1.025369$，即 $+2.5369\%$。
+1. **单日收益相同**：`original_stored_nav`=1.[REDACTED_SYMBOL] 与 `derived_nav`=1.[REDACTED_SYMBOL] 的差为 $0.[REDACTED_SYMBOL]$，恰好等于 12-30 的基准涨幅 $1.[REDACTED_SYMBOL]-1=0.4216\%$。衍生口径为 $1.[REDACTED_SYMBOL] / 1.[REDACTED_SYMBOL] - 1 = 2.[REDACTED_SYMBOL]\%$，与权威日收益 `0.021064311388972135` 一致。
+2. **原始累计收益=把首日涨幅吃掉了**：原始账本 12-30 记为 `1.0`，因此 12-31 的“累计”看起来等于当天的 $+2.1064\%$；正确口径应从 12-29 收盘起算，累计为 $1.[REDACTED_SYMBOL] \times 1.[REDACTED_SYMBOL] = 1.[REDACTED_SYMBOL]$，即 $+2.5369\%$。
 3. **占位行被保留、账本未被改写**：`get_data_integrity` 显示 `historical_placeholders_present=true`，共 **4 条**占位行（`B001`/`B002` 于 2026-12-30 与 2026-12-31 各 1 条，`kind=first_day_stored_nav_placeholder`），`original_paper_db_modified=false`，视图为 `RESTATED_DERIVED_BENCHMARK_VIEW`，计算版本 `quantlab.paper_benchmark.v2`，`benchmark_source=derived v2 from local standardized index_bars/stock_bars (read-only)`。其中 B002 的 12-31 行 `stored_benchmark_nav_is_placeholder=false`（真正占位的是 12-30 的 1.0）。
-4. **同源问题也存在于等权市场基准**：`B001` 原始 1.019393 vs 衍生 1.005853（前一日原始 1.0 vs 衍生 0.986717），方向相反，属于同一“首日占位”机制。
+4. **同源问题也存在于等权市场基准**：`B001` 原始 1.[REDACTED_SYMBOL] vs 衍生 1.[REDACTED_SYMBOL]（前一日原始 1.0 vs 衍生 0.[REDACTED_SYMBOL]），方向相反，属于同一“首日占位”机制。
 5. **超额收益不受影响**：账户层面（如 P001 `low_amount_top30`）`benchmark_return`、`arithmetic_excess_return`(-0.0030613)、`geometric_relative_return`(-0.0029982) 均基于**匹配区间 close_to_close 收益**计算，12-31 聚合口径 $+0.4257\%$ vs 基准 $+2.1064\%$、算术超额 $-1.6808\%$ 使用的是同一权威日收益，因此只重述净值水平与累计展示，不改变超额判断。
 
 ## 说明与局限
 
 - 数据完整性同时提示 **7 条质量警告**、**217 条已知数据缺口**、`validation.failed=6`、`passed_with_warnings=7`；历史占位行是 `FORWARD_PAPER` 账本的已知限制（保留不改写），并非新发生的行情错误。
-- 以上为 `RESTATED_DERIVED_BENCHMARK_VIEW`（read-only 衍生视图）口径；页面若直接读原始 `nav_history`，会看到 1.021064 / 1.019393 这类占位净值。
+- 以上为 `RESTATED_DERIVED_BENCHMARK_VIEW`（read-only 衍生视图）口径；页面若直接读原始 `nav_history`，会看到 1.[REDACTED_SYMBOL] / 1.[REDACTED_SYMBOL] 这类占位净值。
 - 引用：`get_benchmark_check` (`tc_fa85ac7e170a4a`)、`get_data_integrity` (`tc_864e5afb22aa48`)，data_version `dv_3d1780008440`，as_of `2026-12-31`，路由 `/paper`、`/operations?tab=health`，涉及主体 `B001`、`B002`、`P001`–`P006`。
 
 Tools used: `get_data_integrity`, `get_benchmark_check`
@@ -152,21 +153,21 @@ Tools used: `get_data_integrity`, `get_benchmark_check`
 | 2026-12-31 | +29,633.77 | 6,991,399.56 | +0.4257% | +2.1064% | -1.6808% | close_to_close |
 | **两日累计** | **-8,600.44** | **6,991,399.56** | **-0.1229%** | **+2.5369%** | 约 **-2.66pp** | — |
 
-- 累计收益来自 tool 字段 `aggregate.cumulative_return = -0.00122863`；中证500 两日累计使用 `authoritative_csi500_nav = 1.025369`（由 12-30 的 1.004216 与 12-31 的 +2.1064% 复合）。逐日算术超额相加仅作近似。
+- 累计收益来自 tool 字段 `aggregate.cumulative_return = -0.00122863`；中证500 两日累计使用 `authoritative_csi500_nav = 1.[REDACTED_SYMBOL]`（由 12-30 的 1.[REDACTED_SYMBOL] 与 12-31 的 +2.1064% 复合）。逐日算术超额相加仅作近似。
 - 12-31 当日无成交（`fee_summary.n_trades = 0`，佣金/印花税/过户费/滑点均为 0），因此当期不存在费用拖累。
-- 相对中证500 的几何相对收益（我按工具值复合后计算）：账户 0.998771 ÷ 基准 1.025369 ≈ **-2.58%**。
+- 相对中证500 的几何相对收益（我按工具值复合后计算）：账户 0.[REDACTED_SYMBOL] ÷ 基准 1.[REDACTED_SYMBOL] ≈ **-2.58%**。
 
 ### 二、分账户两日累计（相对初始 100 万）
 
 | 账户 | 策略 | 12-30 日盈亏 | 12-31 日盈亏 | 12-31 权益 | 两日累计 NAV | 两日累计收益 | 12-30 超额 | 12-31 超额 |
 |---|---|---|---|---|---|---|---|---|
-| P001 | low_amount_top30 | -10,558.23 | +17,813.09 | 1,007,254.86 | 1.007255 | +0.73% | -1.48% | -0.31% |
-| P002 | min_float_market_cap_top30 | -16,159.46 | +7,734.48 | 991,575.02 | 0.991575 | -0.84% | -2.04% | -1.32% |
-| P003 | low_volatility_top30 | +5,611.18 | -2,198.00 | 1,003,413.18 | 1.003413 | +0.34% | +0.14% | -2.33% |
-| P004 | ivol_proxy_top30 | -4,215.90 | +12,467.10 | 1,008,251.20 | 1.008251 | +0.83% | -0.84% | -0.85% |
-| P005 | max_lottery_low_top30 | +5,581.59 | +5,286.42 | 1,010,868.01 | 1.010868 | +1.09% | +0.14% | -1.58% |
-| P006 | reversal20_negative_control | -4,420.29 | -25,744.10 | 969,835.61 | 0.969836 | -3.02% | -0.86% | -4.69% |
-| P007 | random_top30_seed20260101 | -14,073.10 | +14,274.78 | 1,000,201.68 | 1.000202 | +0.02% | 负（约 -1.83%） | 负（约 -0.66%） |
+| P001 | low_amount_top30 | -10,558.23 | +17,813.09 | 1,007,254.86 | 1.[REDACTED_SYMBOL] | +0.73% | -1.48% | -0.31% |
+| P002 | min_float_market_cap_top30 | -16,159.46 | +7,734.48 | 991,575.02 | 0.[REDACTED_SYMBOL] | -0.84% | -2.04% | -1.32% |
+| P003 | low_volatility_top30 | +5,611.18 | -2,198.00 | 1,003,413.18 | 1.[REDACTED_SYMBOL] | +0.34% | +0.14% | -2.33% |
+| P004 | ivol_proxy_top30 | -4,215.90 | +12,467.10 | 1,008,251.20 | 1.[REDACTED_SYMBOL] | +0.83% | -0.84% | -0.85% |
+| P005 | max_lottery_low_top30 | +5,581.59 | +5,286.42 | 1,010,868.01 | 1.[REDACTED_SYMBOL] | +1.09% | +0.14% | -1.58% |
+| P006 | reversal20_negative_control | -4,420.29 | -25,744.10 | 969,835.61 | 0.[REDACTED_SYMBOL] | -3.02% | -0.86% | -4.69% |
+| P007 | random_top30_seed20260101 | -14,073.10 | +14,274.78 | 1,000,201.68 | 1.[REDACTED_SYMBOL] | +0.02% | 负（约 -1.83%） | 负（约 -0.66%） |
 
 - 12-30 仅有 P003、P005 相对中证500 取得正超额收益；12-31 **全部 7 个账户超额收益为负**。
 - 两日累计有 5 个账户为正收益（P001、P003、P004、P005、P007），但**最高者 P005 也为 +1.09%，仍低于中证500 的 +2.54%**。
@@ -176,7 +177,7 @@ Tools used: `get_data_integrity`, `get_benchmark_check`
 
 1. **账务核验 ERROR**：`get_account_summary` 摘要显示独立账务核验 `ERROR/level=ERROR（errors=11, warnings=2; publishable_absolute=False, excess_publishable=False）`，因此上述超额数值**不可作为正式发布指标**引用。
 2. **盈亏对账不一致**：`get_account_daily_pnl` 的 `reconciliation` 显示 2026-12-31 账户表日盈亏合计 29,633.77 元，而 nav_history（含 B001/B002 基准账户行）合计 70,091.30 元，差 -40,457.53 元，`matches=false`；本回答中“七账户”口径均采账户表口径（仅 P001–P007，不含 B001/B002）。
-3. **基准口径**：12-30 为账户首日，使用 open_to_close 匹配区间；12-31 使用 close_to_close。中证500 使用衍生基准 v2（原始存储占位 nav）重算值 1.025369。请勿将 12-30 的 open_to_close 与 close_to_close 直接混用。
+3. **基准口径**：12-30 为账户首日，使用 open_to_close 匹配区间；12-31 使用 close_to_close。中证500 使用衍生基准 v2（原始存储占位 nav）重算值 1.[REDACTED_SYMBOL]。请勿将 12-30 的 open_to_close 与 close_to_close 直接混用。
 4. **样本极短**：仅 2 个交易日（inception 2026-12-30），统计意义有限，不能据此推断策略有效性；且此为模拟/前向纸面账户（FORWARD_PAPER）理论开盘成交，不代表真实可成交性。
 
 ---
@@ -184,7 +185,7 @@ Tools used: `get_data_integrity`, `get_benchmark_check`
 **证据来源**
 - `get_account_summary`（tool_call_id `tc_ae64c532e12249`，as_of 2026-12-31，data_version `dv_3d1780008440`，route `/paper`，source paper.sqlite read-only）
 - `get_account_daily_pnl`（`tc_b58c764ec7d149`，同日）
-- `get_benchmark_check`（`tc_f3edf71d3e4848`，date 2026-12-31）与（`tc_74ab240079f649`，date 2026-12-30）
+- `get_benchmark_check`（`tc_f3edf71d3e4848`，date 2026-12-31）与（`tc_74ab[REDACTED_SYMBOL]f649`，date 2026-12-30）
 
 Tools used: `get_benchmark_check`, `get_benchmark_check`, `get_account_daily_pnl`, `get_account_summary`
 
@@ -216,7 +217,7 @@ Tools used: `get_benchmark_check`, `get_benchmark_check`, `get_account_daily_pnl
 3. **当日流水线处于降级状态**：`day_forward_paper_20261231` 状态 `COMPLETED_WITH_WARNINGS`（UI `DEGRADED`），步骤 4「Data Quality Audit」为 `COMPLETED_WITH_WARNINGS`，`retries_total = 22`。
 4. **账户对账报错**：`reconciliation_result.status = ERROR`，`n_results = 9 / n_pass = 0 / n_fail = 9`，`n_errors = 11`，`paper_accounts_ok = false`（对账日期 2026-12-31）。
 5. **数据质量**：`gaps_total = 217`，验证 `failed = 6 / passed_with_warnings = 7`（数据就绪 `READY`，缺失 `missing_count = 0`）。
-6. **每日备份未自动化**：最新备份 `backup_20261231T103355Z_after_1231_real_run`（`integrity_ok = true`，共 5 份），但 `last_daily_backup = null`。
+6. **每日备份未自动化**：最新备份 `backup_20261231T[REDACTED_SYMBOL]Z_after_1231_real_run`（`integrity_ok = true`，共 5 份），但 `last_daily_backup = null`。
 
 ### 三、近期人工运行记录（说明流程本身可跑通）
 
@@ -265,7 +266,7 @@ Tools used: `get_system_health`, `get_pipeline_status`, `get_daily_operations`
     - `fe9e5f0d3476543a` low_amount_top30：−1.1590%
     - `4a38f522f92760f4` low_volatility_top30：+0.3122%
     - `d67d1a045c68a45c` max_lottery_low_top30：+0.2208%
-    - `d6ab9bfe9e484874` random_top30_seed20260101：−1.7372%
+    - `d6ab9bfe9e[REDACTED_SYMBOL]` random_top30_seed20260101：−1.7372%
   - **PARTIALLY_EVALUATED 3 条**（因个别成分股缺少行情而自动重试）：`fb394f67dcb0b831` min_float_market_cap_top30、`dc05190a2e139d7c` reversal20_negative_control、`581ef2076ad3a827` theoretical_ew_market。
 - 质量提示：该台账 proof_grade 为 `LEGACY_V1`(9) / `LEGACY_V2`(9)，`get_forward_quality` 显示存在 9 条 `INSUFFICIENT_DATA` 历史评估记录，已被排除在有效已实现收益之外；无 publication confirmation（`confirmations: []`）。
 
@@ -289,7 +290,7 @@ Tools used: `get_system_health`, `get_pipeline_status`, `get_daily_operations`
 
 **证据与溯源**
 
-- `get_forward_summary`（tool_call_id `tc_68cb148730f942`）：两条独立轨道的冻结/已评估/待评估/有效已实现收益计数；route `/forward`。
+- `get_forward_summary`（tool_call_id `tc_68cb[REDACTED_SYMBOL]f942`）：两条独立轨道的冻结/已评估/待评估/有效已实现收益计数；route `/forward`。
 - `get_forward_quality`（tool_call_id `tc_a2446ec859e445`）：观测分组、确认记录为空、9 条 INSUFFICIENT_DATA 评估记录、daily 观测最新信号日 2026-12-31；route `/forward`。
 - `get_forward_observations`（tool_call_id `tc_a36665e80b9e41`）：18 条观测明细，provenance 分布 `{BACKFILLED: 9, TRUE_PROSPECTIVE: 9}`；route `/forward?tab=observations`。
 - data_mode = FORWARD_PAPER，data_version = dv_3d1780008440，as_of = 2026-12-31；daily 轨道使用 dv_3d1780008440 / dv_5d0a2d11d41b。
@@ -378,7 +379,7 @@ Tools used: `get_forward_quality`, `get_daily_operations`, `get_forward_summary`
 来源：`get_data_quality` (tc_aaeae4d97af244)、`get_data_coverage(dataset=stock_bars)` (tc_50104f489e4c4a)
 
 - 流水线 `day_forward_paper_20261231` 的状态为 **`COMPLETED_WITH_WARNINGS`**，`step4_anomaly_count=1`。
-- `stock_bars`：期望 5584 只、收到 5577 只，**coverage_ratio = 0.999462**；`2026-12-31` 缺失 **3 只最近仍有交易的标的**：`000679`、`000826`、`688066`，状态被明确标注为“未知、未编造”。另有 8 只停牌、341 只退市、11 只新上市。
+- `stock_bars`：期望 5584 只、收到 5577 只，**coverage_ratio = 0.[REDACTED_SYMBOL]**；`2026-12-31` 缺失 **3 只最近仍有交易的标的**：`[REDACTED_SYMBOL]`、`[REDACTED_SYMBOL]`、`[REDACTED_SYMBOL]`，状态被明确标注为“未知、未编造”。另有 8 只停牌、341 只退市、11 只新上市。
 - 影响：横截面因子（尤其市值、成交额、排序分位）在最新交易日存在 3 只股票的缺失，可能造成排名边界和等权基准的微小偏移。
 
 ---
@@ -392,10 +393,10 @@ Tools used: `get_forward_quality`, `get_daily_operations`, `get_forward_summary`
 | ST 状态历史 | **仅深交所有**，沪市、北交所未知；也从不写为“当前状态” | 使用含 ST 的过滤或剔除逻辑时，沪市样本不可信 |
 | 流通股本 | 官方历史仅为部分；退市沪、深股票使用腾讯换手率**推算估计**覆盖，非官方数据 | 市值、换手因子对小盘退市股有估计误差 |
 | 涨跌停价 / 开盘集合竞价量 / 校准冲击成本 | **模型不可用** | 无法精确模拟涨跌停能否成交，以及真实的滑点和冲击成本 |
-| 复权因子 | 689009 新浪 hfq 因子不可用；**ETF 无乘性复权因子**（改为 `etf_dividends` 的除息事件，除息日口径为除息前持股、**ETF 红利税未建模**） | 涉及 ETF 或 689009 的收益与回撤需要谨慎 |
+| 复权因子 | [REDACTED_SYMBOL] 新浪 hfq 因子不可用；**ETF 无乘性复权因子**（改为 `etf_dividends` 的除息事件，除息日口径为除息前持股、**ETF 红利税未建模**） | 涉及 ETF 或 [REDACTED_SYMBOL] 的收益与回撤需要谨慎 |
 | 退市清单 | 只有 SSE 和 SZSE，**没有北交所端点**；以及仅保留 A 股代码 | 生存者偏差与股票池定义在西部/北交所样本上存在缺口 |
 | ETF 行情 | `fund_etf_hist_sina` 忽略日期区间；`fund_etf_hist_em(adjust='qfq')` 探测时 SSLError | ETF 历史区间筛选依赖下游过滤 |
-| 股票行情源 | Eastmoney 触发限流和 SSLError，改为以 Swan 为主源、TX 和 EM 作为备选；大量 `source_fallback@symbol=...`（如 000003 / 000013 / 000015 / 000047 / 000405 / 000406 / 000412 / 000508 / 000515）回退后为空 | 多源拼接带来价格口径可比性风险 |
+| 股票行情源 | Eastmoney 触发限流和 SSLError，改为以 Swan 为主源、TX 和 EM 作为备选；大量 `source_fallback@symbol=...`（如 [REDACTED_SYMBOL] / [REDACTED_SYMBOL] / [REDACTED_SYMBOL] / [REDACTED_SYMBOL] / [REDACTED_SYMBOL] / [REDACTED_SYMBOL] / [REDACTED_SYMBOL] / [REDACTED_SYMBOL] / [REDACTED_SYMBOL]）回退后为空 | 多源拼接带来价格口径可比性风险 |
 
 ---
 
@@ -404,10 +405,10 @@ Tools used: `get_forward_quality`, `get_daily_operations`, `get_forward_summary`
 来源：`get_data_integrity` (tc_ef0962accd864e)
 
 - 4 条历史占位行仍存于原始库，`original_paper_db_modified=false`；当前使用派生视图 **`RESTATED_DERIVED_BENCHMARK_VIEW`**（`quantlab.paper_benchmark.v2`），`benchmark_status=READY`：
-  - B001 `2026-12-31` 原始 1.019393 vs 派生 1.005853
-  - B001 `2026-12-30` 原始 1.0 vs 派生 0.986717
-  - B002 `2026-12-31` 原始 1.021064 vs 派生 1.025369
-  - B002 `2026-12-30` 原始 1.0 vs 派生 1.004216
+  - B001 `2026-12-31` 原始 1.[REDACTED_SYMBOL] vs 派生 1.[REDACTED_SYMBOL]
+  - B001 `2026-12-30` 原始 1.0 vs 派生 0.[REDACTED_SYMBOL]
+  - B002 `2026-12-31` 原始 1.[REDACTED_SYMBOL] vs 派生 1.[REDACTED_SYMBOL]
+  - B002 `2026-12-30` 原始 1.0 vs 派生 1.[REDACTED_SYMBOL]
 - 影响：任何直接引用 paper 库中 `nav_history.benchmark_nav=1.0` 的超额收益计算都会失效，必须使用派生字段或派生视图。
 
 ---
@@ -424,7 +425,7 @@ Tools used: `get_forward_quality`, `get_daily_operations`, `get_forward_summary`
 
 ### 六、验证报告与探索性定位
 
-- 验证历史：`failed` **6** 次、`passed_with_warnings` **7** 次（如 `val_20261224T081939Z_72679c` errors=6、`val_20261224T065650Z_ea0dd2` errors=2、`val_20261224T061908Z_dc6fea` errors=3）；最新两次（`val_20261229T094327Z_ca146d`、`val_20261229T094203Z_5bc14f`）为 passed_with_warnings 且 **warnings=440**。警告数量本身说明校验策略宽松。
+- 验证历史：`failed` **6** 次、`passed_with_warnings` **7** 次（如 `val_20261224T[REDACTED_SYMBOL]Z_72679c` errors=6、`val_20261224T[REDACTED_SYMBOL]Z_ea0dd2` errors=2、`val_20261224T[REDACTED_SYMBOL]Z_dc6fea` errors=3）；最新两次（`val_20261229T[REDACTED_SYMBOL]Z_ca146d`、`val_20261229T[REDACTED_SYMBOL]Z_5bc14f`）为 passed_with_warnings 且 **warnings=440**。警告数量本身说明校验策略宽松。
 - 2016–2025 历史研究均为 **探索性 (exploratory)**，不是真正的样本外。
 - 交易日历健康（`n_dates=9040`，`1990-12-19..2027-12-31`，`cross_year_continuous=true`，无重复日期），**日历不是问题点**；`corporate_actions` 无除权事件（latest_date=2026-12-30，`no ex-date events`）。
 
@@ -436,7 +437,7 @@ Tools used: `get_forward_quality`, `get_daily_operations`, `get_forward_summary`
 2. 统一使用 **派生基准视图**，禁止引用原始 `benchmark_nav` 占位行。
 3. 在涉及涨跌停交易的策略中，**显式声明**成交可执行性以及冲击成本会偏乐观（对应模型缺口）。
 4. ST 过滤、流通市值、退市股票池只对深市/上市股可信；涉及沪市 ST、北交所或退市样本时，标注为不确定。
-5. 补齐 `stock_bars` 当日缺失 3 只（`000679`、`000826`、`688066`）的停牌或退市状态判定，以消除 step4 告警和 0.999462 覆盖缺口。
+5. 补齐 `stock_bars` 当日缺失 3 只（`[REDACTED_SYMBOL]`、`[REDACTED_SYMBOL]`、`[REDACTED_SYMBOL]`）的停牌或退市状态判定，以消除 step4 告警和 0.[REDACTED_SYMBOL] 覆盖缺口。
 6. 若要引用旧引擎的回测，先补跑 250 日修复后的完整 L1–L10 回放，否则仅按 `PARTIAL` 口径使用。
 
 Tools used: `get_data_coverage`, `get_forward_summary`, `get_execution_parity`, `get_forward_quality`, `get_data_integrity`, `get_data_quality`
@@ -483,8 +484,8 @@ Tools used: `get_data_coverage`, `get_forward_summary`, `get_execution_parity`, 
 
 | 数据集 | readiness | latest_date | 覆盖率 | 缺失 |
 |---|---|---|---|---|
-| stock_bars | READY | 2026-12-31 | 0.999462（5577/5584） | 3：`000679`, `000826`, `688066` |
-| index_bars | READY | 2026-12-31 | 1.0（4/4：000300/000905/000852/932000） | 0 |
+| stock_bars | READY | 2026-12-31 | 0.[REDACTED_SYMBOL]（5577/5584） | 3：`[REDACTED_SYMBOL]`, `[REDACTED_SYMBOL]`, `[REDACTED_SYMBOL]` |
+| index_bars | READY | 2026-12-31 | 1.0（4/4：[REDACTED_SYMBOL]/[REDACTED_SYMBOL]/[REDACTED_SYMBOL]/[REDACTED_SYMBOL]） | 0 |
 | corporate_actions | READY | 2026-12-30 | 1.0 | 0（当日无除权事件） |
 | trade_calendar | READY | 2027-12-31 | 1.0（9040 行，1990-12-19 起） | 0 |
 
@@ -506,10 +507,10 @@ Tools used: `get_data_coverage`, `get_forward_summary`, `get_execution_parity`, 
 | 项 | 数值 | 来源 |
 |---|---|---|
 | 数据缺口总数 | 217 | `get_data_quality` tc_e02700e7cf5246 |
-| 校验报告汇总 | 失败 6 / 带告警通过 7 | 同上（失败样本 `val_20261224T081939Z_72679c` errors=6 等） |
+| 校验报告汇总 | 失败 6 / 带告警通过 7 | 同上（失败样本 `val_20261224T[REDACTED_SYMBOL]Z_72679c` errors=6 等） |
 | 账户对账（2026-12-31） | `status=ERROR`, `n_fail=9`, `n_errors=11`, `n_warnings=2`, `paper_accounts_ok=false` | `get_daily_operations` tc_652e391b37724c |
 | 运行态一致性 | `RESTART_REQUIRED`（工作树改动后未重启） | `get_system_health` tc_4fd058fdc91746 |
-| 最近备份 | `backup_20261231T103355Z_after_1231_real_run`，integrity_ok=true，共 5 份 | 同上 |
+| 最近备份 | `backup_20261231T[REDACTED_SYMBOL]Z_after_1231_real_run`，integrity_ok=true，共 5 份 | 同上 |
 
 对账 ERROR + 校验失败说明：**"数据缺失导致 REND 降级"这条路径已有可复现的先例**（2026-12-30 那次 Step 2/3 就落入 `NEEDS_UPDATE` 与 `COMPLETED_WITH_WARNINGS`，最终整体仍被标记为 `COMPLETED_WITH_WARNINGS` / `DEGRADED`）。
 
@@ -520,7 +521,7 @@ Tools used: `get_data_coverage`, `get_forward_summary`, `get_execution_parity`, 
 - 我**没有**观测到"某交易日行情完全缺失（0 行）时的实际运行记录"；工具里能证明的是**部分缺失**（3 只个股）与**需要更新**（`NEEDS_UPDATE`）两种情形下的行为。完全没有行情的极端情形，其具体错误码/是否进入 `blocked_reason`，当前数据中没有实例，**不可推断为已知行为**。
 - 由于调度器 `NOT_INSTALLED`，任何"明天自动补数/自动重试"的预期都不成立；缺少人工触发或 `quantlab ops scheduler install`（需 owner 授权）时，明天不会发生任何自动动作。
 
-**引用**：`get_pipeline_status` tc_f9a2fa665d6c48、`get_system_health` tc_4fd058fdc91746、`get_daily_operations` tc_652e391b37724c、`get_data_quality` tc_e02700e7cf5246、`get_data_coverage(trade_calendar)` tc_45cd6d1592c84e；`data_mode=FORWARD_PAPER`，`data_version=dv_3d1780008440`，`as_of=2026-12-31`，`artifact_version=FORWARD_PAPER:60d:c6d0ed11a72acb9a0c421562`；相关 run_id `day_forward_paper_20261231`、`day_forward_paper_20261230`。
+**引用**：`get_pipeline_status` tc_f9a2fa665d6c48、`get_system_health` tc_4fd058fdc91746、`get_daily_operations` tc_652e391b37724c、`get_data_quality` tc_e02700e7cf5246、`get_data_coverage(trade_calendar)` tc_45cd6d1592c84e；`data_mode=FORWARD_PAPER`，`data_version=dv_3d1780008440`，`as_of=2026-12-31`，`artifact_version=FORWARD_PAPER:60d:c6d0ed11a72acb9a0c[REDACTED_SYMBOL]`；相关 run_id `day_forward_paper_20261231`、`day_forward_paper_20261230`。
 
 Tools used: `get_data_coverage`, `get_data_quality`, `get_system_health`, `get_daily_operations`, `get_pipeline_status`
 
@@ -542,7 +543,7 @@ Tools used: `get_data_coverage`, `get_data_quality`, `get_system_health`, `get_d
 | **后端 API 进程（pid 91329）** | `consistency_state = RESTART_REQUIRED`，`consistent=false`，`restart_required=true` | `get_system_health`（tc_03cd4e3d527e47）、`get_pipeline_status`（tc_57652b61f1b743）：警告 *"working tree changed on disk after process start; restart required to load changes"* | 重启服务进程以加载磁盘上的变更 |
 
 补充事实（用于判断重启的必要性与风险）：
-- 进程启动 `2026-12-31T13:48:02Z`，启动 commit `4fd322309112322f8ead58bfdf789bdfccdf888a`（分支 `siyu618/phase8-3-2-runtime-operations`，`process_start_dirty=true`），`deploy_id=rel_20261231T134756Z_4fd32230`。
+- 进程启动 `2026-12-31T13:48:02Z`，启动 commit `4fd322309112322f8ead58bfdf789bdfccdf888a`（分支 `siyu618/phase8-3-2-runtime-operations`，`process_start_dirty=true`），`deploy_id=rel_20261231T[REDACTED_SYMBOL]Z_4fd32230`。
 - `source_head_commit`、`process_start_commit`、`frontend_build_commit` **三者一致**，`source_ahead=false`、`frontend_outdated=false`、`mixed_version_risk=false` → 不存在前后端版本错配，重启需求**仅**来自工作区脏改动。
 - 附带风险：`git_dirty=true`（工作区未提交），且 `last_daily_run_code_source = UNKNOWN`、`last_daily_run_commit = null` → 当日运行的代码来源不可追溯，属于需要人工确认的治理缺口。
 - **前端**：`frontend_available=true`、`frontend_dir_present=true`，无需重建/重启。
@@ -561,28 +562,28 @@ Tools used: `get_data_coverage`, `get_data_quality`, `get_system_health`, `get_d
 | 覆盖 | n_paper_accounts=7，n_benchmark_accounts=2，n_unknown_accounts=0 |
 | `paper_accounts_ok` | **false** |
 
-来源：`get_daily_operations`（tc_974811a7cd5c45）、`get_pipeline_status`（tc_57652b61f1b743）。
+来源：`get_daily_operations`（tc_[REDACTED_SYMBOL]a7cd5c45）、`get_pipeline_status`（tc_57652b61f1b743）。
 > ⚠️ **跨组件信号冲突**：同一天 `get_system_health` 中 `paper.reconciliation_anomalies=0`、`unsettled_items=0`，且流水线 step 11 "Account Reconciliation" 标记 `COMPLETED`；但运维对账模块对 9/9 账户判 FAIL。这一矛盾本身需要人工调和对账口径后再决定是否需要重跑/修复，不可直接当成"无异常"。
 
 ### 2. ⛔ 自动化调度器未安装（当前依赖人工触发）
-- `scheduler_installed=false`、`scheduler_enabled=false`、`scheduler_state=NOT_INSTALLED`（`get_daily_operations` tc_974811a7cd5c45、`get_pipeline_status` tc_57652b61f1b743）。
+- `scheduler_installed=false`、`scheduler_enabled=false`、`scheduler_state=NOT_INSTALLED`（`get_daily_operations` tc_[REDACTED_SYMBOL]a7cd5c45、`get_pipeline_status` tc_57652b61f1b743）。
 - 佐证：`last_trigger_source=cli_daily_run`（人工 CLI 触发），`last_daily_backup=null`（备份未挂到定时流程）。
 - 说明：配置不代表已安装；必须由 owner 显式执行 `quantlab ops scheduler install`。
 - 下次计划时间（配置值，非生效值）：`2027-01-01T16:30:00+08:00`；配置时点 `["16:30","17:00","17:30","18:00","19:00","20:00"]`。
-- 下一交易日为 **2027-01-04**（`trade_calendar.first_trading_day_2027`，`get_data_quality` tc_e8fe5fd617084f），若节前不安装调度器，后续交易日仍需人工跑。
+- 下一交易日为 **2027-01-04**（`trade_calendar.first_trading_day_2027`，`get_data_quality` tc_e8fe5fd[REDACTED_SYMBOL]f），若节前不安装调度器，后续交易日仍需人工跑。
 
 ### 3. ⚠️ 数据侧 3 只标的状态未知（需人工确认是否停牌/退市）
 - step 4 数据质量审计 `COMPLETED_WITH_WARNINGS`，`step4_anomaly_count=1`：*"3 recently-traded symbols absent on 2026-12-31 (isolated non-trading candidates reported by readiness READY; status unknown)"*。
-- `stock_bars`：expected 5584 / received 5577，missing=3，样例 `000679`、`000826`、`688066`；`coverage_ratio=0.999462`（`get_data_quality` tc_e8fe5fd617084f）。
+- `stock_bars`：expected 5584 / received 5577，missing=3，样例 `[REDACTED_SYMBOL]`、`[REDACTED_SYMBOL]`、`[REDACTED_SYMBOL]`；`coverage_ratio=0.[REDACTED_SYMBOL]`（`get_data_quality` tc_e8fe5fd[REDACTED_SYMBOL]f）。
 - 平台明确不编造状态 → 需人工核对其停牌/退市/代码变更，再决定是否补数或加白。
 
 ### 4. ⚠️ 数据质量敞口：217 个 gap、验证 6 failed / 7 passed_with_warnings
-- `gaps_total=217`，`validation.failed=6`、`passed_with_warnings=7`（`get_data_quality` tc_e8fe5fd617084f）。
-- 已知结构化缺口（部分为结构性限制，非故障但需备案）：`adj_factors` 689009 无 hfq 因子；ETF 无乘性复权因子（改用 `etf_dividends`）；BSE 无退市清单端点；ETF 除息日口径与红利税未建模。
+- `gaps_total=217`，`validation.failed=6`、`passed_with_warnings=7`（`get_data_quality` tc_e8fe5fd[REDACTED_SYMBOL]f）。
+- 已知结构化缺口（部分为结构性限制，非故障但需备案）：`adj_factors` [REDACTED_SYMBOL] 无 hfq 因子；ETF 无乘性复权因子（改用 `etf_dividends`）；BSE 无退市清单端点；ETF 除息日口径与红利税未建模。
 - 这些长期缺口不阻塞当日数据就绪（`readiness.overall_status=READY`），但影响研究结论口径，需在报告中标注。
 
 ### 5. ⚠️ 基准占位行（口径告警，DB 不可改）
-- 派生基准视图 `quantlab.paper_benchmark.v2`，`benchmark_status=READY`，`benchmark_placeholders_count=4`；`B001` 在 2026-12-31 原始存库 NAV `1.019393` vs 派生 NAV `1.005853`，类型 `first_day_stored_nav_placeholder`（`get_pipeline_status` tc_57652b61f1b743）。
+- 派生基准视图 `quantlab.paper_benchmark.v2`，`benchmark_status=READY`，`benchmark_placeholders_count=4`；`B001` 在 2026-12-31 原始存库 NAV `1.[REDACTED_SYMBOL]` vs 派生 NAV `1.[REDACTED_SYMBOL]`，类型 `first_day_stored_nav_placeholder`（`get_pipeline_status` tc_57652b61f1b743）。
 - 原始 paper DB 保留、不回写（`original_paper_db_modified=false`）→ 属于"已知历史占位、不可通过重启修复"，若需正式报告引用 B001 当日收益，须人工选择使用派生视图口径。
 
 ### 6. ⚠️ 前向台账：9 条遗留 `INSUFFICIENT_DATA` 评估 + 9 条 BACKFILLED
@@ -598,11 +599,11 @@ Tools used: `get_data_coverage`, `get_data_quality`, `get_system_health`, `get_d
 
 | 组件 | 状态 | 证据 |
 |---|---|---|
-| 数据就绪 | `READY`（stock_bars/index_bars/corporate_actions/trade_calendar 均 READY，`update_delay_days=0`，calendar_valid=true） | tc_03cd4e3d527e47、tc_e8fe5fd617084f |
+| 数据就绪 | `READY`（stock_bars/index_bars/corporate_actions/trade_calendar 均 READY，`update_delay_days=0`，calendar_valid=true） | tc_03cd4e3d527e47、tc_e8fe5fd[REDACTED_SYMBOL]f |
 | Paper 账户层 | 9 账户 / 7 paper，`blocked_accounts=[]`、`pending_accounts=[]`、重复下单/成交/账本/NAV 行均为 0、`long_suspended_holdings=0`、`step_failures=0` | tc_03cd4e3d527e47 |
 | 连续成功 | `consecutive_success_days=3`、`consecutive_failures=0` | tc_03cd4e3d527e47 |
-| 备份 | 最新 `backup_20261231T103355Z_after_1231_real_run`（2026-12-31T10:33:55Z），`integrity_ok=true`，n_backups=5 | tc_974811a7cd5c45 |
-| 锁/心跳 | 锁存在但 `locked=false`；心跳 `COMPLETED_WITH_WARNINGS`（pid 81740，trigger=cli_daily_run） | tc_03cd4e3d527e47、tc_974811a7cd5c45 |
+| 备份 | 最新 `backup_20261231T[REDACTED_SYMBOL]Z_after_1231_real_run`（2026-12-31T10:33:55Z），`integrity_ok=true`，n_backups=5 | tc_[REDACTED_SYMBOL]a7cd5c45 |
+| 锁/心跳 | 锁存在但 `locked=false`；心跳 `COMPLETED_WITH_WARNINGS`（pid 81740，trigger=cli_daily_run） | tc_03cd4e3d527e47、tc_[REDACTED_SYMBOL]a7cd5c45 |
 | 任务中心 | 0 个任务，无运行中/排队作业 | tc_304f71ff5e524b |
 
 运行指标备注：当日 run `day_forward_paper_20261231` `n_steps_completed=17/17`，但 `retries_total=22`；step 3 `SKIPPED_DATA_PRESENT`、step 13/14 `SKIPPED_NOT_REBALANCE_DAY`（非调仓日，属正常跳过）；`error=null`、`blocked_reason=null`。`affected_accounts=["B001"]`。
@@ -614,7 +615,7 @@ Tools used: `get_data_coverage`, `get_data_quality`, `get_system_health`, `get_d
 1. **先人工核清对账 ERROR（9/9 fail）与 `reconciliation_anomalies=0` 的口径冲突**——这是唯一可能影响 paper 账户正确性的信号。
 2. **重启后端进程（pid 91329）**：当前任务中心为空，是安全窗口；重启前建议先确认工作区脏改动是否应提交（`git_dirty=true`、`last_daily_run_code_source=UNKNOWN`）。
 3. **由 owner 决策并安装调度器**（`quantlab ops scheduler install`），否则 2027-01-04 起的每日运行仍需手工触发，且 `last_daily_backup` 持续为空。
-4. **人工确认 `000679 / 000826 / 688066` 状态**，决定补数或标记。
+4. **人工确认 `[REDACTED_SYMBOL] / [REDACTED_SYMBOL] / [REDACTED_SYMBOL]` 状态**，决定补数或标记。
 5. **治理项排期**：217 个数据 gap 备案、B001 基准占位行口径选择、9 条遗留 `INSUFFICIENT_DATA`/BACKFILLED 前向记录的处理策略。
 
 > 说明：以上均为只读观测结果，本次未执行任何重启、安装、重跑或写入操作；重启与调度器安装需由你/owner 在本地显式执行。2016–2025 历史研究与遗留前向记录均为 EXPLORATORY/BACKFILLED 口径，不构成真正前向证据。

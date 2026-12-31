@@ -84,6 +84,21 @@ def _f(x: Any) -> float | None:
     return v
 
 
+def capital_weighted_daily_return(*, total_equity: float | None, previous_total_equity: float | None, daily_pnl: float | None, initial_capital: float | None) -> tuple[float | None, str]:
+    """Single shared capital-weighted portfolio daily return calculation.
+
+    Uses total equity change vs the previous trading day's aggregate equity; falls back to
+    daily PnL / initial capital only when no previous equity is available (first day).
+    """
+    if previous_total_equity and total_equity is not None:
+        return total_equity / previous_total_equity - 1.0, "capital_weighted_total_equity_change"
+    if initial_capital and daily_pnl is not None:
+        return daily_pnl / initial_capital, "daily_pnl_over_initial_capital"
+    if initial_capital and total_equity is not None and previous_total_equity is None:
+        return total_equity / initial_capital - 1.0, "total_equity_over_initial_capital"
+    return None, "unavailable"
+
+
 def build_benchmark_authority(
     store: Any,
     *,
@@ -158,13 +173,28 @@ def build_benchmark_authority(
                 rec_ex = excess_return_metrics(abs_ret, rec.get("authoritative_daily_return") if auth_ready else None,
                                                benchmark_status=str(auth_status), benchmark_reason=rec.get("authoritative_reason"),
                                                interval=bm.get("interval"))
+                stored_account_nav = _f(latest_row.get("nav")) if latest_row is not None else _f(acc.get("nav"))
+                stored_account_dr = _f(latest_row.get("daily_return")) if latest_row is not None else None
+                derived_bm_nav = _f(rec.get("authoritative_benchmark_nav") or rec.get("authoritative_nav")) if auth_ready else None
+                stored_bm_nav = _f(latest_row.get("benchmark_nav")) if latest_row is not None else None
                 item = {
                     "account_id": aid, "strategy_id": rec.get("strategy_id"), "account_type": "PAPER",
                     "trading_date": str(date)[:10],
-                    "original_stored_nav": _f(latest_row.get("nav")) if latest_row is not None else _f(acc.get("nav")),
-                    "derived_nav": (round(eq / init, 6) if (eq is not None and init) else None),
-                    "original_daily_return": abs_ret,
-                    "derived_daily_return": abs_ret,
+                    # Benchmark-level restatement contract (same meaning as B001/B002 rows)
+                    "original_stored_nav": stored_bm_nav,
+                    "derived_nav": derived_bm_nav,
+                    "original_daily_return": None,  # benchmark daily return is not stored separately for PAPER rows
+                    "derived_daily_return": rec.get("authoritative_daily_return") if auth_ready else None,
+                    "benchmark_cumulative_return": (round(float(derived_bm_nav) - 1.0, 8) if derived_bm_nav is not None else None),
+                    "benchmark_restatement_reason": None,
+                    "benchmark_unavailable_reason": None if auth_ready else (rec.get("authoritative_reason") or bm.get("reason") or "benchmark unavailable"),
+                    # Account-level NAV/return fields (explicit, never conflated with benchmark NAV)
+                    "account_original_stored_nav": stored_account_nav,
+                    "account_nav": stored_account_nav,
+                    "account_original_daily_return": stored_account_dr,
+                    "account_daily_return": abs_ret,
+                    "account_cumulative_return": round(cum, 8) if cum is not None else None,
+                    "account_nav_source": "nav_history.nav/original_ledger",
                     "cumulative_return": round(cum, 8) if cum is not None else None,
                     "total_equity_cny": round(eq, 2) if eq is not None else None,
                     "initial_capital_cny": init,
@@ -174,7 +204,8 @@ def build_benchmark_authority(
                     "benchmark_source": rec.get("authoritative_source") or bm.get("source") or "local_standardized_data",
                     "benchmark_matched_return": rec.get("authoritative_daily_return") if auth_ready else None,
                     "benchmark_standard_daily_return": bm.get("standard_daily_return") if auth_ready else None,
-                    "benchmark_nav": rec.get("authoritative_nav") if auth_ready else None,
+                    "benchmark_nav": derived_bm_nav,
+                    "stored_benchmark_nav": stored_bm_nav,
                     "arithmetic_excess_return": rec_ex.get("arithmetic_excess_return"),
                     "geometric_relative_return": rec_ex.get("geometric_relative_return"),
                     "matched_interval": bm.get("interval"),
@@ -227,7 +258,15 @@ def build_benchmark_authority(
                     "original_daily_return": stored_dr,
                     "derived_daily_return": _f(derived_dr),
                     "cumulative_return": (round(float(derived_nav) - 1.0, 8) if derived_nav is not None else None),
+                    "account_original_stored_nav": stored_nav,
+                    "account_nav": _f(derived_nav),
+                    "account_original_daily_return": stored_dr,
+                    "account_daily_return": _f(derived_dr),
+                    "account_cumulative_return": (round(float(derived_nav) - 1.0, 8) if derived_nav is not None else None),
+                    "benchmark_cumulative_return": (round(float(derived_nav) - 1.0, 8) if derived_nav is not None else None),
                     "benchmark_status": str(auth_status),
+                    "benchmark_reason": rec.get("authoritative_reason") or bm.get("reason"),
+                    "reason": None if auth_ready else (rec.get("authoritative_reason") or bm.get("reason") or "benchmark unavailable"),
                     "benchmark_source": rec.get("authoritative_source") or bm.get("source") or "local_standardized_data",
                     "restatement_reason": reason,
                     "restated": reason is not None,
@@ -246,6 +285,19 @@ def build_benchmark_authority(
                 }
                 benchmarks_out[aid] = item
                 accounts_out[aid] = item
+        # propagate benchmark placeholder/restatement reason to PAPER rows (consistent contract)
+        for prow in paper_rows:
+            bmk = benchmarks_out.get(str(prow.get("benchmark_account_id") or "")) or {}
+            stored_bm = prow.get("original_stored_nav")
+            derived_bm = prow.get("derived_nav")
+            differs = stored_bm is not None and derived_bm is not None and abs(float(stored_bm) - float(derived_bm)) > 1e-5
+            if differs or bmk.get("is_placeholder_original") or bmk.get("placeholder_dates"):
+                reason = bmk.get("restatement_reason") or (RESTATEMENT_REASONS["stored_differs"] if differs else RESTATEMENT_REASONS["placeholder_first_day"])
+                prow["restatement_reason"] = reason
+                prow["benchmark_restatement_reason"] = reason
+                prow["restated"] = True
+            if prow.get("benchmark_status") != READY:
+                prow["benchmark_unavailable_reason"] = prow.get("benchmark_unavailable_reason") or bmk.get("reason") or "benchmark unavailable"
         # aggregate across tradable PAPER accounts
         initial_total = sum((a.get("initial_capital_cny") or 0.0) for a in paper_rows)
         total_eq = sum((a.get("total_equity_cny") or 0.0) for a in paper_rows)
@@ -262,7 +314,13 @@ def build_benchmark_authority(
                     (_f(next((r for r in reversed(nav_by_acc.get(str(a["account_id"]), [])) if str(r["trading_date"])[:10] == prev_date), {}).get("total_equity")) or 0.0)
                     for a in paper_rows
                 )
-        agg_daily = (total_eq / prev_eq - 1.0) if (prev_eq and total_eq) else (total_pnl / initial_total if initial_total > 0 and paper_rows and prev_eq is None and len(all_dates) == 1 else None)
+        agg_daily, agg_daily_basis = capital_weighted_daily_return(
+            total_equity=total_eq if paper_rows else None, previous_total_equity=prev_eq,
+            daily_pnl=total_pnl if paper_rows else None, initial_capital=initial_total if paper_rows else None,
+        )
+        if paper_rows and len(all_dates) == 1 and prev_eq is None:
+            agg_daily = (total_pnl / initial_total) if initial_total > 0 else None
+            agg_daily_basis = "daily_pnl_over_initial_capital"
         csi = benchmarks_out.get("B002") or {}
         ew = benchmarks_out.get("B001") or {}
         agg_ex = excess_return_metrics(agg_daily, csi.get("derived_daily_return"), benchmark_status=str(csi.get("benchmark_status") or "WAITING_FOR_DATA"), benchmark_reason=None if csi.get("benchmark_status") == READY else "benchmark unavailable", interval=csi.get("matched_interval"))
@@ -274,6 +332,7 @@ def build_benchmark_authority(
             "daily_pnl_cny": round(total_pnl, 2) if paper_rows else None,
             "derived_daily_return": agg_daily,
             "capital_weighted_daily_return": agg_daily,
+            "derived_daily_return_basis": agg_daily_basis,
             "absolute_return": agg_daily,
             "derived_cumulative_return": agg_abs_cum,
             "cumulative_return": agg_abs_cum,
@@ -319,6 +378,14 @@ def build_benchmark_authority(
                 "B002_csi500_derived_nav": b_series["B002"],
                 "paper_aggregate_derived_nav": agg_nav,
             },
+            "placeholder_rows_count": sum(
+                len(
+                    set(b.get("placeholder_dates") or [])
+                    | ({str(date)[:10]} if b.get("is_placeholder_original") else set())
+                )
+                for b in benchmarks_out.values()
+                if b.get("is_placeholder_original")
+            ),
             "placeholders": [
                 {
                     "account_id": aid, "trading_date": str(date)[:10],
@@ -346,5 +413,5 @@ def build_benchmark_authority(
 
 __all__ = [
     "AUTHORITY_SCHEMA", "CALCULATION_VERSION", "RESTATEMENT_LABEL", "RESTATEMENT_REASONS",
-    "build_benchmark_authority",
+    "capital_weighted_daily_return", "build_benchmark_authority",
 ]

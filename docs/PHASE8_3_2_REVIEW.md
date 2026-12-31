@@ -71,6 +71,52 @@ own verification and known residual risks; it is NOT an independent PASS.
 * Web read-only guarantees unchanged; new endpoints read-only; notifications
   `system_notices` derived without DB writes; loopback only; no broker/live.
 
+
+## Independent review round 1 (at commit 34bf3f4) — FIX REQUIRED, resolutions
+
+Reviewer A (Runtime/DevOps): 0 P0 / 6 P1 / 13 P2.
+Reviewer B (Quant/Accounting): 1 P0 / 3 P1 / 5 P2.
+Reviewer D (Data/Security): 0 P0 / 2 P1 / 5 P2.
+Reviewer C (Frontend/AI): pending/not yet incorporated at the time of this draft.
+
+| Reviewer finding | Severity | Resolution |
+|---|---|---|
+| A P1-1 runtime identity captured lazily on first call (old process could report newer HEAD) | P1 | Eager capture at interpreter startup via `quantlab/__init__.py`; real OS process start time (`ps -o lstart`); un-prewarmed subprocess test moves HEAD after start and asserts loaded `c1` + `SOURCE_AHEAD`. |
+| A P1-2 rollback ignores active jobs/daily lock | P1 | `rollback` dry-run/apply and `restart` dry-run check `check_active_jobs`; apply blocks `BLOCKED_ACTIVE_JOBS`; deploy re-checks immediately before switch; tests added. |
+| A P1-3 `uv run quantlab web` console-script process misdetected as foreign | P1 | `is_quantlab_web_command` recognises `python /venv/bin/quantlab … web`; tests added; shell lines still rejected. |
+| A P1-4 / D P1-1 read-only paths create dirs in artifacts | P1 | Pure path helpers for deployment/run_manifest/backup/scheduler; mkdir only in write paths; tests assert no dirs from doctor/status/verify/dry-run/manifest/backup/scheduler reads and all Web ops GETs; production empty dirs removed (rmdir-if-empty). |
+| A P1-5 / D daily backup+manifest wrong on WAITING_FOR_DATA / resumed runs | P1 | Backup only after `COMPLETED`/`COMPLETED_WITH_WARNINGS`; waiting marks `SKIPPED_NOT_COMPLETED`; manifest `update=True` on resume preserves original code version and records revision; `daily resume` passes `auto_backup=True`; waiting→completed test. |
+| A P1-6 / B first 8787 deploy has no rollback target | P1 | `rollback_target_info` + preflight block for unmanaged running service unless `--accept-no-rollback`; new `ops snapshot-previous --commit … --frontend-dist … --apply` (git archive, no checkout/reset) creates preserved previous release + `previous_release_id`; failure without target reports `FAILED_NO_ROLLBACK_AVAILABLE`; tests + runbook. |
+| A P2-1 / D last_daily_run_code_evidence dropped | P2 | Flat `last_daily_run_code_evidence` exposed (real data null + UNKNOWN + evidence); test added. |
+| A P2-2 / B P2-2 / D docs manifest counts (4 vs 2; 7 vs 5) | P2 | Docs corrected to 3 daily runs + 2 observation manifests = 5 inferred. |
+| A P2-3 inferred manifests assert execution model / misuse strategy_version | P2 | Historical inferred manifests use `execution_model_version="UNKNOWN"`, `strategy_version` recorded-only (`null` for daily runs with protocol in `input_snapshot.protocol`); versions/provenance updated; tests. |
+| A P2-4 AI job manifests missed cancelled/interrupted/research type | P2 | Hooks added to cancel paths, subprocess cancel, startup recover (CANCELLED/INTERRUPTED); `RESEARCH_JOB` vs `AI_ASSISTANT_JOB`; test added. |
+| A P2-5 `_post_run` audit dead / output_artifacts always all 3 | P2 | Audit issues proven wired to manifest warnings (test); `output_artifacts` lists only actual outputs. |
+| A P2-6 timestamp release id not idempotent | P2 | Deterministic content fingerprints in release id + reuse + healthy idempotent no-op (`UNCHANGED_ALREADY_DEPLOYED`); tests. |
+| A P2-7 dirty-at-start reported CONSISTENT | P2 | Dirty-at-start → `RESTART_REQUIRED` + warning even if later reverted to clean; test. |
+| A P2-8 build branch ignored | P2 | `QUANTLAB_BUILD_BRANCH` honoured; test. |
+| A P2-9 runtime_environment heuristic mislabel | P2 | Explicit env default `local`; deployer sets `deployment_local`; test. |
+| A P2-10 stale state PID signalled without port check | P2 | Requires live command port == target port. |
+| A P2-11 Web ops source labels expose `.sqlite` | P2 | Sanitized source labels across ops/health/forward/operations; test asserts none across 11 GETs. |
+| A P2-12 timeout_minutes not enforced / no log rotation test | P2 | SIGALRM timeout in `run_with_lock` + test; log rotation test; scheduler label validation + honest enable/disable status. |
+| A P2-13 doctor ok semantics / cwd | P2 | `n_failed`=errors, `n_warnings` added, `ok==n_failed==0`; docs note `--data-dir/--artifacts-dir`. |
+| B P0-1 Overview KPIs/series used stored-contaminated benchmark | P0 | Overview series uses derived v2 NAV series (latest-point overwrite removed); cumulative CIs compounded from canonical matched daily returns; stored fallback removed; KPI matches derived (csi +2.5368614%, EW +0.5853117%, relative −2.6597244%/−0.7081747%); tests. |
+| B P1-1 forward missed-schedule inert with settings-only store | P1 | `_calendar` builds read-only `DataStore` from settings; real expected targets 9 (legacy)/1 (V3) across Web/AI/export/CLI; future genuine missed test via settings-only store. |
+| B P1-2 PAPER restatement contract inconsistent / reason null | P1 | Unified benchmark-level fields (`original_stored_nav`, `derived_nav`, `*_daily_return`, `restatement_reason`, `matched_interval`, `calculation_version`, `benchmark_source`) and separate `account_*` fields in Web/authority/export; shared restatement reasons; consistency test. |
+| B P1-3 reconciliation ERROR blocked absolute accounting & note misleading | P1 | Errors kept (11 truthful), classified into accounting vs benchmark-restatement; real data `accounting_ok=true`, `n_accounting_errors=0`, `benchmark_restatement_ok=false`, `n_benchmark_restatement_errors=11`, `publishable_absolute=true`, `excess_publishable=false`, `paper_accounts_ok=true`; pipeline blocks only accounting errors; Web note corrected; cash-tamper and benchmark-mismatch tests. |
+| B P2-1 read-only manifest mkdir | P2 | Fixed with pure path helpers. |
+| B P2-2 docs counts / audit / placeholders 2 vs 4 | P2 | Docs corrected; `placeholder_rows_count=4` aligned with Web integrity; audit warnings tested. |
+| B P2-3 digest Q9 stored B002 daily_return | P2 | `paper/digest.py` uses `benchmark_cumulative_nav`; test asserts derived daily return not stored placeholder. |
+| B P2-4 authority unavailable reason / Overview stored fallback / duplicate aggregate calc | P2 | Authority emits `benchmark_reason`/`reason` when unavailable; Overview fallback removed (null + `benchmark_unavailable_reason`); shared `capital_weighted_daily_return()` used by Web and authority. |
+| B P2-5 test coverage gaps | P2 | Added Overview KPI/series, PAPER contract, digest, reconciliation classification and settings-only forward schedule tests. |
+| D P2-1 real 6-digit tickers in acceptance docs | P2 | Exporter redacts all 6-digit codes (`[REDACTED_SYMBOL]`); `--resanitize-existing` regenerated JSON/MD; no bare ticker codes remain (only timestamp/cost fragments). |
+| D P2-2 scheduler label traversal + loose enable/disable status | P2 | Label validation + `REFUSED_INVALID_LABEL`; command-level results + final `launchd_state`; tests. |
+| D P2-3 docs stale/no-op assertion | P2 | Docs refreshed; `or True` no-op replaced with real assertions; runtime/data/instruction updates. |
+| D P2-4 same-day runtime snapshot refreshed in place | P2 | Documented design choice; older days untouched; snapshot commit disclosed. |
+| D P2-5 review-harness production artifacts side effects | P2 | Read paths no longer write; empty dirs created by buggy read paths removed; review server launched separately by coordinator. |
+
+Additional reviews/fixes may follow; final independent PASS is still required.
+
 ## Residual risks / known issues
 
 1. **Real 2026-12-31 independent reconciliation reports ERROR** because the

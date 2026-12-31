@@ -52,7 +52,12 @@ def load_scheduler_config(store: Any | None = None) -> dict[str, Any]:
 
 
 def scheduler_dir(store: Any) -> Path:
-    d = Path(store.settings.artifacts_dir) / "paper" / "scheduler"
+    """Pure path builder (read-only callers must not create directories)."""
+    return Path(store.settings.artifacts_dir) / "paper" / "scheduler"
+
+
+def ensure_scheduler_dir(store: Any) -> Path:
+    d = scheduler_dir(store)
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -126,6 +131,7 @@ def lock_status(store: Any) -> dict[str, Any]:
 
 
 def write_heartbeat(store: Any, *, run_id: str | None = None, status: str = "running", detail: dict[str, Any] | None = None) -> dict[str, Any]:
+    heartbeat_path(store).parent.mkdir(parents=True, exist_ok=True)
     hb = {
         "pid": os.getpid(), "host": socket.gethostname(),
         "time_utc": iso_ts(), "time_cst": dt.datetime.now(CST).isoformat(),
@@ -155,6 +161,7 @@ def rotate_log_if_needed(path: Path, max_bytes: int = DEFAULT_LOG_MAX_BYTES) -> 
 
 def append_log(store: Any, line: str, *, max_bytes: int = DEFAULT_LOG_MAX_BYTES) -> None:
     p = log_path(store)
+    p.parent.mkdir(parents=True, exist_ok=True)
     rotate_log_if_needed(p, max_bytes)
     with p.open("a", encoding="utf-8") as fh:
         fh.write(f"{iso_ts()} {line}\n")
@@ -455,13 +462,28 @@ def plist_xml(plist: dict[str, Any]) -> str:
     return plistlib.dumps(_plist_safe(standard)).decode("utf-8")
 
 
+_LABEL_RE = __import__("re").compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
+
+
+def validate_scheduler_label(label: str | None) -> str:
+    """Validate a launchd label (prevents path traversal in ~/Library/LaunchAgents/<label>.plist)."""
+    lbl = str(label if label is not None else DEFAULT_LABEL).strip()
+    if not _LABEL_RE.match(lbl) or ".." in lbl:
+        raise ValueError(f"invalid scheduler label {label!r}: must match ^[A-Za-z0-9][A-Za-z0-9._-]{{0,119}}$ and contain no '..'")
+    return lbl
+
+
 def plist_install_path(label: str = DEFAULT_LABEL) -> Path:
-    return Path.home() / "Library" / "LaunchAgents" / f"{label}.plist"
+    lbl = validate_scheduler_label(label)
+    return Path.home() / "Library" / "LaunchAgents" / f"{lbl}.plist"
 
 
 def install_scheduler(store: Any, *, dry_run: bool = True, apply: bool = False, label: str | None = None) -> dict[str, Any]:
     cfg = load_scheduler_config(store)
-    label = label or cfg.get("label", DEFAULT_LABEL)
+    try:
+        label = validate_scheduler_label(label if label is not None else cfg.get("label", DEFAULT_LABEL))
+    except ValueError as exc:
+        return {"status": "REFUSED_INVALID_LABEL", "reason": str(exc), "system_modified": False}
     plist = launchd_plist(store, cfg)
     plist["Label"] = label
     xml = plist_xml(plist)
@@ -489,6 +511,7 @@ def install_scheduler(store: Any, *, dry_run: bool = True, apply: bool = False, 
         }
     if not allowed:
         return {"status": "REFUSED_NOT_AUTHORIZED", "reason": "set QUANTLAB_ALLOW_TIMER_INSTALL=1 only with explicit owner authorization", "system_modified": False}
+    ensure_scheduler_dir(store)
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(xml, encoding="utf-8")
     return {"status": "INSTALLED_FILE_ONLY", "target_path": str(target), "system_modified": True, "next": f"launchctl bootstrap gui/{os.getuid()} {target}"}
@@ -496,7 +519,10 @@ def install_scheduler(store: Any, *, dry_run: bool = True, apply: bool = False, 
 
 def uninstall_scheduler(store: Any, *, dry_run: bool = True, apply: bool = False, label: str | None = None) -> dict[str, Any]:
     cfg = load_scheduler_config(store)
-    label = label or cfg.get("label", DEFAULT_LABEL)
+    try:
+        label = validate_scheduler_label(label if label is not None else cfg.get("label", DEFAULT_LABEL))
+    except ValueError as exc:
+        return {"status": "REFUSED_INVALID_LABEL", "reason": str(exc), "system_modified": False}
     target = plist_install_path(label)
     allowed = os.environ.get("QUANTLAB_ALLOW_TIMER_INSTALL") == "1"
     if not apply or dry_run or not allowed:
@@ -518,7 +544,10 @@ def launchd_state(store: Any | None = None, label: str | None = None) -> dict[st
     States: NOT_INSTALLED / INSTALLED_ENABLED / INSTALLED_DISABLED / INSTALLED_NOT_LOADED / UNKNOWN.
     """
     cfg = load_scheduler_config(store)
-    lbl = label or cfg.get("label", DEFAULT_LABEL)
+    try:
+        lbl = validate_scheduler_label(label if label is not None else cfg.get("label", DEFAULT_LABEL))
+    except ValueError as exc:
+        return {"state": "INVALID_LABEL", "installed": False, "enabled": False, "loaded": False, "label": str(label), "reason": str(exc), "source": "validation"}
     plist = plist_install_path(lbl)
     if not plist.exists():
         return {"state": "NOT_INSTALLED", "installed": False, "enabled": False, "loaded": False, "label": lbl, "plist_path": str(plist), "source": "launchd_plist_absent"}
@@ -557,7 +586,10 @@ def launchd_state(store: Any | None = None, label: str | None = None) -> dict[st
 def enable_scheduler(store: Any, *, dry_run: bool = True, apply: bool = False, label: str | None = None) -> dict[str, Any]:
     """Load/enable the installed launchd plist. Dry-run by default; requires explicit owner authorization."""
     cfg = load_scheduler_config(store)
-    lbl = label or cfg.get("label", DEFAULT_LABEL)
+    try:
+        lbl = validate_scheduler_label(label if label is not None else cfg.get("label", DEFAULT_LABEL))
+    except ValueError as exc:
+        return {"status": "REFUSED_INVALID_LABEL", "reason": str(exc), "system_modified": False}
     plist = plist_install_path(lbl)
     uid = os.getuid()
     allowed = os.environ.get("QUANTLAB_ALLOW_TIMER_INSTALL") == "1"
@@ -571,15 +603,20 @@ def enable_scheduler(store: Any, *, dry_run: bool = True, apply: bool = False, l
     results = []
     for c in cmds:
         r = subprocess.run(c, capture_output=True, text=True, timeout=10)
-        results.append({"cmd": " ".join(c), "returncode": r.returncode, "stdout": r.stdout[-400:], "stderr": r.stderr[-400:]})
-    ok = any(x["returncode"] == 0 for x in results)
-    return {"status": "ENABLED" if ok else "ENABLE_FAILED", "label": lbl, "results": results, "system_modified": True, "state": launchd_state(store, lbl)}
+        results.append({"cmd": " ".join(c), "returncode": r.returncode, "ok": r.returncode == 0, "stdout": r.stdout[-400:], "stderr": r.stderr[-400:]})
+    final = launchd_state(store, lbl)
+    commands_ok = all(x["ok"] for x in results)
+    enabled = final.get("state") == "INSTALLED_ENABLED"
+    return {"status": "ENABLED" if (enabled and commands_ok) else "ENABLE_FAILED", "label": lbl, "results": results, "commands_ok": commands_ok, "system_modified": True, "state": final}
 
 
 def disable_scheduler(store: Any, *, dry_run: bool = True, apply: bool = False, label: str | None = None) -> dict[str, Any]:
     """Unload/disable the launchd timer without deleting the plist. Dry-run by default."""
     cfg = load_scheduler_config(store)
-    lbl = label or cfg.get("label", DEFAULT_LABEL)
+    try:
+        lbl = validate_scheduler_label(label if label is not None else cfg.get("label", DEFAULT_LABEL))
+    except ValueError as exc:
+        return {"status": "REFUSED_INVALID_LABEL", "reason": str(exc), "system_modified": False}
     plist = plist_install_path(lbl)
     uid = os.getuid()
     allowed = os.environ.get("QUANTLAB_ALLOW_TIMER_INSTALL") == "1"
@@ -591,8 +628,11 @@ def disable_scheduler(store: Any, *, dry_run: bool = True, apply: bool = False, 
     results = []
     for c in cmds:
         r = subprocess.run(c, capture_output=True, text=True, timeout=10)
-        results.append({"cmd": " ".join(c), "returncode": r.returncode, "stdout": r.stdout[-400:], "stderr": r.stderr[-400:]})
-    return {"status": "DISABLED", "label": lbl, "results": results, "system_modified": True, "state": launchd_state(store, lbl)}
+        results.append({"cmd": " ".join(c), "returncode": r.returncode, "ok": r.returncode == 0, "stdout": r.stdout[-400:], "stderr": r.stderr[-400:]})
+    final = launchd_state(store, lbl)
+    disabled = final.get("state") in ("INSTALLED_DISABLED", "INSTALLED_NOT_LOADED")
+    commands_ok = all(x["ok"] for x in results)
+    return {"status": "DISABLED" if (disabled and commands_ok) else "DISABLE_FAILED", "label": lbl, "results": results, "commands_ok": commands_ok, "system_modified": True, "state": final}
 
 
 def scheduler_status(store: Any, paper_store: Any | None = None) -> dict[str, Any]:
@@ -645,6 +685,8 @@ def scheduler_doctor(store: Any, paper_store: Any | None = None) -> dict[str, An
     # writable dirs
     for name, p in (("data_dir", store.settings.data_dir), ("artifacts_dir", store.settings.artifacts_dir), ("scheduler_dir", scheduler_dir(store))):
         try:
+            if name == "scheduler_dir":
+                p = ensure_scheduler_dir(store)
             test = p / ".doctor_write_test"
             test.write_text("ok", encoding="utf-8")
             test.unlink()
@@ -736,7 +778,7 @@ def install_cron_example() -> str:
 __all__ = [
     "SingleInstanceLock", "lock_path", "heartbeat_path", "log_path", "write_heartbeat", "read_heartbeat",
     "append_log", "read_log_tail", "launchd_plist", "plist_xml", "install_scheduler", "uninstall_scheduler",
-    "launchd_state", "enable_scheduler", "disable_scheduler",
+    "launchd_state", "enable_scheduler", "disable_scheduler", "validate_scheduler_label", "ensure_scheduler_dir",
     "scheduler_status", "scheduler_doctor", "load_scheduler_config", "install_cron_example",
     "subprocess",
 ]

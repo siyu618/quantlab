@@ -29,6 +29,27 @@ RECON_SCHEMA = "quantlab.paper_reconciliation.v2"
 TOL = 0.05
 TOL_NAV = 0.00001
 
+# Errors whose root cause is a historical benchmark placeholder/restatement mismatch rather than
+# an absolute accounting identity (cash/equity/NAV/PnL/trades/ledger/fees) failure.
+BENCHMARK_RESTATEMENT_CODES = {
+    "BENCHMARK_STORED_MISMATCH", "BENCHMARK_NAV_VS_DERIVED", "BENCHMARK_HISTORY_MISMATCH",
+    "BENCHMARK_STORED_PLACEHOLDER", "BENCHMARK_PRIOR_PLACEHOLDER", "BENCHMARK_UNAVAILABLE",
+    "DAILY_RETURN_FROM_AUTHORITATIVE",
+}
+BENCHMARK_ACCOUNT_NAV_CODES = {
+    "DAILY_PNL_ROLLFORWARD", "DAILY_RETURN_FROM_NAV", "DAILY_RETURN_FROM_AUTHORITATIVE",
+    "NAV_VS_EQUITY", "FIRST_DAY_RETURN_FROM_NAV", "BENCHMARK_NAV_VS_DERIVED",
+}
+
+
+def _is_benchmark_restatement_error(account_type: str | None, err: dict[str, Any]) -> bool:
+    code = str(err.get("code") or "")
+    if code in BENCHMARK_RESTATEMENT_CODES:
+        return True
+    # theoretical benchmark accounts (B001/B002) have no cash/position ledger; their stored
+    # NAV/PnL restatement errors come from historical placeholder rows.
+    return str(account_type or "") != "PAPER" and code in BENCHMARK_ACCOUNT_NAV_CODES
+
 
 def _f(x: Any, default: float = 0.0) -> float:
     if x is None or x == "":
@@ -279,11 +300,20 @@ def reconcile_account_date(
         ok = not errors
         unavailable = bool(include_benchmark and not auth_ready and not stored_placeholder)
         status = "UNAVAILABLE" if unavailable and ok else ("PASS" if ok else "FAIL")
+        accounting_errors_b = [e for e in errors if not _is_benchmark_restatement_error(acct_type, e)]
+        benchmark_errors_b = [e for e in errors if _is_benchmark_restatement_error(acct_type, e)]
         return {
             "schema": RECON_SCHEMA, "account_id": account_id, "account_type": acct_type,
             "strategy_id": acc.get("strategy_id"), "date": td, "ok": ok, "valid": ok and not unavailable,
             "status": status, "level": ("WARNING" if ok and not unavailable and warnings else ("UNAVAILABLE" if unavailable and ok else ("ERROR" if not ok else "PASS"))),
             "errors": errors, "warnings": warnings, "checks": checks,
+            "accounting_errors": accounting_errors_b, "benchmark_restatement_errors": benchmark_errors_b,
+            "accounting_ok": not accounting_errors_b, "benchmark_restatement_ok": not benchmark_errors_b,
+            "error_classification": {
+                "accounting_errors": len(accounting_errors_b),
+                "benchmark_restatement_errors": len(benchmark_errors_b),
+                "note": "errors are not suppressed; theoretical benchmark account NAV/PnL restatement mismatches come from historical placeholder rows; no cash/position ledger applies to benchmark accounts",
+            },
             "totals": {"initial_capital": initial, "cash": round(cash_acc, 2), "market_value": round(mv_acc, 2), "total_equity": round(eq_acc, 2), "daily_pnl": _f(nav.get("daily_pnl")), "daily_return": _f(nav.get("daily_return")), "nav": nav_val, "exp_cash_rebuilt": None, "n_trades": 0, "total_execution_cost": 0.0},
             "attribution": None,
             "benchmark": benchmark_obj,
@@ -542,6 +572,8 @@ def reconcile_account_date(
             # Benchmark data unavailable must not invalidate verified absolute accounting; excess is suppressed.
             warnings.append(_err(account_id, td, "BENCHMARK_UNAVAILABLE", "benchmark.status", READY, (authority or bm).get("status") or MISSING, (authority or bm).get("reason") or "benchmark data missing", "WARNING"))
         benchmark = {"derived": bm, "excess": ex, "excess_publishable": bool(auth_ready and ex.get("status") == READY), "authority": authority, "derived_cumulative_nav": None if derived_bm_nav is None else round(derived_bm_nav, 6), "stored_benchmark_nav": _f(stored) if stored is not None else None, "stored_placeholder": stored_placeholder, "formulas": EXCESS_FORMULAS}
+    accounting_errors = [e for e in errors if not _is_benchmark_restatement_error(acct_type, e)]
+    benchmark_restatement_errors = [e for e in errors if _is_benchmark_restatement_error(acct_type, e)]
     ok = not errors
     level = "ERROR" if not ok else ("WARNING" if warnings else "PASS")
     return {
@@ -556,6 +588,15 @@ def reconcile_account_date(
         "level": level,
         "errors": errors,
         "warnings": warnings,
+        "accounting_errors": accounting_errors,
+        "benchmark_restatement_errors": benchmark_restatement_errors,
+        "accounting_ok": not accounting_errors,
+        "benchmark_restatement_ok": not benchmark_restatement_errors,
+        "error_classification": {
+            "accounting_errors": len(accounting_errors),
+            "benchmark_restatement_errors": len(benchmark_restatement_errors),
+            "note": "errors are not suppressed; accounting_ok reflects only absolute accounting identities (cash/equity/NAV/PnL/trades/ledger/fees); benchmark_restatement_ok reflects historical benchmark placeholder/restatement mismatches",
+        },
         "checks": checks,
         "totals": {
             "initial_capital": initial, "cash": round(cash_acc, 2), "market_value": round(mv_acc, 2),
@@ -606,6 +647,16 @@ def reconcile_paper_store(
     n_unavailable = sum(1 for r in results if r.get("status") == "UNAVAILABLE")
     valid = (not errors) and len(results) > 0 and n_unavailable == 0
     level = "ERROR" if (errors or not results) else ("UNAVAILABLE" if n_unavailable else ("WARNING" if warnings else "PASS"))
+    accounting_errors = list(top_errors) + [e for r in results for e in r.get("accounting_errors", [])]
+    benchmark_restatement_errors = [e for r in results for e in r.get("benchmark_restatement_errors", [])]
+    accounting_ok = bool(not accounting_errors and results)
+    benchmark_restatement_ok = bool(not benchmark_restatement_errors)
+    publishable_absolute = bool(accounting_ok)
+    excess_publishable = bool(
+        accounting_ok and benchmark_restatement_ok and n_unavailable == 0
+        and not any((r.get("benchmark") or {}).get("excess_publishable") is False for r in paper_results)
+    )
+    paper_accounts_ok = all(bool(r.get("accounting_ok")) for r in paper_results) if paper_results else False
     return {
         "schema": RECON_SCHEMA,
         "dates": dates,
@@ -623,13 +674,29 @@ def reconcile_paper_store(
             "n_benchmark_accounts": len([a for a in acc_rows if a["account_type"] != "PAPER"]),
             "n_unknown_accounts": len([e for e in top_errors if e.get("code") == "UNKNOWN_ACCOUNT"]),
             "n_errors": len(errors), "n_warnings": len(warnings),
-            "paper_accounts_ok": all(r.get("ok") for r in paper_results) if paper_results else False,
+            "n_accounting_errors": len(accounting_errors),
+            "n_benchmark_restatement_errors": len(benchmark_restatement_errors),
+            "accounting_ok": accounting_ok,
+            "benchmark_restatement_ok": benchmark_restatement_ok,
+            "paper_accounts_ok": paper_accounts_ok,
         },
         "errors": errors,
         "warnings": warnings,
+        "accounting_errors": accounting_errors,
+        "benchmark_restatement_errors": benchmark_restatement_errors,
+        "accounting_ok": accounting_ok,
+        "benchmark_restatement_ok": benchmark_restatement_ok,
+        "n_accounting_errors": len(accounting_errors),
+        "n_benchmark_restatement_errors": len(benchmark_restatement_errors),
         "level": level,
-        "publishable_absolute": bool(not errors and results),
-        "excess_publishable": bool(not errors and results and n_unavailable == 0 and not any((r.get("benchmark") or {}).get("excess_publishable") is False for r in results if r.get("account_type") == "PAPER")),
+        "publishable_absolute": publishable_absolute,
+        "excess_publishable": excess_publishable,
+        "classification_note": (
+            "errors are never suppressed: level/ok reflect all detected mismatches. accounting_ok / publishable_absolute "
+            "reflect verified absolute accounting identities only; benchmark_restatement_ok / excess_publishable additionally "
+            "require benchmark consistency. Historical benchmark placeholder-contaminated rows are reported as benchmark "
+            "restatement errors (original rows immutable)."
+        ),
         "valid": valid,
         "ok": valid,
     }

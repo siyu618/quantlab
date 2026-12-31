@@ -11,6 +11,7 @@ import json
 import os
 import sqlite3
 import subprocess
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -261,6 +262,7 @@ def test_forward_missed_schedule_weekly_vs_daily(tmp_path: Path) -> None:
     leg = fs["tracks"][TRACK_LEGACY]
     ms = leg["missed_schedule"]
     assert ms["schedule"] == "paper_account_rebalance_cadence"
+    assert ms["expected_recent_targets"] > 0
     assert ms["n_missed"] >= 1
     assert all(m["expected_schedule"] == "weekly:5" for m in ms["missed"])
     assert all(m["track"] == TRACK_LEGACY for m in ms["missed"]) if "track" in (ms["missed"][0] if ms["missed"] else {}) else True
@@ -268,6 +270,14 @@ def test_forward_missed_schedule_weekly_vs_daily(tmp_path: Path) -> None:
     da = forward_summary(store)["tracks"][TRACK_DAILY_V3]
     assert da["missed_schedule"]["schedule"] == "daily"
     assert da["missed_schedule"]["expected_recent_targets"] > ms["expected_recent_targets"]
+    # settings-only stores (Web/AI/export/CLI ops forward-summary path) must compute the same schedule
+    st_light = SimpleNamespace(settings=store.settings)
+    fs_light = forward_summary(st_light)
+    ms_light = fs_light["tracks"][TRACK_LEGACY]["missed_schedule"]
+    da_light = fs_light["tracks"][TRACK_DAILY_V3]["missed_schedule"]
+    assert ms_light["schedule"] == "paper_account_rebalance_cadence" and ms_light["expected_recent_targets"] == ms["expected_recent_targets"]
+    assert ms_light["n_missed"] == ms["n_missed"]
+    assert da_light["schedule"] == "daily" and da_light["expected_recent_targets"] == da["missed_schedule"]["expected_recent_targets"]
 
 
 
@@ -374,11 +384,16 @@ def test_benchmark_derived_authority_uses_canonical_resolver(tmp_path: Path) -> 
     assert len(b2["derived_series"]) == 2
     assert b2["derived_series"][0]["stored_is_placeholder"] is True
     assert auth["restatement"]["original_paper_db_modified"] is False
-    # paper account excess uses derived daily benchmark return (close-to-close on day 2)
+    # paper account: benchmark-level fields use derived benchmark NAV/return; account NAV is separate
     p1 = auth["accounts"]["P001"]
-    assert p1["derived_daily_return"] == pytest.approx(0.02)
+    assert p1["account_daily_return"] == pytest.approx(0.02)
+    assert p1["derived_daily_return"] == pytest.approx(expected_b002["daily_return"])
     assert p1["benchmark_matched_return"] == pytest.approx(expected_b002["daily_return"])
     assert p1["arithmetic_excess_return"] == pytest.approx(0.02 - expected_b002["daily_return"])
+    assert p1["derived_nav"] == pytest.approx(expected_b002["nav"], abs=1e-6)
+    assert p1["account_nav"] == pytest.approx(1.02)
+    assert p1["restatement_reason"] and "PLACEHOLDER" in p1["restatement_reason"].upper()
+    assert p1["calculation_version"] == "quantlab.paper_benchmark.v2" and p1["matched_interval"] == "close_to_close"
     # stored rows were not rewritten
     row = ps.fetchone("SELECT nav FROM nav_history WHERE account_id='B002' AND trading_date=?", (d1.isoformat(),))
     assert float(row["nav"]) == pytest.approx(1.0)
@@ -413,8 +428,12 @@ def test_run_manifest_immutability_update_and_inferred_history(tmp_path: Path) -
     assert hist["inferred"] is True and hist["code_version"] == "UNKNOWN"
     assert hist["version_provenance"]["task_execution_version"] == "UNKNOWN"
     assert hist["data_version"] == "dv_old"
+    assert hist["execution_model_version"] == "UNKNOWN" and hist["version_provenance"]["execution_model_version"] == "UNKNOWN"
+    assert hist["strategy_version"] is None and hist["version_provenance"]["strategy_version"] == "UNKNOWN"
+    assert hist["input_snapshot"]["protocol"] is None
     dobs = next(m for m in idx["inferred"] if m["run_id"] == "daily_observation_2026-12-30")
     assert dobs["code_version"] == "abc123" and dobs["version_provenance"]["task_execution_version"] == "RECORDED"
+    assert dobs["execution_model_version"] == "UNKNOWN" and dobs["strategy_version"] == "1.0.0"
     hl = manifests_headline(st)
     assert hl["recorded_count"] >= 1 and hl["inferred_count"] >= 2
 
@@ -424,6 +443,10 @@ def test_quantlab_web_process_detection_is_strict_and_never_matches_shell_or_sel
     assert dep_mod.is_quantlab_web_command("/venv/bin/python -m quantlab web --port 8787")
     assert dep_mod.is_quantlab_web_command("/venv/bin/python -m quantlab --data-dir d --artifacts-dir a web --port 8787 --frontend-dir fe")
     assert dep_mod.is_quantlab_web_command("/venv/bin/quantlab web --port 8787")
+    # console-script form produced by `uv run quantlab ... web` / installed script
+    assert dep_mod.is_quantlab_web_command("/work/.venv/bin/python /work/.venv/bin/quantlab --data-dir /d --artifacts-dir /a web --port 8791")
+    assert dep_mod.is_quantlab_web_command("/work/.venv/bin/python3 /work/.venv/bin/quantlab --data-dir /d web --port 8791")
+    assert not dep_mod.is_quantlab_web_command("uv run quantlab --data-dir d ops status --port 8791")
     # shell command lines that merely mention "web" must never be treated as a server
     assert not dep_mod.is_quantlab_web_command("/bin/zsh -c PYTHONPATH=src python -m quantlab --data-dir d ops deploy --port 8787 && cd web")
     assert not dep_mod.is_quantlab_web_command("/venv/bin/python -m quantlab ops deploy --port 8787 --skip-frontend-build --frontend-dist web/dist")
@@ -598,6 +621,9 @@ def test_scheduler_single_instance_lock_and_post_run_backup_idempotent(tmp_path:
         def fetchone(self, sql, params=()):
             return {"run_id": "day_forward_paper_20261231", "run_date": "2026-12-31", "started_at": "2026-12-31T01:00:00Z", "finished_at": "2026-12-31T02:00:00Z", "data_version": "dv_1", "config_hash": "cfg1", "meta_json": json.dumps({"protocol": "p1", "n_steps_completed": 17}), "error": None}
 
+        def fetchall(self, sql, params=()):
+            return [{"strategy_version": "1.0.0"}] if "strategy_version" in sql else []
+
     class FakePipe:
         mode = "FORWARD_PAPER"
         paper_store = FakePaperStore()
@@ -616,7 +642,8 @@ def test_scheduler_single_instance_lock_and_post_run_backup_idempotent(tmp_path:
     assert post1["manifest"]["run_id"] == "day_forward_paper_20261231"
     manifest = read_run_manifest(FakePipe.store, "day_forward_paper_20261231")
     assert manifest["run_type"] == "DAILY_RUN" and manifest["data_version"] == "dv_1"
-    assert manifest["config_hash"] == "cfg1" and manifest["strategy_version"] == "p1"
+    assert manifest["config_hash"] == "cfg1" and manifest["strategy_version"] == "1.0.0"
+    assert manifest["input_snapshot"]["protocol"] == "p1"
     assert manifest["versions"]["current_service_version"]["code_version"] is not None
 
 
@@ -646,7 +673,8 @@ def test_runtime_export_two_tracks_benchmark_fields_and_sanitization(tmp_path: P
     assert v2["forward_tracks"]["tracks"][TRACK_DAILY_V3]["source_label"] == "daily factor observation V3 ledger"
     assert "run_manifests" in v2 and "derived_benchmark" in v2
     assert "sqlite" not in json.dumps(v2).lower() and "sqlite" not in json.dumps(latest).lower()
-    assert ".sqlite" not in (out / "latest.md").read_text().lower() or True
+    assert "/Users/" not in (out / "latest.md").read_text()
+    assert "sqlite" not in (out / "latest.md").read_text().lower()
     for f in out.rglob("*.json"):
         text = f.read_text()
         assert "/Users/" not in text and "sqlite" not in text.lower(), f.name
@@ -725,3 +753,549 @@ def test_cli_ops_version_and_scheduler_dry_run(tmp_path: Path, monkeypatch) -> N
     r5 = runner.invoke(app, [*common, "ops", "forward-summary", "--json"])
     assert r5.exit_code == 0
     assert "tracks" in json.loads(r5.output)
+
+
+# ------------------------------------------------- Phase 8.3.2 review A/D fixes
+def test_process_identity_is_captured_eagerly_at_import_not_first_call(tmp_path: Path) -> None:
+    """Real subprocess: HEAD moves after process start (before any identity call) must NOT be picked up lazily."""
+    import subprocess as sp
+
+    repo = _make_git_repo(tmp_path)
+    c1 = _git(repo, "rev-parse", "HEAD")
+    ready = tmp_path / "ready"
+    go = tmp_path / "go"
+    script = Path(tmp_path / "child.py")
+    script.write_text(
+        "import json, sys, time\n"
+        "from pathlib import Path\n"
+        "import quantlab  # eager startup capture\n"
+        "from quantlab.operations.runtime_identity import process_identity, compute_runtime_identity\n"
+        "Path(sys.argv[1]).write_text('ready')\n"
+        "while not Path(sys.argv[2]).exists(): time.sleep(0.05)\n"
+        "p = process_identity()\n"
+        "ri = compute_runtime_identity()\n"
+        "print(json.dumps({'commit': p['process_start_commit'], 'state': ri['consistency_state'], 'source_head': ri['source_head_commit'], 'start_source': p.get('process_start_time_source'), 'start_time': p.get('process_start_time'), 'captured_at': p.get('captured_at')}))\n",
+        encoding="utf-8",
+    )
+    env = dict(os.environ)
+    env["QUANTLAB_SOURCE_ROOT"] = str(repo)
+    env.pop("QUANTLAB_BUILD_COMMIT", None)
+    proc = sp.Popen([sys.executable, str(script), str(ready), str(go)], stdout=sp.PIPE, stderr=sp.PIPE, text=True, env=env, cwd=str(tmp_path))
+    import time as _time
+
+    deadline = _time.time() + 20
+    while not ready.exists() and _time.time() < deadline:
+        _time.sleep(0.05)
+    assert ready.exists(), proc.stderr.read() if proc.poll() is not None else "child not ready"
+    ready_ts = iso_now()
+    # parent creates a new commit AFTER the child process started (child has not called identity yet)
+    (repo / "file.txt").write_text("c2\n")
+    _git(repo, "add", "file.txt")
+    _git(repo, "commit", "-q", "-m", "c2")
+    c2 = _git(repo, "rev-parse", "HEAD")
+    go.write_text("go")
+    out, err = proc.communicate(timeout=20)
+    assert proc.returncode == 0, err
+    data = json.loads(out.strip().splitlines()[-1])
+    assert data["commit"] == c1, data
+    assert data["source_head"] == c2, data
+    assert data["state"] == "SOURCE_AHEAD", data
+    assert data["start_source"] in ("OS_PROCESS_START", "CAPTURE_TIME")
+    # started timestamp is the OS process start (not 16s later at first request)
+    import datetime as _dt
+
+    assert _dt.datetime.fromisoformat(data["start_time"].replace("Z", "+00:00")) <= _dt.datetime.fromisoformat(ready_ts.replace("Z", "+00:00"))
+
+
+def iso_now() -> str:
+    import datetime as _dt
+
+    return _dt.datetime.now(_dt.UTC).isoformat().replace("+00:00", "Z")
+
+
+def test_dirty_at_start_is_restart_required_and_env_fields(tmp_path: Path, monkeypatch) -> None:
+    repo = _make_git_repo(tmp_path)
+    c1 = _git(repo, "rev-parse", "HEAD")
+    st = _store(tmp_path / "artifacts")
+    proc_dirty = {
+        "process_start_commit": c1, "repo_root": str(repo), "process_start_branch": "main",
+        "process_start_dirty": True, "process_start_dirty_fingerprint": "abc",
+        "package_version": "0.1.0", "process_start_time": "2026-12-31T00:00:00Z", "process_id": 1,
+    }
+    src_dirty = {"commit": c1, "branch": "main", "dirty": True, "dirty_fingerprint": "abc"}
+    res = compute_runtime_identity(st, process=proc_dirty, source=src_dirty, frontend={"commit": c1})
+    assert res["consistency_state"] == "RESTART_REQUIRED" and res["restart_required"] is True
+    assert res["consistency"]["dirty_at_start"] is True
+    assert any("dirty working tree" in w for w in res["warnings"])
+    # reverting the tree to clean does NOT make dirty-loaded code consistent
+    res_clean = compute_runtime_identity(st, process=proc_dirty, source={"commit": c1, "branch": "main", "dirty": False, "dirty_fingerprint": None}, frontend={"commit": c1})
+    assert res_clean["consistency_state"] == "RESTART_REQUIRED"
+    # deployer build branch / explicit runtime environment are honoured
+    reset_process_identity()
+    try:
+        monkeypatch.setenv("QUANTLAB_BUILD_COMMIT", "e" * 40)
+        monkeypatch.setenv("QUANTLAB_BUILD_BRANCH", "deploy-branch")
+        monkeypatch.setenv("QUANTLAB_RUNTIME_ENV", "deployment_local")
+        p = process_identity()
+        assert p["process_start_branch"] == "deploy-branch"
+        assert p["runtime_environment"] == "deployment_local"
+        monkeypatch.delenv("QUANTLAB_RUNTIME_ENV")
+        monkeypatch.delenv("QUANTLAB_BUILD_BRANCH")
+        reset_process_identity()
+        monkeypatch.delenv("QUANTLAB_BUILD_COMMIT")
+        p2 = process_identity()
+        assert p2["runtime_environment"] == "local"
+    finally:
+        reset_process_identity()
+
+
+def test_runtime_identity_exposes_last_daily_run_evidence(tmp_path: Path) -> None:
+    arts = tmp_path / "artifacts"
+    _make_simple_paper(arts / "paper" / "paper.sqlite", accounts=[])
+    con = sqlite3.connect(str(arts / "paper" / "paper.sqlite"))
+    con.execute("INSERT INTO daily_runs (run_id, run_date, mode, status, started_at, finished_at, config_hash, data_version, meta_json) VALUES (?,?,?,?,?,?,?,?,?)", ("day_forward_paper_20261231", "2026-12-31", "FORWARD_PAPER", "COMPLETED_WITH_WARNINGS", "2026-12-31T01:00:00Z", "2026-12-31T02:00:00Z", "cfg", "dv_3", "{}"))
+    con.commit()
+    con.close()
+    st = _store(arts, tmp_path / "data")
+    ri = compute_runtime_identity(st)
+    assert ri["last_daily_run_commit"] is None
+    assert ri["last_daily_run_code_source"] == "UNKNOWN"
+    assert ri["last_daily_run_code_evidence"] and "code_version" in ri["last_daily_run_code_evidence"]
+    assert "/Users/" not in ri["last_daily_run_code_evidence"] and "/private/" not in ri["last_daily_run_code_evidence"]
+
+
+def test_readonly_ops_paths_do_not_create_directories(tmp_path: Path) -> None:
+    from quantlab.operations import backup as backup_mod
+    from quantlab.operations import run_manifest as rm_mod
+    from quantlab.paper import scheduler as sched_mod
+
+    repo, st, _ = _deploy_fixture(tmp_path)
+    # read-only APIs must not create deployments/, run_manifests/, backups/, paper/scheduler/
+    dep_mod.deploy(st, repo_root=repo, port=dep_mod.choose_free_port(), dry_run=True)
+    dep_mod.doctor(st, port=dep_mod.choose_free_port(), repo_root=repo)
+    dep_mod.status(st, port=dep_mod.choose_free_port())
+    dep_mod.rollback(st, port=dep_mod.choose_free_port(), dry_run=True)
+    dep_mod.restart(st, port=dep_mod.choose_free_port(), dry_run=True)
+    rm_mod.manifests_headline(st)
+    rm_mod.list_recorded_manifests(st)
+    assert rm_mod.read_run_manifest(st, "missing") is None
+    backup_mod.backup_status(st)
+    backup_mod.list_backups(st)
+    sched_mod.scheduler_status(st)
+    sched_mod.lock_status(st)
+    sched_mod.read_heartbeat(st)
+    arts = Path(st.settings.artifacts_dir)
+    assert not (arts / "deployments").exists()
+    assert not (arts / "run_manifests").exists()
+    assert not (arts / "backups").exists()
+    assert not (arts / "paper" / "scheduler").exists()
+    # write paths create on demand
+    rm_mod.record_run_manifest(st, run_id="r1", run_type="DAILY_RUN", trigger="t", status="COMPLETED")
+    assert (arts / "run_manifests" / "r1.json").exists()
+    dep_mod.save_state(st, {"current": None})
+    assert (arts / "deployments" / "state.json").exists()
+    store_st = SimpleNamespace(settings=Settings(data_dir=tmp_path / "data", artifacts_dir=tmp_path / "arts_b"))
+    (tmp_path / "arts_b").mkdir()
+    backup_mod.create_backup(store_st, label="x")
+    assert (tmp_path / "arts_b" / "backups").exists()
+
+
+def test_web_readonly_gets_do_not_create_directories_and_hide_sqlite_labels(tmp_path: Path) -> None:
+    from tests.phase8_helpers import client_for, make_workspace
+
+    cfg = make_workspace(tmp_path)
+    _make_daily_db(cfg.settings.artifacts_dir / "paper" / "daily_observation" / "daily.sqlite")
+    arts = Path(cfg.settings.artifacts_dir)
+    before = {p.relative_to(arts).as_posix() for p in arts.rglob("*")}
+    client = client_for(cfg)
+    texts = {}
+    for url in ("/api/v1/health", "/api/v1/operations/overview", "/api/v1/operations", "/api/v1/ops/overview", "/api/v1/ops/runtime", "/api/v1/ops/daily", "/api/v1/ops/integrity", "/api/v1/ops/forward-tracks", "/api/v1/ops/manifests", "/api/v1/forward", "/api/v1/forward/tracks"):
+        r = client.get(url)
+        assert r.status_code == 200, (url, r.status_code)
+        texts[url] = r.text
+    after = {p.relative_to(arts).as_posix() for p in arts.rglob("*")}
+    assert after == before, sorted(after - before)
+    for url, text in texts.items():
+        low = text.lower()
+        assert ".sqlite" not in low, (url, [x for x in low.split('"') if ".sqlite" in x][:2])
+
+
+def test_rollback_and_restart_blocked_by_active_jobs(tmp_path: Path, monkeypatch) -> None:
+    repo, st, frontend = _deploy_fixture(tmp_path)
+    commit = _git(repo, "rev-parse", "HEAD")
+    rel_a = dep_mod.create_release(st, repo_root=repo, commit=commit, branch="master", dirty=False, frontend_dist=frontend)
+    rel_b = dep_mod.create_release(st, repo_root=repo, commit=commit, branch="master", dirty=False, frontend_dist=frontend, release_id="rel_prev2")
+    dep_mod.save_state(st, {"current": {"release_id": rel_a["release_id"], "commit": commit, "port": 9999, "pid": 12345}, "previous_release_id": rel_b["release_id"]})
+    jdb = st.settings.artifacts_dir / "web_agent" / "assistant.sqlite"
+    jdb.parent.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(str(jdb))
+    con.execute("CREATE TABLE jobs (job_id TEXT, job_type TEXT, status TEXT, submitted_at TEXT)")
+    con.execute("INSERT INTO jobs VALUES ('job_run','RESEARCH','RUNNING','2026-12-31T00:00:00Z')")
+    con.commit()
+    con.close()
+    called: list[str] = []
+    monkeypatch.setattr(dep_mod, "stop_service_on_port", lambda *a, **k: called.append("stop") or {"ok": True})
+    monkeypatch.setattr(dep_mod, "start_release_service", lambda *a, **k: called.append("start") or {"healthy": True})
+    dry = dep_mod.rollback(st, port=9999, dry_run=True)
+    assert dry["status"] == "DRY_RUN_BLOCKED" and dry["blocked_reasons"]
+    assert any("active background job" in x for x in dry["blocked_reasons"])
+    res = dep_mod.rollback(st, port=9999, dry_run=False)
+    assert res["status"] == "BLOCKED_ACTIVE_JOBS"
+    assert dep_mod.restart(st, port=9999, dry_run=True)["status"] == "DRY_RUN_BLOCKED"
+    assert dep_mod.restart(st, port=9999, dry_run=False)["status"] in ("BLOCKED_ACTIVE_JOBS", "NO_CURRENT_RELEASE")
+    assert called == []
+    state = dep_mod.load_state(st)
+    assert state["current"]["release_id"] == rel_a["release_id"]
+
+
+def test_deploy_requires_rollback_target_for_unmanaged_running_service(tmp_path: Path, monkeypatch) -> None:
+    repo, st, _ = _deploy_fixture(tmp_path)
+    port = dep_mod.choose_free_port()
+    fake_owner = {"port": port, "listening": True, "is_quantlab": True, "foreign_process": False, "quantlab_processes": [{"pid": 999999, "command": "/venv/bin/python /venv/bin/quantlab --data-dir d --artifacts-dir a web --port " + str(port)}]}
+    monkeypatch.setattr(dep_mod, "port_owner", lambda p: fake_owner)
+    plan = dep_mod.deploy(st, repo_root=repo, port=port, dry_run=True)
+    assert plan["status"] == "DRY_RUN_BLOCKED"
+    assert plan["rollback_target"]["available"] is False
+    assert any("restorable previous release" in i and "accept-no-rollback" in i for i in plan["hard_issues"])
+    plan2 = dep_mod.deploy(st, repo_root=repo, port=port, dry_run=True, allow_no_rollback=True)
+    assert plan2["status"] == "DRY_RUN_OK"
+    assert any("accept-no-rollback" in w for w in plan2["warnings"])
+
+
+def test_snapshot_previous_release_and_deterministic_release_reuse(tmp_path: Path) -> None:
+    repo, st, frontend = _deploy_fixture(tmp_path)
+    c1 = _git(repo, "rev-parse", "HEAD")
+    dry = dep_mod.snapshot_previous_release(st, commit=c1, repo_root=repo, frontend_dist=frontend, dry_run=True)
+    assert dry["status"] == "DRY_RUN_OK" and not (st.settings.artifacts_dir / "deployments").exists()
+    bad = dep_mod.snapshot_previous_release(st, commit="0" * 40, repo_root=repo, frontend_dist=frontend, dry_run=True)
+    assert bad["status"] == "BLOCKED"
+    snap = dep_mod.snapshot_previous_release(st, commit=c1, repo_root=repo, frontend_dist=frontend, dry_run=False)
+    assert snap["status"] == "CREATED"
+    rid = snap["release_id"]
+    meta = json.loads((dep_mod.release_dir(st, rid) / "release.json").read_text())
+    assert meta["commit"] == c1 and meta["prior_snapshot"] is True and meta["source_repo"] == str(repo)
+    assert (dep_mod.release_dir(st, rid) / "src" / "quantlab" / "__init__.py").exists()
+    assert dep_mod.load_state(st)["previous_release_id"] == rid
+    # deterministic release id: identical commit/source/frontend reuses snapshot
+    r1 = dep_mod.create_release(st, repo_root=repo, commit=c1, branch="master", dirty=False, frontend_dist=frontend)
+    r2 = dep_mod.create_release(st, repo_root=repo, commit=c1, branch="master", dirty=False, frontend_dist=frontend)
+    assert r1["release_id"] == r2["release_id"] and r2["reused"] is True
+    roll = dep_mod.rollback(st, port=dep_mod.choose_free_port(), dry_run=True)
+    assert roll["status"] == "DRY_RUN_OK" and roll["would_rollback_to"] == rid
+
+
+def test_deploy_idempotent_noop_for_same_release(tmp_path: Path, monkeypatch) -> None:
+    repo, st, frontend = _deploy_fixture(tmp_path)
+    commit = _git(repo, "rev-parse", "HEAD")
+    rel = dep_mod.create_release(st, repo_root=repo, commit=commit, branch="master", dirty=False, frontend_dist=frontend)
+    dep_mod.save_state(st, {"current": {"release_id": rel["release_id"], "commit": commit, "port": 12345, "pid": os.getpid()}, "previous_release_id": None})
+    monkeypatch.setattr(dep_mod, "pid_alive", lambda pid: True)
+    monkeypatch.setattr(dep_mod, "port_owner", lambda p: {"port": p, "listening": True, "is_quantlab": True, "foreign_process": False, "quantlab_processes": [{"pid": os.getpid(), "command": "x"}]})
+    monkeypatch.setattr(dep_mod, "smoke_check", lambda *a, **k: {"ok": True, "checks": []})
+    monkeypatch.setattr(dep_mod, "stop_service_on_port", lambda *a, **k: (_ for _ in ()).throw(AssertionError("must not stop on idempotent no-op")))
+    res = dep_mod.deploy(st, repo_root=repo, port=12345, dry_run=False, skip_frontend_build=True)
+    assert res["status"] == "DEPLOYED" and res["idempotent_noop"] is True
+    assert res["deployment_result"] == "UNCHANGED_ALREADY_DEPLOYED"
+
+
+def test_post_run_waiting_then_completed_backup_and_manifest_update(tmp_path: Path, monkeypatch) -> None:
+    from quantlab.operations import automation
+
+    st = _store(tmp_path / "artifacts")
+    (tmp_path / "artifacts").mkdir(parents=True, exist_ok=True)
+    calls: list[str] = []
+
+    def fake_backup(store, *, label=None, backup_id=None):
+        calls.append(str(backup_id))
+        (Path(store.settings.artifacts_dir) / "backups" / str(backup_id)).mkdir(parents=True, exist_ok=True)
+        return {"status": "CREATED", "backup_id": backup_id, "n_files": 1, "data_version": "dv_1", "created_at": "2026-12-31T00:00:00Z", "verification": {"ok": True}}
+
+    monkeypatch.setattr("quantlab.operations.backup.create_backup", fake_backup)
+    monkeypatch.setattr("quantlab.paper.dashboard.generate_dashboard", lambda *a, **k: {"html": "x.html", "n_accounts": 1, "has_real_trading_data": True, "mode": "forward"})
+
+    class FakePaperStore:
+        path = tmp_path / "artifacts" / "paper" / "paper.sqlite"
+
+        def fetchone(self, sql, params=()):
+            return {"run_id": "day_forward_paper_20261231", "run_date": "2026-12-31", "started_at": "2026-12-31T01:00:00Z", "finished_at": "2026-12-31T02:00:00Z", "data_version": "dv_1", "config_hash": "cfg1", "meta_json": json.dumps({"protocol": "p1", "n_steps_completed": 17}), "error": None}
+
+        def fetchall(self, sql, params=()):
+            return [{"strategy_version": "1.0.0"}] if "strategy_version" in sql else []
+
+    issues_holder = {"issues": []}
+
+    class FakePipe:
+        mode = "FORWARD_PAPER"
+        paper_store = FakePaperStore()
+        store = st
+
+        def audit(self, run_id=None):
+            return {"ok": not issues_holder["issues"], "issues": list(issues_holder["issues"]), "run_id": run_id, "status": "COMPLETED_WITH_WARNINGS"}
+
+    waiting = {"run_id": "day_forward_paper_20261231", "run_date": "2026-12-31", "status": "WAITING_FOR_DATA"}
+    post_wait = automation._post_run(FakePipe(), waiting, trace_id=None)
+    assert post_wait["backup"]["status"] == "SKIPPED_NOT_COMPLETED"
+    assert calls == []
+    assert not (tmp_path / "artifacts" / "backups" / "backup_daily_20261231").exists()
+    m_wait = read_run_manifest(st, "day_forward_paper_20261231")
+    assert m_wait["status"] == "WAITING_FOR_DATA"
+    first_code = m_wait["code_version"]
+    # resumed run completes: backup now created and manifest updated (not stuck at WAITING_FOR_DATA)
+    issues_holder["issues"] = ["[TEST] audit issue"]
+    done = {**waiting, "status": "COMPLETED_WITH_WARNINGS"}
+    post_done = automation._post_run(FakePipe(), done, trace_id=None)
+    assert post_done["backup"]["status"] == "CREATED"
+    assert calls == ["backup_daily_20261231"]
+    m_done = read_run_manifest(st, "day_forward_paper_20261231")
+    assert m_done["status"] == "COMPLETED_WITH_WARNINGS" and m_done["code_version"] == first_code
+    assert len(m_done["updates"]) == 1
+    assert m_done["updates"][0]["status"] == "COMPLETED_WITH_WARNINGS"
+    assert m_done["updates"][0]["current_service_version"]["code_version"]
+    assert any("audit issue" in w for w in m_done["warnings"])
+
+
+def test_run_with_lock_timeout_and_log_rotation(tmp_path: Path) -> None:
+    import time as _time
+
+    from quantlab.operations import automation
+    from quantlab.paper.scheduler import (
+        append_log,
+        lock_status,
+        read_heartbeat,
+        read_log_tail,
+        rotate_log_if_needed,
+    )
+
+    st = _store(tmp_path / "artifacts")
+    t0 = _time.time()
+    res = automation.run_with_lock(st, lambda: (_time.sleep(3), {"status": "COMPLETED"})[1], trigger="test_timeout", timeout_s=0.25)
+    assert res["status"] == "TIMEOUT" and res.get("timeout_s") == 0.25
+    assert _time.time() - t0 < 2.5
+    assert not lock_status(st).get("locked")
+    hb = read_heartbeat(st)
+    assert hb and hb["status"] == "TIMEOUT"
+    # log rotation
+    p = tmp_path / "scheduler.log"
+    p.write_text("x" * 200)
+    rotate_log_if_needed(p, max_bytes=100)
+    assert (tmp_path / "scheduler.log.1").exists() and not p.exists()
+    append_log(st, "line-a", max_bytes=1000)
+    append_log(st, "line-b", max_bytes=1000)
+    assert read_log_tail(st, lines=10)[-1].endswith("line-b")
+
+
+def test_scheduler_label_validation_and_enable_disable_status(tmp_path: Path, monkeypatch) -> None:
+    from quantlab.paper import scheduler as sched
+
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    (tmp_path / "home").mkdir()
+    monkeypatch.setenv("QUANTLAB_ALLOW_TIMER_INSTALL", "1")
+    st = _store(tmp_path / "artifacts")
+    bad_labels = ["../../evil", "a/b", ".hidden", "", "bad label", "a..b"]
+    for lbl in bad_labels:
+        r = sched.install_scheduler(st, dry_run=True, label=lbl)
+        assert r["status"] == "REFUSED_INVALID_LABEL", lbl
+        assert r["system_modified"] is False
+    with pytest.raises(ValueError):
+        sched.plist_install_path("../../evil")
+    assert sched.validate_scheduler_label("com.quantlab.paper.daily") == "com.quantlab.paper.daily"
+
+    class FR:
+        def __init__(self, rc):
+            self.returncode = rc
+            self.stdout = ""
+            self.stderr = ""
+
+    # enable: final state must be INSTALLED_ENABLED AND both commands must succeed
+    monkeypatch.setattr(sched, "launchd_state", lambda *a, **k: {"state": "INSTALLED_ENABLED", "enabled": True})
+    monkeypatch.setattr(sched.subprocess, "run", lambda *a, **k: FR(0))
+    monkeypatch.setattr(sched, "plist_install_path", lambda label=None: (tmp_path / "home" / "Library" / "LaunchAgents" / f"{label or 'com.quantlab.paper.daily'}.plist"))
+    plist_p = sched.plist_install_path("com.quantlab.paper.test")
+    plist_p.parent.mkdir(parents=True, exist_ok=True)
+    plist_p.write_text("x")
+    ok = sched.enable_scheduler(st, dry_run=False, apply=True, label="com.quantlab.paper.test")
+    assert ok["status"] == "ENABLED" and ok["commands_ok"] is True
+    monkeypatch.setattr(sched.subprocess, "run", lambda *a, **k: FR(1))
+    bad = sched.enable_scheduler(st, dry_run=False, apply=True, label="com.quantlab.paper.test")
+    assert bad["status"] == "ENABLE_FAILED" and bad["commands_ok"] is False
+    # disable: honest failure when commands fail even if state looks disabled
+    monkeypatch.setattr(sched, "launchd_state", lambda *a, **k: {"state": "INSTALLED_DISABLED", "enabled": False})
+    failed = sched.disable_scheduler(st, dry_run=False, apply=True, label="com.quantlab.paper.test")
+    assert failed["status"] == "DISABLE_FAILED" and failed["commands_ok"] is False
+    monkeypatch.setattr(sched.subprocess, "run", lambda *a, **k: FR(0))
+    good = sched.disable_scheduler(st, dry_run=False, apply=True, label="com.quantlab.paper.test")
+    assert good["status"] == "DISABLED" and good["commands_ok"] is True
+
+
+def test_job_manifest_run_types_and_cancelled_interrupted(tmp_path: Path) -> None:
+    from quantlab.assistant.jobs import JobManager
+
+    arts = tmp_path / "artifacts"
+    st = _store(arts)
+
+    class FakeJobMgr:
+        settings = st.settings
+
+        def get_job(self, job_id):
+            jobs = {
+                "job_research": {"job_id": "job_research", "job_type": "RESEARCH", "status": "CANCELLED", "started_at": "2026-12-31T00:00:00Z", "completed_at": "2026-12-31T00:01:00Z", "payload_json": json.dumps({"topic": "t", "mode": "FORWARD_PAPER"})},
+                "job_ai": {"job_id": "job_ai", "job_type": "AI_ANALYSIS", "status": "INTERRUPTED", "started_at": "2026-12-31T00:00:00Z", "completed_at": "2026-12-31T00:01:00Z", "payload_json": json.dumps({"topic": "t"})},
+            }
+            return jobs.get(job_id)
+
+    fake = FakeJobMgr()
+    JobManager._record_job_manifest(fake, "job_research", "CANCELLED", error="cancelled by user")
+    JobManager._record_job_manifest(fake, "job_ai", "INTERRUPTED", error="process interrupted by restart")
+    mr = read_run_manifest(st, "job_research")
+    assert mr["run_type"] == "RESEARCH_JOB" and mr["status"] == "CANCELLED" and mr["error_reason"] == "cancelled by user"
+    ma = read_run_manifest(st, "job_ai")
+    assert ma["run_type"] == "AI_ASSISTANT_JOB" and ma["status"] == "INTERRUPTED" and ma["error_reason"]
+
+
+# ------------------------------------------------- Reviewer B quant/accounting fixes
+def _two_day_benchmark_fixture(tmp_path: Path):
+    """2-day synthetic warehouse + paper/B001/B002 accounts with legacy placeholder stored rows."""
+    import polars as pl
+
+    store, prov = _make_warehouse_with_paper(tmp_path)
+    ps = PaperStore(Path(store.settings.artifacts_dir) / "paper" / "paper.sqlite")
+    d1, d2 = prov.dates[8], prov.dates[9]
+    with ps.transaction() as con:
+        for aid, sid in (("B001", "theoretical_ew_market"), ("B002", "csi500_index")):
+            con.execute(
+                "INSERT INTO accounts (account_id, strategy_id, strategy_version, account_type, name, initial_capital, currency, available_cash, market_value, total_equity, nav, inception_date, status, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (aid, sid, "1.0.0", "BENCHMARK_THEORETICAL", aid, "1000000.00", "CNY", "0.00", "1000000.00", "1000000.00", "1.000000", d1.isoformat(), "ACTIVE", "2026-12-29T00:00:00Z", "2026-12-29T00:00:00Z"),
+            )
+        con.execute("UPDATE accounts SET account_type='PAPER', inception_date=?, benchmark_id='000905' WHERE account_id='P001'", (d1.isoformat(),))
+        for aid, second_nav, second_dr in (("B001", "1.030000", "0.030000"), ("B002", "1.040000", "0.040000")):
+            con.execute(
+                "INSERT INTO nav_history (account_id, trading_date, nav, total_equity, available_cash, frozen_cash, unsettled_cash, market_value, daily_return, daily_pnl, cumulative_return, drawdown, snapshot_json, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (aid, d1.isoformat(), "1.000000", "1000000.00", "0.00", "0.00", "0.00", "1000000.00", "0.000000", "0.00", "0.000000", "0.000000", "{}", f"{d1.isoformat()}T07:00:00Z"),
+            )
+            con.execute(
+                "INSERT INTO nav_history (account_id, trading_date, nav, total_equity, available_cash, frozen_cash, unsettled_cash, market_value, daily_return, daily_pnl, cumulative_return, drawdown, snapshot_json, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (aid, d2.isoformat(), second_nav, f"{float(second_nav) * 1000000:.2f}", "0.00", "0.00", "0.00", "1000000.00", second_dr, "30000.00", "0.030000", "0.000000", "{}", f"{d2.isoformat()}T07:00:00Z"),
+            )
+        for d, nav, eq, dr, pnl, bmnav in ((d1, "1.000000", "1000000.00", "0.000000", "0.00", "1.000000"), (d2, "1.020000", "1020000.00", "0.020000", "20000.00", "1.040000")):
+            con.execute(
+                "INSERT INTO nav_history (account_id, trading_date, nav, total_equity, available_cash, frozen_cash, unsettled_cash, market_value, daily_return, daily_pnl, cumulative_return, drawdown, benchmark_nav, snapshot_json, created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                ("P001", d.isoformat(), nav, eq, "0.00", "0.00", "0.00", eq, dr, pnl, "0.000000" if d == d1 else "0.020000", "0.000000", bmnav, "{}", f"{d.isoformat()}T07:00:00Z"),
+            )
+    for f in (Path(store.settings.data_dir) / "standardized" / "index_bars").rglob("*.parquet"):
+        df = pl.read_parquet(f)
+        if "symbol" in df.columns and "date" in df.columns:
+            hit = df.filter((pl.col("symbol") == "000905") & (pl.col("date") == d1))
+            if hit.height:
+                mask = (pl.col("symbol") == "000905") & (pl.col("date") == d1)
+                df = df.with_columns(pl.when(mask).then(pl.col("close") * 0.99).otherwise(pl.col("open")).alias("open"))
+                df.write_parquet(f)
+    auth = build_benchmark_authority(store, date=d2.isoformat())
+    return store, ps, d1, d2, auth
+
+
+def test_overview_kpis_and_benchmark_series_use_derived_v2(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from quantlab.web.app import create_app
+    from quantlab.web.config import WebConfig
+
+    store, ps, d1, d2, auth = _two_day_benchmark_fixture(tmp_path)
+    cfg = WebConfig(settings=store.settings, default_mode="FORWARD_PAPER", replay_window="60d", frontend_dir=tmp_path / "nofe")
+    c = TestClient(create_app(cfg), raise_server_exceptions=False)
+    ov = c.get("/api/v1/overview?range=ALL").json()
+    k = ov["kpis"]
+    b2_auth = auth["benchmarks"]["B002"]
+    b1_auth = auth["benchmarks"]["B001"]
+    series = {b["account_id"]: b for b in ov["series"]["benchmarks"]}
+    derived_b2 = [x["derived_nav"] for x in b2_auth["derived_series"]]
+    derived_b1 = [x["derived_nav"] for x in b1_auth["derived_series"]]
+    assert series["B002"]["nav"] == pytest.approx(derived_b2, abs=1e-6)
+    assert series["B001"]["nav"] == pytest.approx(derived_b1, abs=1e-6)
+    # latest benchmark point must NOT be overwritten with 1 + single-day return
+    assert series["B002"]["nav"][-1] == pytest.approx(b2_auth["derived_nav"], abs=1e-6)
+    agg_cum = 1_020_000.0 / 1_000_000.0 - 1.0
+    exp_csi = float(b2_auth["cumulative_return"])
+    exp_ew = float(b1_auth["cumulative_return"])
+    assert k["csi500_cumulative_return"] == pytest.approx(exp_csi, abs=1e-6)
+    assert k["equal_weight_cumulative_return"] == pytest.approx(exp_ew, abs=1e-6)
+    assert k["relative_csi500_return"] == pytest.approx(agg_cum - exp_csi, abs=1e-6)
+    assert k["relative_equal_weight_return"] == pytest.approx(agg_cum - exp_ew, abs=1e-6)
+    assert k["relative_csi500_geometric_return"] == pytest.approx((1 + agg_cum) / (1 + exp_csi) - 1, abs=1e-6)
+    assert k["relative_equal_weight_geometric_return"] == pytest.approx((1 + agg_cum) / (1 + exp_ew) - 1, abs=1e-6)
+    assert k["csi500_cumulative_return_source"] == "derived_benchmark_v2"
+    assert k["benchmark_restatement_reason"] and "PLACEHOLDER" in k["benchmark_restatement_reason"].upper()
+    assert series["B002"]["restatement_reason"] == b2_auth["restatement_reason"]
+
+
+def test_paper_benchmark_restatement_contract_consistent_web_vs_authority(tmp_path: Path) -> None:
+    from fastapi.testclient import TestClient
+
+    from quantlab.web.app import create_app
+    from quantlab.web.config import WebConfig
+
+    store, ps, d1, d2, auth = _two_day_benchmark_fixture(tmp_path)
+    cfg = WebConfig(settings=store.settings, default_mode="FORWARD_PAPER", replay_window="60d", frontend_dir=tmp_path / "nofe")
+    c = TestClient(create_app(cfg), raise_server_exceptions=False)
+    bm = c.get(f"/api/v1/benchmark-check?date={d2.isoformat()}").json()
+    for aid in ("B001", "B002"):
+        web = bm["benchmarks"][aid]
+        aut = auth["benchmarks"][aid]
+        for key in ("original_stored_nav", "derived_nav", "original_daily_return", "derived_daily_return", "matched_interval", "calculation_version", "benchmark_source"):
+            assert web.get(key) == pytest.approx(aut.get(key)) if isinstance(aut.get(key), (int, float)) else web.get(key) == aut.get(key), (aid, key, web.get(key), aut.get(key))
+        assert web["restatement_reason"] == aut["restatement_reason"] and web["restatement_reason"]
+    web_p = bm["accounts"]["P001"]
+    aut_p = auth["accounts"]["P001"]
+    for key in ("original_stored_nav", "derived_nav", "original_daily_return", "derived_daily_return", "matched_interval", "calculation_version", "benchmark_source", "restatement_reason", "account_original_stored_nav", "account_nav", "account_daily_return", "cumulative_return"):
+        wv, av = web_p.get(key), aut_p.get(key)
+        if isinstance(av, (int, float)) and isinstance(wv, (int, float)):
+            assert wv == pytest.approx(av), (key, wv, av)
+        else:
+            assert wv == av, (key, wv, av)
+    assert web_p["original_stored_nav"] == pytest.approx(1.04)  # stored benchmark nav
+    assert web_p["derived_nav"] == pytest.approx(aut_p["derived_nav"])  # derived benchmark nav
+    assert web_p["account_nav"] == pytest.approx(1.02)  # account NAV is a separate field
+    assert web_p["restatement_reason"] and "PLACEHOLDER" in web_p["restatement_reason"].upper()
+
+
+def test_digest_q9_uses_derived_benchmark_not_stored_placeholder(tmp_path: Path) -> None:
+    from quantlab.paper.digest import build_digest
+
+    store, ps, d1, d2, auth = _two_day_benchmark_fixture(tmp_path)
+    data = MarketData(store)
+    dig = build_digest(ps, data, d2.isoformat())
+    q9 = dig["answers"]["9_vs_csi500"]
+    expected_daily = benchmark_cumulative_nav(data, account_id="B002", strategy_id="csi500_index", inception_date=d1, target_date=d2)["daily_return"]
+    assert q9["benchmark_daily_return"] == pytest.approx(expected_daily)
+    assert q9["benchmark_daily_return"] != pytest.approx(0.04)  # stored B002 daily_return was 4%
+    assert q9["calculation_version"] == "quantlab.paper_benchmark.v2" and q9["benchmark_status"] == "READY"
+
+
+def test_reconciliation_separates_benchmark_restatement_from_accounting(tmp_path: Path) -> None:
+    from quantlab.paper.reconciliation import reconcile_paper_store
+    from tests.unit.test_phase8_3_1_final import _setup
+
+    store, prov, ps, pipe, d1, d2 = _setup(tmp_path)
+    data = MarketData(store)
+    # inject a benchmark stored mismatch on P001 only (absolute accounting untouched)
+    with ps.transaction() as con:
+        con.execute("UPDATE nav_history SET benchmark_nav='9.999999' WHERE account_id='P001' AND trading_date=?", (d1.isoformat(),))
+    res = reconcile_paper_store(ps, data, date=d1.isoformat())
+    # errors are NOT suppressed: row still fails truthfully
+    assert res["level"] == "ERROR" and res["ok"] is False
+    assert res["n_accounting_errors"] == 0 and res["n_benchmark_restatement_errors"] >= 1
+    assert res["accounting_ok"] is True and res["benchmark_restatement_ok"] is False
+    assert res["publishable_absolute"] is True and res["excess_publishable"] is False
+    p1 = next(r for r in res["results"] if r["account_id"] == "P001")
+    assert p1["status"] == "FAIL" and p1["ok"] is False
+    assert p1["accounting_ok"] is True and p1["benchmark_restatement_ok"] is False
+    assert any(e["code"] == "BENCHMARK_STORED_MISMATCH" for e in p1["benchmark_restatement_errors"])
+    assert not any(e["code"] == "BENCHMARK_STORED_MISMATCH" for e in p1["accounting_errors"])
+    summary = res["summary"]
+    assert summary["paper_accounts_ok"] is True and summary["accounting_ok"] is True
+    assert summary["n_fail"] == sum(1 for r in res["results"] if r["status"] == "FAIL")
+    # real accounting error still blocks absolute accounting publication (never hidden)
+    with ps.transaction() as con:
+        con.execute("UPDATE accounts SET available_cash=CAST(available_cash AS REAL)+5000 WHERE account_id='P001'")
+    res2 = reconcile_paper_store(ps, data, date=d1.isoformat())
+    assert res2["accounting_ok"] is False and res2["publishable_absolute"] is False
+    assert res2["n_accounting_errors"] >= 1

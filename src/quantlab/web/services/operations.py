@@ -25,7 +25,7 @@ from quantlab.web.serializers.common import (
 )
 from quantlab.web.sqlite_ro import ro_connection, table_exists
 
-SOURCE = "paper.sqlite + artifacts/{paper,logs,backups} + configs/web/parity_reference.json (read-only)"
+SOURCE = "paper ledger + artifacts/{paper,logs,backups} + configs/web/parity_reference.json (read-only)"
 
 STEP_UI_STATUS = {
     "COMPLETED": "SUCCESS",

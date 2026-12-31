@@ -50,6 +50,11 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
             "level": r.get("level"), "ok": bool(r.get("ok")), "valid": bool(r.get("valid")),
             "n_errors": len(r.get("errors") or []), "n_warnings": len(r.get("warnings") or []),
             "errors": r.get("errors") or [], "warnings": r.get("warnings") or [],
+            "accounting_ok": r.get("accounting_ok"),
+            "benchmark_restatement_ok": r.get("benchmark_restatement_ok"),
+            "n_accounting_errors": len(r.get("accounting_errors") or []),
+            "n_benchmark_restatement_errors": len(r.get("benchmark_restatement_errors") or []),
+            "error_classification": r.get("error_classification"),
             "totals": r.get("totals"), "checks": r.get("checks"),
             "attribution_status": (r.get("attribution") or {}).get("status"),
             "excess_publishable": (r.get("benchmark") or {}).get("excess_publishable") if r.get("account_type") == "PAPER" else None,
@@ -68,9 +73,14 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
         "warnings": res.get("warnings") or [],
         "publishable_absolute": res.get("publishable_absolute"),
         "excess_publishable": res.get("excess_publishable"),
+        "accounting_ok": res.get("accounting_ok"),
+        "benchmark_restatement_ok": res.get("benchmark_restatement_ok"),
+        "n_accounting_errors": res.get("n_accounting_errors", 0),
+        "n_benchmark_restatement_errors": res.get("n_benchmark_restatement_errors", 0),
+        "classification_note": res.get("classification_note"),
         "source": SOURCE,
         "read_only": True,
-        "note": "independent raw-table reconciliation; ORIGINAL DB is only read; benchmark warnings reflect preserved placeholder rows and derived v2 view; benchmark unavailable suppresses excess publication while keeping verified absolute accounting",
+        "note": "independent raw-table reconciliation; ORIGINAL DB only read; errors are never suppressed. Accounting validity (cash/equity/NAV/PnL/trades/ledger/fees) is classified separately from benchmark restatement errors caused by immutable historical placeholder rows (e.g. BENCHMARK_STORED_MISMATCH). publishable_absolute reflects verified absolute accounting; excess_publishable additionally requires benchmark consistency/availability.",
     }
 
 

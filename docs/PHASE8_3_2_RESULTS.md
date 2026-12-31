@@ -21,11 +21,29 @@ Isolated evidence:
 * Deployed isolated server (8790) reported `CONSISTENT`, loaded/frontend/source
   commit all `4fd322309112`; after source edits it truthfully flipped to
   `RESTART_REQUIRED` until redeployed.
+* **Eager startup capture**: `quantlab/__init__.py` imports `runtime_identity`
+  at interpreter startup, so web/CLI/daily/scheduler/job_exec capture the loaded
+  commit + real OS process start time (`ps -o lstart`, source
+  `OS_PROCESS_START`) at process start — never lazily on the first request. An
+  un-prewarmed subprocess test starts from commit c1, the parent creates c2
+  before any identity call, and the child still reports
+  `process_start_commit=c1`, `source_head_commit=c2`, `SOURCE_AHEAD` (real git
+  repo).
+* A process started from a **dirty working tree** is reported `RESTART_REQUIRED`
+  with a `dirty working tree` warning (even if the tree is later reverted to
+  clean). `process_start_branch` honours deployer `QUANTLAB_BUILD_BRANCH`;
+  `runtime_environment` is explicit (`QUANTLAB_RUNTIME_ENV`, deployer sets
+  `deployment_local`, default `local` — no “production” heuristic).
 * `sanitize_runtime_identity` strips executable/repo/release paths; Web and
   Runtime Export contain no `/Users/` paths.
-* `last_daily_run_commit` on real data is `UNKNOWN (UNKNOWN)` with evidence —
-  historical `daily_runs` rows never stored a code version and are not
+* `last_daily_run_commit` on real data is `null` with
+  `last_daily_run_code_source=UNKNOWN` and an explicit
+  `last_daily_run_code_evidence` string (“daily_runs row has no code_version
+  column/meta field; historical execution version is unknown …”) — never
   backfilled from the current service version.
+* Clean isolated deploy (8790) reported `CONSISTENT` with loaded/frontend/source
+  commit equal; editing source after startup flips consistency to
+  `RESTART_REQUIRED`/`SOURCE_AHEAD` (subprocess test + live isolated runs).
 
 ## 2. Unified Deployment & Service Management — code complete + isolated apply/rollback
 
@@ -33,25 +51,43 @@ Implemented `src/quantlab/operations/deployment.py` and CLI
 `quantlab ops status|doctor|verify|deploy|restart|rollback` (dry-run default).
 
 Isolated verification (temp artifacts copy, production `data/` read-only):
+* **Read-only by construction**: path helpers (`deployment_root`, `releases_dir`,
+  `lock_path`, `run_manifest.manifest_dir`, `backup_root`, `scheduler_dir`) are
+  pure; directories are created only in real write functions. Unit tests assert
+  `ops doctor/status/verify/deploy --dry-run/rollback --dry-run/restart
+  --dry-run`, manifest/backup/scheduler read APIs and all Web ops GETs create no
+  files/directories.
 * `ops deploy --dry-run`: `DRY_RUN_OK` on clean fixture; blocked on uncommitted
   changes unless explicit `--allow-dirty`; blocked by held deploy lock; blocked
-  by active `RUNNING` job in `assistant.sqlite`; foreign port blocked.
-* Real isolated deploy on `127.0.0.1:8790` (`--allow-dirty` branch build):
-  `DEPLOYED`, candidate smoke on isolated free port passed (`healthz`,
-  `runtime_identity`, `release_id_match` via `deploy_id`, `api_forward`,
-  `api_benchmark_check`, `frontend_index`).
-* Second deploy over running service: `STOPPED_GRACEFULLY` previous PID,
-  `previous_release_id` preserved, new release `DEPLOYED`.
-* `ops rollback --dry-run` → `DRY_RUN_OK`; `ops rollback --apply` →
-  `ROLLED_BACK` / `RESTORED_PREVIOUS_RELEASE`; redeploy latest → `DEPLOYED`.
-* `ops verify --port 8790` → `ok=true` (`service_listening`, `service_is_quantlab`,
-  `runtime_api_reachable`, `local_consistent`, `smoke_ok`).
-* Failure rollback covered by unit test (`FAILED_ROLLED_BACK`, previous release
-  restored, candidate tested on isolated port); process detection test proves a
-  shell command mentioning `web` is never mistaken for a server and current
-  process/parent are always excluded (fixed a real self-stop bug found during
-  isolated testing).
-* Loopback HTTP probes bypass system HTTP(S)/SOCKS proxies.
+  by active `RUNNING` job; foreign port blocked. Active jobs/daily lock are
+  re-checked immediately before the switch and in `rollback` (dry-run
+  `DRY_RUN_BLOCKED`, apply `BLOCKED_ACTIVE_JOBS`; no service stopped) and
+  `restart` dry-run.
+* **Release identity/idempotency**: `release_id = rel_<commit12>_<srcfp8>_<fefp8>`
+  (content fingerprints). Re-deploying identical code/bundle reuses the snapshot
+  and, when it is already the healthy current service, returns `DEPLOYED` /
+  `UNCHANGED_ALREADY_DEPLOYED` with `idempotent_noop=true` (no restart).
+* **Process detection** recognises `python -m quantlab … web` and the console
+  script form `python /venv/bin/quantlab … web` from `uv run quantlab web`;
+  shell lines mentioning `web` are rejected; current PID/parent excluded; stale
+  state PIDs only signalled if their live command is a QuantLab web server on
+  the same port.
+* **First-deploy rollback safety**: with an unmanaged running service and no
+  preserved release, preflight sets `rollback_target.available=false` and
+  blocks unless `--accept-no-rollback` is explicit (failure then reports
+  `FAILED_NO_ROLLBACK_AVAILABLE`, never “rolled back”). New
+  `ops snapshot-previous --commit <rev> [--frontend-dist PATH] --apply` uses
+  `git archive` (no checkout/reset) to create a preserved previous release and
+  sets `previous_release_id` for a real rollback target before the first 8787
+  deploy.
+* Real isolated deploy on `127.0.0.1:8790`: `DEPLOYED`, candidate smoke passed;
+  second deploy stopped previous PID gracefully and preserved
+  `previous_release_id`; `ops rollback --apply` → `ROLLED_BACK` /
+  `RESTORED_PREVIOUS_RELEASE`; redeploy → `DEPLOYED`; `ops verify` → `ok=true`.
+* Failure rollback, active-job rollback block, unmanaged-service preflight,
+  deterministic release reuse and idempotent no-op covered by unit tests.
+  Loopback HTTP probes bypass system HTTP(S)/SOCKS proxies. `doctor()` reports
+  consistent `n_failed` (errors)/`n_warnings` (`ok == n_failed==0`).
 
 ## 3. Unified Benchmark Authority — code complete + real-data consistency
 
@@ -79,11 +115,33 @@ read-only server + `benchmark_cumulative_nav`):
   return **+0.425665%** (daily PnL 29,633.77 vs 6,961,765.79); CSI500 matched
   daily +2.106431%; arithmetic excess **−1.680767%**, geometric relative
   **−1.646093%**; vs equal-weight cumulative +0.5853%.
-* Historical placeholder rows preserved: 4 rows (B001/B002 × 2026-12-30 and
+* **Overview uses derived v2 everywhere**: `series.benchmarks` B001
+  `[0.986717, 1.005853]`, B002 `[1.004216, 1.025369]`; `csi500_cumulative_return`
+  **+2.5368614%**, `equal_weight_cumulative_return` **+0.5853117%**,
+  `relative_csi500_return` **−2.6597244%** (geometric −2.5939203%),
+  `relative_equal_weight_return` **−0.7081747%** (geometric −0.7040538%), with
+  `csi500_cumulative_return_source=derived_benchmark_v2` and
+  `benchmark_restatement_reason`. The latest-point overwrite
+  (`1+single_day_return`) and stored-NAV fallback were removed.
+* **PAPER contract standardized** (Web = authority = CLI = Runtime Export):
+  `original_stored_nav`/`derived_nav`/`original_daily_return`/`derived_daily_return`
+  are benchmark-level restatement fields (P001–P007: stored benchmark NAV
+  1.021064 → derived 1.025369, `restatement_reason=ORIGINAL_STORED_NAV_PLACEHOLDER…`,
+  `matched_interval`, `calculation_version`, `benchmark_source`); account
+  NAV/return live in separate `account_nav`, `account_original_stored_nav`,
+  `account_daily_return`, `account_cumulative_return` (P001 account NAV 1.007255
+  vs benchmark NAV 1.025369). Shared `capital_weighted_daily_return()` helper
+  is used by both Web and authority.
+* Historical placeholder rows preserved: **4 rows** (B001/B002 × 2026-12-30 and
   2026-12-31) with explicit `ORIGINAL_STORED_NAV_PLACEHOLDER` restatement reason;
-  original `nav_history` bytes unchanged.
-* Unit tests prove `derived_nav` equals `benchmark_cumulative_nav` exactly and
-  differs-path restatement triggers when stored != derived.
+  `placeholder_rows_count=4` in authority/export and
+  `benchmark_placeholders_count=4` in Web data integrity; original
+  `nav_history` bytes unchanged.
+* Digest Q9 (`paper/digest.py`) uses `benchmark_cumulative_nav` instead of stored
+  B002 `daily_return` (12-30 placeholder 0.0 → derived +0.421551% fixed).
+* Unit tests prove `derived_nav` equals `benchmark_cumulative_nav` and cover
+  Overview KPIs/series vs derived aggregate, Paper/Web/authority contract
+  consistency and digest derived benchmark.
 
 ## 4. Unified Forward Summary Service — code complete + real-data counts
 
@@ -108,9 +166,14 @@ Observed real data (2026-12-31 audit time):
   evaluation 2026-12-31T10:32:32Z.
 * Tracks are reported separately and never summed; V3 rows are visibly rendered
   on Forward/Operations/Health pages and returned separately by AI tools.
-* Legacy `forward audit` missed schedule now uses per-account rebalance cadence
-  (`weekly:5` in production accounts) and reports `n_missed_recent=0` for
-  genuine expected targets; daily cadence belongs only to the V3 track.
+* Missed-schedule check is live on all surfaces: `_calendar()` now builds a
+  read-only `DataStore` from settings-only wrappers (Web/AI/export/ops CLI), so
+  real data computes `expected_recent_targets=9` (legacy, 12-29 window, 0
+  missed) and `1` (V3 daily, 12-31, 0 missed) instead of the previous inert
+  `0`/reason. A synthetic test proves future genuinely missed weekly/daily
+  targets are reported (`n_missed >= 1`), including via a settings-only store.
+* Legacy `forward audit` uses per-account rebalance cadence (`weekly:5` in
+  production accounts); daily cadence belongs only to the V3 track.
 
 ## 5. Daily Automation Scheduler & Backup — code complete + dry-run verified
 
@@ -122,13 +185,22 @@ lookup; install/enable/disable dry-run by default and refuse without
 `scheduler_state=NOT_INSTALLED`. No permanent launchd plist/job was installed or
 enabled (verified `NOT_INSTALLED`; tests use temp `HOME`).
 
-Daily flow backup integration: `_post_run` now creates an idempotent
-`backup_daily_<YYYYMMDD>` backup (second call same day → `ALREADY_EXISTS`,
-`idempotent_skip=true`), and writes a run manifest. Existing Phase 7.1
-single-instance lock, duplicate-trigger `DUPLICATE_SKIPPED`, recovery/catch-up,
-holiday skip, waiting-for-data gates and log rotation tests continue to pass;
-new tests cover lock duplicate/reuse after release and post-run backup
-idempotency + manifest.
+Daily flow backup integration: `_post_run` creates the idempotent
+`backup_daily_<YYYYMMDD>` backup **only after a completed trading day**
+(`COMPLETED`/`COMPLETED_WITH_WARNINGS`); `WAITING_FOR_DATA` records
+`backup.status=SKIPPED_NOT_COMPLETED` and leaves the official backup for the
+later resumed completion (waiting→completed test). The run manifest is updated
+append-only on resume (`updates[0].status`, `current_service_version`; original
+`code_version` preserved) and audit issues populate warnings. `daily run` and
+`daily resume` both pass `auto_backup=True`. `timeout_minutes` is enforced via
+`run_with_lock(timeout_s=...)` (SIGALRM; status `TIMEOUT`, heartbeat `TIMEOUT`,
+lock released; tested). Scheduler `--label` is validated
+(`^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$`, no `..`; invalid →
+`REFUSED_INVALID_LABEL`); enable/disable derive status from `launchd_state` and
+report per-command results (`ENABLED`/`ENABLE_FAILED`,
+`DISABLED`/`DISABLE_FAILED`). Log rotation has a test; existing single-instance
+lock, duplicate-trigger, recovery/catch-up, holiday skip, waiting gates and
+cross-year tests continue to pass.
 
 ## 6. Web Operations Center + System Health + Notifications — code complete + visual QA
 
@@ -143,7 +215,9 @@ New panels/components (`web/src/components/OpsPanels.tsx`) and pages:
   placeholders, V3 pending) exposed read-only by `/api/v1/notifications`
   `system_notices` and rendered with a “System” badge — no DB writes, no popups.
 * zh/en complete (i18n key test passes), light/dark/system, dense design,
-  abnormal state badges show reasons, no keys/private paths.
+  abnormal state badges show reasons, no keys/private paths. Web ops API source
+  labels no longer expose `.sqlite` database filenames (tested across ops/
+  health/forward GET responses) and all ops GETs create no files/directories.
 
 ## 7. Run Manifest / Version Provenance / Runtime Export — code complete
 
@@ -153,14 +227,28 @@ task/data/report/service versions. Hooks: daily `_post_run`, V3 daily observatio
 generate/evaluate, AI Assistant/Research job success/failure. Historical
 `daily_runs` rows inferred as `inferred=true`, `task_execution_version=UNKNOWN`
 (with evidence); V3 observation rows use recorded `code_version` hash labelled
-`RECORDED`. Real data exposes 3 inferred daily runs (UNKNOWN) + 4 inferred daily
-observation manifests (RECORDED/EVALUATED/FROZEN).
+`RECORDED`. Real data exposes **5 inferred manifests**: 3 daily runs (task
+execution version `UNKNOWN`, evidence recorded) + **2** daily observation
+manifests (`daily_observation_2026-12-30` EVALUATED,
+`daily_observation_2026-12-31` FROZEN; `RECORDED` code hash). Historical
+inferred manifests set `execution_model_version="UNKNOWN"` and `strategy_version`
+from recorded rows only (`null` for daily runs with `input_snapshot.protocol`
+preserved); they never assert current execution/strategy versions. AI/Research
+job manifests cover success/failure/cancel/interrupt with
+`run_type=RESEARCH_JOB` for research/backtest/factor/autonomous/replication jobs
+and `AI_ASSISTANT_JOB` otherwise; daily manifest `output_artifacts` lists only
+actual outputs and audit issues populate warnings.
 
-Runtime Export (`docs/runtime` refresh pending final commit; unit test verifies):
-43 allowlisted items including runtime identity/consistency, two-track forward
-counts, benchmark restatement fields; `runtime_identity`, `forward_tracks`,
-`derived_benchmark` sections; `verify_runtime_export` passes with 0 banned hits
-(no paths/SQLite/tickers/holdings/secrets).
+Runtime Export: v1 `latest.json` keeps its 26-item contract; versioned
+`summary_v2.json` carries runtime identity/consistency, two-track forward
+summary (including live missed-schedule counts), derived benchmark restatement
+fields and run manifests headline; `verify_runtime_export` passes with 0 banned
+hits (no paths/SQLite/tickers/holdings/secrets). `docs/runtime` was refreshed
+at commit `dea5850` (`CONSISTENT` then; branch HEAD `34bf3f4` is docs-only), and
+same-day `daily/2026-12-31.*` is refreshed in place while older days
+(`2026-12-30`, screenshots) remain untouched — documented design choice
+(current-day snapshot, not append-only per day). A further refresh is expected
+after merge/final deploy.
 
 ## 8. Isolated Deployment Verification — complete
 
@@ -204,7 +292,11 @@ Spot-check of accuracy (paraphrased; verbatim in JSON/MD):
 10. Restart/manual items: scheduler not installed; historical run code version
    unknown; placeholder ledger rows; workspace dirty build (isolated).
 Known caveat: model answers can contain minor wording issues; they were not
-edited and are stored verbatim (secrets scrubbed).
+edited and are stored verbatim (secrets/paths scrubbed). All bare 6-digit
+security/index codes (including `missing_symbols` examples quoted by the model)
+are redacted as `[REDACTED_SYMBOL]` in JSON and Markdown while aggregate counts,
+dates and account IDs are preserved; the exporter applies the same redaction on
+future runs and `--resanitize-existing` regenerated the committed files.
 
 ## 10. Visual QA & Playwright — complete
 
@@ -215,14 +307,20 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
 
 ## 11. Tests & regression evidence
 
-* Backend: `ruff check .` clean; `pytest` **648 collected → 646 passed, 2 skipped**
-  (baseline 630 passed / 2 skipped + 16 new tests in
-  `tests/unit/test_phase8_3_2_runtime_ops.py`). New tests cover process/frontend
-  version mismatch, Git HEAD change after process start, deploy dry-run/lock/
-  active-job refusal/failure rollback/rollback dry-run, strict process detection,
-  scheduler dry-run/refusal + lock idempotency/recovery, backup+manifest
-  idempotency, benchmark derived consistency, legacy/V3 forward separation and
-  missed cadence, historical placeholder restatement, runtime export
+* Backend: `ruff check .` clean; `pytest` **665 collected → 663 passed, 2 skipped**
+  (baseline 630 passed / 2 skipped + 33 new tests in
+  `tests/unit/test_phase8_3_2_runtime_ops.py`). New tests cover eager startup
+  capture/real Git HEAD moved after start, dirty-at-start, process/frontend
+  version mismatch, deploy dry-run/lock/active-job refusal/failure rollback/
+  rollback dry-run/active-job rollback block/unmanaged rollback preflight/
+  snapshot-previous/deterministic release+idempotent no-op, strict uv/console
+  process detection, read-only no-dir creation (CLI + Web GETs), scheduler
+  dry-run/refusal/label validation/timeout/log rotation/status, waiting→completed
+  backup+manifest update, benchmark derived consistency, Overview derived KPIs/
+  series, PAPER contract Web-vs-authority, digest derived benchmark,
+  reconciliation accounting-vs-benchmark-restatement classification, legacy/V3
+  forward separation + settings-only missed cadence, historical placeholder
+  restatement, job manifest types/cancel/interrupt, runtime export
   sanitization/v2 summary, Web ops endpoints/CLI.
 * Frontend: `npm run typecheck` clean, `npm run lint` 0 errors (pre-existing
   warnings only), `npm test` **55 passed** (50 baseline + 5 new ops panel tests),
@@ -232,17 +330,36 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
 
 ## 12. Evidence separation, protection & unresolved risks
 
+* **Read-only paths leave production artifacts untouched**: `ops doctor/status/
+  verify/deploy --dry-run`, manifest/backup/scheduler read APIs and Web ops GETs
+  no longer create `deployments/`, `run_manifests/`, `backups/` or
+  `paper/scheduler/`. Empty `run_manifests/` and `deployments/releases/` dirs
+  created earlier by the buggy read paths in production artifacts were removed
+  (rmdir-if-empty); no user data/DB file touched.
+* **docs/runtime snapshot honesty**: committed export generated at `dea5850`
+  (docs-only HEAD `34bf3f4` followed); same-day 2026-12-31 snapshot refreshed in
+  place, earlier days/screenshots unchanged.
 * **Historical data protected**: production `artifacts/paper/paper.sqlite`
   (`1a930e74e9dc8cee…`, mtime 2026-12-31 18:32:37), `artifacts/forward/forward.sqlite`
   (`a08bc81a57823d5a…`, 18:32:22), `artifacts/paper/daily_observation/daily.sqlite`
   (`840ccabd59aa84de…`, 18:32:32) unchanged throughout; production 8787 PID 30465
   (old code `9001082`) untouched.
-* **Real 2026-12-31 reconciliation is ERROR (truthful)**: the immutable original
-  ledger stored legacy placeholder-contaminated B001/B002 NAV/PnL and paper
-  `benchmark_nav` (e.g. 1.021064 vs derived 1.025369). Independent reconciliation
-  reports these mismatches as errors; nothing was suppressed or rewritten.
-  Derived benchmark v2 is authoritative for display/excess; original rows stay
-  immutable. This is a known ledger-restatement issue, not a hidden failure.
+* **Real 2026-12-31 reconciliation is ERROR (truthful) with separated flags**:
+  the immutable original ledger stored legacy placeholder-contaminated
+  B001/B002 NAV/PnL and paper `benchmark_nav` (e.g. 1.021064 vs derived
+  1.025369). Independent reconciliation keeps all **11 errors** (B001/B002:
+  DAILY_PNL_ROLLFORWARD + BENCHMARK_NAV_VS_DERIVED; P001–P007:
+  BENCHMARK_STORED_MISMATCH) and truthfully reports `level=ERROR`,
+  `status=FAIL`, `ok=false`; nothing was suppressed or rewritten. Classification
+  separates `accounting_ok=true`, `n_accounting_errors=0` from
+  `benchmark_restatement_ok=false`, `n_benchmark_restatement_errors=11`
+  (benchmark-account NAV/PnL restatement is benchmark restatement, not cash/
+  ledger failure). `publishable_absolute=true`, `excess_publishable=false`,
+  `paper_accounts_ok=true`; per-account `accounting_ok`/
+  `benchmark_restatement_ok` and `error_classification` are exposed and the Web
+  note describes the split accurately. Pipeline no longer blocks PAPER accounts
+  solely for benchmark restatement mismatches, while real accounting errors
+  (e.g. cash tamper) still block and set `accounting_ok=false` (tested).
 * **Historical run code versions are UNKNOWN**: 12-31 simulated accounts were
   settled by the old code path; manifests mark task execution version `UNKNOWN`
   rather than fabricating it.
@@ -260,10 +377,17 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
    C (Frontend/AI), D (Data/Security); resolve findings in
    `docs/PHASE8_3_2_REVIEW.md`.
 2. Merge to `main`; ensure clean tree; `cd web && npm ci`.
-3. Production deploy: `uv run quantlab ops doctor --json`;
-   `uv run quantlab ops deploy --dry-run --port 8787 --json`;
-   `uv run quantlab backup create --json`;
-   `uv run quantlab ops deploy --apply --port 8787 --json`;
+3. Production deploy (first ops deploy has no preserved release yet):
+   `uv run quantlab ops snapshot-previous --commit 9001082 --frontend-dist /Users/zhiyutian/quantlab/web/dist --apply --json`
+   (creates preserved `rel_previous_9001082` from git archive + old built
+   frontend; no checkout/reset), then `uv run quantlab ops doctor --json`
+   (run from repo root or pass `--data-dir/--artifacts-dir`),
+   `uv run quantlab ops deploy --dry-run --port 8787 --json` (must show
+   `rollback_target.available=true`), `uv run quantlab backup create --json`,
+   `uv run quantlab ops deploy --apply --port 8787 --json`,
    `uv run python scripts/verify_phase8_3_2_deploy.py --port 8787 --json`.
+   Without a snapshot, deploy refuses unless `--accept-no-rollback` is passed
+   explicitly (failure then reports `FAILED_NO_ROLLBACK_AVAILABLE`). Rollback/
+   restart refuse while active jobs or the daily lock are held.
 4. Scheduler installation only with explicit owner authorization (dry-run shown;
    `QUANTLAB_ALLOW_TIMER_INSTALL=1 ... install --apply`, then `enable --apply`).

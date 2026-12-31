@@ -170,7 +170,8 @@ def _build(ctx: Any, range_: str = "3M", account_ids: list[str] | None = None) -
 
     benchmark_view = get_benchmark_view(ctx, date=latest_date) if latest_date else {"status": "WAITING_FOR_DATA", "accounts": {}, "benchmarks": {}, "aggregate": None}
     recon_view = get_reconciliation_view(ctx, date=latest_date) if latest_date else {"status": "WAITING_FOR_DATA", "accounts": {}, "summary": None}
-    # Display matched v2 benchmark navs for placeholder first-day stored rows (ORIGINAL DB is not rewritten).
+    # Display the derived benchmark v2 NAV series for ALL points (including the latest day);
+    # original stored placeholder/legacy rows are never plotted for benchmark accounts.
     for b in benchmark_series:
         bid = b["account_id"]
         bmeta = (benchmark_view.get("benchmarks") or {}).get(bid) or {}
@@ -178,20 +179,25 @@ def _build(ctx: Any, range_: str = "3M", account_ids: list[str] | None = None) -
         b["interval"] = bmeta.get("interval")
         b["matched_return"] = bmeta.get("matched_interval_return")
         b["standard_daily_return"] = bmeta.get("standard_daily_return")
-        b["stored_placeholder"] = bool(bmeta.get("stored_placeholder") or (bmeta.get("is_first_day") and bmeta.get("stored_nav") == 1.0))
+        b["stored_placeholder"] = bool(bmeta.get("stored_placeholder") or bmeta.get("stored_nav_is_placeholder") or (bmeta.get("is_first_day") and bmeta.get("stored_nav") == 1.0))
+        b["placeholder_dates"] = bmeta.get("placeholder_dates") or []
         b["derived_view"] = True
-        b["authoritative_status"] = bmeta.get("authoritative_status")
+        b["authoritative_status"] = bmeta.get("authoritative_status") or bmeta.get("status")
+        b["benchmark_source"] = bmeta.get("benchmark_source") or bmeta.get("authoritative_source") or benchmark_view.get("source")
+        b["calculation_version"] = bmeta.get("calculation_version") or "quantlab.paper_benchmark.v2"
+        b["restatement_reason"] = bmeta.get("restatement_reason") or benchmark_view.get("restatement_reason")
+        b["original_stored_nav_latest"] = bmeta.get("original_stored_nav")
+        b["derived_nav_latest"] = bmeta.get("derived_nav")
         auth_series = bmeta.get("authoritative_series") or []
-        if auth_series:
-            smap = {str(x.get("trading_date"))[:10]: x.get("nav") for x in auth_series}
+        if auth_series and (bmeta.get("authoritative_status") or bmeta.get("status")) == "READY":
+            smap = {str(x.get("trading_date"))[:10]: clean_number(x.get("nav")) for x in auth_series}
             b["nav"] = [smap.get(d) for d in dates]
             b["authoritative_series"] = True
-        if latest_date and latest_date in dates and bmeta.get("matched_interval_return") is not None and b.get("stored_placeholder"):
-            # first-day stored placeholder: baseline was 1.0; matched interval return replaces it for display
-            idx_latest = dates.index(latest_date)
-            b["nav"][idx_latest] = round(1.0 + float(bmeta["matched_interval_return"]), 6)
-        if bmeta:
-            b["reason"] = bmeta.get("reason")
+        else:
+            b["nav"] = [None for _ in dates]
+            b["authoritative_series"] = False
+        b["reason"] = bmeta.get("reason") or bmeta.get("benchmark_reason")
+        b["benchmark_reason"] = bmeta.get("benchmark_reason") or bmeta.get("reason") or benchmark_view.get("reason")
     acct_by_id = {a["account_id"]: a for a in tradable}
     total_assets = 0.0
     for aid in tradable_ids:
@@ -206,52 +212,62 @@ def _build(ctx: Any, range_: str = "3M", account_ids: list[str] | None = None) -
     cum_ret_agg = round(total_assets / initial_total - 1.0, 8) if (has_history and initial_total) else None
     strategy_mean = (sum(cum_returns) / len(cum_returns)) if cum_returns else None
     daily_ret = aggregate["daily_return"][-1] if has_history else None
-    # benchmarks cumulative return over same range (using derived matched v2 navs when stored placeholder)
+    # benchmark cumulative return over the selected range, computed ONLY from derived v2 NAV series
     agg_bm = benchmark_view.get("aggregate") or {}
-    csi_ret = None
-    ew_ret = None
-    for b in benchmark_series:
-        bid = b["account_id"]
-        vals = [(d, b["nav"][i]) for i, d in enumerate(dates) if b.get("nav") and i < len(b["nav"]) and b["nav"][i] is not None]
-        if not vals:
-            # no point in selected range; use aggregate matched return only if latest date exists
-            val = agg_bm.get("benchmark_return") if b["key"] == "csi500" else agg_bm.get("matched_equal_weight_return")
+    bench_ready = benchmark_view.get("status") == "READY"
+
+    def _derived_range_return(bkey: str) -> float | None:
+        if not bench_ready:
+            return None
+        b = next((x for x in benchmark_series if x["key"] == bkey), None)
+        if not b:
+            return None
+        bmeta = (benchmark_view.get("benchmarks") or {}).get(b["account_id"]) or {}
+        auth_status = bmeta.get("authoritative_status") or bmeta.get("status")
+        if auth_status != "READY":
+            return None
+        series = bmeta.get("authoritative_series") or []
+        by_date = {str(x.get("trading_date"))[:10]: x for x in series if x.get("nav") is not None}
+        if not by_date:
+            return None
+        all_d = sorted(by_date)
+        sel = [d for d in dates if d in by_date]
+        if not sel:
+            return None
+        # Prefer compounding canonical matched daily returns (full precision) over the selected
+        # dates; this reproduces the exact derived cumulative return (e.g. +2.5368614% for B002).
+        rets: list[float] = []
+        for d in sel:
+            dr = clean_number(by_date[d].get("daily_return"))
+            if dr is None:
+                rets = []
+                break
+            rets.append(float(dr))
+        if rets:
+            prod = 1.0
+            for r in rets:
+                prod *= 1.0 + r
+            return clean_number(prod - 1.0)
+        first_d, last_d = sel[0], sel[-1]
+        prior = [d for d in all_d if d < first_d]
+        smap = {d: clean_number(x.get("nav")) for d, x in by_date.items()}
+        if prior:
+            base = smap[prior[-1]]
+        elif first_d == all_d[0]:
+            # first displayed point is inception: the benchmark base before inception is 1.0
+            base = 1.0
         else:
-            first_d, first_v = vals[0]
-            last_d, last_v = vals[-1]
-            # if the first selected point is the first ever nav point (inception), baseline is 1.0
-            first_ever = (bid in acc_map and acc_map[bid] and min(acc_map[bid]) == first_d) or (first_v is not None and first_d == latest_dates[0] if latest_dates else False)
-            base = 1.0 if (first_d == last_d or first_ever) else first_v
-            val = (last_v / base - 1.0) if (base and last_v is not None) else None
-        if b["key"] == "csi500":
-            csi_ret = clean_number(val)
-        elif b["key"] == "ew_market":
-            ew_ret = clean_number(val)
-    # for a single first-day point prefer the exact matched interval aggregate provided by benchmark v2
-    if len(dates) == 1 and benchmark_view.get("status") == "READY":
-        csi_ret = clean_number(agg_bm.get("benchmark_return"))
-        ew_ret = clean_number(agg_bm.get("matched_equal_weight_return"))
-    if benchmark_view.get("status") != "READY":
-        # backward-compatible fallback for synthetic/legacy fixtures or missing raw bars:
-        # use stored benchmark NAV series and label the basis explicitly.
-        def _stored_ret(key: str) -> float | None:
-            b = next((x for x in benchmark_series if x["key"] == key), None)
-            if not b or not b.get("nav"):
-                return None
-            vals = [(dates[i], v) for i, v in enumerate(b["nav"]) if i < len(dates) and v is not None]
-            if not vals:
-                return None
-            first_d, first_v = vals[0]
-            last_d, last_v = vals[-1]
-            first_ever = (b["account_id"] in acc_map and acc_map[b["account_id"]] and min(acc_map[b["account_id"]]) == first_d)
-            base = 1.0 if (first_d == last_d or first_ever) else first_v
-            return (last_v / base - 1.0) if (base and last_v is not None) else None
-        csi_ret = clean_number(_stored_ret("csi500"))
-        ew_ret = clean_number(_stored_ret("ew_market"))
-    bm_eval = benchmark_view.get("status") == "READY" or csi_ret is not None
+            base = smap[first_d]
+        if not base:
+            return None
+        return clean_number(smap[last_d] / base - 1.0)
+
+    csi_ret = _derived_range_return("csi500")
+    ew_ret = _derived_range_return("ew_market")
+    unavailable_reason = None if bench_ready else (benchmark_view.get("reason") or (benchmark_view.get("aggregate") or {}).get("benchmark_reason") or "benchmark data unavailable")
     relative_csi = None
     relative_csi_geo = None
-    if cum_ret_agg is not None and csi_ret is not None and bm_eval:
+    if cum_ret_agg is not None and csi_ret is not None:
         relative_csi = cum_ret_agg - csi_ret
         relative_csi_geo = ((1.0 + cum_ret_agg) / (1.0 + csi_ret) - 1.0) if (1.0 + csi_ret) != 0 else None
     relative_ew = None
@@ -259,6 +275,10 @@ def _build(ctx: Any, range_: str = "3M", account_ids: list[str] | None = None) -
     if cum_ret_agg is not None and ew_ret is not None:
         relative_ew = cum_ret_agg - ew_ret
         relative_ew_geo = ((1.0 + cum_ret_agg) / (1.0 + ew_ret) - 1.0) if (1.0 + ew_ret) != 0 else None
+    b002_meta = (benchmark_view.get("benchmarks") or {}).get("B002") or {}
+    b001_meta = (benchmark_view.get("benchmarks") or {}).get("B001") or {}
+    benchmark_restatement_reason = b002_meta.get("restatement_reason")
+    equal_weight_restatement_reason = b001_meta.get("restatement_reason")
     dds = [x for x in aggregate["drawdown"] if x is not None]
     max_dd = min(dds) if dds else None
     worst_account_dd = None
@@ -285,6 +305,11 @@ def _build(ctx: Any, range_: str = "3M", account_ids: list[str] | None = None) -
         "relative_equal_weight_geometric_return": relative_ew_geo,
         "csi500_cumulative_return": csi_ret,
         "equal_weight_cumulative_return": ew_ret,
+        "csi500_cumulative_return_source": "derived_benchmark_v2" if csi_ret is not None else None,
+        "equal_weight_cumulative_return_source": "derived_benchmark_v2" if ew_ret is not None else None,
+        "benchmark_restatement_reason": benchmark_restatement_reason,
+        "equal_weight_restatement_reason": equal_weight_restatement_reason,
+        "benchmark_unavailable_reason": unavailable_reason,
         "csi500_standard_daily_return": clean_number(agg_bm.get("standard_csi500_return")),
         "equal_weight_standard_daily_return": clean_number(agg_bm.get("standard_equal_weight_return")),
         "benchmark_status": benchmark_view.get("status"),
@@ -293,10 +318,19 @@ def _build(ctx: Any, range_: str = "3M", account_ids: list[str] | None = None) -
         "benchmark_view_label": benchmark_view.get("view_label"),
         "benchmark_source": benchmark_view.get("source"),
         "benchmark_aggregate_excess": agg_bm.get("excess"),
-        "benchmark_stored_placeholder_count": sum(1 for b in benchmark_series if b.get("stored_placeholder")),
-        "accounting_status": recon_view.get("status"),
-        "accounting_ok": recon_view.get("ok"),
-        "accounting_errors": len(recon_view.get("errors") or []),
+        "benchmark_stored_placeholder_count": sum(
+            len(set(b.get("placeholder_dates") or []) | ({str(latest_date)[:10]} if b.get("stored_placeholder") and latest_date else set()))
+            for b in benchmark_series if b.get("stored_placeholder")
+        ),
+        "accounting_status": ("PASS" if recon_view.get("accounting_ok") is True else ("FAIL" if recon_view.get("available") else recon_view.get("status"))),
+        "accounting_ok": recon_view.get("accounting_ok"),
+        "accounting_errors": recon_view.get("n_accounting_errors", len(recon_view.get("errors") or [])),
+        "benchmark_restatement_ok": recon_view.get("benchmark_restatement_ok"),
+        "benchmark_restatement_errors": recon_view.get("n_benchmark_restatement_errors", 0),
+        "reconciliation_status": recon_view.get("status"),
+        "reconciliation_ok": recon_view.get("ok"),
+        "reconciliation_level": recon_view.get("level"),
+        "reconciliation_errors": len(recon_view.get("errors") or []),
         "accounting_warnings": len(recon_view.get("warnings") or []),
         "accounting_date": recon_view.get("date"),
         "current_max_drawdown": max_dd,
@@ -428,7 +462,7 @@ def _build(ctx: Any, range_: str = "3M", account_ids: list[str] | None = None) -
         "dates": dates,
         "dates_available": {"start": dates_all[0] if dates_all else None, "end": dates_all[-1] if dates_all else None, "n_total": len(dates_all)},
         "kpis": kpis,
-        "benchmark_view": {k: benchmark_view.get(k) for k in ("schema", "view_label", "status", "reason", "trading_date", "previous_trading_day", "aggregate", "restatement", "source")} if benchmark_view else None,
+        "benchmark_view": {k: benchmark_view.get(k) for k in ("schema", "view_label", "status", "reason", "trading_date", "previous_trading_day", "aggregate", "restatement", "source", "calculation_version")} if benchmark_view else None,
         "accounting_reconciliation": {
             "status": recon_view.get("status"), "ok": recon_view.get("ok"), "date": recon_view.get("date"),
             "summary": recon_view.get("summary"), "errors": recon_view.get("errors") or [], "warnings": recon_view.get("warnings") or [],

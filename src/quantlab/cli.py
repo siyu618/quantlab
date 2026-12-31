@@ -8220,7 +8220,13 @@ def daily_run_cmd(
         if dry_run:
             res = _run()
         else:
-            res = run_with_lock(store, _run, trigger="cli_daily_run", detail={"run_date": str(date), "mode": mode, "auto_update": do_update})
+            from quantlab.paper.scheduler import load_scheduler_config
+
+            _tout_min = float(load_scheduler_config(store).get("timeout_minutes") or 0)
+            res = run_with_lock(
+                store, _run, trigger="cli_daily_run", detail={"run_date": str(date), "mode": mode, "auto_update": do_update},
+                timeout_s=(_tout_min * 60.0 if _tout_min > 0 else None),
+            )
     except Exception as exc:  # noqa: BLE001
         _p35_error("daily run", exc)
         return
@@ -8265,13 +8271,17 @@ def daily_resume_cmd(ctx: typer.Context, run_id: str | None = typer.Option(None,
             run = rows[0] if rows else None
         if run is None:
             raise KeyError(f"run {run_id} not found")
+        from quantlab.paper.scheduler import load_scheduler_config
+
+        _tout_min = float(load_scheduler_config(store).get("timeout_minutes") or 0)
         res = run_with_lock(
             store,
             lambda: run_daily_automation(
                 store, run_date=run["run_date"], mode=mode, isolated_db=isolated_db,
-                auto_update=(mode == "forward"), post_run=True,
+                auto_update=(mode == "forward"), post_run=True, auto_backup=True,
             ),
             trigger="cli_daily_resume", detail={"run_id": run["run_id"], "run_date": run["run_date"]},
+            timeout_s=(_tout_min * 60.0 if _tout_min > 0 else None),
         )
     except Exception as exc:  # noqa: BLE001
         _p35_error("daily resume", exc)
@@ -9808,7 +9818,7 @@ def ops_doctor_cmd(ctx: typer.Context, port: int | None = typer.Option(None, "--
     if as_json:
         _print_json(res)
     else:
-        console.print(f"ops doctor: ok={res['ok']} failed={res['n_failed']}/{res['n_checks']} consistency={res['runtime_identity'].get('consistency_state')}")
+        console.print(f"ops doctor: ok={res['ok']} failed={res.get('n_failed', 0)} warnings={res.get('n_warnings', 0)}/{res['n_checks']} consistency={res['runtime_identity'].get('consistency_state')}")
         for c in res["checks"]:
             console.print(f"  [{'OK' if c['ok'] else c['severity']}] {c['check']} {c['detail']}")
     if not res["ok"]:
@@ -9841,15 +9851,16 @@ def ops_deploy_cmd(
     allow_dirty: bool = typer.Option(False, "--allow-dirty", help="Explicitly allow deploying a dirty working tree (metadata records dirty=true)."),
     skip_frontend_build: bool = typer.Option(False, "--skip-frontend-build", help="Use existing web/dist without rebuilding."),
     frontend_dist: Path | None = typer.Option(None, "--frontend-dist", help="Use a prebuilt frontend directory instead of building."),
+    accept_no_rollback: bool = typer.Option(False, "--accept-no-rollback", help="Explicitly acknowledge that an unmanaged running service has no preserved previous release (automatic rollback unavailable)."),
     as_json: bool = typer.Option(False, "--json"),
 ) -> None:
-    """Local deployment: checks -> frontend build -> immutable release -> candidate smoke -> graceful switch -> verify -> rollback on failure."""
+    """Local deployment: checks -> frontend build -> immutable release -> candidate smoke -> graceful switch -> verify -> rollback on failure (when a preserved previous release exists)."""
     from quantlab.operations.deployment import deploy
 
     res = deploy(
         _ro_store(ctx), port=port, dry_run=dry_run, allow_dirty=allow_dirty,
         skip_frontend_build=skip_frontend_build, frontend_dist=frontend_dist,
-        candidate_port=candidate_port,
+        candidate_port=candidate_port, allow_no_rollback=accept_no_rollback,
     )
     if as_json:
         _print_json(res)
@@ -9865,7 +9876,41 @@ def ops_deploy_cmd(
             console.print(f"  candidate: healthy={res['candidate'].get('healthy')} port={res['candidate'].get('port')}")
         if res.get("rollback"):
             console.print(f"  rollback: {res['rollback'].get('status')}")
+        if res.get("rollback_target") is not None:
+            rt = res.get("rollback_target") or {}
+            console.print(f"  rollback_target: available={rt.get('available')} release={rt.get('release_id')} source={rt.get('source')}")
+        if res.get("idempotent_noop"):
+            console.print("  idempotent: release unchanged; service kept running")
     if res.get("status") not in ("DEPLOYED", "DRY_RUN_OK"):
+        raise typer.Exit(code=1)
+
+
+@ops_app.command("snapshot-previous")
+def ops_snapshot_previous_cmd(
+    ctx: typer.Context,
+    commit: str = typer.Option(..., "--commit", help="Prior git commit to snapshot as a preserved rollback release (git archive; no checkout/reset)."),
+    frontend_dist: Path | None = typer.Option(None, "--frontend-dist", help="Built frontend directory for the prior release (default repo web/dist)."),
+    repo_root: Path | None = typer.Option(None, "--repo-root"),
+    release_id: str | None = typer.Option(None, "--release-id"),
+    dry_run: bool = typer.Option(True, "--dry-run/--apply"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Snapshot a prior commit (+ frontend bundle) as a preserved release so the FIRST ops deploy has a rollback target."""
+    from quantlab.operations.deployment import snapshot_previous_release
+
+    res = snapshot_previous_release(
+        _ro_store(ctx), commit=commit, repo_root=repo_root, frontend_dist=frontend_dist,
+        release_id=release_id, dry_run=dry_run,
+    )
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"ops snapshot-previous: status={res.get('status')} dry_run={res.get('dry_run')} commit={str(res.get('commit'))[:12]} release={res.get('release_id')}")
+        for i in res.get("hard_issues") or []:
+            console.print(f"  BLOCK: {i}")
+        if res.get("warning"):
+            console.print(f"  WARN: {res['warning']}")
+    if res.get("status") not in ("CREATED", "DRY_RUN_OK"):
         raise typer.Exit(code=1)
 
 
@@ -9987,7 +10032,7 @@ def ops_sched_install_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True,
         console.print(f"ops scheduler install: {res.get('status')} label={res.get('label')} system_modified={res.get('system_modified')}")
         if res.get("plist_xml"):
             console.print(res["plist_xml"])
-    if res.get("status") == "REFUSED_NOT_AUTHORIZED":
+    if res.get("status") in ("REFUSED_NOT_AUTHORIZED", "REFUSED_INVALID_LABEL"):
         raise typer.Exit(code=1)
 
 
@@ -9998,7 +10043,7 @@ def ops_sched_uninstall_cmd(ctx: typer.Context, dry_run: bool = typer.Option(Tru
 
     res = uninstall_scheduler(_ro_store(ctx), dry_run=dry_run, apply=not dry_run, label=label)
     _print_json(res) if as_json else console.print(f"ops scheduler uninstall: {res.get('status')} system_modified={res.get('system_modified')}")
-    if res.get("status") == "REFUSED_NOT_AUTHORIZED":
+    if res.get("status") in ("REFUSED_NOT_AUTHORIZED", "REFUSED_INVALID_LABEL"):
         raise typer.Exit(code=1)
 
 
@@ -10009,7 +10054,7 @@ def ops_sched_enable_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True, 
 
     res = enable_scheduler(_ro_store(ctx), dry_run=dry_run, apply=not dry_run, label=label)
     _print_json(res) if as_json else console.print(f"ops scheduler enable: {res.get('status')} system_modified={res.get('system_modified')} state={(res.get('state') or {}).get('state')}")
-    if res.get("status") in ("REFUSED_NOT_AUTHORIZED", "REFUSED_PLIST_MISSING", "ENABLE_FAILED"):
+    if res.get("status") in ("REFUSED_NOT_AUTHORIZED", "REFUSED_PLIST_MISSING", "REFUSED_INVALID_LABEL", "ENABLE_FAILED"):
         raise typer.Exit(code=1)
 
 
@@ -10020,7 +10065,7 @@ def ops_sched_disable_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True,
 
     res = disable_scheduler(_ro_store(ctx), dry_run=dry_run, apply=not dry_run, label=label)
     _print_json(res) if as_json else console.print(f"ops scheduler disable: {res.get('status')} system_modified={res.get('system_modified')}")
-    if res.get("status") == "REFUSED_NOT_AUTHORIZED":
+    if res.get("status") in ("REFUSED_NOT_AUTHORIZED", "REFUSED_INVALID_LABEL", "DISABLE_FAILED"):
         raise typer.Exit(code=1)
 
 

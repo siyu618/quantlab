@@ -21,7 +21,7 @@ from quantlab.web.serializers.common import (
 )
 from quantlab.web.sqlite_ro import connect_ro
 
-SOURCE = "forward.sqlite (read-only forward observation ledger)"
+SOURCE = "forward observation ledger (read-only)"
 
 
 def _layer_for(ctx: Any) -> str:
@@ -264,8 +264,8 @@ def summary(ctx: Any) -> dict[str, Any]:
             for s in data["strategies"]
         ],
         "separation": {
-            "signal_observation": {"source": "forward.sqlite", "count": len(obs), "description": "Signal observation ledger (Track A / forward observation): predictions frozen before target open; no portfolio compounding."},
-            "continuous_paper_account": {"source": "paper.sqlite", "description": "Continuous paper accounts (Track B) are simulated portfolios in a separate database and are never counted as forward observation evidence."},
+            "signal_observation": {"source": "forward observation ledger", "count": len(obs), "description": "Signal observation ledger (Track A / forward observation): predictions frozen before target open; no portfolio compounding."},
+            "continuous_paper_account": {"source": "paper ledger", "description": "Continuous paper accounts (Track B) are simulated portfolios in a separate database and are never counted as forward observation evidence."},
             "proof_versions": {"LEGACY_V1": "pre-v2 bare record; persistence not proven", "LEGACY_V2": "computed_at present; persistence not independently confirmed", "PERSISTENCE_CONFIRMED_V3": "publication confirmation persisted before target open"},
             "v1_v2_v3_counts": dict(sorted(proof_counts.items())),
         },

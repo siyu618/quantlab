@@ -1180,6 +1180,7 @@ class DailyPipeline:
             errors.append(e)
         for w in (ind.get("warnings") or []):
             warnings.append(w)
+        benchmark_errors: list[dict[str, Any]] = []
 
         for acc in self._paper_accounts():
             aid = acc["account_id"]
@@ -1192,9 +1193,14 @@ class DailyPipeline:
                 reasons.append({"account_id": aid, "date": day_s, "code": f"INDEPENDENT_RECONCILIATION_{ind.get('status', 'ERROR')}", "field": "independent", "expected": "ok", "actual": ind.get("status"), "message": "; ".join(str(e.get("message") or e.get("code")) for e in (ind.get("errors") or [])[:3]), "severity": "ERROR"})
             elif ind_r is None:
                 reasons.append({"account_id": aid, "date": day_s, "code": "MISSING_INDEPENDENT_RESULT", "field": "independent.results", "expected": aid, "actual": None, "message": "independent reconciliation returned no result for this account", "severity": "ERROR"})
-            elif ind_r.get("status") in ("FAIL", "NO_NAV_ROW", "UNAVAILABLE") or ind_r.get("errors") or not ind_r.get("valid", False):
-                for ie in (ind_r.get("errors") or [{"code": f"INDEPENDENT_{ind_r.get('status')}", "account_id": aid, "date": day_s, "field": "independent", "expected": "ok", "actual": ind_r.get("status"), "message": ind_r.get("level") or ind_r.get("status")}]):
-                    reasons.append(ie)
+            elif ind_r.get("status") in ("FAIL", "NO_NAV_ROW", "UNAVAILABLE") or ind_r.get("accounting_errors") or not ind_r.get("valid", False):
+                acc_errs = ind_r.get("accounting_errors")
+                if acc_errs:
+                    for ie in acc_errs:
+                        reasons.append(ie)
+                elif not ind_r.get("benchmark_restatement_errors"):
+                    for ie in (ind_r.get("errors") or [{"code": f"INDEPENDENT_{ind_r.get('status')}", "account_id": aid, "date": day_s, "field": "independent", "expected": "ok", "actual": ind_r.get("status"), "message": ind_r.get("level") or ind_r.get("status")}]):
+                        reasons.append(ie)
             if reasons:
                 self._mark_account_blocked(aid)
                 if aid not in blocked:
@@ -1203,8 +1209,13 @@ class DailyPipeline:
                 for r in reasons:
                     errors.append(r)
             else:
-                lvl = str(ind_r.get("level") or ("WARNING" if ind_r.get("warnings") else "PASS"))
-                levels[aid] = lvl
+                if ind_r.get("benchmark_restatement_errors"):
+                    # absolute accounting verified; benchmark restatement mismatch disclosed separately
+                    levels[aid] = "WARNING"
+                    benchmark_errors.extend(ind_r.get("benchmark_restatement_errors") or [])
+                else:
+                    lvl = str(ind_r.get("level") or ("WARNING" if ind_r.get("warnings") else "PASS"))
+                    levels[aid] = lvl
             benchmark_obj = (ind_r or {}).get("benchmark") or {}
             results.append({
                 "account_id": aid, "type": "PAPER", "ok": not reasons,
@@ -1217,7 +1228,6 @@ class DailyPipeline:
                 "blocked": bool(reasons),
                 "total_equity": old.get("total_equity"),
             })
-        benchmark_errors: list[dict[str, Any]] = []
         for acc in self._benchmark_accounts():
             aid = acc["account_id"]
             old = existing_map.get(aid) or {"ok": True, "errors": []}

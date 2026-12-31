@@ -26,6 +26,8 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import fcntl
+import hashlib
+import io
 import json
 import os
 import shutil
@@ -33,6 +35,8 @@ import signal
 import socket
 import subprocess
 import sys
+import tarfile
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -55,13 +59,23 @@ ACTIVE_JOB_STATES = ("RUNNING", "STARTING", "CANCELING")
 
 # ----------------------------------------------------------------- helpers
 def deployment_root(store: Any) -> Path:
-    root = Path(store.settings.artifacts_dir) / DEPLOY_ROOT_NAME
+    """Pure path builder (read paths must not create directories)."""
+    return Path(store.settings.artifacts_dir) / DEPLOY_ROOT_NAME
+
+
+def releases_dir(store: Any) -> Path:
+    """Pure path builder (read paths must not create directories)."""
+    return deployment_root(store) / "releases"
+
+
+def _ensure_deployment_root(store: Any) -> Path:
+    root = deployment_root(store)
     root.mkdir(parents=True, exist_ok=True)
     return root
 
 
-def releases_dir(store: Any) -> Path:
-    d = deployment_root(store) / "releases"
+def _ensure_releases_dir(store: Any) -> Path:
+    d = releases_dir(store)
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -146,12 +160,13 @@ def load_state(store: Any) -> dict[str, Any]:
 
 def save_state(store: Any, state: dict[str, Any]) -> None:
     state = {**state, "schema": DEPLOY_SCHEMA, "updated_at": iso_ts()}
+    _ensure_deployment_root(store)
     atomic_write_text(state_path(store), json.dumps(state, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n")
 
 
 def append_history(store: Any, entry: dict[str, Any]) -> None:
     p = history_path(store)
-    p.parent.mkdir(parents=True, exist_ok=True)
+    _ensure_deployment_root(store)
     with p.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps({"ts": iso_ts(), **entry}, ensure_ascii=False, sort_keys=True, default=str) + "\n")
 
@@ -218,13 +233,19 @@ def is_quantlab_web_command(cmd: str) -> bool:
     word ``web`` somewhere (e.g. ``quantlab ops deploy --port 8787 && cd web``).
     """
     toks = cmd.split()
+    if not toks:
+        return False
     start: int | None = None
-    for i, t in enumerate(toks):
+    first_is_python = "python" in Path(toks[0]).name.lower()
+    for i, t in enumerate(toks[:4]):
         if t == "-m" and i + 1 < len(toks) and toks[i + 1] == "quantlab":
             start = i + 2
             break
-    if start is None and toks and Path(toks[0]).name == "quantlab":
-        start = 1
+        base = Path(t).name
+        if base == "quantlab" and (first_is_python or i == 0):
+            # console-script form: <python> /path/bin/quantlab ... web  OR  /path/bin/quantlab ... web
+            start = i + 1
+            break
     if start is None:
         return False
     j = start
@@ -445,6 +466,41 @@ def _copy_tree(src: Path, dst: Path) -> None:
     shutil.copytree(src, dst, ignore=_ignore, dirs_exist_ok=True)
 
 
+
+def _tree_fingerprint(root: Path | str, *, exclude_names: set[str] | None = None) -> str:
+    """Deterministic content fingerprint of a source/frontend tree (ignores pycache)."""
+    base = Path(root)
+    exclude = set(exclude_names or set())
+    if not base.exists():
+        return "missing"
+    h = hashlib.sha256()
+    for p in sorted(base.rglob("*")):
+        if not p.is_file():
+            continue
+        if any(part in SKIP_DIRS for part in p.parts):
+            continue
+        if p.name in exclude or p.suffix == ".pyc":
+            continue
+        rel = p.relative_to(base).as_posix()
+        h.update(rel.encode("utf-8"))
+        h.update(b"\0")
+        with p.open("rb") as fh:
+            for chunk in iter(lambda: fh.read(1 << 20), b""):
+                h.update(chunk)
+        h.update(b"\0")
+    return h.hexdigest()
+
+
+def source_fingerprint(repo_root: Path | str) -> str:
+    return _tree_fingerprint(Path(repo_root) / "src")
+
+
+def frontend_fingerprint(frontend_dist: Path | str) -> str:
+    # build-info.json embeds a build timestamp; exclude it so identical bundles reuse releases.
+    return _tree_fingerprint(frontend_dist, exclude_names={"build-info.json"})
+
+
+
 def create_release(
     store: Any,
     *,
@@ -458,28 +514,35 @@ def create_release(
     python_version: str | None = None,
     release_id: str | None = None,
 ) -> dict[str, Any]:
-    """Create an immutable release snapshot (source + configs + built frontend)."""
+    """Create an immutable release snapshot (source + configs + built frontend).
+
+    The release id is deterministic from commit + source content + frontend bundle content, so
+    deploying identical code/bundle twice reuses the same snapshot (no duplicate releases).
+    """
     ts = build_timestamp or iso_ts()
-    rid = release_id or f"rel_{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%SZ')}_{str(commit or 'unknown')[:8]}"
+    src_src = Path(repo_root) / "src"
+    if not src_src.exists():
+        raise FileNotFoundError(f"source src directory not found under {repo_root}")
+    fe = Path(frontend_dist)
+    if not fe.exists() or not (fe / "index.html").exists():
+        raise FileNotFoundError(f"frontend dist not found or missing index.html: {frontend_dist}")
+    src_fp = source_fingerprint(repo_root)
+    fe_fp = frontend_fingerprint(fe)
+    rid = release_id or (f"rel_{str(commit or 'unknown')[:12]}_{src_fp[:8]}_{fe_fp[:8]}" if commit else f"rel_{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%SZ')}")
+    _ensure_releases_dir(store)
     root = release_dir(store, rid)
     if root.exists() and (root / "release.json").exists():
-        # idempotent: reuse existing snapshot
+        # idempotent: reuse existing snapshot for identical commit/source/frontend content
         meta = json.loads((root / "release.json").read_text(encoding="utf-8"))
         meta["reused"] = True
         return meta
     if root.exists():
         shutil.rmtree(root)
     root.mkdir(parents=True, exist_ok=True)
-    src_src = Path(repo_root) / "src"
-    if not src_src.exists():
-        raise FileNotFoundError(f"source src directory not found under {repo_root}")
     _copy_tree(src_src, root / "src")
     cfg_src = Path(repo_root) / "configs"
     if cfg_src.exists():
         _copy_tree(cfg_src, root / "configs")
-    fe = Path(frontend_dist)
-    if not fe.exists() or not (fe / "index.html").exists():
-        raise FileNotFoundError(f"frontend dist not found or missing index.html: {frontend_dist}")
     _copy_tree(fe, root / "web_dist")
     # record build metadata in the release frontend bundle
     fe_info = write_build_metadata(
@@ -501,6 +564,8 @@ def create_release(
         "frontend_build_commit": fe_info.get("commit"),
         "python_version": python_version,
         "source_repo": str(repo_root),
+        "source_fingerprint": src_fp,
+        "frontend_fingerprint": fe_fp,
         "usable": True,
         "reused": False,
     }
@@ -570,6 +635,7 @@ def start_release_service(
     env["QUANTLAB_DEPLOY_ID"] = rid
     env["QUANTLAB_RELEASE_DIR"] = str(root)
     env["QUANTLAB_BUILD_BRANCH"] = str(release.get("branch") or "")
+    env.setdefault("QUANTLAB_RUNTIME_ENV", "deployment_local")
     if workspace_root is not None:
         env["QUANTLAB_SOURCE_ROOT"] = str(workspace_root)
     if candidate:
@@ -677,12 +743,156 @@ def stop_service_on_port(store: Any, port: int, *, timeout_s: float = 15.0, forc
     state = load_state(store)
     cur = state.get("current") or {}
     if cur.get("pid") and cur.get("port") == port and pid_alive(cur.get("pid")) and not any(p["pid"] == cur["pid"] for p in procs):
-        procs.append({"pid": cur["pid"], "port": port})
+        cmd = {pid: c for pid, c in _ps_table()}.get(int(cur["pid"]))
+        # Never signal a stale state PID unless its live command is a QuantLab web server on THIS port.
+        if cmd and is_quantlab_web_command(cmd) and _cmd_port(cmd) == port:
+            procs.append({"pid": cur["pid"], "port": port})
     stopped: list[dict[str, Any]] = []
     for p in procs:
         stopped.append(stop_process(int(p["pid"]), timeout_s=timeout_s, force_after_timeout=force_after_timeout))
     ok = all(s.get("ok") for s in stopped)
     return {"ok": ok, "port": port, "stopped": stopped, "status": "STOPPED" if ok and stopped else ("NOT_RUNNING" if not stopped else "STOP_FAILED")}
+
+
+
+def _extract_release_from_cmd(cmd: str) -> str | None:
+    toks = cmd.split()
+    for i, t in enumerate(toks):
+        fe: str | None = None
+        if t == "--frontend-dir" and i + 1 < len(toks):
+            fe = toks[i + 1]
+        elif t.startswith("--frontend-dir="):
+            fe = t.split("=", 1)[1]
+        if fe:
+            p = Path(fe)
+            cand = p.parent
+            if cand.name == "web_dist" and (cand / "release.json").exists():
+                return cand.name
+            if (p / "release.json").exists():
+                return p.name
+    return None
+
+
+def rollback_target_info(store: Any, state: dict[str, Any], service: dict[str, Any] | None, port: int) -> dict[str, Any]:
+    """Determine a restorable previous release for the currently running service (read-only)."""
+    releases = list_releases(store)
+    by_id = {str(r.get("release_id")): r for r in releases if r.get("usable", True)}
+    svc = service or {}
+    running = bool(svc.get("listening") and svc.get("is_quantlab"))
+    cur = state.get("current") or {}
+    if running:
+        # 1) managed current release (the service we are about to replace)
+        if cur.get("release_id") in by_id:
+            return {"available": True, "release_id": cur["release_id"], "release": by_id[cur["release_id"]], "source": "managed_current_release"}
+        # 2) release dir referenced by the running process command line
+        for p in svc.get("quantlab_processes") or []:
+            rid = _extract_release_from_cmd(str(p.get("command") or ""))
+            if rid and rid in by_id:
+                return {"available": True, "release_id": rid, "release": by_id[rid], "source": "running_process_release_dir"}
+        # 3) deploy_id reported by a running new-code service
+        code, rt = _http_json(f"http://127.0.0.1:{port}/api/v1/ops/runtime", timeout=2.0)
+        if code == 200 and isinstance(rt, dict):
+            rid = (((rt.get("runtime") or {}).get("loaded_process") or {}).get("deploy_id"))
+            if rid and rid in by_id:
+                return {"available": True, "release_id": rid, "release": by_id[rid], "source": "running_deploy_id"}
+        return {"available": False, "release_id": None, "release": None, "source": None, "reason": "running service is not managed by ops and has no preserved release snapshot"}
+    # nothing running: report any preserved previous/current release (rollback target informational)
+    for key in (state.get("previous_release_id"), cur.get("release_id")):
+        if key in by_id:
+            return {"available": True, "release_id": key, "release": by_id[key], "source": "preserved_release"}
+    if by_id:
+        rid = next(iter(by_id))
+        return {"available": True, "release_id": rid, "release": by_id[rid], "source": "preserved_release"}
+    return {"available": False, "release_id": None, "release": None, "source": None, "reason": "no preserved release snapshot exists"}
+
+
+def snapshot_previous_release(
+    store: Any,
+    *,
+    commit: str,
+    repo_root: Path | str | None = None,
+    frontend_dist: Path | str | None = None,
+    release_id: str | None = None,
+    branch: str | None = None,
+    dry_run: bool = True,
+) -> dict[str, Any]:
+    """Snapshot a prior git commit as a preserved release (for rollback before first ops deploy).
+
+    Uses ``git archive <commit> src configs`` (read-only on the worktree; never checkout/reset) and
+    a built frontend directory (default repo/web/dist).  Dry-run by default; never changes the
+    running service.
+    """
+    repo = Path(repo_root) if repo_root else Path(__file__).resolve().parents[3]
+    from quantlab.operations.runtime_identity import _git_info
+
+    gi = _git_info(repo)
+    rid = release_id or f"rel_previous_{str(commit)[:12]}"
+    fe = Path(frontend_dist) if frontend_dist else (repo / "web" / "dist")
+    fe_info = frontend_build_info(fe)
+    verify = subprocess.run(["git", "-C", str(repo), "cat-file", "-t", str(commit)], capture_output=True, text=True, timeout=5)
+    commit_ok = verify.returncode == 0 and verify.stdout.strip() == "commit"
+    base = {
+        "schema": DEPLOY_SCHEMA, "action": "snapshot_previous", "dry_run": bool(dry_run), "commit": str(commit),
+        "repo_root": str(repo), "release_id": rid, "frontend_dist": str(fe),
+        "frontend_build_commit": fe_info.get("commit"),
+        "frontend_matches_commit": bool(fe_info.get("commit") == str(commit)),
+        "branch": branch or gi.get("branch"),
+    }
+    issues: list[str] = []
+    if not commit_ok:
+        issues.append(f"commit {commit!r} not found in git repository")
+    if not (fe.exists() and (fe / "index.html").exists()):
+        issues.append(f"frontend dist not found or missing index.html: {fe}")
+    base["hard_issues"] = issues
+    if issues:
+        base["status"] = "BLOCKED"
+        return base
+    if dry_run:
+        base["status"] = "DRY_RUN_OK"
+        base["would_create_release_id"] = rid
+        base["system_modified"] = False
+        return base
+    tmpdir = Path(tempfile.mkdtemp(prefix="quantlab_prev_snapshot_"))
+    try:
+        r = subprocess.run(["git", "-C", str(repo), "archive", "--format=tar", str(commit), "src", "configs"], capture_output=True, timeout=30)
+        if r.returncode != 0:
+            base["status"] = "FAILED_GIT_ARCHIVE"
+            base["error"] = r.stderr.decode("utf-8", errors="replace")[-300:]
+            return base
+        with tarfile.open(fileobj=io.BytesIO(r.stdout)) as tf:
+            for member in tf.getmembers():
+                name = Path(member.name)
+                if name.is_absolute() or ".." in name.parts or (name.parts and name.parts[0] not in ("src", "configs")):
+                    base["status"] = "FAILED_UNSAFE_ARCHIVE"
+                    base["error"] = f"unexpected archive member {member.name}"
+                    return base
+            tf.extractall(tmpdir)  # noqa: S202 - validated members above
+        ts = iso_ts()
+        meta = create_release(
+            store, repo_root=tmpdir, commit=str(commit), branch=branch or gi.get("branch"), dirty=False,
+            frontend_dist=fe, build_timestamp=ts, build_id=f"{str(commit)[:12]}-previous-snapshot", release_id=rid,
+            python_version=sys.version.split()[0],
+        )
+        meta["source_repo"] = str(repo)
+        meta["prior_snapshot"] = True
+        meta["frontend_build_commit"] = fe_info.get("commit")
+        meta["frontend_matches_commit"] = bool(fe_info.get("commit") == str(commit))
+        if not meta["frontend_matches_commit"]:
+            meta["warning"] = "frontend build-info commit differs from snapshot commit; rollback will serve this frontend bundle with the previous backend"
+        atomic_write_text(release_dir(store, rid) / "release.json", json.dumps(meta, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n")
+        state = load_state(store)
+        state["previous_release_id"] = rid
+        save_state(store, state)
+        append_history(store, {"action": "snapshot_previous", "status": "CREATED", "release_id": rid, "commit": str(commit), "frontend_matches_commit": meta["frontend_matches_commit"]})
+        base.update({
+            "status": "CREATED", "release": meta, "release_id": rid, "system_modified": True,
+            "state_previous_release_id": rid, "frontend_matches_commit": meta["frontend_matches_commit"],
+            "warning": meta.get("warning"),
+        })
+        return base
+    finally:
+        shutil.rmtree(tmpdir, ignore_errors=True)
+
 
 
 # ---------------------------------------------------------------- deploy
@@ -705,14 +915,19 @@ def deploy(
     stop_timeout_s: float = 15.0,
     smoke_timeout_s: float = 30.0,
     workspace_root: Path | str | None = None,
+    allow_no_rollback: bool = False,
 ) -> dict[str, Any]:
     """Deploy the current workspace code to a local QuantLab web service.
 
-    ``dry_run=True`` performs all read-only checks and returns the plan without
-    changing anything.  Actual deployment builds the frontend, snapshots an
-    immutable release, smoke-tests a candidate on an isolated port, gracefully
-    replaces the service on ``port``, verifies it, and rolls back to the previous
-    preserved release on any failure.
+    ``dry_run=True`` performs all read-only checks (no directories/files created) and
+    returns the plan without changing anything.  Actual deployment builds the
+    frontend, snapshots an immutable release, smoke-tests a candidate on an isolated
+    port, re-checks active jobs, gracefully replaces the service on ``port``, verifies
+    it, and rolls back to the preserved previous release on failure **when one is
+    available**.  If an unmanaged service is running with no restorable previous
+    release, deploy refuses unless the caller explicitly passes
+    ``allow_no_rollback=True`` (CLI ``--accept-no-rollback``) and the failure result is
+    reported as ``FAILED_NO_ROLLBACK_AVAILABLE`` (never claimed as rolled back).
     """
     repo = Path(repo_root) if repo_root else Path(__file__).resolve().parents[3]
     ws_root = Path(workspace_root) if workspace_root else repo
@@ -739,6 +954,21 @@ def deploy(
         warnings.append(w)
     for issue in checks["backup"].get("issues", []):
         warnings.append(issue)
+    rb_target = rollback_target_info(store, locked, checks["service"], port)
+    running_quantlab = bool(checks["service"].get("listening") and checks["service"].get("is_quantlab"))
+    if running_quantlab and not rb_target.get("available"):
+        msg = (
+            f"running unmanaged QuantLab service on port {port} has no restorable previous release; "
+            "automatic rollback is unavailable. Snapshot the previous build first "
+            "(`quantlab ops snapshot-previous --commit <rev> --frontend-dist <dist> --apply --json`) "
+            "or pass --accept-no-rollback to proceed explicitly (failure then leaves the service stopped)"
+        )
+        if allow_no_rollback:
+            warnings.append("explicit --accept-no-rollback: " + msg)
+        else:
+            hard_issues.append(msg)
+    elif not running_quantlab and not rb_target.get("available"):
+        warnings.append("no preserved previous release and no running service on target port; if the new service fails to start nothing remains to restore")
     commit = checks["git"].get("commit") or ""
     plan = {
         "schema": DEPLOY_SCHEMA,
@@ -753,6 +983,8 @@ def deploy(
         "repo_root": str(repo),
         "current": locked.get("current"),
         "previous_release_id": locked.get("previous_release_id"),
+        "allow_no_rollback": allow_no_rollback,
+        "rollback_target": {k: rb_target.get(k) for k in ("available", "release_id", "source", "reason")},
         "checks": checks,
         "hard_issues": hard_issues,
         "warnings": warnings,
@@ -762,8 +994,9 @@ def deploy(
             "snapshot immutable release under artifacts/deployments/releases/<release_id>",
             "start candidate on isolated port and smoke-test /healthz, /api/v1/ops/runtime, /api/v1/forward, /api/v1/benchmark-check, /",
             "gracefully stop previous QuantLab web service on target port (SIGTERM + timeout; never non-QuantLab)",
+            "re-check active jobs / daily lock immediately before switching",
             "start new release on target port; verify backend/frontend version consistency and key APIs",
-            "record deployment result; on failure stop candidate and restore previous usable release",
+            "record deployment result; on failure stop candidate and restore the preserved previous release when available",
         ],
     }
     if dry_run:
@@ -818,6 +1051,21 @@ def deploy(
             return plan
         rid = release["release_id"]
         plan["release"] = release
+        # 2b. idempotent redeploy: same deterministic release already current and healthy -> no-op
+        cur_state = load_state(store)
+        cur_entry = cur_state.get("current") or {}
+        if cur_entry.get("release_id") == rid and cur_entry.get("pid") and pid_alive(cur_entry.get("pid")):
+            owner_now = port_owner(port)
+            if owner_now.get("listening") and owner_now.get("is_quantlab"):
+                sm = smoke_check(f"http://127.0.0.1:{port}", expected_commit=commit, release_id=rid, timeout_s=max(5.0, smoke_timeout_s / 2))
+                if sm.get("ok"):
+                    plan["status"] = "DEPLOYED"
+                    plan["deployment_result"] = "UNCHANGED_ALREADY_DEPLOYED"
+                    plan["idempotent_noop"] = True
+                    plan["release_id"] = rid
+                    plan["service_pid"] = cur_entry.get("pid")
+                    append_history(store, {"action": "deploy", "status": "DEPLOYED", "deployment_result": "UNCHANGED_ALREADY_DEPLOYED", "release_id": rid, "commit": commit, "port": port, "pid": cur_entry.get("pid")})
+                    return plan
         # 3. candidate smoke on isolated port
         cport = candidate_port or choose_free_port()
         cand = start_release_service(
@@ -835,6 +1083,15 @@ def deploy(
         # candidate verified — stop it before touching production port
         with contextlib.suppress(Exception):
             stop_process(int(cand["pid"]), timeout_s=5.0, force_after_timeout=True)
+        # re-check active jobs / daily lock immediately before switching (jobs may have started during build/smoke)
+        recheck = check_active_jobs(store)
+        plan["active_jobs_recheck"] = recheck
+        if not recheck.get("ok"):
+            plan["status"] = "BLOCKED_ACTIVE_JOBS"
+            plan["deployment_result"] = "PREVIOUS_SERVICE_UNCHANGED"
+            plan["hard_issues"] = list(plan.get("hard_issues") or []) + list(recheck.get("issues") or [])
+            append_history(store, {"action": "deploy", "status": "BLOCKED_ACTIVE_JOBS", "release_id": rid, "commit": commit, "port": port, "issues": recheck.get("issues")})
+            return plan
         # 4. graceful switch
         prev_state = load_state(store)
         prev_current = prev_state.get("current") or {}
@@ -844,6 +1101,10 @@ def deploy(
             if prev_meta_p.exists():
                 with contextlib.suppress(Exception):
                     prev_release = json.loads(prev_meta_p.read_text(encoding="utf-8"))
+        if prev_release is None:
+            rb_now = rollback_target_info(store, prev_state, port_owner(port), port)
+            prev_release = rb_now.get("release") if rb_now.get("available") else None
+        plan["rollback_planned_to"] = (prev_release or {}).get("release_id")
         stop_res = stop_service_on_port(store, port, timeout_s=stop_timeout_s)
         plan["stop_previous"] = stop_res
         if not stop_res.get("ok"):
@@ -860,10 +1121,11 @@ def deploy(
             with contextlib.suppress(Exception):
                 stop_process(int(new_svc["pid"]), timeout_s=5.0, force_after_timeout=True)
             # rollback to previous release if available
-            rb = _restore_previous(store, prev_release, port=port, python_exe=python_exe, smoke_timeout_s=smoke_timeout_s, workspace_root=ws_root) if prev_release else {"ok": False, "status": "NO_PREVIOUS_RELEASE"}
+            rb = _restore_previous(store, prev_release, port=port, python_exe=python_exe, smoke_timeout_s=smoke_timeout_s, workspace_root=ws_root) if prev_release else {"ok": False, "status": "NO_PREVIOUS_RELEASE", "rollback_available": False}
             plan["rollback"] = rb
+            plan["rollback_available"] = bool(prev_release)
             plan["status"] = "FAILED_ROLLED_BACK" if rb.get("ok") else "FAILED_ROLLBACK_UNAVAILABLE"
-            plan["deployment_result"] = "ROLLED_BACK" if rb.get("ok") else "FAILED"
+            plan["deployment_result"] = "ROLLED_BACK" if rb.get("ok") else ("FAILED_NO_ROLLBACK_AVAILABLE" if not prev_release else "FAILED_ROLLBACK_START_FAILED")
             append_history(store, {"action": "deploy", "status": plan["status"], "release_id": rid, "commit": commit, "port": port, "rollback": rb.get("status"), "rolled_back_to": (rb.get("release") or {}).get("release_id") if rb.get("ok") else None, "error": new_svc.get("error")})
             return plan
         # 5. record success
@@ -876,14 +1138,15 @@ def deploy(
                 "started_at": now, "log_path": new_svc.get("log_path"),
             },
             "previous_release_id": (prev_release or {}).get("release_id") or (used[0]["release_id"] if used else None),
-            "last_deploy": {"release_id": rid, "commit": commit, "at": now, "status": "DEPLOYED", "previous_release_id": (prev_release or {}).get("release_id")},
+            "last_deploy": {"release_id": rid, "commit": commit, "at": now, "status": "DEPLOYED", "previous_release_id": (prev_release or {}).get("release_id"), "rollback_available": bool(prev_release)},
         }
         save_state(store, state)
         plan["status"] = "DEPLOYED"
         plan["deployment_result"] = "SUCCESS"
         plan["release_id"] = rid
         plan["service_pid"] = new_svc.get("pid")
-        append_history(store, {"action": "deploy", "status": "DEPLOYED", "release_id": rid, "commit": commit, "port": port, "pid": new_svc.get("pid"), "previous_release_id": state["previous_release_id"], "build_id": release.get("build_id")})
+        plan["rollback_available"] = bool(prev_release)
+        append_history(store, {"action": "deploy", "status": "DEPLOYED", "release_id": rid, "commit": commit, "port": port, "pid": new_svc.get("pid"), "previous_release_id": state["previous_release_id"], "build_id": release.get("build_id"), "rollback_available": bool(prev_release)})
         return plan
     finally:
         lock.release()
@@ -929,6 +1192,7 @@ def rollback(store: Any, *, port: int = 8787, dry_run: bool = True, to_release: 
         usable = [r for r in within if r.get("release_id") != cur.get("release_id") and r.get("usable", True)]
         target = usable[0] if usable else None
     lock = DeployLock(lock_path(store))
+    jobs = check_active_jobs(store)
     plan: dict[str, Any] = {
         "schema": DEPLOY_SCHEMA,
         "action": "rollback",
@@ -936,6 +1200,7 @@ def rollback(store: Any, *, port: int = 8787, dry_run: bool = True, to_release: 
         "port": port,
         "current_release_id": cur.get("release_id"),
         "target_release": target,
+        "active_jobs": jobs,
         "available_releases": [{"release_id": r.get("release_id"), "commit": r.get("commit"), "created_at": r.get("created_at"), "usable": r.get("usable", True)} for r in releases],
         "lock": lock_status(store),
     }
@@ -943,14 +1208,33 @@ def rollback(store: Any, *, port: int = 8787, dry_run: bool = True, to_release: 
         plan["status"] = "NO_USABLE_PREVIOUS_RELEASE"
         return plan
     if dry_run:
-        plan["status"] = "DRY_RUN_OK" if not plan["lock"].get("locked") else "DRY_RUN_BLOCKED"
+        reasons: list[str] = []
+        if plan["lock"].get("locked"):
+            reasons.append("deploy lock held")
+        reasons.extend(jobs.get("issues") or [])
+        plan["status"] = "DRY_RUN_BLOCKED" if reasons else "DRY_RUN_OK"
+        plan["blocked_reasons"] = reasons
         plan["would_rollback_to"] = target.get("release_id")
         return plan
-    if plan["lock"].get("locked") or not lock.acquire():
+    if plan["lock"].get("locked"):
+        plan["status"] = "BLOCKED"
+        plan["reason"] = "deploy lock held"
+        return plan
+    if not jobs.get("ok"):
+        plan["status"] = "BLOCKED_ACTIVE_JOBS"
+        plan["blocked_reasons"] = jobs.get("issues") or []
+        return plan
+    if not lock.acquire():
         plan["status"] = "BLOCKED"
         plan["reason"] = "deploy lock held"
         return plan
     try:
+        jobs_recheck = check_active_jobs(store)
+        plan["active_jobs_recheck"] = jobs_recheck
+        if not jobs_recheck.get("ok"):
+            plan["status"] = "BLOCKED_ACTIVE_JOBS"
+            plan["blocked_reasons"] = jobs_recheck.get("issues") or []
+            return plan
         stop_res = stop_service_on_port(store, port, timeout_s=stop_timeout_s)
         plan["stop_current"] = stop_res
         if not stop_res.get("ok"):
@@ -978,15 +1262,21 @@ def restart(store: Any, *, port: int = 8787, dry_run: bool = True, python_exe: s
     cur = state.get("current") or {}
     rid = cur.get("release_id")
     target = next((r for r in list_releases(store) if r.get("release_id") == rid), None) if rid else None
+    jobs_static = check_active_jobs(store)
     plan: dict[str, Any] = {
         "schema": DEPLOY_SCHEMA, "action": "restart", "dry_run": bool(dry_run), "port": port,
-        "current": cur, "target_release": target, "lock": lock_status(store),
+        "current": cur, "target_release": target, "lock": lock_status(store), "active_jobs": jobs_static,
     }
     if target is None:
         plan["status"] = "NO_CURRENT_RELEASE"
         return plan
     if dry_run:
-        plan["status"] = "DRY_RUN_OK" if not plan["lock"].get("locked") else "DRY_RUN_BLOCKED"
+        reasons: list[str] = []
+        if plan["lock"].get("locked"):
+            reasons.append("deploy lock held")
+        reasons.extend(jobs_static.get("issues") or [])
+        plan["status"] = "DRY_RUN_BLOCKED" if reasons else "DRY_RUN_OK"
+        plan["blocked_reasons"] = reasons
         return plan
     lock = DeployLock(lock_path(store))
     if not lock.acquire():
@@ -1114,9 +1404,11 @@ def doctor(store: Any, *, port: int | None = None, frontend_dir: Path | str | No
     backup = check_backup(store)
     add("backup_present", bool(backup.get("ok")), (backup.get("latest_backup") or {}).get("backup_id"), severity="WARN")
     errors = [c for c in checks if not c["ok"] and c["severity"] == "ERROR"]
+    warns = [c for c in checks if not c["ok"] and c["severity"] == "WARN"]
     return {
         "schema": DEPLOY_SCHEMA, "action": "doctor", "ok": not errors,
-        "checks": checks, "n_checks": len(checks), "n_failed": sum(1 for c in checks if not c["ok"]),
+        "checks": checks, "n_checks": len(checks), "n_failed": len(errors), "n_errors": len(errors),
+        "n_warnings": len(warns), "warning_checks": [c["check"] for c in warns],
         "status": st, "runtime_identity": identity,
     }
 
@@ -1127,4 +1419,5 @@ __all__ = [
     "build_frontend", "create_release", "start_release_service", "smoke_check", "stop_process",
     "stop_service_on_port", "find_quantlab_web_processes", "port_owner", "deploy", "rollback",
     "restart", "verify", "status", "doctor", "choose_free_port", "is_quantlab_web_command",
+    "rollback_target_info", "snapshot_previous_release", "source_fingerprint", "frontend_fingerprint",
 ]

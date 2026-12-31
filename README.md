@@ -923,11 +923,16 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   `web/services/ops.py`, `web/routers/operations.py` (`/ops/*`), `web/components/OpsPanels.tsx`,
   `scripts/{phase83_2_ai_acceptance,verify_phase8_3_2_deploy}.py`, `web/e2e/capture_phase832.mjs`.
 * **Commands:**
-  `uv run quantlab ops version|doctor|status|verify|deploy|restart|rollback [--json]`
+  `uv run quantlab ops version|doctor|status|verify|deploy|restart|rollback|snapshot-previous [--json]`
   (`deploy --dry-run` default; `--apply --port 8787` performs local deployment;
-  `ops deploy --apply` builds frontend, snapshots release, smoke-tests candidate,
-  gracefully switches, rolls back on failure; never git pull/reset, never stops
-  non-QuantLab processes, refuses active jobs/uncommitted changes);
+  `ops deploy --apply` builds frontend, snapshots a deterministic content-hashed
+  release, smoke-tests candidate, re-checks active jobs, gracefully switches,
+  rolls back to the preserved previous release on failure; identical redeploy is
+  an idempotent no-op; never git pull/reset, never stops non-QuantLab processes,
+  refuses active jobs/uncommitted changes; first unmanaged deploy requires
+  `ops snapshot-previous --commit <rev> --frontend-dist <dist> --apply` or
+  explicit `--accept-no-rollback`; all preflight/read/Web GET paths create no
+  directories);
   `uv run quantlab ops scheduler status|install|uninstall|enable|disable|logs [--dry-run|--apply]`;
   `uv run quantlab ops forward-summary|benchmark|manifest [--json]`;
   `uv run python scripts/verify_phase8_3_2_deploy.py --port 8787 --json`.
@@ -935,18 +940,25 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   states `CONSISTENT/SOURCE_AHEAD/RESTART_REQUIRED/FRONTEND_OUTDATED/MIXED_VERSION_RISK/UNKNOWN`;
   health no longer lazily reports current git HEAD; historical unknown versions
   are `UNKNOWN` (never fabricated).
-* **Benchmark authority:** single canonical resolver; real 2026-12-31 B002 derived
-  NAV 1.025369 (daily +2.106431%, cumulative +2.536861%), B001 1.005853 (+0.5853%),
-  7 accounts 7,000,000 → 6,961,765.79 → 6,991,399.56 (capital-weighted daily
-  +0.425665%, arithmetic excess −1.680767%); original placeholder rows preserved.
+* **Benchmark authority:** single canonical resolver across Web/Overview/AI/CLI/
+  digest/export; real 2026-12-31 B002 derived NAV 1.025369 (daily +2.106431%,
+  cumulative +2.536861%), B001 1.005853 (+0.5853%), Overview relative −2.6597% /
+  −0.7082%; 7 accounts 7,000,000 → 6,961,765.79 → 6,991,399.56 (capital-weighted
+  daily +0.425665%, arithmetic excess −1.680767%); PAPER benchmark-level fields
+  standardised with separate `account_*` fields and restatement reasons; original
+  4 placeholder rows preserved; reconciliation keeps truthful ERROR (11 errors)
+  but classifies `accounting_ok=true` / `benchmark_restatement_ok=false`
+  (`publishable_absolute=true`, `excess_publishable=false`).
 * **Forward tracks:** `CONTINUOUS_PAPER_ACCOUNT_FORWARD` (forward.sqlite: 18 frozen,
   9 TP / 9 BACKFILLED, 14 evaluated, 4 partial, 6 valid returns) and
   `DAILY_FACTOR_OBSERVATION_V3` (daily.sqlite: 18 frozen, 9 evaluated, 9 pending)
   always separate; V3 rows visible on Web/AI; legacy missed audit uses weekly
   account cadence.
 * **Scheduler:** NOT installed/enabled by default; dry-run and owner-authorized
-  `--apply` + `QUANTLAB_ALLOW_TIMER_INSTALL=1` only; daily flow ends with
-  idempotent `backup_daily_<YYYYMMDD>` backup and run manifest.
+  `--apply` + `QUANTLAB_ALLOW_TIMER_INSTALL=1` only; validated `--label`;
+  `timeout_minutes` enforced; daily flow creates idempotent
+  `backup_daily_<YYYYMMDD>` only after COMPLETED/COMPLETED_WITH_WARNINGS and
+  updates the run manifest append-only on resume.
 * **Acceptance:** real AI 10 questions via live isolated server + real Claude Code
   (40 tool calls, 10/10 with tools, median 28.82 s); 30 screenshots / 31 checks
   at 390/1280/1440/1920; production 8787 NOT restarted (final deploy pending

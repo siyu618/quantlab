@@ -38,11 +38,26 @@ def build_digest(paper_store: PaperStore, data: MarketData, trading_date: str, *
     nav_rows = paper_store.fetchall("SELECT * FROM nav_history WHERE trading_date=? ORDER BY account_id", (trading_date,))
     day_returns = {r["account_id"]: fnum(r["daily_return"]) for r in nav_rows}
     bench_return = None
-    b002 = paper_store.fetchone("SELECT daily_return FROM nav_history WHERE account_id='B002' AND trading_date=?", (trading_date,))
-    if b002:
-        bench_return = fnum(b002["daily_return"])
-    elif data.index_close("000905", day) and data.index_close("000905", data.prev_trading_day(day) or day):
-        bench_return = data.index_close("000905", day) / data.index_close("000905", data.prev_trading_day(day)) - 1.0
+    bench_status = "UNAVAILABLE"
+    bench_source = None
+    b002_acc = paper_store.fetchone("SELECT inception_date FROM accounts WHERE account_id='B002'")
+    if b002_acc is not None:
+        try:
+            from quantlab.paper.benchmark import READY as _BM_READY
+            from quantlab.paper.benchmark import benchmark_cumulative_nav
+
+            authority = benchmark_cumulative_nav(
+                data, account_id="B002", strategy_id="csi500_index",
+                inception_date=b002_acc.get("inception_date") or trading_date, target_date=day,
+            )
+            bench_status = str(authority.get("status") or "UNAVAILABLE")
+            bench_source = authority.get("source")
+            if bench_status == _BM_READY and authority.get("daily_return") is not None:
+                bench_return = fnum(authority.get("daily_return"))
+        except Exception as exc:  # noqa: BLE001
+            bench_status = f"UNAVAILABLE_{type(exc).__name__}"
+            bench_source = "derived_benchmark_v2_failed"
+    # Never use stored B002 nav_history.daily_return (placeholder-contaminated on 12-30).
     paper_returns = {k: v for k, v in day_returns.items() if k.startswith("P")}
     winners = sorted(paper_returns.items(), key=lambda kv: kv[1], reverse=True)[:3]
     losers = sorted(paper_returns.items(), key=lambda kv: kv[1])[:3]
@@ -110,7 +125,14 @@ def build_digest(paper_store: PaperStore, data: MarketData, trading_date: str, *
         "6_sells": {"n": len(sells), "notional": sum(fnum(t["notional"]) for t in sells), "details": [{"account": t["account_id"], "symbol": t["symbol"], "qty": int(t["quantity"]), "price": fnum(t["price"])} for t in sells[:50]]},
         "7_unfilled_orders": {"n": len(unfilled), "details": [{"order_id": o["order_id"], "account": o["account_id"], "symbol": o["symbol"], "side": o["side"], "remaining": int(o["remaining_quantity"]), "status": o["status"], "reason": o["reject_reason"]} for o in unfilled[:100]]},
         "8_winners_losers": {"winners": [{"account": k, "daily_return": v} for k, v in winners], "losers": [{"account": k, "daily_return": v} for k, v in losers]},
-        "9_vs_csi500": {"benchmark_daily_return": bench_return, "accounts": {k: (v - bench_return if bench_return is not None else None) for k, v in paper_returns.items()}},
+        "9_vs_csi500": {
+            "benchmark_daily_return": bench_return,
+            "benchmark_status": bench_status,
+            "benchmark_source": bench_source,
+            "calculation_version": "quantlab.paper_benchmark.v2",
+            "restatement_note": "benchmark return uses derived v2 matched-interval resolver (open-to-close first day, close-to-close later); stored placeholder nav_history rows are never used",
+            "accounts": {k: (v - bench_return if bench_return is not None else None) for k, v in paper_returns.items()},
+        },
         "10_top_contributor": top_contrib[:5],
         "11_top_risk": [{"account_id": a["account_id"], "rule_id": a["rule_id"], "severity": a["severity"], "message": a["message"]} for a in alerts[:10]],
         "12_data_and_trade_anomalies": anomalies,

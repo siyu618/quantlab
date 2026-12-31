@@ -89,6 +89,7 @@ class JobManager:
             if status == "CANCELLING":
                 self.store.execute("UPDATE jobs SET status='CANCELLED', completed_at=?, updated_at=?, error_code='CANCELLED', error_message='cancelled before/during restart' WHERE job_id=?", (now, now, jid))
                 ev_mod.emit_event(self.store, "job_cancelled", job_id=jid, session_id=job.get("session_id"), payload={"reason": "recovered cancelling on restart"})
+                self._record_job_manifest(jid, "CANCELLED", error="cancelled before/during restart")
                 continue
             rc = int(job.get("retry_count") or 0)
             max_r = int(job.get("max_retries") or 2)
@@ -107,6 +108,7 @@ class JobManager:
                 )
                 self.add_log(jid, "ERROR", "job marked INTERRUPTED after restart (never success)", {"previous_status": status})
                 ev_mod.emit_event(self.store, "job_interrupted", job_id=jid, session_id=job.get("session_id"), payload={"previous_status": status, "status": "INTERRUPTED"})
+                self._record_job_manifest(jid, "INTERRUPTED", error="process interrupted by web workspace restart; not marked success")
                 interrupted.append(jid)
         return {"requeued": recovered, "interrupted": interrupted}
 
@@ -330,6 +332,7 @@ class JobManager:
             self.store.execute("UPDATE jobs SET status='CANCELLED', cancel_requested=1, completed_at=?, updated_at=?, error_code='CANCELLED', error_message=? WHERE job_id=?", (ts, ts, scrub_secrets(reason or "cancelled by user")[:300], job_id))
             self.add_log(job_id, "WARN", f"job cancelled before execution: {reason or 'user request'}")
             ev_mod.emit_event(self.store, "job_cancelled", job_id=job_id, session_id=row.get("session_id"), payload={"reason": reason or "user request", "status": "CANCELLED"})
+            self._record_job_manifest(job_id, "CANCELLED", error=reason or "cancelled by user before execution")
             return {"ok": True, "status": "CANCELLED", "job_id": job_id}
         self.store.execute("UPDATE jobs SET status='CANCELLING', cancel_requested=1, updated_at=?, current_step='cancelling' WHERE job_id=?", (ts, job_id))
         job_dir = self.jobs_dir / job_id
@@ -510,6 +513,7 @@ class JobManager:
             self.store.execute("UPDATE jobs SET status='CANCELLED', completed_at=?, updated_at=?, error_code='CANCELLED', error_message='cancelled by user', current_step='cancelled' WHERE job_id=?", (ts, ts, job_id))
             self.add_log(job_id, "WARN", "job cancelled; subprocess group terminated")
             ev_mod.emit_event(self.store, "job_cancelled", job_id=job_id, session_id=job.get("session_id"), payload={"status": "CANCELLED", "reason": "user cancellation"})
+            self._record_job_manifest(job_id, "CANCELLED", error="cancelled by user")
             return
         if timed_out:
             self._finish_failed(job_id, "JOB_TIMEOUT", f"job exceeded max runtime {int(max_runtime)}s; subprocess group terminated")
@@ -536,6 +540,7 @@ class JobManager:
             ts = now_iso()
             self.store.execute("UPDATE jobs SET status='CANCELLED', completed_at=?, updated_at=?, error_code='CANCELLED', error_message='cancelled', current_step='cancelled' WHERE job_id=?", (ts, ts, job_id))
             ev_mod.emit_event(self.store, "job_cancelled", job_id=job_id, session_id=job.get("session_id"), payload={"status": "CANCELLED"})
+            self._record_job_manifest(job_id, "CANCELLED", error="cancelled by subprocess")
             return
         if not result.get("ok"):
             if str(result.get("error_code")) == "WAITING_FOR_USER":
@@ -568,10 +573,10 @@ class JobManager:
         )
         self.add_log(job_id, "INFO", f"job succeeded in {resource['wall_seconds']}s; artifacts={len(artifacts)}")
         ev_mod.emit_event(self.store, "job_completed", job_id=job_id, session_id=job.get("session_id"), payload={"status": "SUCCEEDED", "summary": summary, "artifacts": artifacts, "resource_usage": resource})
-        self._record_job_manifest(job_id, "SUCCEEDED", result=result, artifacts=artifacts)
         done = self.get_job(job_id)
         if done:
             notify_job_state(self.store, done)
+        self._record_job_manifest(job_id, "SUCCEEDED", result=result, artifacts=artifacts)
 
     def _record_job_manifest(self, job_id: str, status: str, *, result: dict[str, Any] | None = None, error: str | None = None, artifacts: list[Any] | None = None) -> None:
         """Write an immutable Run Manifest for a finished AI Assistant/Research job (best-effort)."""
@@ -598,21 +603,24 @@ class JobManager:
                     out_artifacts.append(a.get("name") or a.get("path") or a.get("kind"))
                 else:
                     out_artifacts.append(str(a))
+            job_type = str(job.get("job_type") or payload.get("job_type") or "AI_ASSISTANT")
+            research_types = {"RESEARCH", "BACKTEST", "FACTOR_ANALYSIS", "AUTONOMOUS_RESEARCH", "PAPER_REPLICATION"}
+            run_type = "RESEARCH_JOB" if job_type in research_types else "AI_ASSISTANT_JOB"
             record_run_manifest(
                 SimpleNamespace(settings=self.settings),
                 run_id=str(job_id),
-                run_type="AI_ASSISTANT_JOB",
-                trigger=str(job.get("job_type") or payload.get("job_type") or "AI_ASSISTANT"),
+                run_type=run_type,
+                trigger=job_type,
                 status=status,
                 start_time=job.get("started_at") or job.get("created_at"),
                 end_time=job.get("completed_at") or now_iso(),
                 data_version=data_version,
                 config_hash=payload.get("config_hash"),
                 strategy_version=payload.get("strategy_version"),
-                input_snapshot={k: payload.get(k) for k in ("job_type", "topic", "mode", "factors", "start", "end", "top_n", "rebalance", "spec_id") if k in payload},
+                input_snapshot={k: payload.get(k) for k in ("job_type", "topic", "mode", "factors", "start", "end", "top_n", "rebalance", "spec_id", "plan_id", "research_spec") if k in payload},
                 output_artifacts=out_artifacts,
-                warnings=([str(error)[:200]] if error and status != "FAILED" else []),
-                error_reason=(str(error)[:500] if status == "FAILED" else None),
+                warnings=([str(error)[:200]] if error and status == "CANCELLED" else []),
+                error_reason=(str(error)[:500] if (error and status in ("FAILED", "CANCELLED", "INTERRUPTED")) else None),
             )
         except Exception:  # noqa: BLE001
             pass
@@ -623,10 +631,10 @@ class JobManager:
         self.store.execute("UPDATE jobs SET status='FAILED', completed_at=?, updated_at=?, error_code=?, error_message=?, current_step='failed' WHERE job_id=?", (ts, ts, code[:60], clean_msg, job_id))
         self.add_log(job_id, "ERROR", f"job failed: {code}: {clean_msg}")
         ev_mod.emit_event(self.store, "job_failed", job_id=job_id, session_id=(self.get_job(job_id) or {}).get("session_id"), payload={"status": "FAILED", "error_code": code, "error": clean_msg})
-        self._record_job_manifest(job_id, "FAILED", result=result, error=f"{code}: {clean_msg}")
         job = self.get_job(job_id)
         if job:
             notify_job_state(self.store, job)
+        self._record_job_manifest(job_id, "FAILED", result=result, error=f"{code}: {clean_msg}")
 
     def set_waiting_for_user(self, job_id: str, *, current_step: str, message: str | None = None) -> dict[str, Any] | None:
         ts = now_iso()

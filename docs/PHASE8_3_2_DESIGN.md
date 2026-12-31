@@ -27,7 +27,8 @@ historical paper/forward data:
 
 ## 1. Unified runtime identity (`src/quantlab/operations/runtime_identity.py`)
 
-* Captured **once at import/process start**: `process_start_commit`, branch,
+* Captured **once at import/process start** (eager import in `quantlab/__init__.py`;
+  real OS start time via `ps -o lstart`): `process_start_commit`, branch,
   dirty flag + dirty fingerprint, `process_id`, `process_start_time`,
   `python_version`, `executable`, `package_version`, `build_id`, `build_commit`,
   `build_timestamp`, `runtime_environment`, `deploy_id`, `release_dir`.
@@ -85,7 +86,10 @@ Flow (`deploy --apply`):
 6. Start the new release on the target port, smoke-test it; on failure stop it,
    restore the preserved previous release and record `FAILED_ROLLED_BACK`.
 7. Record state/history. Rollback never uses `git reset`/`git pull`; it simply
-   starts the preserved previous release snapshot.
+   starts the preserved previous release snapshot, and refuses while active
+   jobs/daily lock are held.  Release ids are deterministic content fingerprints
+   (identical redeploy is a no-op).  An unmanaged running service with no
+   preserved release blocks deploy unless `--accept-no-rollback` is explicit.
 
 HTTP probes bypass system HTTP(S)/SOCKS proxies for loopback. Bind is always
 `127.0.0.1`. Deployment never triggers trades/resettlement and never migrates
@@ -102,11 +106,16 @@ fields per account/benchmark: `original_stored_nav`, `derived_nav`,
 plus `derived_series`, `placeholder_dates`, `is_placeholder_original`.
 
 Aggregate daily return is capital-weighted:
-`total_equity_t / total_equity_{t-1} − 1` (first day: PnL / initial capital),
-used consistently by Web `/api/v1/benchmark-check`, Overview, AI tools, CLI
-`ops benchmark` and Runtime Export. Original `nav_history` rows remain immutable;
-first-day placeholder rows and their downstream contamination are surfaced with
-`ORIGINAL_STORED_NAV_PLACEHOLDER` restatement reasons.
+`total_equity_t / total_equity_{t-1} − 1` (first day: PnL / initial capital) via
+one shared helper, used consistently by Web `/api/v1/benchmark-check`, Overview,
+AI tools, CLI `ops benchmark`, digest and Runtime Export. Overview benchmark
+series/KPIs/relative returns use only derived v2 NAVs/returns. PAPER rows carry
+benchmark-level restatement fields plus separate `account_*` NAV/return fields.
+Original `nav_history` rows remain immutable; placeholder rows are surfaced with
+`ORIGINAL_STORED_NAV_PLACEHOLDER` restatement reasons. Reconciliation keeps
+truthful errors while classifying accounting vs benchmark-restatement errors
+(`accounting_ok` / `benchmark_restatement_ok` / `publishable_absolute` /
+`excess_publishable`).
 
 ## 4. Two-track forward summary (`src/quantlab/operations/forward_summary.py`)
 
@@ -163,7 +172,8 @@ Web `/operations/overview` and `/health` embed the same data.
 
 * `web/services/ops.py`: runtime identity, deployment state, daily operations,
   data integrity, forward tracks, manifests, derived non-persistent
-  `system_notices`.
+  `system_notices`. All GET paths are read-only (no directories/files created)
+  and source labels hide `.sqlite` filenames.
 * Operations page adds `runtime` and `forward` tabs plus compact Overview cards
   (Runtime, Daily Ops, Data Integrity, Forward tracks, Manifests).
 * Health page shows Runtime Version & Consistency and both forward tracks.

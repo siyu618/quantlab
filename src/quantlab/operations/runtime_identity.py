@@ -30,6 +30,7 @@ current fault and never retroactively fabricated.
 from __future__ import annotations
 
 import contextlib
+import datetime as dt
 import hashlib
 import json
 import os
@@ -111,11 +112,27 @@ def _package_version() -> str:
         return "unknown"
 
 
-def _process_start_iso() -> str:
+def _process_start_iso() -> tuple[str, str]:
+    """Real OS process start time (captured once at process startup, never at first request)."""
     override = os.environ.get("QUANTLAB_PROCESS_START_TIME")
     if override:
-        return override
-    return iso_ts()
+        return override, "ENV_OVERRIDE"
+    try:
+        env = dict(os.environ)
+        env["LC_ALL"] = "C"
+        r = subprocess.run(
+            ["ps", "-o", "lstart=", "-p", str(os.getpid())],
+            capture_output=True, text=True, timeout=3.0, env=env,
+        )
+        raw = (r.stdout or "").strip()
+        if r.returncode == 0 and raw:
+            parsed = dt.datetime.strptime(" ".join(raw.split()), "%a %b %d %H:%M:%S %Y")
+            local = parsed.astimezone()
+            utc = local.astimezone(dt.UTC)
+            return iso_ts(utc), "OS_PROCESS_START"
+    except Exception:  # noqa: BLE001
+        pass
+    return iso_ts(), "CAPTURE_TIME"
 
 
 _PROCESS_IDENTITY: dict[str, Any] | None = None
@@ -125,19 +142,20 @@ def _build_process_identity() -> dict[str, Any]:
     repo = _repo_root()
     gi = _git_info(repo)
     env_commit = os.environ.get("QUANTLAB_BUILD_COMMIT")
+    env_branch = os.environ.get("QUANTLAB_BUILD_BRANCH")
     # Deployed release: the release was built from QUANTLAB_BUILD_COMMIT (explicit);
-    # a source checkout: the commit captured at import time.
+    # a source checkout: the commit captured at process startup.
     commit = env_commit or gi["commit"]
-    started = _process_start_iso()
+    started, started_source = _process_start_iso()
     build_commit = env_commit or commit
     build_timestamp = os.environ.get("QUANTLAB_BUILD_TIMESTAMP")
     build_id = os.environ.get("QUANTLAB_BUILD_ID") or ((f"{commit[:12]}-{build_timestamp}" if build_timestamp else f"{commit[:12]}-src") if commit else "unknown")
-    env_name = os.environ.get("QUANTLAB_RUNTIME_ENV")
-    if not env_name:
-        env_name = "production" if os.environ.get("QUANTLAB_WEB_MODE") == "FORWARD_PAPER" and not os.environ.get("QUANTLAB_WEB_DEV_ORIGINS") else "local"
+    env_name = os.environ.get("QUANTLAB_RUNTIME_ENV") or "local"
+    branch = env_branch or gi["branch"]
     return {
         "captured_at": iso_ts(),
         "process_start_time": started,
+        "process_start_time_source": started_source,
         "process_id": os.getpid(),
         "python_version": platform.python_version(),
         "python_implementation": platform.python_implementation(),
@@ -147,8 +165,8 @@ def _build_process_identity() -> dict[str, Any]:
         "repo_root": str(repo),
         "package_version": _package_version(),
         "process_start_commit": commit,
-        "process_start_branch": gi["branch"],
-        "process_start_detached": gi["detached"],
+        "process_start_branch": branch,
+        "process_start_detached": (not branch) if env_branch else gi["detached"],
         "process_start_dirty": gi["dirty"],
         "process_start_dirty_fingerprint": gi["dirty_fingerprint"],
         "build_commit": build_commit,
@@ -160,7 +178,7 @@ def _build_process_identity() -> dict[str, Any]:
 
 
 def process_identity() -> dict[str, Any]:
-    """Capture (once) and return the loaded-process identity."""
+    """Return the loaded-process identity captured once at process startup."""
     global _PROCESS_IDENTITY
     if _PROCESS_IDENTITY is None:
         _PROCESS_IDENTITY = _build_process_identity()
@@ -171,6 +189,13 @@ def reset_process_identity() -> None:
     """Testing helper: clear the captured identity so the next call re-captures."""
     global _PROCESS_IDENTITY
     _PROCESS_IDENTITY = None
+
+
+# Capture eagerly when this module is first imported.  The package __init__ also imports
+# this module at interpreter startup so every entry point (web, CLI, daily, scheduler,
+# job_exec) records the version loaded at process start — never lazily on the first
+# health/runtime request (which would let an old process impersonate a newer git HEAD).
+_PROCESS_IDENTITY = _build_process_identity()
 
 
 def current_source_head(repo: Path | str | None = None) -> dict[str, Any]:
@@ -360,6 +385,12 @@ def _consistency(proc: dict[str, Any], src: dict[str, Any], frontend: dict[str, 
                 state = "RESTART_REQUIRED"
                 restart_required = True
                 warnings.append("working tree changed on disk after process start; restart required to load changes")
+            elif proc.get("process_start_dirty"):
+                # Loaded code is not reproducible from the commit: the process started from a dirty
+                # tree (even if the tree is unchanged or reverted to clean afterwards).
+                state = "RESTART_REQUIRED"
+                restart_required = True
+                warnings.append("process started from a dirty working tree; loaded code is not reproducible from the commit — commit and redeploy clean code")
             elif f_commit and f_commit != s_commit:
                 state = "FRONTEND_OUTDATED"
                 warnings.append(f"frontend bundle built from {str(f_commit)[:12]} does not match backend/source {str(s_commit)[:12]}; rebuild frontend")
@@ -379,6 +410,7 @@ def _consistency(proc: dict[str, Any], src: dict[str, Any], frontend: dict[str, 
         "source_ahead": state == "SOURCE_AHEAD",
         "frontend_outdated": state == "FRONTEND_OUTDATED",
         "mixed_version_risk": state == "MIXED_VERSION_RISK",
+        "dirty_at_start": bool(proc.get("process_start_dirty")),
         "warnings": warnings,
     }
 
@@ -407,6 +439,7 @@ def compute_runtime_identity(
         "generated_at": iso_ts(),
         "loaded_process": {
             "process_start_time": proc.get("process_start_time"),
+            "process_start_time_source": proc.get("process_start_time_source"),
             "process_id": proc.get("process_id"),
             "python_version": proc.get("python_version"),
             "python_implementation": proc.get("python_implementation"),
@@ -447,6 +480,7 @@ def compute_runtime_identity(
         "build_commit": proc.get("build_commit"),
         "build_timestamp": proc.get("build_timestamp"),
         "process_start_time": proc.get("process_start_time"),
+        "process_start_time_source": proc.get("process_start_time_source"),
         "process_id": proc.get("process_id"),
         "python_version": proc.get("python_version"),
         "executable": proc.get("executable"),
@@ -456,6 +490,7 @@ def compute_runtime_identity(
         "frontend_build_commit": fe.get("commit"),
         "last_daily_run_commit": hist.get("last_daily_run_commit"),
         "last_daily_run_code_source": hist.get("last_daily_run_code_source"),
+        "last_daily_run_code_evidence": hist.get("last_daily_run_code_evidence"),
         "last_daily_run": hist.get("last_daily_run"),
         "snapshot_commit": (manifest or {}).get("code_version") if manifest else None,
         "latest_run_manifest": manifest,
@@ -544,12 +579,14 @@ def render_version_text(identity: dict[str, Any]) -> str:
     lines = [
         f"runtime identity: {identity.get('consistency_state')}",
         f"  loaded process: {identity.get('code_version')} (commit {identity.get('process_start_commit')}, "
-        f"branch {identity.get('git_branch')}, dirty={identity.get('git_dirty')}, started {identity.get('process_start_time')}, pid {identity.get('process_id')})",
+        f"branch {identity.get('git_branch')}, dirty={identity.get('git_dirty')}, started {identity.get('process_start_time')} "
+        f"[{identity.get('process_start_time_source')}], pid {identity.get('process_id')})",
         f"  source HEAD:    {identity.get('source_head_commit')} (branch {(identity.get('source') or {}).get('source_head_branch')}, dirty={(identity.get('source') or {}).get('source_dirty')})",
         f"  frontend build: {identity.get('frontend_build_commit') or 'UNKNOWN'} ({identity.get('frontend', {}).get('frontend_build_source')})",
         f"  build:          {identity.get('build_id')} (commit {identity.get('build_commit')}, ts {identity.get('build_timestamp')})",
         f"  data_version:   {identity.get('data_version')}  execution_model: {identity.get('execution_model_version')}",
-        f"  last daily run: {(identity.get('last_daily_run') or {}).get('run_id')} code={identity.get('last_daily_run_commit') or 'UNKNOWN'} ({identity.get('last_daily_run_code_source')})",
+        f"  last daily run: {(identity.get('last_daily_run') or {}).get('run_id')} code={identity.get('last_daily_run_commit') or 'UNKNOWN'} ({identity.get('last_daily_run_code_source')})"
+        + (f" — {identity.get('last_daily_run_code_evidence')}" if identity.get("last_daily_run_code_evidence") else ""),
         f"  python:         {lp.get('python_version')}",
     ]
     for w in identity.get("warnings") or []:

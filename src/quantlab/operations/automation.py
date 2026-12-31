@@ -205,8 +205,10 @@ def _post_run(pipe: DailyPipeline, res: dict[str, Any], *, trace_id: str | None,
     except Exception as exc:  # noqa: BLE001
         post["error"] = f"{type(exc).__name__}: {exc}"
         logger.error("post_run_failed", trace_id=trace_id, stage="report", run_id=run_id, error=post["error"])
-    # --- daily backup (idempotent per trading day; historical backups are never overwritten/deleted)
-    if auto_backup and pipe.mode == MODE_FORWARD and res.get("status") not in ("FAILED", "NO_TRADING_DAY", "WAITING_FOR_MARKET_CLOSE") and res.get("run_date"):
+    # --- daily backup: ONLY after a genuinely completed trading day (never on WAITING_FOR_DATA / failed / partial runs)
+    run_status = str(res.get("status") or "")
+    completed = run_status in ("COMPLETED", "COMPLETED_WITH_WARNINGS")
+    if auto_backup and pipe.mode == MODE_FORWARD and completed and res.get("run_date"):
         try:
             from quantlab.operations.backup import create_backup
 
@@ -221,10 +223,15 @@ def _post_run(pipe: DailyPipeline, res: dict[str, Any], *, trace_id: str | None,
         except Exception as exc:  # noqa: BLE001
             post["backup"] = {"status": "FAILED", "error": f"{type(exc).__name__}: {exc}"}
             logger.error("post_run_backup_failed", trace_id=trace_id, stage="backup", run_id=run_id, error=post["backup"]["error"])
-    # --- unified run manifest (version provenance; never retroactively fabricated)
+    elif auto_backup and pipe.mode == MODE_FORWARD:
+        post["backup"] = {"status": "SKIPPED_NOT_COMPLETED", "run_status": run_status, "reason": "daily backup is created only after the trading day is fully settled (COMPLETED / COMPLETED_WITH_WARNINGS); a later resumed run will create it"}
+    # --- unified run manifest (version provenance; never retroactively fabricated; resumed runs append a revision)
     if run_id:
         try:
-            from quantlab.operations.run_manifest import record_run_manifest
+            from quantlab.operations.run_manifest import (
+                EXECUTION_MODEL_VERSION,
+                record_run_manifest,
+            )
 
             row = pipe.paper_store.fetchone("SELECT * FROM daily_runs WHERE run_id=?", (run_id,)) or {}
             meta: dict[str, Any] = {}
@@ -240,29 +247,42 @@ def _post_run(pipe: DailyPipeline, res: dict[str, Any], *, trace_id: str | None,
             except Exception:  # noqa: BLE001
                 hb = None
             warnings: list[str] = []
-            if res.get("status") == "COMPLETED_WITH_WARNINGS":
+            if run_status == "COMPLETED_WITH_WARNINGS":
                 warnings.append("run completed with warnings")
             for issue in ((audit or {}).get("issues") or [])[:10]:
                 warnings.append(str(issue)[:200])
             if (post.get("backup") or {}).get("status") == "FAILED":
                 warnings.append(f"backup failed: {(post.get('backup') or {}).get('error')}")
+            accounts_versions: list[str] = []
+            try:
+                rows_v = pipe.paper_store.fetchall("SELECT DISTINCT strategy_version FROM accounts ORDER BY strategy_version") or []
+                accounts_versions = [str(r["strategy_version"]) for r in rows_v if isinstance(r, dict) and r.get("strategy_version")]
+            except Exception:  # noqa: BLE001
+                accounts_versions = []
+            strategy_version = ", ".join(accounts_versions) if accounts_versions else None
             manifest = record_run_manifest(
                 pipe.store,
                 run_id=str(run_id),
                 run_type="DAILY_RUN",
                 trigger=str((hb or {}).get("detail", {}).get("trigger") or "daily_pipeline"),
-                status=str(res.get("status")),
+                status=run_status,
                 start_time=row.get("started_at"),
                 end_time=row.get("finished_at"),
                 data_version=row.get("data_version") or res.get("data_version"),
-                strategy_version=meta.get("protocol"),
+                strategy_version=strategy_version,
                 config_hash=row.get("config_hash"),
-                input_snapshot={"mode": pipe.mode, "run_date": res.get("run_date"), "data_version": row.get("data_version") or res.get("data_version"), "n_steps_completed": meta.get("n_steps_completed")},
-                output_artifacts=[p for p in ("dashboard.html", "automation_summary.json", "audit") if p],
+                execution_model_version=EXECUTION_MODEL_VERSION,
+                input_snapshot={"mode": pipe.mode, "run_date": res.get("run_date"), "data_version": row.get("data_version") or res.get("data_version"), "n_steps_completed": meta.get("n_steps_completed"), "protocol": meta.get("protocol")},
+                output_artifacts=(
+                    (["dashboard.html"] if post.get("dashboard") else [])
+                    + (["audit"] if post.get("audit") is not None else [])
+                    + ["automation_summary.json"]
+                ),
                 warnings=warnings,
                 error_reason=row.get("error"),
+                update=True,
             )
-            post["manifest"] = {k: manifest.get(k) for k in ("run_id", "run_type", "status", "code_version", "data_version", "config_hash", "inferred", "created_at")}
+            post["manifest"] = {k: manifest.get(k) for k in ("run_id", "run_type", "status", "code_version", "data_version", "config_hash", "inferred", "created_at")} | {"updates": len(manifest.get("updates") or []), "version_provenance": manifest.get("version_provenance")}
         except Exception as exc:  # noqa: BLE001
             post["manifest"] = {"status": "FAILED", "error": f"{type(exc).__name__}: {exc}"}
     root = pipe.paper_store.path.parent / "runs"
@@ -367,8 +387,12 @@ def run_daily_automation(
     return out
 
 
-def run_with_lock(store: Any, fn: Any, *, trigger: str, detail: dict[str, Any] | None = None) -> dict[str, Any]:
-    """Run ``fn()`` under the single-instance scheduler lock with heartbeat + log."""
+def run_with_lock(store: Any, fn: Any, *, trigger: str, detail: dict[str, Any] | None = None, timeout_s: float | None = None) -> dict[str, Any]:
+    """Run ``fn()`` under the single-instance scheduler lock with heartbeat + log.
+
+    ``timeout_s`` (from scheduler config ``timeout_minutes``) is enforced with SIGALRM on the
+    main thread: on timeout the run aborts (heartbeat TIMEOUT, lock released, status TIMEOUT).
+    """
     lock = SingleInstanceLock(lock_path(store))
     if not lock.acquire():
         return {
@@ -379,16 +403,40 @@ def run_with_lock(store: Any, fn: Any, *, trigger: str, detail: dict[str, Any] |
         }
     write_heartbeat(store, run_id="pending", status="running", detail={"trigger": trigger, **(detail or {})})
     append_log(store, f"{trigger} start {json.dumps(detail or {}, sort_keys=True, default=str)}")
+    timer_armed = False
+    old_handler: Any = None
+    import threading
+
+    if timeout_s and timeout_s > 0 and hasattr(__import__("signal"), "SIGALRM") and threading.current_thread() is threading.main_thread():
+        import signal as _signal
+
+        def _on_alarm(signum: int, frame: Any) -> None:  # noqa: ARG001
+            raise TimeoutError(f"daily run exceeded timeout_minutes ({timeout_s / 60.0:.2f} min)")
+
+        old_handler = _signal.signal(_signal.SIGALRM, _on_alarm)
+        _signal.setitimer(_signal.ITIMER_REAL, float(timeout_s))
+        timer_armed = True
     try:
         res = fn()
         write_heartbeat(store, run_id=res.get("run_id") or "automation", status=str(res.get("status")), detail={"trigger": trigger, **(detail or {})})
         append_log(store, f"{trigger} end status={res.get('status')}")
         return res
+    except TimeoutError as exc:
+        out = {"schema": "quantlab.daily_automation_lock.v1", "status": "TIMEOUT", "error": str(exc), "timeout_s": timeout_s, "trigger": trigger}
+        write_heartbeat(store, run_id="timeout", status="TIMEOUT", detail={"trigger": trigger, "error": str(exc), "timeout_s": timeout_s, **(detail or {})})
+        append_log(store, f"{trigger} TIMEOUT error={exc}")
+        return out
     except Exception as exc:  # noqa: BLE001
         write_heartbeat(store, run_id="error", status="failed", detail={"trigger": trigger, "error": f"{type(exc).__name__}: {exc}", **(detail or {})})
         append_log(store, f"{trigger} FAILED error={type(exc).__name__}: {exc}")
         raise
     finally:
+        if timer_armed:
+            import signal as _signal
+
+            _signal.setitimer(_signal.ITIMER_REAL, 0)
+            if old_handler is not None:
+                _signal.signal(_signal.SIGALRM, old_handler)
         lock.release()
 
 

@@ -18,6 +18,7 @@ import argparse
 import datetime as dt
 import http.cookiejar
 import json
+import re
 import time
 import urllib.error
 import urllib.request
@@ -38,6 +39,15 @@ QUESTIONS = [
 ]
 
 TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED", "IDLE", "ERROR"}
+
+
+
+TICKER_RE = re.compile(r"(?<!\d)\d{6}(?!\d)")
+
+
+def redact_tickers(text: str) -> str:
+    """Redact bare 6-digit security/index codes (no raw tickers in committed acceptance evidence)."""
+    return TICKER_RE.sub("[REDACTED_SYMBOL]", text)
 
 
 class LocalClient:
@@ -78,12 +88,64 @@ class LocalClient:
 
 def _sanitize_obj(obj: Any, scrub: Any) -> Any:
     if isinstance(obj, dict):
-        return {str(k): _sanitize_obj(v, scrub) for k, v in obj.items() if k not in ("payload_path", "cross_section_path", "path", "absolute_path")}
+        return {str(k): _sanitize_obj(v, scrub) for k, v in obj.items() if k not in ("payload_path", "cross_section_path", "path", "absolute_path", "missing_symbols")}
     if isinstance(obj, list):
         return [_sanitize_obj(x, scrub) for x in obj]
     if isinstance(obj, str):
-        return scrub(obj)
+        return redact_tickers(scrub(obj))
     return obj
+
+
+
+def _resanitize_existing(out_json: Path, out_md: Path, scrub: Any) -> dict[str, Any]:
+    data = json.loads(out_json.read_text(encoding="utf-8"))
+    records = []
+    for r in data.get("questions") or []:
+        r2 = dict(r)
+        if isinstance(r2.get("answer"), str):
+            r2["answer"] = redact_tickers(scrub(r2["answer"]))
+        if isinstance(r2.get("tool_calls"), list):
+            r2["tool_calls"] = _sanitize_obj(r2["tool_calls"], scrub)
+        if isinstance(r2.get("send_error"), str):
+            r2["send_error"] = redact_tickers(scrub(r2["send_error"]))
+        r2.pop("answer_raw", None)
+        records.append(r2)
+    data["questions"] = records
+    data.setdefault("summary", {})["sanitized_symbols_redacted"] = True
+    note = str(data.get("note") or "")
+    if "6-digit security/index codes redacted" not in note:
+        data["note"] = (note + " 6-digit security/index codes (including index codes) are redacted as [REDACTED_SYMBOL]; aggregate counts and dates are preserved.").strip()
+    out_json.write_text(json.dumps(data, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
+    write_markdown(out_md, data, base_url=str(data.get("base_url") or ""), runtime=str(data.get("runtime") or ""))
+    return data
+
+
+def write_markdown(out_md: Path, data: dict[str, Any], *, base_url: str, runtime: str) -> None:
+    summary = data.get("summary") or {}
+    md = [
+        "# Phase 8.3.2 Real AI Assistant Acceptance (live isolated server, real Claude Code)",
+        "",
+        f"- Generated: {data.get('generated_at')}",
+        f"- Server: `{base_url}` (isolated deployment, production data copied read-only)",
+        f"- Runtime: `{runtime}` (real adapter; no mock)",
+        f"- Questions: {summary.get('n_questions')} · answered {summary.get('n_answered')} · with tool calls {summary.get('n_with_tool_calls')} · total tool calls {summary.get('total_tool_calls')}",
+        "- Redaction: 6-digit security/index codes are replaced with `[REDACTED_SYMBOL]` in answers and tool records; aggregate counts, dates and account ids (P/B/D) preserved.",
+        "- Answers are recorded verbatim (except secret/path/ticker redaction) — never hardcoded; each question created a fresh session.",
+        "",
+    ]
+    for r in data.get("questions") or []:
+        md += [
+            f"## {r.get('key')} — {r.get('question')}",
+            "",
+            f"- status: `{r.get('status')}` · elapsed: {r.get('elapsed_s')}s · tool calls: {r.get('n_tool_calls')} · session: `{r.get('session_id')}`",
+            "",
+            (r.get("answer") or "_No answer recorded_"),
+            "",
+            "Tools used: " + (", ".join(f"`{t.get('tool_name')}`" for t in (r.get("tool_calls") or [])) or "—"),
+            "",
+        ]
+    out_md.parent.mkdir(parents=True, exist_ok=True)
+    out_md.write_text("\n".join(md) + "\n", encoding="utf-8")
 
 
 def main() -> int:
@@ -94,9 +156,15 @@ def main() -> int:
     ap.add_argument("--out-md", default="docs/acceptance/phase8_3_2_ai_acceptance.md")
     ap.add_argument("--timeout-s", type=float, default=300.0)
     ap.add_argument("--only", default="")
+    ap.add_argument("--resanitize-existing", action="store_true", help="Rewrite existing output JSON/MD with secret/path/ticker redaction (no LLM calls).")
     args = ap.parse_args()
 
     from quantlab.assistant.security import scrub_secrets
+
+    if args.resanitize_existing:
+        data = _resanitize_existing(Path(args.out_json), Path(args.out_md), scrub_secrets)
+        print(json.dumps({"resanitized": True, "n_questions": len(data.get("questions") or []), "out_json": args.out_json, "out_md": args.out_md}))
+        return 0
 
     client = LocalClient(args.base_url)
     boot = client.bootstrap()
@@ -150,11 +218,11 @@ def main() -> int:
                 "duration_ms": t.get("duration_ms"),
                 "cache_hit": bool(((t.get("result") or {}) if isinstance(t.get("result"), dict) else {}).get("cache_hit")),
                 "arguments": _sanitize_obj(t.get("arguments"), scrub_secrets),
-                "summary": scrub_secrets(str(t.get("summary") or ""))[:900],
+                "summary": redact_tickers(scrub_secrets(str(t.get("summary") or "")))[:900],
             })
         meta = (session or {}).get("meta") or {}
         last_turn = meta.get("last_turn") or {}
-        answer_clean = scrub_secrets(answer)
+        answer_clean = redact_tickers(scrub_secrets(answer))
         records.append({
             "key": key,
             "question": question,
@@ -214,29 +282,7 @@ def main() -> int:
     out_json_p.parent.mkdir(parents=True, exist_ok=True)
     out_json_p.write_text(json.dumps(out, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
     # markdown
-    md = [
-        "# Phase 8.3.2 Real AI Assistant Acceptance (live isolated server, real Claude Code)",
-        "",
-        f"- Generated: {prev_generated}",
-        f"- Server: `{args.base_url}` (isolated deployment, production data copied read-only)",
-        f"- Runtime: `{args.runtime}` (real adapter; no mock)",
-        f"- Questions: {out['summary']['n_questions']} · answered {out['summary']['n_answered']} · with tool calls {out['summary']['n_with_tool_calls']} · total tool calls {out['summary']['total_tool_calls']}",
-        "- Answers are recorded verbatim (secrets/absolute paths scrubbed) — never hardcoded; each question created a fresh session.",
-        "",
-    ]
-    for r in records:
-        md += [
-            f"## {r['key']} — {r['question']}",
-            "",
-            f"- status: `{r.get('status')}` · elapsed: {r.get('elapsed_s')}s · tool calls: {r.get('n_tool_calls')} · session: `{r.get('session_id')}`",
-            "",
-            (r.get("answer") or "_No answer recorded_"),
-            "",
-            "Tools used: " + (", ".join(f"`{t.get('tool_name')}`" for t in (r.get("tool_calls") or [])) or "—"),
-            "",
-        ]
-    Path(args.out_md).parent.mkdir(parents=True, exist_ok=True)
-    Path(args.out_md).write_text("\n".join(md) + "\n", encoding="utf-8")
+    write_markdown(Path(args.out_md), out, base_url=args.base_url, runtime=args.runtime)
     print(json.dumps(out["summary"], ensure_ascii=False))
     return 0
 

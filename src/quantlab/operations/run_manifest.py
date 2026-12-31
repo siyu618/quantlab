@@ -39,18 +39,23 @@ MANIFEST_DIR = "run_manifests"
 
 
 def manifest_dir(store: Any) -> Path:
+    """Pure path builder (read-only callers must never create directories)."""
     try:
         arts = Path(store.settings.artifacts_dir)
     except Exception:  # noqa: BLE001
         arts = Path("artifacts")
-    d = arts / MANIFEST_DIR
-    d.mkdir(parents=True, exist_ok=True)
-    return d
+    return arts / MANIFEST_DIR
 
 
 def _path(store: Any, run_id: str) -> Path:
     safe = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in str(run_id))[:180]
     return manifest_dir(store) / f"{safe}.json"
+
+
+def _ensure_manifest_dir(store: Any) -> Path:
+    d = manifest_dir(store)
+    d.mkdir(parents=True, exist_ok=True)
+    return d
 
 
 def _now() -> str:
@@ -114,6 +119,8 @@ def record_run_manifest(
         "report_generation_version": "RECORDED" if report_generation_version else "NOT_APPLICABLE",
         "current_service_version": "RECORDED",
     }
+    if execution_model_version == "UNKNOWN":
+        provenance.setdefault("execution_model_version", "UNKNOWN")
     if version_provenance:
         provenance.update(version_provenance)
     version_block = {
@@ -122,6 +129,7 @@ def record_run_manifest(
         "task_execution_source": "PROCESS_START_SNAPSHOT" if not inferred and code_version is None else ("RECORDED" if code_version else "UNKNOWN"),
         "data_generation_version": data_version,
         "report_generation_version": report_generation_version,
+        "execution_model_version": execution_model_version or EXECUTION_MODEL_VERSION,
         "current_service_version": current_service_version(store),
     }
     manifest = {
@@ -159,10 +167,12 @@ def record_run_manifest(
         revs = list(existing.get("updates") or [])
         revs.append({
             "at": _now(), "status": status, "end_time": end_time,
-            "warnings": warnings or existing.get("warnings") or [],
+            "warnings": warnings if warnings is not None else existing.get("warnings", []),
             "error_reason": error_reason if error_reason is not None else existing.get("error_reason"),
-            "output_artifacts": output_artifacts or existing.get("output_artifacts") or [],
+            "output_artifacts": output_artifacts if output_artifacts is not None else existing.get("output_artifacts", []),
+            "code_version_at_update": exec_code,
             "current_service_version": version_block["current_service_version"],
+            "input_snapshot": input_snapshot or existing.get("input_snapshot") or {},
         })
         merged.update({
             "status": status,
@@ -170,11 +180,14 @@ def record_run_manifest(
             "warnings": warnings if warnings is not None else existing.get("warnings", []),
             "error_reason": error_reason if error_reason is not None else existing.get("error_reason"),
             "output_artifacts": output_artifacts if output_artifacts is not None else existing.get("output_artifacts", []),
+            "input_snapshot": input_snapshot if input_snapshot is not None else existing.get("input_snapshot", {}),
             "updates": revs,
             "updated_at": _now(),
         })
+        _ensure_manifest_dir(store)
         atomic_write_text(p, json.dumps(merged, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n")
         return merged
+    _ensure_manifest_dir(store)
     atomic_write_text(p, json.dumps(manifest, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n")
     return manifest
 
@@ -192,6 +205,8 @@ def read_run_manifest(store: Any, run_id: str) -> dict[str, Any] | None:
 
 def list_recorded_manifests(store: Any, *, limit: int = 100) -> list[dict[str, Any]]:
     d = manifest_dir(store)
+    if not d.exists():
+        return []
     files = sorted(d.glob("*.json"), key=lambda p: p.stat().st_mtime, reverse=True)
     out: list[dict[str, Any]] = []
     for p in files[:limit]:
@@ -238,10 +253,10 @@ def _infer_daily_run_manifests(store: Any) -> list[dict[str, Any]]:
             "code_version": recorded or "UNKNOWN",
             "code_commit": recorded if recorded else None,
             "data_version": r["data_version"],
-            "strategy_version": meta.get("protocol"),
+            "strategy_version": None,
             "config_hash": r["config_hash"],
-            "execution_model_version": EXECUTION_MODEL_VERSION,
-            "input_snapshot": {"mode": r["mode"], "run_date": r["run_date"], "data_version": r["data_version"], "n_steps_completed": meta.get("n_steps_completed")},
+            "execution_model_version": "UNKNOWN",
+            "input_snapshot": {"mode": r["mode"], "run_date": r["run_date"], "data_version": r["data_version"], "n_steps_completed": meta.get("n_steps_completed"), "protocol": meta.get("protocol")},
             "output_artifacts": [],
             "warnings": [],
             "error_reason": r["error"],
@@ -249,18 +264,21 @@ def _infer_daily_run_manifests(store: Any) -> list[dict[str, Any]]:
                 "task_execution_version": recorded or "UNKNOWN",
                 "data_generation_version": r["data_version"],
                 "report_generation_version": None,
+                "execution_model_version": "UNKNOWN",
             },
             "version_provenance": {
                 "task_execution_version": "RECORDED" if recorded else "UNKNOWN",
                 "data_generation_version": "RECORDED" if r["data_version"] else "UNKNOWN",
+                "execution_model_version": "UNKNOWN",
+                "strategy_version": "UNKNOWN",
             },
             "inferred": True,
             "evidence": {
                 "source": "paper.sqlite daily_runs row",
                 "note": (
-                    "historical daily_runs row stored no code_version; task execution code version is UNKNOWN "
-                    "(never inferred from the current service version)"
-                ) if not recorded else "code_version recorded in daily_runs meta_json",
+                    "historical daily_runs row stored no code_version, execution_model_version or strategy_version; "
+                    "these are UNKNOWN (never inferred from the current service version); protocol is preserved in input_snapshot.protocol"
+                ) if not recorded else "code_version recorded in daily_runs meta_json; execution model / strategy version not recorded separately",
             },
             "immutable": True,
         })
@@ -284,7 +302,8 @@ def _infer_daily_observation_manifests(store: Any) -> list[dict[str, Any]]:
         try:
             rows = con.execute(
                 "SELECT signal_date, target_execution_date, MIN(data_version) data_version, MIN(code_version) code_version, "
-                "MIN(computed_at) computed_at, MAX(created_at) created_at, COUNT(*) n FROM daily_observations GROUP BY signal_date, target_execution_date"
+                "MIN(strategy_version) strategy_version, MIN(computed_at) computed_at, MAX(created_at) created_at, COUNT(*) n "
+                "FROM daily_observations GROUP BY signal_date, target_execution_date"
             ).fetchall()
             evals = {str(r[0]): int(r[1]) for r in con.execute("SELECT signal_date, COUNT(*) FROM daily_evaluations e LEFT JOIN daily_observations o USING(observation_id) GROUP BY signal_date").fetchall()}
         finally:
@@ -305,15 +324,15 @@ def _infer_daily_observation_manifests(store: Any) -> list[dict[str, Any]]:
             "code_version": r["code_version"],
             "code_commit": None,
             "data_version": r["data_version"],
-            "strategy_version": None,
+            "strategy_version": r["strategy_version"],
             "config_hash": None,
-            "execution_model_version": EXECUTION_MODEL_VERSION,
+            "execution_model_version": "UNKNOWN",
             "input_snapshot": {"signal_date": sd, "target_execution_date": r["target_execution_date"], "frozen_count": int(r["n"]), "evaluated_count": n_eval},
             "output_artifacts": [f"daily_observations/{sd}"],
             "warnings": [],
             "error_reason": None,
-            "versions": {"task_execution_version": r["code_version"], "data_generation_version": r["data_version"], "report_generation_version": None},
-            "version_provenance": {"task_execution_version": "RECORDED", "data_generation_version": "RECORDED"},
+            "versions": {"task_execution_version": r["code_version"], "data_generation_version": r["data_version"], "report_generation_version": None, "execution_model_version": "UNKNOWN"},
+            "version_provenance": {"task_execution_version": "RECORDED", "data_generation_version": "RECORDED", "execution_model_version": "UNKNOWN", "strategy_version": "RECORDED" if r["strategy_version"] else "UNKNOWN"},
             "inferred": True,
             "evidence": {"source": "daily_observation daily.sqlite rows (code_version/data_version columns recorded at freeze time)"},
             "immutable": True,
@@ -354,6 +373,7 @@ def manifests_headline(store: Any, *, limit: int = 8) -> dict[str, Any]:
             "strategy_version": m.get("strategy_version"), "config_hash": m.get("config_hash"),
             "execution_model_version": m.get("execution_model_version"),
             "task_execution_version_provenance": (m.get("version_provenance") or {}).get("task_execution_version"),
+            "execution_model_version_provenance": (m.get("version_provenance") or {}).get("execution_model_version"),
             "report_generation_version": (m.get("versions") or {}).get("report_generation_version"),
             "inferred": bool(m.get("inferred")),
             "warnings_count": len(m.get("warnings") or []),

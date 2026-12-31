@@ -67,12 +67,17 @@ def _rows(con: sqlite3.Connection, table: str) -> list[dict[str, Any]]:
 
 
 def _calendar(store: Any) -> list[dt.date]:
+    """Load the trading calendar from a full DataStore or a settings-only wrapper (read-only)."""
     if store is None:
         return []
     try:
         from quantlab.paper.data import MarketData
 
-        return list(MarketData(store).calendar())
+        if hasattr(store, "read_dataset"):
+            return list(MarketData(store).calendar())
+        from quantlab.storage.store import DataStore
+
+        return list(MarketData(DataStore(store.settings)).calendar())
     except Exception:  # noqa: BLE001
         return []
 
