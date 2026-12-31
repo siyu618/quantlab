@@ -1,8 +1,8 @@
 # Phase 8.3.2 Gallery — Web Operations Center, Runtime, Forward Tracks & Notifications
 
-Captured with Playwright + real Chrome (`web/e2e/capture_phase832.mjs`), at clean commit `1c7419751d05` (isolated clean deploy `CONSISTENT`; docs-only evidence commit follows).
+Captured with Playwright + real Chrome (`web/e2e/capture_phase832.mjs`), at clean commit `ebf03f15d78c` (isolated clean deploy `CONSISTENT`; docs-only evidence commit follows).
 Report: `docs/screenshots/phase8_3_2/_capture_report.json` — **31 unique screenshots,
-46 DOM/visual checks, 0 failed**, all viewports `overflowX=0`.
+56 DOM/visual checks, 0 failed**, all viewports `overflowX=0`.
 
 * DEMO screenshots (`*-demo.png`) use the isolated synthetic DEMO server on
   `127.0.0.1:8792` (temp dirs). They contain no real data.
@@ -46,4 +46,7 @@ Report: `docs/screenshots/phase8_3_2/_capture_report.json` — **31 unique scree
   (benchmark placeholders preserved; V3 daily observations pending 9) with a
   “System” badge; DEMO shows in-app notification panel.
 * Responsive: 390/1280/1440/1920 have zero horizontal overflow; all Operations
-  tabs are checked at 390; English and dark theme rendered completely.
+  tabs are checked at 390; every clickable status reason popover is opened and
+  asserted inside the viewport with zero horizontal overflow; DEMO overview and
+  real operations render no `[object Object]`; English and dark theme rendered
+  completely.

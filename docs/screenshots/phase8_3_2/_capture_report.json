@@ -1,11 +1,11 @@
 {
   "schema": "quantlab.phase8_3_2_capture.v1",
-  "captured_at": "2026-12-31T15:33:41.691Z",
+  "captured_at": "2026-12-31T16:04:03.084Z",
   "demo_url": "http://127.0.0.1:8792",
   "real_url": "http://127.0.0.1:8790",
   "n_screenshots": 31,
   "unique_screenshots": 31,
-  "checks_total": 46,
+  "checks_total": 56,
   "checks_failed": [],
   "checks": [
     {
@@ -69,6 +69,30 @@
       "ok": true
     },
     {
+      "label": "real operations page has no [object Object] rendering",
+      "ok": true
+    },
+    {
+      "label": "real operations runtime 1440 popover #0 inside viewport (left=1088 right=1428 vw=1440 overflow=0)",
+      "ok": true
+    },
+    {
+      "label": "real operations runtime 1440 popover #1 inside viewport (left=1088 right=1428 vw=1440 overflow=0)",
+      "ok": true
+    },
+    {
+      "label": "real operations runtime 1440 popover #2 inside viewport (left=251 right=591 vw=1440 overflow=0)",
+      "ok": true
+    },
+    {
+      "label": "real operations runtime 1440 popover #3 inside viewport (left=1088 right=1428 vw=1440 overflow=0)",
+      "ok": true
+    },
+    {
+      "label": "real operations runtime 1440 popover #4 inside viewport (left=641 right=981 vw=1440 overflow=0)",
+      "ok": true
+    },
+    {
       "label": "real health page exposes no absolute local paths",
       "ok": true
     },
@@ -85,7 +109,23 @@
       "ok": true
     },
     {
+      "label": "DEMO operations runtime 390 popover #0 inside viewport (left=31 right=371 vw=390 overflow=0)",
+      "ok": true
+    },
+    {
+      "label": "DEMO operations runtime 390 popover #1 inside viewport (left=38 right=378 vw=390 overflow=0)",
+      "ok": true
+    },
+    {
+      "label": "DEMO operations runtime 390 popover #2 inside viewport (left=38 right=378 vw=390 overflow=0)",
+      "ok": true
+    },
+    {
       "label": "forward no horizontal overflow at 390 (overflowX=0)",
+      "ok": true
+    },
+    {
+      "label": "DEMO operations overview renders health sections without [object Object]",
       "ok": true
     },
     {
@@ -198,13 +238,13 @@
       "name": "01-overview-1440-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "8716e368adeaadb7941900bf2e353209a3ea6d86819c7d57a97e0a0d21c8ff4d"
+      "sha256": "12f3ef772e4eef361ca84771326d54138d90c8246675932e1b1cc5d221983867"
     },
     {
       "name": "02-paper-accounts-1440-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "db36c21b850ae416b0787f4322e8c588c16f53e1742ef9009c88507c6174be24"
+      "sha256": "bba0f0d0f78d446d2ff11b3b70caf15306b6af9deca9b8330c996f57f1cf4d99"
     },
     {
       "name": "03-forward-1440-demo.png",
@@ -216,7 +256,7 @@
       "name": "04-operations-runtime-1440-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "dc47f342b7388e8f56642aaa12d6ccd41cafb3cf76ff7cb817439b0f570b666d"
+      "sha256": "12e07428c1d19a4cc91d31ce6b90755ba313d75a24c61888579c17230d273577"
     },
     {
       "name": "05-operations-forward-1440-demo.png",
@@ -234,13 +274,13 @@
       "name": "07-assistant-1440-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "6e324c3aba842d5e76f4fb4a29c3c464018945a969955faa0accc49741942d52"
+      "sha256": "52915510ec994c7cd84d3e09fc38ca7e287b3f650819d30aac93e18659757edc"
     },
     {
       "name": "08-notifications-1440-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "aaa43afdad5b6d41d2b3dbf800a62f30a382e765419fe285f9ada5b96ef78aac"
+      "sha256": "f974fcd48ddda045ea4ac1cd7bacd0ec23ec529da38e20d82c4fc90bdf95bdba"
     },
     {
       "name": "09-overview-1440-real.png",
@@ -252,43 +292,43 @@
       "name": "10-forward-1440-real.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "f46b17288155aa59d4fbff5af3f7d59bcf3c239f5d4da10f8fc81a4fbfae8000"
+      "sha256": "8eb5fa952f4334db42bd4a265c5ba7ad2ba45570de70763fb08414f41283effd"
     },
     {
       "name": "11-operations-runtime-1440-real.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "f5100313f43d18284b9420ae09ac36f49a6e4aae2a323647748c82d50e457676"
+      "sha256": "39384d23c4bb40a3582039286eb9daacce9e5ac12264ac0a96d9c09fc274d362"
     },
     {
       "name": "12-operations-overview-1440-real.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "135dafba4001f3e4809d7b5f2776a28bc2e121a26c2e45b4ca7cb2e6721a6526"
+      "sha256": "f8edfa703eb85d07afe77cbe2c004de8ecd97b2f98f4899c067bcdd1f68e2964"
     },
     {
       "name": "13-health-1440-real.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "52832714d5b4d576c9de2058497673b16abf6be3c2750b74b5067bd92b8b2a61"
+      "sha256": "078574e1803ce7b829e4b52966bae615fb836a8b4aee2b5d00fcf478bb13fa79"
     },
     {
       "name": "14-notifications-1440-real.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "a6ed5ca0300e49f66cf8b51f28739aa3ead686d94f4fe5df7d9cf276a0c1a189"
+      "sha256": "71808e8aa93f690bea1eba45ca17fb78328a2663c7fd6160b092c741fe7d56f8"
     },
     {
       "name": "15-overview-390-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "0118a16f7e601e010f8d363c40ab022e4a51834415c956116ba022097b9cb3b8"
+      "sha256": "d0490752bf37f6072db0fd1a01172bbe7120e7efdeb5f218bcad06c6cac17ac9"
     },
     {
       "name": "16-operations-runtime-390-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "034804acd1007bd060c32c7d295b637d3f0be59b6de53e1a6b9338d24e8c34c9"
+      "sha256": "831b0fad52962beac43d050522c39a8bae75104db1f3e41d0fd3c4b32028d2c9"
     },
     {
       "name": "17-forward-390-demo.png",
@@ -300,7 +340,7 @@
       "name": "23-operations-overview-390-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "d800b4938be8fa8c91498460f4a6a3cc96c94ba9d4ed9b95a927acaff1736454"
+      "sha256": "c7652c48e6ef3b2e670492c7eb5a038b8a9a45478476e21d654465c9f2806a89"
     },
     {
       "name": "18-health-390-demo.png",
@@ -318,13 +358,13 @@
       "name": "15-overview-1280-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "87e0cb716f758d2023da347a7fedfae19ac7c39dcb1acc9357af2fcbeb1f336e"
+      "sha256": "1db3775fc3eb487998a3c6ec32fda95bf81756efc44fc96518683019bcce7ef8"
     },
     {
       "name": "16-operations-runtime-1280-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "09d0732c3789fb961cf4b1c33a14940454e734ca1260c9e757e4771cc45d0cf9"
+      "sha256": "184a8429c045599aecea250f1bb78792c53eac25b09c7be4f975d9253a7f1de7"
     },
     {
       "name": "17-forward-1280-demo.png",
@@ -336,13 +376,13 @@
       "name": "15-overview-1920-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "4b7ce1dc20a695d347b340e6d1f6daecfd16713a5c58a91d0214e544caa12e5e"
+      "sha256": "f9915423a7f197122ad86e907b57a7582f1f9a51fd4eac6348e22d17e460f482"
     },
     {
       "name": "16-operations-runtime-1920-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "eb9f85accba52e43a0d728e6d5b79e2ac76caca162832dad60c86cc4e9a35999"
+      "sha256": "0031c6dc995fd2f87ca51fb9a88cf872090ef7824a7b67aed274ff4749f2d869"
     },
     {
       "name": "17-forward-1920-demo.png",
@@ -366,7 +406,7 @@
       "name": "20-operations-runtime-1440-demo-dark.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "1120da739e34517c54bf5b7eee5d628685f9273a5e29551f7f2d5d835a28074a"
+      "sha256": "b9ba830b3f5898cbc15383eb0d223c3247c7778c3ca4a0c6ba4f5ed200364538"
     },
     {
       "name": "21-forward-1440-demo-en.png",
@@ -378,7 +418,7 @@
       "name": "22-operations-runtime-1440-demo-en.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "9e7bcd77a154478c8f539819e20824ef9b96d7060a6114bab58ec4a133852ac8"
+      "sha256": "7592a19d3f1b0b8bf4dcaa0a3e5ee93397fbaaa7f5006410437764e2a03d6bba"
     }
   ],
   "note": "DEMO screenshots are synthetic; REAL screenshots are from an isolated read-only copy and contain no holdings/tickers/local paths/credentials."

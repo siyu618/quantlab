@@ -176,7 +176,7 @@ identity/consistency, two-track forward summary, derived benchmark restatement
 fields, run manifests headline and 17 v2 items. **Snapshot note:** `docs/runtime`
 is refreshed for the current trading day in place (`daily/<current-date>.*`),
 while earlier days and screenshots remain untouched; the committed export was
-generated at clean commit `1c7419751d05` (docs-only commit `7a80804` followed;
+generated at clean commit `ebf03f15d78c` (docs/evidence commit follows;
 identical code) and should be re-exported after merge/final deploy so it
 reflects the merged commit.
 
@@ -206,11 +206,15 @@ against temporary artifact directories; production 8787 PID 30465 (old code
   `RESTORED_PREVIOUS_RELEASE`; redeploy latest: `DEPLOYED` / `CONSISTENT`.
 * `ops verify` on isolated 8790: `ok=True` (listening, QuantLab process, runtime
   API, smoke, local consistency).
-* Final review-C verification on isolated 8790: clean deploy of `1c7419751d05`
-  (`rel_1c7419751d05_f67be97a_3b1848e9`), state `CONSISTENT`, process-start /
-  source / frontend commits all `1c74197…`, rollback target preserved; final
-  acceptance (10/10, 40 tool calls) and 31 screenshots / 46 checks captured from
-  this deploy with a clean worktree.
+* Final round-2 verification on isolated 8790: clean deploy of `ebf03f15d78c`
+  (`rel_ebf03f15d78c_8e6d4e08_1f7b0cd2`), state `CONSISTENT`, process-start /
+  source / frontend commits all `ebf03f1…`, rollback target preserved; final
+  acceptance (10/10, 43 tool calls, Q5/Q9/Q10 quote all six scheduler slots) and
+  31 screenshots / 56 checks captured from this deploy with a clean worktree.
+  Real 8787 preflight with a temp-artifacts preserved snapshot (commit 9001082
+  + old dist) returned `DRY_RUN_OK` with `rollback_target.available=true` and
+  `source=preserved_previous_release`; no `build-info.json` was fabricated into
+  the old bundle.
 * Clean committed-tree deploy on isolated 8790: `DEPLOYED`, `CONSISTENT`, verify
   `ok=true`, database bytes unchanged.
 * Failure rollback, lock/active-job refusal (including rollback/restart),

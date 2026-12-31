@@ -268,7 +268,7 @@ Runtime Export: v1 `latest.json` keeps its 26-item contract; versioned
 summary (including live missed-schedule counts), derived benchmark restatement
 fields and run manifests headline; `verify_runtime_export` passes with 0 banned
 hits (no paths/SQLite/tickers/holdings/secrets). `docs/runtime` was refreshed
-at clean commit `1c7419751d05` (`CONSISTENT`; docs commit `7a80804` follows with
+at clean commit `ebf03f15d78c` (`CONSISTENT`; docs/evidence commit follows with
 identical code), and
 same-day `daily/2026-12-31.*` is refreshed in place while older days
 (`2026-12-30`, screenshots) remain untouched — documented design choice
@@ -288,65 +288,75 @@ Script: `scripts/phase83_2_ai_acceptance.py` against live isolated server
 question; no hardcoded answers. Results:
 `docs/acceptance/phase8_3_2_ai_acceptance.{json,md}`.
 
-Run environment: isolated clean deploy on commit `1c7419751d05`
-(`rel_1c7419751d05_f67be97a_3b1848e9`), loaded `0.1.0+1c7419751d05`,
-process-start/source/frontend all `1c74197…`, `CONSISTENT`,
-`process_start_dirty=false`, `source_dirty=false`; the worktree stayed clean
-throughout (outputs written to temp files first, then copied).
+Run environment: isolated clean deploy on commit `ebf03f15d78c`
+(`rel_ebf03f15d78c_8e6d4e08_1f7b0cd2`), loaded `0.1.0+ebf03f15d78c`,
+process-start/source/frontend all `ebf03f1…`, `CONSISTENT`; the isolated server
+read a temp copy of production paper/forward/backups/logs (production DBs
+never opened writable); the worktree stayed clean throughout (outputs written
+to temp files first, then copied).
 
-Summary: **10/10 answered**, **10/10 with real tool calls**, **40 total tool
-calls**, median elapsed **26.55 s** (range 9.53–41.56 s). Tools included
+Summary: **10/10 answered**, **10/10 with real tool calls**, **43 total tool
+calls**, median elapsed **24.84 s** (range 6.99–37.87 s). Tools included
 `get_runtime_identity`, `get_daily_operations`, `get_run_manifests`,
-`get_benchmark_check`, `get_data_integrity`, `get_account_daily_pnl`,
-`get_forward_summary`, `get_forward_quality`, `get_pipeline_status`,
-`get_system_health`, `get_data_quality`, `get_execution_parity`.
+`get_benchmark_check`, `get_data_integrity`, `get_account_summary`,
+`get_account_daily_pnl`, `get_forward_summary`, `get_forward_quality`,
+`get_forward_observations`, `get_pipeline_status`, `get_system_health`,
+`get_data_quality`, `get_execution_parity`.
 
 Spot-check of accuracy (paraphrased; verbatim in JSON/MD):
-1. Runtime: reported loaded `0.1.0+1c7419751d05`, process-start/source/frontend
-   commit all `1c7419751d05`, `CONSISTENT`, `restart_required=false`,
-   `process_start_dirty=false`, `source_dirty=false`; last daily run code
-   version honestly `UNKNOWN` (not inferred from the running process).
-2. 12-31 settlement: stated code commit is `UNKNOWN` (run manifest inferred, no
-   recorded evidence), while data version `dv_3d1780008440`, execution model
-   `THEORETICAL_OPEN_V2`, protocol and config hash are recorded.
+1. Runtime: reported loaded `0.1.0+ebf03f15d78c`, process-start/source/frontend
+   commit all `ebf03f15d78c`, `CONSISTENT`, `restart_required=false`; last
+   daily run code version honestly `UNKNOWN` (not inferred from the running
+   process).
+2. 12-31 settlement: code/engine version `UNKNOWN` (run manifest inferred, no
+   recorded evidence), while `day_forward_paper_20261231`
+   (`COMPLETED_WITH_WARNINGS`, 17/17 steps), data version `dv_3d1780008440`,
+   config hash and `THEORETICAL_OPEN_V2` are recorded.
 3. CSI500 difference: explained 12-30 `1.000000` placeholder omitted first-day
    matched return; derived v2 12-31 cumulative +2.5369% vs stored +2.1064%
    (12-30 derived 1.004216).
-4. Seven accounts two-day cumulative −0.1229% vs CSI500 +2.5369% → all
-   underperformed.
+4. Seven accounts two-day cumulative −8,600.44 CNY (−0.123%) vs CSI500
+   +2.5369% → underperformed; notes reconciliation ERROR and excess not
+   publishable.
 5. Unattended automation: **not implemented** — scheduler `NOT_INSTALLED`
-   (not installed/enabled), last trigger `cli_daily_run`; the six configured
-   scheduler slots (`source_times`) match the final API.
+   (installed/enabled false), last trigger `cli_daily_run`; the configured
+   schedule is quoted as all six slots `16:30, 17:00, 17:30, 18:00, 19:00,
+   20:00` CST (no false config-mismatch claim; compaction preserves complete
+   scheduler lists).
 6. Forward: separated Track A legacy (`forward.sqlite`: 18 frozen, 9
-   TRUE_PROSPECTIVE / 9 BACKFILLED, 14 evaluated, 6 valid realised returns)
-   from Track B V3 (`daily_observation/daily.sqlite`: 18 frozen all
+   TRUE_PROSPECTIVE / 9 BACKFILLED, 14 evaluated, 4 partial, 6 valid realised
+   returns) from Track B V3 (`daily_observation/daily.sqlite`: 18 frozen all
    TRUE_PROSPECTIVE, 9 evaluated / 9 pending).
-7. 12-31 frozen V3 observations evaluate on 2027-01-04 after data lands.
-8. Data-trust issues listed: 4 benchmark placeholder rows, tiny sample,
-   confirmation gaps, unused/uncertain data gaps, historical research
-   exploratory.
-9. No market data tomorrow: 2027-01-01 is not a trading day → calendar skip;
-   nothing auto-triggers because the scheduler is not installed; a manual
-   trading-day run with missing data goes through the readiness gate/retry
-   path with no fabricated predictions.
+7. 12-31 frozen V3 observations: target 2027-01-04, 9 frozen, 0 evaluated,
+   9 pending, `PERSISTENCE_CONFIRMED_V3`; evaluate after 2027-01-04 data and
+   daily pipeline.
+8. Data-trust issues listed: 217 registered gaps, validation 6 failed /
+   7 passed-with-warnings, readiness READY, benchmark placeholder restatement,
+   parity PARTIAL, early forward sample/confirmation gaps, exploratory history.
+9. No market data tomorrow: 2027-01-01 is not a trading day → calendar skip
+   (`SKIP_NOT_TRADING_DAY`); nothing auto-triggers because the scheduler is not
+   installed; a manual trading-day run with missing data goes through the
+   readiness gate/retry path with no fabricated predictions; quotes the six
+   configured retry slots.
 10. Restart/manual items: no restart required (`CONSISTENT`); scheduler not
-    installed; historical run code version unknown; placeholder ledger rows;
-    parity PARTIAL; backup standalone.
+    installed (owner authorization needed); reconciliation ERROR (11 benchmark
+    restatement errors, 0 accounting); historical run code version unknown.
 Known caveat: model answers can contain minor wording issues; they were not
 edited and are stored verbatim (secrets/paths scrubbed). Only standalone
 6-digit security/index codes (and `sh`/`sz`/`bj`-prefixed codes) are redacted as
-`[REDACTED_SYMBOL]`; decimal NAV/return values (`1.000000`, `1.025369`), ISO
-timestamps, git SHAs, tool-call ids and backup ids are preserved. The exporter
-applies the same redaction on future runs and `--resanitize-existing`
-regenerates existing files without calling the model.
+`[REDACTED_SYMBOL]`; decimal NAV/return values, ISO timestamps, git SHAs,
+tool-call ids and backup ids are preserved. The exporter applies the same
+redaction on future runs and `--resanitize-existing` regenerates existing files
+without calling the model.
 
 ## 10. Visual QA & Playwright — complete
 
-`web/e2e/capture_phase832.mjs`: **31 unique screenshots, 46 checks, 0 failures**,
-zero horizontal overflow across 390/1280/1440/1920, zh/en, light/dark, and all
-Operations tabs (Runtime/Daily Ops/Data Integrity/Manifests/Forward Tracks/
-Overview) checked at 390. Captured on the clean isolated deploy of commit
-`1c7419751d05` (worktree clean throughout).
+`web/e2e/capture_phase832.mjs`: **31 unique screenshots, 56 checks, 0 failures**,
+zero horizontal overflow across 390/1280/1440/1920, zh/en, light/dark, all
+Operations tabs checked at 390, reason popovers opened on every clickable badge
+and asserted inside the viewport (including right-edge badges at 1440/390), and
+no `[object Object]` on DEMO overview / real operations. Captured on the clean
+isolated deploy of commit `ebf03f15d78c` (worktree clean throughout).
 Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
 `docs/screenshots/phase8_3_2/_capture_report.json`.
 
@@ -372,17 +382,18 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
   rollback target + unmanaged restore, configs fingerprint, manifest dedupe,
   snapshot build-info preservation, and model-result compaction preserving all
   six scheduler slots with explicit truncation sentinels.
-  Clean isolated deploy at final code commit `1c7419751d05`
-  (`rel_1c7419751d05_f67be97a_3b1848e9`) returned `DEPLOYED`, `CONSISTENT`
-  (process-start/source/frontend all `1c74197…`), verify `ok=true`, database
-  bytes unchanged, rollback target available; earlier review-fix deploys
-  (`d578178`, `a3bf75e`, `9126ee8`) also verified idempotent no-op.
+  Clean isolated deploy at final round-2 commit `ebf03f15d78c`
+  (`rel_ebf03f15d78c_8e6d4e08_1f7b0cd2`) returned `DEPLOYED`, `CONSISTENT`
+  (process-start/source/frontend all `ebf03f1…`), database bytes unchanged,
+  rollback target available; earlier review-fix deploys (`d578178`, `a3bf75e`,
+  `9126ee8`, `1c74197`) also verified idempotent no-op/consistency.
 * Frontend: `npm run typecheck` clean, `npm run lint` 0 errors (pre-existing
   warnings only), `npm test` **59 passed** (13 files; 50 baseline + 9 new/updated
   ops/status/popover/demo tests), `npm run build` succeeds (production bundle
   at the final review commit), Playwright E2E **28 passed**, visual QA capture
-  refreshed on the clean final commit (31 unique screenshots, zero overflow,
-  popover-in-viewport and no-`[object Object]` checks).
+  refreshed on the clean final commit: **31 unique screenshots / 56 checks /
+  0 failed**, zero overflow, popover-in-viewport and no-`[object Object]`
+  checks; Playwright E2E **28 passed**.
 
 ## 12. Evidence separation, protection & unresolved risks
 
@@ -393,7 +404,7 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
   created earlier by the buggy read paths in production artifacts were removed
   (rmdir-if-empty); no user data/DB file touched.
 * **docs/runtime snapshot honesty**: committed export generated at clean commit
-  `1c7419751d05` on the isolated deploy (clean tree during export); same-day
+  `ebf03f15d78c` on the isolated deploy (clean tree during export); same-day
   2026-12-31 snapshot refreshed in place, earlier days unchanged.
 * **Historical data protected**: production `artifacts/paper/paper.sqlite`
   (`1a930e74e9dc8cee…`, mtime 2026-12-31 18:32:37), `artifacts/forward/forward.sqlite`

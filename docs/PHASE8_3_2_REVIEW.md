@@ -62,8 +62,8 @@ own verification and known residual risks; it is NOT an independent PASS.
 * Operations/Health/Forward/Overview/Notifications panels accuracy & zh/en/dark;
   screenshots no real holdings/tickers/private paths.
 * AI acceptance 10 questions real tool calls (40), answers accurate and honest
-  about loaded version (`1c7419751d05`, `CONSISTENT`), NOT_INSTALLED, unknown
-  historical run version and pending V3 (40 tool calls, median 26.55 s).
+  about loaded version (`ebf03f15d78c`, `CONSISTENT`), NOT_INSTALLED, unknown
+  historical run version and pending V3 (43 tool calls, median 24.84 s).
 * Existing E2E 28 pass; Vitest 57 pass; typecheck/lint/build.
 
 ### D — Data / Security
@@ -117,8 +117,8 @@ Reviewer C (Frontend/AI): pending/not yet incorporated at the time of this draft
 | D P2-5 review-harness production artifacts side effects | P2 | Read paths no longer write; empty dirs created by buggy read paths removed; review server launched separately by coordinator. |
 
 | C P1-1 abnormal statuses not clickable / reconciliation ERROR no reason | P1 | `StatusBadge` now accepts `reason` and renders an accessible clickable popover (role=button, tabIndex, Enter/Space/Escape, aria-expanded, `data-testid=status-badge-clickable/status-reason-popover`); wired to reconciliation ERROR (full reason + error codes + classification note + sample errors), scheduler state, runtime consistency, data-integrity/benchmark status, health areas, Overview accounting/reconciliation/benchmark. `daily_operations` now derives `reconciliation_result.reason` (counts + error codes + classification note + errors sample) and falls back `recent_error` to the reconciliation error when the latest run has no error. Vitest + backend tests added. |
-| C P1-2 AI acceptance generated on 4fd3223 dirty tree; Q5 `source_times` contradicted final code | P1 | Re-ran the 10 real Claude Code questions on a clean isolated deploy of final commit `1c7419751d05` (fresh process, clean tree, outputs to temp so the worktree stayed clean during the run, `CONSISTENT`, loaded `0.1.0+1c7419751d05`, `process_start_dirty=false`). Regenerated `docs/acceptance/phase8_3_2_ai_acceptance.{md,json}`: 10/10 answered, 40 tool calls, median 26.55 s; Q5 reports `NOT_INSTALLED`/`cli_daily_run` and its six scheduler slots match the final API. |
-| C P2-1 390px overflow on default Operations tab (recent logs row) | P2 | Log-row spans now `min-w-0`/`truncate`/bounded; capture script checks all Operations tabs at 390 (`overflowX=0`) and adds `23-operations-overview-390-demo.png` (31 unique screenshots, 46 checks, 0 failed). |
+| C P1-2 AI acceptance generated on 4fd3223 dirty tree; Q5 `source_times` contradicted final code | P1 | Round 2: root cause was product compaction silently shrinking lists; fixed (protected scheduler/config lists + inline truncation sentinels + structured fallback) and re-ran the 10 real Claude Code questions on a clean isolated deploy of commit `ebf03f15d78c` (fresh process, clean tree, temp artifacts copy of real data, `CONSISTENT`, loaded `0.1.0+ebf03f15d78c`). Regenerated `docs/acceptance/phase8_3_2_ai_acceptance.{md,json}`: 10/10 answered, 43 tool calls, median 24.84 s; Q5/Q9/Q10 quote all six slots `16:30–20:00`, no false config-mismatch claim. |
+| C P2-1 390px overflow on default Operations tab (recent logs row) | P2 | Log-row spans now `min-w-0`/`truncate`/bounded; capture script checks all Operations tabs at 390 (`overflowX=0`) and adds `23-operations-overview-390-demo.png` (31 unique screenshots, 56 checks on final capture, 0 failed). |
 | C P2-2 Runtime panel showed backend build id/time instead of frontend build id/timestamp | P2 | RuntimePanel now shows `frontend_build_id` and `frontend_build_timestamp` explicitly, with backend/source build id/time separately labelled; Vitest test. |
 | C P2-3 Data Integrity panel missing validation/readiness summary | P2 | Panel now shows gaps total, validation failed / passed-with-warnings, readiness status, expected trading date, missing symbols from `data_quality`; Vitest test. |
 | C P2-4 Daily Operations "recent error" silent while reconciliation ERROR | P2 | Derived reconciliation recent error + inline reason/error codes; backend + frontend tests. |
@@ -141,16 +141,16 @@ Reviewer B: PASS. Reviewer D: PASS (4 residual P2). Reviewer C: pending.
 | A P2-3 repeated `_post_run`/`recover_post_run` appended duplicate manifest revisions | P2 | `record_run_manifest(update=True)` returns existing manifest (`manifest_reused=true`) when status/end_time/warnings/error/outputs/input_snapshot/code_version unchanged; waiting→completed still appends exactly one revision (tests). |
 | A P2-4 `snapshot_previous_release` stamped `build-info.json` into old bundle lacking it | P2 | `create_release(record_build_info=False)` for snapshots preserves copied bundle metadata as-is; no `build-info.json` created for old bundle, `build_id=null`, honest `frontend_matches_commit=false` + warning; original build-info preserved when present (tests). |
 | D N1 absolute `/Users/...` paths in RUNTIME_OPERATIONS / RESULTS / CLAUDE.md | P2 | Replaced with `"$HOME/quantlab/web/dist"` in all three docs. |
-| D N3 stale `dea5850` export-commit note (RUNTIME_OPERATIONS, RESULTS §7) | P2 | Updated to clean commit `1c7419751d05` (docs commit `7a80804` follows, identical code). |
+| D N3 stale `dea5850` export-commit note (RUNTIME_OPERATIONS, RESULTS §7) | P2 | Updated to clean commit `ebf03f15d78c` (docs/evidence commit follows, identical code) after the final evidence refresh. |
 
 Reviewer C (round 2): FIX REQUIRED — 0 P0 / 1 remaining P1 / 3 P2.
 
 | Reviewer finding | Severity | Resolution |
 |---|---|---|
-| C P1-A acceptance Q5/Q9/Q10 quoted five scheduler slots and `source_times:["16:30"]`; `_compact_result_for_model` silently shrank lists (limits 5/3/1) and health fallback emitted a cut JSON preview built from list-shrunk data | P1 | Compaction now protects scheduler/config slot lists (`scheduler_times_cst`, `next_retry_times_cst`, `source_times`, `times`, `local_times`, `local_start_calendar`) from shrinking; every truncated list carries an inline `… (+N more items truncated)` sentinel (also in bounded pre-step); final fallback is structured JSON (`truncated/original_chars/summary/protected_lists/data_scalars`) with no cut preview. Tests assert real `get_daily_operations` + `get_system_health` tool results preserve all six slots (16:30–20:00) through compaction and that no list is silently shortened. Acceptance re-run on clean deploy of final commit; Q5/Q9/Q10 verified. |
+| C P1-A acceptance Q5/Q9/Q10 quoted five scheduler slots and `source_times:["16:30"]`; `_compact_result_for_model` silently shrank lists (limits 5/3/1) and health fallback emitted a cut JSON preview built from list-shrunk data | P1 | Compaction now protects scheduler/config slot lists (`scheduler_times_cst`, `next_retry_times_cst`, `source_times`, `times`, `local_times`, `local_start_calendar`) from shrinking; every truncated list carries an inline `… (+N more items truncated)` sentinel (also in bounded pre-step); final fallback is structured JSON (`truncated/original_chars/summary/protected_lists/data_scalars`) with no cut preview. Tests assert real `get_daily_operations` + `get_system_health` tool results preserve all six slots (16:30–20:00) through compaction and that no list is silently shortened. Acceptance re-run on clean deploy of `ebf03f15d78c` (real data copy): 10/10, 43 tool calls, median 24.84 s; Q5/Q9/Q10 quote all six slots with no false config mismatch; 0 bare tickers/paths. |
 | C P2-1 status reason popovers overflowed viewport at right-edge badges (1440/390) | P2 | `StatusBadge` popover is `position: fixed` with viewport-clamped left/top (measured after render; flips above if bottom overflow), outside click + Escape close; Vitest test asserts clamped position; capture script opens every clickable badge and asserts popover inside viewport and zero horizontal overflow. |
 | C P2-2 DEMO Operations overview rendered `[object Object]` for health sections | P2 | Frontend normalizes object-shaped section states (`v.state`) and DEMO `operations_overview` returns string states like the real API; Vitest page test asserts no `[object Object]`; capture asserts no `[object Object]` on DEMO overview and real operations. |
-| C P2-3 Q10 typo "parserity" | P2 | Model output recorded verbatim (not edited); re-run on clean final deploy. |
+| C P2-3 Q10 typo "parserity" | P2 | Model output recorded verbatim (not edited); absent in the final clean-deploy re-run. |
 
 Additional reviews/fixes may follow; final independent PASS is still required.
 
@@ -168,9 +168,10 @@ Additional reviews/fixes may follow; final independent PASS is still required.
    as a runbook but not active (requires owner authorization).
 4. Historical daily-run code versions remain `UNKNOWN` (never fabricated).
 5. Final isolated real screenshots and AI acceptance were generated on a clean
-   isolated deploy of commit `1c7419751d05` (`CONSISTENT`, clean tree); the
-   docs/evidence commit follows and the coordinator's production deploy will
-   run from the merged commit (restart required to move off old `9001082`).
+   isolated deploy of commit `ebf03f15d78c` (`CONSISTENT`, clean tree, real data
+   copy); the docs/evidence commit follows and the coordinator's production
+   deploy will run from the merged commit (restart required to move off old
+   `9001082`).
 6. AI acceptance model answers can contain minor wording inaccuracies; stored
    verbatim (secrets/paths scrubbed, standalone ticker/index codes redacted),
    tool calls are fully recorded.
