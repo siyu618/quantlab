@@ -1,6 +1,6 @@
 {
   "schema": "quantlab.phase8_3_2_capture.v1",
-  "captured_at": "2026-12-31T14:04:32.448Z",
+  "captured_at": "2026-12-31T14:58:17.254Z",
   "demo_url": "http://127.0.0.1:8792",
   "real_url": "http://127.0.0.1:8790",
   "n_screenshots": 30,
@@ -138,13 +138,13 @@
       "name": "01-overview-1440-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "dc0768378df706d2acb9cbcdbfc6384db435b170464154b0ee28ec075291e048"
+      "sha256": "4407e7d06137bf855f9d975100a8258eba0caa7b40347fa53d1c9213d33b9945"
     },
     {
       "name": "02-paper-accounts-1440-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "c584970be9da99696fe304af8382747a354aef31d6aa093958d24fe742999c11"
+      "sha256": "263b5338b5000fc45e82596e1518a147e7c17504a49480ec7165cde4455a33f6"
     },
     {
       "name": "03-forward-1440-demo.png",
@@ -156,7 +156,7 @@
       "name": "04-operations-runtime-1440-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "18fecac4e14a222cefd3eedf49b47228e35fccf162dd316cd3c676750a6e846a"
+      "sha256": "72128319de959ba26b7cdf90b201aa35e8e936229535879c8498f664881320af"
     },
     {
       "name": "05-operations-forward-1440-demo.png",
@@ -186,37 +186,37 @@
       "name": "09-overview-1440-real.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "2d9405e9f11bc56bf5a0fea0eae2801297615d1eec54148fd844a2ab4a7fc9d1"
+      "sha256": "f41a9adf48f93f0ed844ca4c8015e4ae39e9b83f4e99e7c8bfdcc54201ab8a5c"
     },
     {
       "name": "10-forward-1440-real.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "983dfd9121fb0e5de6f3381bb01475b96909a0d2007762140fa7b6f5c6107fde"
+      "sha256": "f2fba57627f9af31da023a61c708bdce914ca7dc49b12e15ed271c6caac69a11"
     },
     {
       "name": "11-operations-runtime-1440-real.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "fea06cf9c1309fd9207702df40deca09a8cb8eaa73bd88f62c86f654fe3f454a"
+      "sha256": "eb907b795097d5754e4b3e77682e4aae040f300e03e6a4bd1afed7560375061d"
     },
     {
       "name": "12-operations-overview-1440-real.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "f8d2c269a485f3addc413be9ea31e2c4350972c1ee925476bbc2ea7c049e5518"
+      "sha256": "54347e050ad189eecc287e4a59026124420f6ee4805b9ef1dc4ec6493797bf36"
     },
     {
       "name": "13-health-1440-real.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "c47100ad1c811495f49b3cc0ccc68ba78380390a50d450b016212b6085ba7fe9"
+      "sha256": "d8d71e17b4a3e52928b1fb8ccec44393554b5410ad3f5ccb4c444cdacc5aabd9"
     },
     {
       "name": "14-notifications-1440-real.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "5e51b48f6afd9f834490d20e858ac60dcf2661cd6305efc29f0837130323c4b1"
+      "sha256": "763db70f03ee71501bc7c393e0f272ce45c7b3f0f713671e65c3923e2fd741f9"
     },
     {
       "name": "15-overview-390-demo.png",
@@ -228,7 +228,7 @@
       "name": "16-operations-runtime-390-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "053d41f3d94b6be61a75c8f0a7aea4d4046ea18f1f1aae78c6f586346da226d2"
+      "sha256": "f404fd87a1d1cd28cb82e4780bf8e11bfaa0204518d608e6a58088e25c493194"
     },
     {
       "name": "17-forward-390-demo.png",
@@ -258,13 +258,13 @@
       "name": "16-operations-runtime-1280-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "e7dc9e0b2017ea83c752becc4a1025d015dd0f456bf02a6514756796fec58c05"
+      "sha256": "02d36463f67ca9d97d0f6737ef2db1d2e84c7ed26843ac51bcbdd38d166fc436"
     },
     {
       "name": "17-forward-1280-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "fa58bce599cc05d93078050f396a80ac2e3aad8ad2d0836d31fdd0592296ccb4"
+      "sha256": "cd26b440fb6995db88cb7dea7a4452217ccb08b2613ba854ed6525ae6fff653c"
     },
     {
       "name": "15-overview-1920-demo.png",
@@ -276,7 +276,7 @@
       "name": "16-operations-runtime-1920-demo.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "bae897adf1469850fa078ea918840d8d06c4b0e25e391223cc5a07e36f458084"
+      "sha256": "68d47fc8872a5a25a897e4dba0cd861d8e9e6d3a90fcdae620ba67a6ac16fae6"
     },
     {
       "name": "17-forward-1920-demo.png",
@@ -300,7 +300,7 @@
       "name": "20-operations-runtime-1440-demo-dark.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "24c3b43623985c7a5515fe08622de6f53adf1e208c3f17f9a07c6d4754751043"
+      "sha256": "ab8e8cb778a4d56037c189dfddd761341e79cf196c4c458f188541d20c608fc8"
     },
     {
       "name": "21-forward-1440-demo-en.png",
@@ -312,7 +312,7 @@
       "name": "22-operations-runtime-1440-demo-en.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "88bcdb10acb298660d7e55555de5ee370a9c73ff74681ecc1e64a3ad50a1b25f"
+      "sha256": "bbcab978e534889d1a6388bdba1da72359f47beb42a2542332b19e5f0e630c47"
     }
   ],
   "note": "DEMO screenshots are synthetic; REAL screenshots are from an isolated read-only copy and contain no holdings/tickers/local paths/credentials."

@@ -1,6 +1,6 @@
 # Phase 8.3.2 Gallery — Web Operations Center, Runtime, Forward Tracks & Notifications
 
-Captured with Playwright + real Chrome (`web/e2e/capture_phase832.mjs`).
+Captured with Playwright + real Chrome (`web/e2e/capture_phase832.mjs`), at clean commit `d578178` (isolated clean deploy `CONSISTENT`; docs-only evidence commit follows).
 Report: `docs/screenshots/phase8_3_2/_capture_report.json` — **30 unique screenshots,
 31 DOM/visual checks, 0 failed**, all viewports `overflowX=0`.
 
