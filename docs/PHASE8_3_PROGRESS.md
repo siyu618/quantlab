@@ -37,7 +37,8 @@ Branch: `siyu618/phase8-3-ai-research-assistant` (base `main` e2c70e7). Updated 
 - [x] Docs finalization: `PHASE8_3_RESULTS.md` (28 answers), `PHASE8_3_REVIEW.md`, `PHASE8_3_GALLERY.md`, `PHASE8_3_DESIGN.md`, gateway/adapter/context/tools/permissions/job/notification/performance/guide docs, README/AGENTS/CLAUDE, skill `quant-ai-assistant`.
 - [x] Final test sweep (post-review, current): pytest 594 passed/2 skipped, ruff clean, frontend
   typecheck/lint 0 errors/49 tests/build, Playwright 27/27, visual capture 26 unique/0 issues;
-  production data DBs unchanged; pushed branch.
+  production paper/forward/papers/research DBs unchanged (separate process touched
+  `data/meta.sqlite`/`quantlab.duckdb` at 10:38 CST while idle); pushed branch.
 
 ## Engineering notes / issues found & fixed
 

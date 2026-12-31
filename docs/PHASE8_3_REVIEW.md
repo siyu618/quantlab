@@ -180,4 +180,6 @@ Final post-review verification (current): backend **594 passed / 2 skipped** (59
 ruff clean; frontend typecheck pass, lint **0 errors / 84 warnings**, Vitest **49 passed**
 (11 files), build pass; Playwright **27 passed** (14 existing + 13 assistant); capture
 **26 screenshots (26 unique), issues=0, failedChecks=0, 21/21 checks**; production
-data/account/prediction DBs unchanged; production server on 8787 untouched.
+paper/forward/papers/research DBs hash-unchanged; `data/meta.sqlite` and
+`data/quantlab.duckdb` were touched at 10:38 CST by a separate process (not by this
+worker, not restored); production server on 8787 untouched.

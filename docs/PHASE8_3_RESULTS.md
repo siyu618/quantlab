@@ -1,8 +1,10 @@
 # Phase 8.3 Results — AI Research Assistant & Job Center
 
 Date: 2026-12-31 (Asia/Shanghai). Branch `siyu618/phase8-3-ai-research-assistant`, base
-`main` e2c70e7. Production web server on 8787 and production data/account/prediction DBs
-were not modified; assistant runtime writes only new isolated files under
+`main` e2c70e7. Production web server on 8787 and the production paper/forward/papers/
+research DBs were not modified; during the review window `data/meta.sqlite` and
+`data/quantlab.duckdb` were updated at 10:38 CST by a separate process while this worker
+was idle (not by fix-round commands; not restored). Assistant runtime writes only new isolated files under
 `artifacts/web_agent/` (test DEMO rows created in the assistant SQLite before the isolated
 Playwright config were removed and the real session title restored — see §8).
 
@@ -279,5 +281,7 @@ Final verification (post-fix): `uv run pytest -q` → **594 passed, 2 skipped**
 (596 collected); `uv run ruff check .` clean; frontend `npm run typecheck` pass,
 `npm run lint` 0 errors / 84 warnings, `npm test` **49 passed** (11 files), `npm run build`
 pass; Playwright `npx playwright test` **27 passed** (14 existing + 13 assistant);
-capture **26 unique, issues=0**; production data/account/prediction DBs unchanged;
-production web server on 8787 untouched.
+capture **26 unique, issues=0**; production paper/forward/papers/research DBs
+hash-unchanged; `data/meta.sqlite` and `data/quantlab.duckdb` were touched at 10:38 CST
+by a separate process (not by this worker, not restored); production web server on 8787
+untouched.
