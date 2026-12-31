@@ -1103,7 +1103,35 @@ class DailyPipeline:
             out["track_a"] = {"n_predictions": ta["n_predictions"], "n_evaluated": ta["n_evaluated"]}
         except Exception as exc:  # noqa: BLE001
             out["track_a_error"] = f"{type(exc).__name__}: {exc}"
-        out["status"] = "COMPLETED" if out.get("matured_observation_ids") or out.get("track_a") else "SKIPPED"
+        # P0 (Phase 8.3): independent daily full-cross-section factor observation, runs on EVERY
+        # trading day regardless of the paper rebalance schedule (steps 13/14 stay schedule-gated).
+        # Isolated storage under artifacts/paper/daily_observation/; never touches paper.sqlite or
+        # the legacy forward.sqlite ledger.
+        try:
+            from quantlab.paper.daily_observation import (
+                evaluate_daily_observations,
+                generate_daily_observations,
+            )
+
+            daily = generate_daily_observations(self.store, signal_date=day, mode=self.mode)
+            out["daily_observation"] = {
+                "status": daily.get("status"),
+                "signal_date": daily.get("signal_date"),
+                "target_execution_date": daily.get("target_execution_date"),
+                "written": daily.get("written"),
+                "n_true_prospective": daily.get("n_true_prospective"),
+                "n_backfilled": daily.get("n_backfilled"),
+                "n_invalid": daily.get("n_invalid"),
+                "n_eligible": daily.get("n_eligible"),
+                "schedule": "DAILY_INDEPENDENT_OF_REBALANCE",
+            }
+            if daily.get("reason"):
+                out["daily_observation"]["reason"] = daily.get("reason")
+            ev_daily = evaluate_daily_observations(self.store, day, persist=True)
+            out["daily_observation"]["evaluated"] = ev_daily.get("evaluated", 0)
+        except Exception as exc:  # noqa: BLE001
+            out["daily_observation_error"] = f"{type(exc).__name__}: {exc}"
+        out["status"] = "COMPLETED" if out.get("matured_observation_ids") or out.get("track_a") or out.get("daily_observation") else "SKIPPED"
         out["gate"] = True
         return out
 

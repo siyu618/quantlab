@@ -7116,6 +7116,85 @@ def forward_generate_cmd(
             console.print(f"  blocker: {res['blocker']}")
 
 
+@forward_app.command("daily-generate")
+def forward_daily_generate_cmd(
+    ctx: typer.Context,
+    signal_date: str | None = typer.Option(None, "--signal-date", help="Signal date YYYY-MM-DD (default latest closed warehouse bar)."),
+    mode: str = typer.Option("FORWARD_PAPER", "--mode"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Independent daily full-cross-section factor observation (every trading day, isolated store).
+
+    Runs regardless of the paper rebalance schedule; writes only to
+    artifacts/paper/daily_observation/. Records MISSED_SIGNAL (never backfills)
+    when timing/data proof cannot be satisfied.
+    """
+    from quantlab.paper.daily_observation import generate_daily_observations
+
+    try:
+        res = generate_daily_observations(
+            _state(ctx).store(),
+            signal_date=parse_date(signal_date) if signal_date else None,
+            mode=mode,
+        )
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("forward daily-generate", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(
+            f"forward daily-generate: status={res.get('status')} signal={res.get('signal_date')} target={res.get('target_execution_date')} "
+            f"written={res.get('written')} true={res.get('n_true_prospective')} backfilled={res.get('n_backfilled')} invalid={res.get('n_invalid')}"
+        )
+        if res.get("reason"):
+            console.print(f"  reason: {res['reason']}")
+
+
+@forward_app.command("daily-evaluate")
+def forward_daily_evaluate_cmd(
+    ctx: typer.Context,
+    as_of: str | None = typer.Option(None, "--as-of", help="Evaluation date YYYY-MM-DD (default latest warehouse bar)."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Evaluate matured daily factor observations (append-only)."""
+    from quantlab.paper.daily_observation import evaluate_daily_observations
+
+    store = _state(ctx).store()
+    try:
+        from quantlab.forward.observation import _latest_bar_date
+
+        day = parse_date(as_of) if as_of else (_latest_bar_date(store) or dt.date.today())
+        res = evaluate_daily_observations(store, day, persist=True)
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("forward daily-evaluate", exc)
+        return
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"forward daily-evaluate: as_of={res.get('as_of_date')} evaluated={res.get('evaluated')} total={len(res.get('results', []))}")
+
+
+@forward_app.command("daily-status")
+def forward_daily_status_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show daily full-cross-section factor observation status."""
+    from quantlab.paper.daily_observation import daily_observation_status
+
+    res = daily_observation_status(_state(ctx).store())
+    if as_json:
+        _print_json(res)
+        return
+    console.print(
+        f"forward daily-status: available={res.get('available')} observations={res.get('n_observations')} "
+        f"evaluations={res.get('n_evaluations')} latest={res.get('latest_signal_date')}"
+    )
+    for d in res.get("days", [])[:10]:
+        console.print(
+            f"  {d['signal_date']} -> {d['target_execution_date']}: strategies={d['n_strategies']} "
+            f"true={d['true_prospective']} backfilled={d['backfilled']} missed={d['missed']} invalid={d['invalid']}"
+        )
+
+
 @forward_app.command("evaluate")
 def forward_evaluate_cmd(
     ctx: typer.Context,
