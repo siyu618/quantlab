@@ -15,6 +15,7 @@ from __future__ import annotations
 import argparse
 import datetime as dt
 import json
+import re
 import shutil
 import time
 from pathlib import Path
@@ -54,6 +55,17 @@ def main() -> int:
     svc = AssistantService(cfg, runtime_dir=tmp)
     svc.ensure_initialized()
     only = {x.strip() for x in args.only.split(",") if x.strip()}
+    known_account_ids: set[str] = set()
+    try:
+        import sqlite3
+
+        db = Path(settings.artifacts_dir) / "paper" / "paper.sqlite"
+        if db.exists():
+            con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+            known_account_ids = {str(r[0]) for r in con.execute("SELECT account_id FROM accounts").fetchall()}
+            con.close()
+    except Exception:  # noqa: BLE001
+        known_account_ids = set()
     records: list[dict[str, Any]] = []
     started_at = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
     try:
@@ -89,10 +101,17 @@ def main() -> int:
                     "cache_hit": bool((t.get("result") or {}).get("cache_hit")),
                     "arguments": t.get("arguments"), "summary": scrub_secrets(str(t.get("summary") or ""))[:800],
                 })
+            answer_clean = scrub_secrets(answer)
+            cited = set(re.findall(r"\b(?:P|B|D)\d{3}\b", answer_clean)) | set(re.findall(r"\bpaper_[a-z0-9_]*\d[a-z0-9_]*\b", answer_clean))
+            unknown_ids = sorted(c for c in cited if c not in known_account_ids)
+            if unknown_ids:
+                print(f"WARN {key} answer cites unknown account ids: {unknown_ids}", flush=True)
             records.append({
                 "key": key, "question": question, "session_id": sid, "runtime": args.runtime,
                 "status": cur.get("status"), "elapsed_s": round(time.time() - t0, 2),
-                "answer": scrub_secrets(answer),
+                "answer": answer_clean,
+                "cited_account_ids": sorted(cited),
+                "unknown_account_ids": unknown_ids,
                 "tool_calls": tool_records,
                 "timings": last.get("timings"),
                 "usage": last.get("usage"),
@@ -103,14 +122,42 @@ def main() -> int:
         svc.shutdown()
         shutil.rmtree(tmp, ignore_errors=True)
 
+    existing: list[dict[str, Any]] = []
+    prev_generated = started_at
+    if only and Path(args.out_json).exists():
+        try:
+            prev = json.loads(Path(args.out_json).read_text(encoding="utf-8"))
+            existing = list(prev.get("questions") or [])
+            prev_generated = prev.get("generated_at") or started_at
+        except Exception:  # noqa: BLE001
+            existing = []
+    if existing:
+        by_key = {r["key"]: r for r in existing}
+        for r in records:
+            if r.get("key") in by_key:
+                by_key[r["key"]] = r
+            else:
+                existing.append(r)
+        order = [k for k, _ in QUESTIONS]
+        records = sorted(by_key.values(), key=lambda r: order.index(r["key"]) if r.get("key") in order else 99)
+    for r in records:
+        ans = r.get("answer") or ""
+        cited_all = set(re.findall(r"\b(?:P|B|D)\d{3}\b", ans)) | set(re.findall(r"\bpaper_[a-z0-9_]*\d[a-z0-9_]*\b", ans))
+        r["cited_account_ids"] = sorted(cited_all)
+        r["unknown_account_ids"] = sorted(c for c in cited_all if c not in known_account_ids)
     out = {
         "schema": "quantlab.phase8_3_1_ai_acceptance.v1",
-        "generated_at": started_at,
+        "generated_at": prev_generated,
         "runtime": args.runtime,
         "data_mode": "FORWARD_PAPER",
         "read_only_data": True,
         "isolated_runtime_dir": True,
         "note": "Real Claude Code adapter through the local QuantLab tool gateway; production data read-only; answers/tool records sanitized (absolute paths/secrets scrubbed). Historical 2016-2025 results are EXPLORATORY.",
+        "validation": {
+            "known_account_ids": sorted(known_account_ids),
+            "unknown_account_ids_in_answers": sorted({u for r in records for u in (r.get("unknown_account_ids") or [])}),
+            "note": "Every account-id-like token (P/B/D###, paper_* with a digit) in an answer is checked against paper.sqlite accounts; unknown ids are flagged (answers must only cite real accounts from tool results).",
+        },
         "questions": records,
     }
     pj = Path(args.out_json)
@@ -128,6 +175,8 @@ def main() -> int:
             lines.append(f"- `{t['tool_name']}` ({t['tool_call_id']}, {t['status']}, {t['duration_ms']}ms{', cache_hit' if t.get('cache_hit') else ''}): {t['summary']}")
         if not r["tool_calls"]:
             lines.append("- (none)")
+        if r.get("unknown_account_ids"):
+            lines.append(f"- **VALIDATION WARNING:** answer cites account ids not present in paper.sqlite: {r['unknown_account_ids']}")
         lines += ["", "**Answer:**", "", r["answer"] or "_(no answer)_", "", "---", ""]
     pm = Path(args.out_md)
     pm.parent.mkdir(parents=True, exist_ok=True)

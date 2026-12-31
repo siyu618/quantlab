@@ -1235,7 +1235,7 @@ class DailyPipeline:
     def _step16_daily_report(self, rc: dict[str, Any]) -> dict[str, Any]:
         day_s = rc["run_date_s"]
         attribution_summary = []
-        for acc in self.paper_store.fetchall("SELECT account_id, account_type FROM accounts ORDER BY account_id"):
+        for acc in self.paper_store.fetchall("SELECT account_id, account_type FROM accounts WHERE account_type='PAPER' ORDER BY account_id"):
             try:
                 a = compute_attribution(self.paper_store, self.data, acc["account_id"], day_s, persist=True)
                 attribution_summary.append({"account_id": acc["account_id"], "status": a.get("status", "OK"), "reconciled": a.get("reconciliation", {}).get("matches_actual_daily_pnl")})

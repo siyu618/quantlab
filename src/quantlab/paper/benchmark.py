@@ -158,7 +158,13 @@ def _stock_universe(data: Any) -> tuple[dict[str, dt.date | None], dict[str, dt.
     delist_dates: dict[str, dt.date | None] = {}
     try:
         for sym, info in (data.delistings_map() or {}).items():
-            delist_dates[str(sym)] = _date(info.get("delist_date"))
+            sym_s = str(sym)
+            delist_dates[sym_s] = _date(info.get("delist_date"))
+            # delistings carries historical listing dates too: the current stock_list snapshot
+            # does not include names delisted before the snapshot date, so without this union
+            # historical EW benchmarks would silently drop them (survivorship bias).
+            if sym_s not in list_dates or list_dates.get(sym_s) is None:
+                list_dates[sym_s] = _date(info.get("list_date"))
     except Exception:  # noqa: BLE001
         delist_dates = {}
     return list_dates, delist_dates
@@ -449,6 +455,12 @@ def benchmark_check_for_paper_store(
                 })
             else:
                 rec.update({"absolute_return": None, "excess": excess_return_metrics(None, bm.get("matched_interval_return"), benchmark_status=WAITING, interval=bm.get("interval")), "status": "NO_NAV_ROW"})
+        else:
+            rec.update({
+                "stored_nav": _f(today_row.get("nav")) if today_row is not None else None,
+                "stored_daily_return": _f(today_row.get("daily_return")) if today_row is not None else None,
+                "stored_nav_is_placeholder": bool(today_row is not None and first_day and _f(today_row.get("nav")) is not None and abs(_f(today_row.get("nav")) - 1.0) < 1e-9),
+            })
         results.append(rec)
     return {
         "schema": BENCHMARK_SCHEMA,

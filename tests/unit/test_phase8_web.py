@@ -850,3 +850,58 @@ def test_partial_update_latest_complete_day_does_not_jump_ahead(tmp_path: Path) 
     # readiness snapshot still reports its own expected date and calendar
     assert areas["data"]["readiness"]["expected_trading_date"] == "2026-11-30"
     assert areas["trade_calendar"]["calendar"]["max_date"] == "2027-12-31"
+
+
+def test_phase8_3_1_benchmark_execution_reconciliation_endpoints(tmp_path: Path) -> None:
+    """New Phase 8.3.1 read-only web endpoints/services return structured views (synthetic TEST DATA)."""
+    cfg = make_workspace(tmp_path)
+    c = client_for(cfg)
+    for url in ("/api/v1/benchmark-check", "/api/v1/execution-audit", "/api/v1/reconciliation"):
+        r = c.get(url, headers=MODE_H)
+        assert r.status_code == 200, (url, r.status_code, r.text[:300])
+        body = r.json()
+        assert body.get("read_only") is True and body.get("data_mode") == "FORWARD_PAPER"
+    bm = c.get("/api/v1/benchmark-check", headers=MODE_H).json()
+    assert bm.get("view_label") == "RESTATED_DERIVED_BENCHMARK_VIEW"
+    assert "formulas" in bm and "accounts" in bm
+    ex = c.get("/api/v1/execution-audit", headers=MODE_H).json()
+    assert "summary" in ex and "unavailable_capabilities" in ex
+    # trades service maps legacy V1 execution_price to null (not the slippage-inclusive effective price)
+    trades = c.get("/api/v1/trades", headers=MODE_H).json()
+    assert trades["items"] and trades["items"][0]["execution_price_cny"] is None
+    # overview carries benchmark/accounting strips and matching geometric fallback values
+    ov = c.get("/api/v1/overview?range=ALL", headers=MODE_H).json()
+    assert "benchmark_view" in ov and "accounting_reconciliation" in ov
+    kp = ov.get("kpis") or {}
+    agg = (ov.get("benchmark_view") or {}).get("aggregate") or {}
+    if agg.get("geometric_relative_return") is not None:
+        assert kp.get("relative_csi500_geometric_return") is not None or kp.get("benchmark_status") not in ("READY",)
+
+
+def test_phase8_3_1_demo_benchmark_and_attribution_are_synthetic_and_additive(tmp_path: Path) -> None:
+    cfg = WebConfig(settings=Settings(data_dir=tmp_path / "nodata", artifacts_dir=tmp_path / "noartifacts"), default_mode="DEMO", frontend_dir=tmp_path / "nofe")
+    c = client_for(cfg)
+    demo = {"X-QuantLab-Mode": "DEMO"}
+    bm = c.get("/api/v1/benchmark-check", headers=demo).json()
+    assert bm.get("synthetic_demo") is True and bm.get("status") == "SYNTHETIC_DEMO"
+    agg = bm.get("aggregate") or {}
+    assert agg.get("benchmark_interval") == "synthetic_demo" and agg.get("absolute_return") is not None
+    attr = c.get("/api/v1/attribution?account_id=D001", headers=demo).json()
+    latest = attr.get("latest") or {}
+    comps = latest.get("components") or {}
+    total = (
+        (comps.get("overnight_pnl_cny") or 0.0)
+        + (comps.get("intraday_market_pnl_cny") or 0.0)
+        + (comps.get("commission_cny") or 0.0)
+        + (comps.get("stamp_duty_cny") or 0.0)
+        + (comps.get("transfer_fee_cny") or 0.0)
+        + (comps.get("slippage_cny") or 0.0)
+        + (comps.get("market_impact_cny") or 0.0)
+        + (comps.get("corporate_action_cny") or 0.0)
+        + (comps.get("delisting_cny") or 0.0)
+        + (comps.get("residual_cny") or 0.0)
+    )
+    assert abs(total - float(latest.get("actual_daily_pnl_cny") or 0.0)) <= 0.02
+    assert (latest.get("reconciliation") or {}).get("matches_actual_daily_pnl") is True
+    brv = latest.get("benchmark_relative_view") or {}
+    assert brv.get("arithmetic_excess_return") is not None and brv.get("geometric_relative_return") is not None

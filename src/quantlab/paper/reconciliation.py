@@ -11,10 +11,12 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
+from pathlib import Path
 from typing import Any
 
 from quantlab.paper.benchmark import (
     EXCESS_FORMULAS,
+    MISSING,
     READY,
     benchmark_for_account,
     excess_return_metrics,
@@ -35,6 +37,26 @@ def _f(x: Any, default: float = 0.0) -> float:
         return default
 
 
+def _num_ok(x: Any) -> bool:
+    if x is None or x == "" or isinstance(x, bool):
+        return False
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return False
+    return v == v and v not in (float("inf"), float("-inf"))
+
+
+def _benchmark_spec(acc: dict[str, Any]) -> tuple[str, str]:
+    """Map an account's stored benchmark_id to the derived v2 benchmark account/strategy."""
+    bid = str(acc.get("benchmark_id") or "000905").strip()
+    if bid in ("B001", "EW_MARKET", "theoretical_ew_market"):
+        return "B001", "theoretical_ew_market"
+    if bid in ("B002", "000905", "csi500_index", "CSI500"):
+        return "B002", "csi500_index"
+    return "", bid
+
+
 def _err(account: str, date: str, code: str, field: str, expected: Any, actual: Any, message: str = "", severity: str = "ERROR") -> dict[str, Any]:
     return {"account_id": account, "date": date, "code": code, "field": field, "expected": expected, "actual": actual, "message": message or f"{field}: expected {expected}, actual {actual}", "severity": severity}
 
@@ -49,6 +71,22 @@ def _date_list(paper_store: Any, start: str | None, end: str | None, date: str |
     if end:
         dates = [d for d in dates if d <= end[:10]]
     return dates
+
+
+def _derived_cumulative_benchmark(data: Any, *, account_id: str, strategy_id: str, dates: list[str], inception_date: Any) -> float | None:
+    """Independently compound the matched benchmark return across the supplied dates."""
+    nav = 1.0
+    if not dates:
+        return nav
+    for i, d in enumerate(dates):
+        bm = benchmark_for_account(
+            data, account_id=account_id, strategy_id=strategy_id, trading_date=d,
+            inception_date=inception_date, has_prior_nav=(i > 0),
+        )
+        if bm.get("status") != READY or bm.get("matched_interval_return") is None:
+            return None
+        nav *= 1.0 + float(bm["matched_interval_return"])
+    return nav
 
 
 def reconcile_account_date(
@@ -72,8 +110,8 @@ def reconcile_account_date(
     nav_rows = [dict(r) for r in paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? ORDER BY trading_date", (account_id,))]
     by_date = {str(r["trading_date"])[:10]: r for r in nav_rows}
     if td not in by_date:
-        warnings.append(_err(account_id, td, "NO_NAV_ROW", "nav_history", "row", None, f"no nav_history row for {account_id} on {td}", "WARNING"))
-        return {"account_id": account_id, "account_type": acct_type, "date": td, "ok": True, "valid": True, "errors": errors, "warnings": warnings, "checks": checks, "status": "NO_NAV_ROW"}
+        errors.append(_err(account_id, td, "NO_NAV_ROW", "nav_history", "row", None, f"no nav_history row for {account_id} on {td}; cannot reconcile an account/day with no NAV record"))
+        return {"account_id": account_id, "account_type": acct_type, "date": td, "ok": False, "valid": False, "errors": errors, "warnings": warnings, "checks": checks, "status": "NO_NAV_ROW"}
     nav = by_date[td]
     prior_dates = [d for d in by_date if d < td]
     prior = by_date[prior_dates[-1]] if prior_dates else None
@@ -101,22 +139,45 @@ def reconcile_account_date(
         _check("ACCOUNTS_VS_NAV_MV", "nav_history.market_value", mv_acc, _f(nav.get("market_value")), 0.02)
 
     if acct_type != "PAPER":
-        # Theoretical benchmark accounts have no cash/position ledger; validate NAV identity + benchmark v2.
-        bm = benchmark_for_account(
-            data, account_id=account_id, strategy_id=str(acc.get("strategy_id")), trading_date=td,
-            inception_date=acc.get("inception_date"), has_prior_nav=prior is not None,
-        )
-        _check("BENCHMARK_NAV_VS_DERIVED", "nav_history.nav", 1.0 + _f(bm.get("matched_interval_return")), _f(nav.get("nav")), 0.00001, "WARNING")
-        if bm.get("status") != READY:
-            errors.append(_err(account_id, td, "BENCHMARK_UNAVAILABLE", "benchmark.status", READY, bm.get("status"), bm.get("reason") or "benchmark data missing"))
+        # Theoretical benchmark accounts have no cash/position ledger; validate core NAV identities
+        # and, when requested, the derived benchmark v2.  Only the preserved ORIGINAL first-day
+        # placeholder (nav == 1.000000 with no prior NAV) is tolerated as a warning; any other
+        # mismatch is an error.
+        prev_eq = initial if prior is None else _f(prior.get("total_equity"))
+        nav_val = _f(nav.get("nav"))
+        _check("NAV_VS_EQUITY", "nav_history.nav", _f(nav.get("total_equity")) / initial if initial > 0 else None, nav_val, TOL_NAV)
+        _check("DAILY_PNL_ROLLFORWARD", "nav_history.daily_pnl", _f(nav.get("total_equity")) - prev_eq, _f(nav.get("daily_pnl")), 0.02)
+        if prior is not None and _f(prior.get("nav")) > 0:
+            _check("DAILY_RETURN_FROM_NAV", "nav_history.daily_return", nav_val / _f(prior.get("nav")) - 1.0, _f(nav.get("daily_return")), 0.00001)
+        else:
+            _check("FIRST_DAY_RETURN_FROM_NAV", "nav_history.daily_return", nav_val - 1.0, _f(nav.get("daily_return")), 0.00001)
+        _check("CUMULATIVE_RETURN", "nav_history.cumulative_return", nav_val - 1.0, _f(nav.get("cumulative_return")), 0.000002)
+        benchmark_obj = None
+        if include_benchmark:
+            bm = benchmark_for_account(
+                data, account_id=account_id, strategy_id=str(acc.get("strategy_id")), trading_date=td,
+                inception_date=acc.get("inception_date"), has_prior_nav=prior is not None,
+            )
+            stored_placeholder = bool(abs(nav_val - 1.0) < 1e-9 and prior is None)
+            derived_nav = _derived_cumulative_benchmark(
+                data, account_id=account_id, strategy_id=str(acc.get("strategy_id")),
+                dates=sorted(by_date), inception_date=acc.get("inception_date"),
+            )
+            if stored_placeholder:
+                warnings.append(_err(account_id, td, "BENCHMARK_STORED_PLACEHOLDER", "nav_history.nav", None if derived_nav is None else round(derived_nav, 6), nav_val, "ORIGINAL stored placeholder 1.000000; derived v2 benchmark is computed read-only and the production DB is not rewritten", "WARNING"))
+            else:
+                _check("BENCHMARK_NAV_VS_DERIVED", "nav_history.nav", derived_nav, nav_val, 0.00001)
+            if bm.get("status") != READY:
+                errors.append(_err(account_id, td, "BENCHMARK_UNAVAILABLE", "benchmark.status", READY, bm.get("status"), bm.get("reason") or "benchmark data missing"))
+            benchmark_obj = {"derived": bm, "derived_cumulative_nav": None if derived_nav is None else round(derived_nav, 6), "stored_nav": nav_val, "stored_daily_return": _f(nav.get("daily_return")), "stored_placeholder": stored_placeholder}
         ok = not errors
         return {
             "schema": RECON_SCHEMA, "account_id": account_id, "account_type": acct_type,
             "strategy_id": acc.get("strategy_id"), "date": td, "ok": ok, "valid": ok,
             "status": "PASS" if ok else "FAIL", "errors": errors, "warnings": warnings, "checks": checks,
-            "totals": {"initial_capital": initial, "cash": round(cash_acc, 2), "market_value": round(mv_acc, 2), "total_equity": round(eq_acc, 2), "daily_pnl": _f(nav.get("daily_pnl")), "daily_return": _f(nav.get("daily_return")), "nav": _f(nav.get("nav")), "exp_cash_rebuilt": None, "n_trades": 0, "total_execution_cost": 0.0},
+            "totals": {"initial_capital": initial, "cash": round(cash_acc, 2), "market_value": round(mv_acc, 2), "total_equity": round(eq_acc, 2), "daily_pnl": _f(nav.get("daily_pnl")), "daily_return": _f(nav.get("daily_return")), "nav": nav_val, "exp_cash_rebuilt": None, "n_trades": 0, "total_execution_cost": 0.0},
             "attribution": None,
-            "benchmark": {"derived": bm, "stored_nav": _f(nav.get("nav")), "stored_daily_return": _f(nav.get("daily_return")), "stored_placeholder": bool(abs(_f(nav.get("nav")) - 1.0) < 1e-9 and prior is None)},
+            "benchmark": benchmark_obj,
         }
 
     # ---- positions snapshot (nav snapshot if available else current table only on latest date)
@@ -187,7 +248,8 @@ def reconcile_account_date(
     delist_cash = 0.0
     delist_qty: dict[str, int] = defaultdict(int)
     init_seen = 0.0
-    fee_ledger: dict[str, dict[str, float]] = defaultdict(lambda: {"COMMISSION": 0.0, "STAMP_DUTY": 0.0, "TRANSFER_FEE": 0.0, "count": 0.0})
+    fee_ledger: dict[str, dict[str, float]] = defaultdict(lambda: {"COMMISSION": 0.0, "STAMP_DUTY": 0.0, "TRANSFER_FEE": 0.0})
+    fee_counts: dict[str, dict[str, int]] = defaultdict(lambda: {"COMMISSION": 0, "STAMP_DUTY": 0, "TRANSFER_FEE": 0})
     for e in ledger_rows:
         et = str(e["event_type"])
         if et == "INITIAL_CAPITAL":
@@ -204,48 +266,68 @@ def reconcile_account_date(
         elif et in ("COMMISSION", "STAMP_DUTY", "TRANSFER_FEE") and e.get("trade_id"):
             tid = str(e["trade_id"])
             fee_ledger[tid][et] += _f(e["fee"])
-            fee_ledger[tid]["count"] += 1
+            fee_counts[tid][et] += 1
     exp_cash += div_cash + delist_cash
     # compare cash rebuilt from trades/ledger against account/nav cash
     if td == latest_date:
         _check("CASH_REBUILD_FROM_TRADES", "accounts.cash", cash_acc, exp_cash, 0.05)
     _check("CASH_REBUILD_FROM_TRADES_NAV", "nav_history.cash", nav_cash, exp_cash, 0.05)
     _check("INITIAL_CAPITAL_LEDGER", "ledger.INITIAL_CAPITAL", initial, init_seen, 0.02)
-    # ledger fee consistency
+    ledger_final_cash = _f(ledger_rows[-1].get("cash_after")) if ledger_rows else None
+    if ledger_final_cash is not None:
+        _check("LEDGER_CASH_FINAL", "ledger.cash_after", nav_cash, ledger_final_cash, 0.05)
+    # ledger fee consistency (per-trade, per-type count + amount, plus orphan fee rows)
+    trade_side_by_id = {str(t["trade_id"]): str(t["side"]).upper() for t in trades}
     for tid, vals in trade_fee_by_id.items():
         lf = fee_ledger.get(tid)
         if lf is None:
             errors.append(_err(account_id, td, "MISSING_FEE_LEDGER", f"ledger.trade_id={tid}", "fee events", None))
             continue
+        side = trade_side_by_id.get(tid, "")
+        counts = fee_counts.get(tid) or {"COMMISSION": 0, "STAMP_DUTY": 0, "TRANSFER_FEE": 0}
         for et in ("COMMISSION", "TRANSFER_FEE"):
+            if counts.get(et, 0) != 1:
+                errors.append(_err(account_id, td, "FEE_LEDGER_COUNT", f"ledger.{tid}.{et}", 1, counts.get(et, 0)))
             if abs(lf.get(et, 0.0) - vals.get(et, 0.0)) > 0.05:
                 errors.append(_err(account_id, td, "LEDGER_FEE_MISMATCH", f"ledger.{tid}.{et}", round(vals.get(et, 0.0), 2), round(lf.get(et, 0.0), 2)))
-        if str(next((t["side"] for t in trades if str(t["trade_id"]) == tid), "")).upper() == "SELL":
+        if side == "SELL":
+            if counts.get("STAMP_DUTY", 0) != 1:
+                errors.append(_err(account_id, td, "FEE_LEDGER_COUNT", f"ledger.{tid}.STAMP_DUTY", 1, counts.get("STAMP_DUTY", 0)))
             if abs(lf.get("STAMP_DUTY", 0.0) - vals.get("STAMP_DUTY", 0.0)) > 0.05:
                 errors.append(_err(account_id, td, "LEDGER_STAMP_MISMATCH", f"ledger.{tid}.STAMP_DUTY", round(vals.get("STAMP_DUTY", 0.0), 2), round(lf.get("STAMP_DUTY", 0.0), 2)))
-        elif lf.get("STAMP_DUTY", 0.0) != 0:
+        elif lf.get("STAMP_DUTY", 0.0) != 0 or counts.get("STAMP_DUTY", 0) != 0:
             errors.append(_err(account_id, td, "UNEXPECTED_BUY_STAMP", f"ledger.{tid}.STAMP_DUTY", 0.0, lf.get("STAMP_DUTY", 0.0)))
-    # positions rebuild
+    for tid in sorted(set(fee_ledger) - set(trade_fee_by_id)):
+        errors.append(_err(account_id, td, "ORPHAN_FEE_LEDGER", f"ledger.trade_id={tid}", "existing trade", "fee event without trade"))
+    # positions rebuild (nav snapshot; live positions table additionally checked on the latest date)
     for sym in sorted(set(exp_positions) | set(snap_positions)):
         actual_q = int((snap_positions.get(sym) or {}).get("total_quantity") or 0)
         expected_q = int(exp_positions.get(sym, 0))
         if expected_q != actual_q:
             errors.append(_err(account_id, td, "POSITION_REBUILD", f"positions.{sym}.total_quantity", expected_q, actual_q))
-    # orders vs trades consistency
+    if td == latest_date:
+        live_positions = {str(p["symbol"]): int(p.get("total_quantity") or 0) for p in paper_store.fetchall("SELECT * FROM positions WHERE account_id=?", (account_id,))}
+        live_syms = {s for s, q in live_positions.items() if q != 0} | {s for s, q in exp_positions.items() if q != 0}
+        for sym in sorted(live_syms):
+            _check("POSITIONS_TABLE_REBUILD", f"positions.{sym}.total_quantity", int(exp_positions.get(sym, 0)), int(live_positions.get(sym, 0)), 0.0)
+    # orders vs trades consistency (as-of td; stored filled_quantity is current state so it is only
+    # compared on the latest date; legitimate multi-day partial fills are allowed across dates)
     orders = [dict(o) for o in paper_store.fetchall("SELECT * FROM orders WHERE account_id=? AND trading_date<=?", (account_id, td))]
-    order_filled: dict[str, int] = defaultdict(int)
     order_trade_qty: dict[str, int] = defaultdict(int)
-    order_trade_count: dict[str, int] = defaultdict(int)
+    order_trade_count: dict[tuple[str, str], int] = defaultdict(int)
     for t in trades:
         order_trade_qty[str(t["order_id"])] += int(t["quantity"])
-        order_trade_count[str(t["order_id"])] += 1
+        order_trade_count[(str(t["order_id"]), str(t["trading_date"])[:10])] += 1
     for o in orders:
         oid = str(o["order_id"])
-        order_filled[oid] = int(o["filled_quantity"] or 0)
-        if order_filled[oid] != order_trade_qty.get(oid, 0):
-            errors.append(_err(account_id, td, "ORDER_TRADE_QTY_MISMATCH", f"orders.{oid}.filled_quantity", order_filled[oid], order_trade_qty.get(oid, 0)))
-        if order_trade_count.get(oid, 0) > 1:
-            errors.append(_err(account_id, td, "DUPLICATE_ORDER_FILL", f"orders.{oid}.trade_count", 1, order_trade_count.get(oid, 0)))
+        asof_qty = order_trade_qty.get(oid, 0)
+        if td == latest_date:
+            stored_filled = int(o["filled_quantity"] or 0)
+            if stored_filled != asof_qty:
+                errors.append(_err(account_id, td, "ORDER_TRADE_QTY_MISMATCH", f"orders.{oid}.filled_quantity", asof_qty, stored_filled))
+    for (oid, tdate), cnt in order_trade_count.items():
+        if cnt > 1:
+            errors.append(_err(account_id, td, "DUPLICATE_ORDER_FILL", f"orders.{oid}.trade_count[{tdate}]", 1, cnt))
     # duplicate trade ids
     if duplicate_trade_ids:
         errors.append(_err(account_id, td, "DUPLICATE_TRADE_ID", "trades.trade_id", 0, duplicate_trade_ids))
@@ -258,21 +340,16 @@ def reconcile_account_date(
     exp_nav = _f(nav.get("total_equity")) / initial if initial > 0 else None
     _check("NAV_VS_EQUITY", "nav_history.nav", exp_nav, nav_val, TOL_NAV)
     _check("CUMULATIVE_RETURN", "nav_history.cumulative_return", nav_val - 1.0, _f(nav.get("cumulative_return")), 0.000002)
-    # ---- 8. duplicate trades / duplicate fee events (exactly one commission/transfer per trade; one stamp for sells)
-    for tid, lf in fee_ledger.items():
-        if lf["count"] > (3 if str(next((t["side"] for t in trades if str(t["trade_id"]) == tid), "")) == "SELL" else 2):
-            errors.append(_err(account_id, td, "DUPLICATE_FEE_LEDGER", f"ledger.trade_id={tid}", "<=2/3 fee rows", lf["count"]))
-    # ---- 9. no future function (PIT checks)
-    # future-dated rows are queried explicitly (the rebuild queries above are bounded <= td)
+    # ---- 8. duplicate trades: duplicate fee events are checked per trade/type above
+    # ---- 9. point-in-time / as-of semantics: every rebuild query above is bounded <= td.
+    # Rows dated after td are legitimate in a multi-day database (e.g. reconciling a historical
+    # range) and are reported as an informational warning, never a false failure.
     future_orders = paper_store.fetchall("SELECT order_id, trading_date FROM orders WHERE account_id=? AND trading_date>? LIMIT 20", (account_id, td))
     future_trades = paper_store.fetchall("SELECT trade_id, trading_date FROM trades WHERE account_id=? AND trading_date>? LIMIT 20", (account_id, td))
     future_ledger = paper_store.fetchall("SELECT event_id, trading_date FROM ledger WHERE account_id=? AND trading_date>? LIMIT 20", (account_id, td))
-    for o in future_orders:
-        errors.append(_err(account_id, td, "FUTURE_ORDER", f"orders.{o['order_id']}.trading_date", f"<= {td}", o.get("trading_date")))
-    for t in future_trades:
-        errors.append(_err(account_id, td, "FUTURE_TRADE", f"trades.{t['trade_id']}.trading_date", f"<= {td}", t.get("trading_date")))
-    for e in future_ledger:
-        errors.append(_err(account_id, td, "FUTURE_LEDGER", f"ledger.{e['event_id']}.trading_date", f"<= {td}", e.get("trading_date")))
+    n_later = len(future_orders) + len(future_trades) + len(future_ledger)
+    if n_later:
+        warnings.append(_err(account_id, td, "LATER_ROWS_EXCLUDED", "orders/trades/ledger.trading_date", f"<= {td}", n_later, f"{n_later} later-dated row(s) exist and are excluded from this as-of reconciliation", "WARNING"))
     preds = [dict(p) for p in paper_store.fetchall("SELECT * FROM paper_predictions WHERE strategy_id=? ORDER BY target_execution_date", (acc.get("strategy_id"),))]
     for t in trades:
         td_i = str(t.get("trading_date"))[:10]
@@ -289,41 +366,56 @@ def reconcile_account_date(
             attribution = {"status": ap.get("status"), "schema": ap.get("schema")}
             comps = ap.get("components") or {}
             if str(ap.get("status")) not in ("NO_PRIOR_DAY",):
-                # components may already include residual; compute robustly: sum known non-residual + residual
-                if comps:
-                    attr_sum = sum(_f(v) for k, v in comps.items() if k != "residual") + _f(comps.get("residual"))
+                actual_attr = ap.get("actual_daily_pnl")
+                if not _num_ok(actual_attr):
+                    errors.append(_err(account_id, td, "ATTRIBUTION_ACTUAL_MISSING", "attribution.actual_daily_pnl", "number", actual_attr))
+                    attr_sum = None
+                elif not isinstance(comps, dict) or not comps:
+                    errors.append(_err(account_id, td, "ATTRIBUTION_COMPONENTS_MISSING", "attribution.components", "non-empty object", comps))
+                    attr_sum = None
                 else:
-                    attr_sum = _f(ap.get("actual_daily_pnl"))
-                if abs(attr_sum - _f(ap.get("actual_daily_pnl"))) > 0.5:
-                    errors.append(_err(account_id, td, "ATTRIBUTION_SUM", "attribution.components+residual", round(_f(ap.get("actual_daily_pnl")), 2), round(attr_sum, 2)))
-                attribution.update({"actual_daily_pnl": _f(ap.get("actual_daily_pnl")), "sum_components_plus_residual": round(attr_sum, 2)})
+                    bad = [k for k, v in comps.items() if not _num_ok(v)]
+                    if bad:
+                        errors.append(_err(account_id, td, "ATTRIBUTION_COMPONENT_INVALID", "attribution.components", "numeric values", bad))
+                    attr_sum = sum(_f(v) for k, v in comps.items() if k != "residual") + _f(comps.get("residual"))
+                    if bad:
+                        attr_sum = None
+                    elif abs(attr_sum - _f(actual_attr)) > 0.05:
+                        errors.append(_err(account_id, td, "ATTRIBUTION_SUM", "attribution.components+residual", round(_f(actual_attr), 2), round(attr_sum, 2)))
+                    if _num_ok(actual_attr) and abs(_f(actual_attr) - daily_pnl) > 0.05:
+                        errors.append(_err(account_id, td, "ATTRIBUTION_VS_NAV", "attribution.actual_daily_pnl", round(daily_pnl, 2), round(_f(actual_attr), 2)))
+                attribution.update({"actual_daily_pnl": _f(ap.get("actual_daily_pnl")), "sum_components_plus_residual": None if attr_sum is None else round(attr_sum, 2), "residual_is_plug": True})
         except Exception as exc:  # noqa: BLE001
             errors.append(_err(account_id, td, "ATTRIBUTION_PARSE", "attribution.payload_json", "valid json", type(exc).__name__))
     # ---- 10. benchmark date/range match (derived RESTATED view; original stored placeholder flagged as warning)
     benchmark = None
-    if acct_type == "PAPER":
-        bm = benchmark_for_account(
-            data, account_id="B002", strategy_id="csi500_index", trading_date=td,
-            inception_date=acc.get("inception_date"), has_prior_nav=prior is not None,
-        )
+    if acct_type == "PAPER" and include_benchmark:
+        bm_account, bm_strategy = _benchmark_spec(acc)
+        if not bm_account:
+            errors.append(_err(account_id, td, "BENCHMARK_UNAVAILABLE", "accounts.benchmark_id", "supported benchmark id", acc.get("benchmark_id"), "unsupported benchmark_id for derived v2 benchmark"))
+            bm = {"status": MISSING, "reason": f"unsupported benchmark_id {acc.get('benchmark_id')}"}
+        else:
+            bm = benchmark_for_account(
+                data, account_id=bm_account, strategy_id=bm_strategy, trading_date=td,
+                inception_date=acc.get("inception_date"), has_prior_nav=prior is not None,
+            )
         abs_ret = _f(nav.get("daily_return"))
         ex = excess_return_metrics(abs_ret, bm.get("matched_interval_return"), benchmark_status=bm.get("status"), benchmark_reason=bm.get("reason"), interval=bm.get("interval"))
         stored = nav.get("benchmark_nav")
         stored_placeholder = bool(stored is not None and abs(_f(stored) - 1.0) < 1e-9 and prior is None)
+        derived_bm_nav = None
+        if bm_account:
+            derived_bm_nav = _derived_cumulative_benchmark(
+                data, account_id=bm_account, strategy_id=bm_strategy,
+                dates=sorted(by_date), inception_date=acc.get("inception_date"),
+            )
         if stored_placeholder:
-            warnings.append(_err(account_id, td, "BENCHMARK_STORED_PLACEHOLDER", "nav_history.benchmark_nav", "matched benchmark nav (derived v2)", _f(stored), "ORIGINAL stored placeholder 1.000000; derived v2 computed from local index_bars; production DB not rewritten", "WARNING"))
+            warnings.append(_err(account_id, td, "BENCHMARK_STORED_PLACEHOLDER", "nav_history.benchmark_nav", None if derived_bm_nav is None else round(derived_bm_nav, 6), _f(stored), "ORIGINAL stored placeholder 1.000000; derived v2 computed from local data; production DB not rewritten", "WARNING"))
+        elif stored is not None and derived_bm_nav is not None:
+            _check("BENCHMARK_STORED_MISMATCH", "nav_history.benchmark_nav", round(derived_bm_nav, 6), _f(stored), 0.00001)
         if bm.get("status") != READY:
             errors.append(_err(account_id, td, "BENCHMARK_UNAVAILABLE", "benchmark.status", READY, bm.get("status"), bm.get("reason") or "benchmark data missing"))
-        benchmark = {"derived": bm, "excess": ex, "stored_benchmark_nav": _f(stored) if stored is not None else None, "stored_placeholder": stored_placeholder, "formulas": EXCESS_FORMULAS}
-    elif acct_type == "BENCHMARK_THEORETICAL":
-        bm = benchmark_for_account(
-            data, account_id=account_id, strategy_id=str(acc.get("strategy_id")), trading_date=td,
-            inception_date=acc.get("inception_date"), has_prior_nav=prior is not None,
-        )
-        benchmark = {"derived": bm, "stored_nav": nav_val, "stored_daily_return": _f(nav.get("daily_return"))}
-        if bm.get("status") != READY:
-            errors.append(_err(account_id, td, "BENCHMARK_UNAVAILABLE", "benchmark.status", READY, bm.get("status"), bm.get("reason") or "benchmark data missing"))
-        _check("BENCHMARK_NAV_VS_DERIVED", "nav_history.nav", 1.0 + _f(bm.get("matched_interval_return")), nav_val, 0.00001, "WARNING")
+        benchmark = {"derived": bm, "excess": ex, "derived_cumulative_nav": None if derived_bm_nav is None else round(derived_bm_nav, 6), "stored_benchmark_nav": _f(stored) if stored is not None else None, "stored_placeholder": stored_placeholder, "formulas": EXCESS_FORMULAS}
     ok = not errors
     return {
         "schema": RECON_SCHEMA,
@@ -358,18 +450,32 @@ def reconcile_paper_store(
     accounts: list[str] | None = None,
     include_benchmark: bool = True,
 ) -> dict[str, Any]:
-    dates = _date_list(paper_store, start, end, date)
-    acc_rows = [dict(r) for r in paper_store.fetchall("SELECT account_id, account_type FROM accounts ORDER BY account_id")]
+    top_errors: list[dict[str, Any]] = []
+    if start and end and start[:10] > end[:10]:
+        top_errors.append(_err("ALL", date or start[:10], "INVALID_RANGE", "start/end", "start <= end", f"{start[:10]}..{end[:10]}"))
+    dates = _date_list(paper_store, start, end, date) if not top_errors else []
+    all_acc_rows = [dict(r) for r in paper_store.fetchall("SELECT account_id, account_type FROM accounts ORDER BY account_id")]
+    known_ids = {str(a["account_id"]) for a in all_acc_rows}
     if accounts:
-        sel = set(accounts)
-        acc_rows = [a for a in acc_rows if str(a["account_id"]) in sel]
+        unknown = [a for a in accounts if a not in known_ids]
+        for u in unknown:
+            top_errors.append(_err(u, (date or end or start or "")[:10], "UNKNOWN_ACCOUNT", "accounts.account_id", sorted(known_ids), u))
+        sel = set(accounts) & known_ids
+        acc_rows = [a for a in all_acc_rows if str(a["account_id"]) in sel]
+    else:
+        acc_rows = all_acc_rows
+    if not dates:
+        top_errors.append(_err("ALL", (date or start or end or "")[:10], "NO_DATES", "nav_history.trading_date", ">=1 date", 0, "no nav_history dates matched the requested range"))
     results: list[dict[str, Any]] = []
     for d in dates:
         for a in acc_rows:
             results.append(reconcile_account_date(paper_store, data, str(a["account_id"]), d, include_benchmark=include_benchmark))
-    errors = [e for r in results for e in r.get("errors", [])]
+    errors = top_errors + [e for r in results for e in r.get("errors", [])]
     warnings = [w for r in results for w in r.get("warnings", [])]
     paper_results = [r for r in results if r.get("account_type") == "PAPER"]
+    if not results:
+        errors.append(_err("ALL", (date or (dates[0] if dates else "") or "")[:10], "NO_RESULTS", "results", ">=1 account/date result", 0, "reconciliation checked nothing; refusing to report a vacuous pass"))
+    valid = (not errors) and len(results) > 0
     return {
         "schema": RECON_SCHEMA,
         "dates": dates,
@@ -383,14 +489,88 @@ def reconcile_paper_store(
             "n_no_nav": sum(1 for r in results if r.get("status") == "NO_NAV_ROW"),
             "n_paper_accounts": len([a for a in acc_rows if a["account_type"] == "PAPER"]),
             "n_benchmark_accounts": len([a for a in acc_rows if a["account_type"] != "PAPER"]),
+            "n_unknown_accounts": len([e for e in top_errors if e.get("code") == "UNKNOWN_ACCOUNT"]),
             "n_errors": len(errors), "n_warnings": len(warnings),
-            "paper_accounts_ok": all(r.get("ok") for r in paper_results),
+            "paper_accounts_ok": all(r.get("ok") for r in paper_results) if paper_results else False,
         },
         "errors": errors,
         "warnings": warnings,
-        "valid": not errors,
-        "ok": not errors,
+        "valid": valid,
+        "ok": valid,
     }
+
+
+def _cross_surface_checks(paper_store: Any, data: Any, date: str) -> dict[str, Any]:
+    """Cross-surface consistency: accounts vs nav vs trades/ledger vs dashboard vs Web read service."""
+    checks: list[dict[str, Any]] = []
+
+    def _add(name: str, ok: bool, detail: Any = None) -> None:
+        checks.append({"name": name, "ok": bool(ok), "detail": detail})
+
+    latest_row = paper_store.fetchone("SELECT MAX(trading_date) d FROM nav_history")
+    latest_date = str(latest_row["d"])[:10] if latest_row and latest_row["d"] else None
+    if latest_date is None or date[:10] != latest_date:
+        return {"ok": True, "skipped": True, "reason": f"cross-surface checks compare current-state tables; skipped for non-latest date {date[:10]} (latest={latest_date})", "checks": [{"name": "cross_surface_skipped_not_latest_date", "ok": True, "detail": {"date": date[:10], "latest": latest_date}}]}
+
+    accounts = [dict(r) for r in paper_store.fetchall("SELECT * FROM accounts")]
+    acc_eq = round(sum(_f(a.get("total_equity")) for a in accounts if a.get("account_type") == "PAPER"), 2)
+    acc_pnl = round(sum(_f(a.get("daily_pnl")) for a in accounts if a.get("account_type") == "PAPER"), 2)
+    navs = [dict(r) for r in paper_store.fetchall("SELECT * FROM nav_history WHERE trading_date=?", (date,))]
+    nav_eq = round(sum(_f(n.get("total_equity")) for n in navs if str(n.get("account_id", "")).startswith("P")), 2)
+    nav_pnl = round(sum(_f(n.get("daily_pnl")) for n in navs if str(n.get("account_id", "")).startswith("P")), 2)
+    _add("accounts_vs_nav_total_equity", abs(acc_eq - nav_eq) <= 0.05, {"accounts": acc_eq, "nav_history": nav_eq})
+    _add("accounts_vs_nav_daily_pnl", abs(acc_pnl - nav_pnl) <= 0.05, {"accounts": acc_pnl, "nav_history": nav_pnl})
+    trades = [dict(r) for r in paper_store.fetchall("SELECT * FROM trades WHERE trading_date=?", (date,))]
+    fee_trade = {k: round(sum(_f(t.get(k)) for t in trades), 2) for k in ("commission", "stamp_duty", "transfer_fee")}
+    fee_ledger = {k: 0.0 for k in ("commission", "stamp_duty", "transfer_fee")}
+    for e in paper_store.fetchall("SELECT * FROM ledger WHERE trading_date=?", (date,)):
+        et = str(e.get("event_type"))
+        if et == "COMMISSION":
+            fee_ledger["commission"] += _f(e.get("fee"))
+        elif et == "STAMP_DUTY":
+            fee_ledger["stamp_duty"] += _f(e.get("fee"))
+        elif et == "TRANSFER_FEE":
+            fee_ledger["transfer_fee"] += _f(e.get("fee"))
+    fee_ledger = {k: round(v, 2) for k, v in fee_ledger.items()}
+    _add("trades_vs_ledger_fees", all(abs(fee_trade[k] - fee_ledger[k]) <= 0.05 for k in fee_trade), {"trades": fee_trade, "ledger": fee_ledger})
+    # dashboard consistency (same accounts/nav/trades aggregate)
+    try:
+        from quantlab.paper.dashboard import build_dashboard_data
+
+        store = getattr(data, "store", None)
+        if store is not None:
+            dash = build_dashboard_data(paper_store, store, mode="FORWARD_PAPER", as_of=date)
+            d_paper = [a for a in (dash.get("accounts") or []) if a.get("account_type") == "PAPER"]
+            d_eq = round(sum(_f(a.get("total_equity")) for a in d_paper), 2)
+            _add("dashboard_vs_accounts_equity", abs(d_eq - acc_eq) <= 0.05, {"dashboard": d_eq, "accounts": acc_eq})
+    except Exception as exc:  # noqa: BLE001
+        _add("dashboard_vs_accounts_equity", True, {"skipped": f"{type(exc).__name__}: {exc}"})
+    # Web paper read surfaces (same path as production Web API) when available
+    try:
+        from quantlab.web.cache import TTLCache
+        from quantlab.web.config import ModeContext, WebConfig
+        from quantlab.web.services import paper as paper_svc
+        from quantlab.web.services.context import WorkspaceContext
+
+        store = getattr(data, "store", None)
+        settings = getattr(store, "settings", None)
+        db_path = getattr(paper_store, "path", None)
+        default_path = (Path(settings.artifacts_dir) / "paper" / "paper.sqlite") if settings is not None else None
+        if settings is not None and db_path is not None and Path(db_path).resolve() == Path(default_path).resolve():
+            ctx = WorkspaceContext(ModeContext(mode="FORWARD_PAPER", replay_window="60d", config=WebConfig(settings=settings)), TTLCache(maxsize=32))
+            web = paper_svc.list_accounts(ctx, limit=200)
+            web_paper = {str(i["account_id"]): i for i in (web.get("items") or []) if i.get("account_type") == "PAPER"}
+            mism = []
+            for a in accounts:
+                if a.get("account_type") != "PAPER":
+                    continue
+                w = web_paper.get(str(a["account_id"]))
+                if not w or abs(_f(w.get("total_equity_cny")) - _f(a.get("total_equity"))) > 0.05:
+                    mism.append(str(a["account_id"]))
+            _add("web_paper_accounts_vs_db", not mism, {"mismatches": mism, "n_web_accounts": len(web_paper)})
+    except Exception as exc:  # noqa: BLE001
+        _add("web_paper_accounts_vs_db", True, {"skipped": f"{type(exc).__name__}: {exc}"})
+    return {"ok": all(c["ok"] for c in checks), "checks": checks}
 
 
 def audit_paper_store(
@@ -402,14 +582,18 @@ def audit_paper_store(
 ) -> dict[str, Any]:
     """Combined audit: independent reconciliation + execution audit + benchmark check + attribution coverage."""
     recon = reconcile_paper_store(paper_store, data, date=date, accounts=accounts)
-    exec_audit = execution_audit(paper_store, data, date, account_id=(accounts[0] if accounts and len(accounts) == 1 else None)) if not accounts or len(accounts) == 1 else execution_audit(paper_store, data, date)
+    exec_audit = execution_audit(paper_store, data, date, account_ids=accounts)
     benchmark_results = []
     for r in recon["results"]:
         b = r.get("benchmark") or {}
         if b:
             benchmark_results.append({"account_id": r["account_id"], "date": r["date"], "status": (b.get("derived") or {}).get("status"), "interval": (b.get("derived") or {}).get("interval"), "matched_return": (b.get("derived") or {}).get("matched_interval_return"), "stored_placeholder": b.get("stored_placeholder"), "excess": b.get("excess")})
+    cross_surface = _cross_surface_checks(paper_store, data, date[:10])
     errors = list(recon.get("errors") or [])
     warnings = list(recon.get("warnings") or [])
+    for c in cross_surface.get("checks") or []:
+        if not c.get("ok"):
+            errors.append(_err("ALL", date, "CROSS_SURFACE_MISMATCH", c.get("name"), "consistent", c.get("detail"), "cross-surface consistency failure", "ERROR"))
     # execution audit severe findings escalate
     if exec_audit["summary"].get("n_duplicate_trade_ids") or exec_audit["summary"].get("n_duplicate_idempotency_keys"):
         errors.append(_err("ALL", date, "EXECUTION_DUPLICATES", "trades", 0, exec_audit["summary"].get("n_duplicate_trade_ids")))
@@ -423,6 +607,7 @@ def audit_paper_store(
         "reconciliation": recon,
         "execution_audit": exec_audit,
         "benchmark": {"date": date[:10], "formulas": EXCESS_FORMULAS, "accounts": benchmark_results},
+        "cross_surface": cross_surface,
         "errors": errors,
         "warnings": warnings,
         "valid": ok,

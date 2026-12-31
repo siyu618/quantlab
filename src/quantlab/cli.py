@@ -9413,7 +9413,6 @@ def jobs_status_cmd(
 # ------------------------------------------------------- Phase 8.3.1 paper integrity CLI
 def _paper_ro_store(ctx: typer.Context, paper_db: Path | None = None):
     from quantlab.paper.db import PaperStore
-    from quantlab.paper.protocol import default_paper_store
 
     if paper_db is not None:
         p = Path(paper_db)
@@ -9423,7 +9422,7 @@ def _paper_ro_store(ctx: typer.Context, paper_db: Path | None = None):
     store = _state(ctx).store()
     p = Path(store.settings.artifacts_dir) / "paper" / "paper.sqlite"
     if not p.exists():
-        return default_paper_store(store)
+        raise FileNotFoundError(f"paper DB not found: {p}")
     return PaperStore(p, read_only=True)
 
 
@@ -9586,9 +9585,10 @@ def paper_execution_audit_cmd(
         ps = _paper_ro_store(ctx, paper_db)
         data = _paper_data(ctx)
         d = date or _latest_paper_date(ps) or dt.date.today().isoformat()
-        res = execution_audit(ps, data, d, account_id=account)
+        acc_ids = [a.strip() for a in (account or "").split(",") if a.strip()] or None
+        res = execution_audit(ps, data, d, account_ids=acc_ids)
         if replay:
-            res = {**res, "v1_v2_replay": replay_v1_v2(ps, data, d, account_id=account)}
+            res = {**res, "v1_v2_replay": replay_v1_v2(ps, data, d, account_id=(acc_ids[0] if acc_ids and len(acc_ids) == 1 else None))}
         text = json.dumps(res, ensure_ascii=False, indent=2, default=str) if as_json else _execution_markdown(res)
         if output:
             output.parent.mkdir(parents=True, exist_ok=True)

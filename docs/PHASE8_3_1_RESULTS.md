@@ -88,7 +88,7 @@ All 9 accounts (7 PAPER + 2 benchmark) **PASS**: results 9, fail 0, errors 0, wa
 cash+market_value=equity, previous_equity+daily_pnl=current_equity, cash rebuilt from raw
 trades/ledger, position rebuild from trades/CA, per-trade fee/ledger consistency, NAV/
 returns, duplicate order/trade/fee checks, no future-dated rows, PIT prediction dates,
-attribution sum, benchmark interval/status. P005 exact ledger:
+attribution sum, benchmark interval/status; `paper audit` also checks cross-surface consistency (accounts/nav/dashboard/Web read service/trades vs ledger fees — all 5 pass on 2026-12-30). P005 exact ledger:
 `1,000,000 − 980,878.45 − 294.28 − 9.78 − 0 + 986,764.10 = 1,005,581.59`
 (recorded equal; old report 1,005,581.18 is 0.41 below ledger). Full audit:
 `PHASE8_3_1_ACCOUNTING_AUDIT.md`.
@@ -111,35 +111,44 @@ its historical ORIGINAL narrative is not rewritten as v2.
 ## 8. AI performance before/after & real acceptance
 
 Baseline d5f59f0 (n=1): first tool 2.6 s, first visible 63.9 s, e2e 86.1 s (10 tools/11
-rounds). New real Claude Code 8-question acceptance (n=8, all READY, failure 0/8; 51 tool
-calls, 31 rounds, 17 parallel batches; external model): first runtime/progress event p50
-**166 ms** / p95 222 ms; first tool p50 3.51 s / p95 11.00 s; first visible text p50
-**12.26 s** / p95 56.47 s; end-to-end p50 **27.35 s** / p95 62.94 s (min 11.56 s, max
-62.94 s); external model runtime is the bottleneck (~225 s recorded across 8 vs ~251 s
-total; tool wall lower than per-tool sum due to parallel batches). Local: Quick Query p50
+rounds). Final real Claude Code 8-question acceptance after review fixes (n=8, all READY,
+failure 0/8, unknown account ids 0; 38 tool calls, 25 rounds, 12 parallel batches;
+external model): first runtime/progress event p50 **124 ms** / p95 270 ms; first tool p50
+3.78 s / p95 4.78 s; first visible text p50 **3.20 s** / p95 43.42 s; end-to-end p50
+**19.85 s** / p95 53.42 s (min 12.45 s, max 53.42 s); external model runtime is the
+bottleneck (176.2 s recorded across 8; tool execution wall 25.8 s). Local: Quick Query p50
 0.47–1.96 ms; tool cache warm `get_account_summary` 4.0 ms vs cold 2.31 s; overview warm
 HTTP 1.8 ms vs cold ~6.4 s (first raw-bar derivation, cached). Goals: UI feedback <500 ms
-and first progress <2 s achieved; simple query <10 s mixed (11.7–27.7 s real due model);
-complex first useful <15 s mixed (median 12.3 s, p95 56.5 s); complete <45 s mixed (median
-27.3 s, 6/8 ≤45 s, p95 62.9 s). Full breakdown/limits: `PHASE8_3_1_PERFORMANCE.md`.
+and first progress <2 s achieved; simple query <10 s mixed (12.7–21.0 s real due model);
+complex first useful <15 s mixed (median 3.2 s, p95 43.4 s, 7/8 ≤15 s); complete <45 s
+mixed (median 19.9 s, 7/8 ≤45 s, p95 53.4 s). Full breakdown/limits:
+`PHASE8_3_1_PERFORMANCE.md`; earlier-run table archived in git history.
 
 **8 questions real AI answers** (`docs/acceptance/phase8_3_1_ai_acceptance.{md,json}`,
 sanitized real tool calls + answers):
 1. loss −38,234.21 explained (first-day open build + market move; exact reconciliation);
 2. only P003/P005 beat CSI500 on matched open→close (+0.4216%); standard close→close
-   −0.0732% disclosed;
+   −0.0732% disclosed; total execution cost 5,549.33 (explicit 2,120.97 + slippage
+   3,428.36) reported separately;
 3. excluding all execution costs = **−32,684.88 (−0.4669%)**; explicit-fees-only
    **−36,113.24 (−0.5159%)**; actual −38,234.21 (−0.5462%);
 4. top loss contributors via attribution (aggregate tool; e.g., 600370 −3,660.71 from P007,
    603398 −2,836.52 from P006, 301295 −2,835.17 from P002; full list in acceptance doc);
-5. 23 above high = 5 bps adverse slippage vs open=high; V2 execution price inside range;
+5. 23 above high = 5 bps adverse slippage vs raw open (`fill_vs_open_bps` ≈ +5.01 bps;
+   `orders.reference_price` explicitly distinguished as pre-open reference, not slippage);
+   V2 execution price inside range;
 6. no accounting anomalies (independent PASS; 9 preserved-placeholder warnings);
 7. ~85.5% price move vs ~14.5% execution costs (5.5% explicit + 9.0% slippage);
 8. **correctly concludes insufficient evidence** (0 valid realised forward returns, 1
    independent day, forward pending; historical `volatility_20` exploratory only; no
    single-day efficacy claim).
-One malformed tool name (`quantlab_tool_requests` plural) in Q8 was safely rejected as
-UNKNOWN_TOOL and the model recovered; external-model formatting quirk, no security issue.
+Acceptance validation checks every cited account-id token against `paper.sqlite`
+(`validation.unknown_account_ids_in_answers = []` in the final run); the earlier phantom
+`paper_cn_alpha_500_001` came from a model-injected fake `TOOL_RESULT` in a resumed CLI
+session and is now prevented by resetting to a clean runtime session. One malformed tool
+name (`quantlab_tool_requests` plural) in the earlier run was rejected as UNKNOWN_TOOL and
+recovered; no security issue. Q2 still discloses one truncated detail row (P007) while
+reporting all verified aggregates; compaction now preserves valid JSON.
 
 ## 9. Real vs synthetic test data
 
@@ -166,8 +175,8 @@ UNKNOWN_TOOL and the model recovered; external-model formatting quirk, no securi
 
 ## 11. Test results (current)
 
-- Backend `uv run pytest -q`: **606 passed, 2 skipped** (608 collected; baseline 597
-  collected + 11 new Phase 8.3.1 tests; skips are live network tests).
+- Backend `uv run pytest -q`: **609 passed, 2 skipped** (611 collected; baseline 597
+  collected + 14 new Phase 8.3.1 tests; skips are live network tests).
 - `uv run ruff check .`: **clean**.
 - Frontend `npm run typecheck`: pass; `npm run lint`: **0 errors / 86 warnings**;
   `npm test`: **50 passed** (11 files); `npm run build`: pass.
@@ -175,8 +184,10 @@ UNKNOWN_TOOL and the model recovered; external-model formatting quirk, no securi
 - Browser visual QA (`web/e2e/capture_phase831.mjs`): **17 unique screenshots, 0 errors,
   0 overflow, 46/46 assertions**, widths 390/1280/1440/1920, zh/en, light/dark, DEMO and
   FORWARD_PAPER.
-- Real-data acceptance: benchmark READY, reconcile 9/9 PASS, replay V1/V2 economics
-  identical, 210-trade audit PASS, P005 exact, 8 real AI questions all READY.
+- Real-data acceptance: benchmark READY, reconcile 9/9 PASS (0 errors, 9 preserved
+  placeholder warnings, cross-surface all pass), replay V1/V2 economics identical,
+  210-trade audit PASS, P005 exact, 8 real AI questions all READY with 0 unknown account
+  ids in the regenerated acceptance run. Production DB hashes unchanged.
 - Real V1/V2 replay verification: V1 replay equals ORIGINAL production totals exactly;
   V2 differences only execution_notional (−3,428.36) and execution-price-above-high
   (0 vs 23); cash/equity/NAV/PnL/fees/slippage differences all 0.00.
@@ -191,8 +202,9 @@ re-verified.
 ## 13. Remaining issues / limitations
 
 - **AI latency**: external model remains the bottleneck; p95 targets for first visible
-  answer (<15 s) and complete complex analysis (<45 s) are not met (p95 56.5 s / 62.9 s);
+  answer (<15 s) and complete complex analysis (<45 s) are not met (p95 43.4 s / 53.4 s);
   Q3/Q6/Q8 real simple prompts exceeded 10 s due model latency; sample n=8/one backend.
+  Q2/P007 compare detail still truncates one row while aggregates are complete.
 - **Benchmark semantics**: B001 is a gross price-return theoretical equal-weight proxy
   (no dividend reinvestment/costs; 8 missing bars excluded); B002 is local index level;
   first-day matched interval is open→close while standard daily is close→close — both

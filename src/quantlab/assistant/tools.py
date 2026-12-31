@@ -455,6 +455,7 @@ class ToolRegistry:
             "buy_notional_cny": 0.0, "sell_notional_cny": 0.0, "total_notional_cny": 0.0,
             "commission_cny": 0.0, "transfer_fee_cny": 0.0, "stamp_duty_cny": 0.0,
             "slippage_cost_cny": 0.0, "impact_cost_cny": 0.0, "total_cost_cny": 0.0,
+            "total_execution_cost_cny": 0.0,
             "by_account": {},
         }
         for t in rows:
@@ -481,8 +482,9 @@ class ToolRegistry:
             out["slippage_cost_cny"] += slip
             out["impact_cost_cny"] += impact
             out["total_cost_cny"] += total
+            out["total_execution_cost_cny"] += total + slip + impact
             aid = str(t.get("account_id"))
-            b = out["by_account"].setdefault(aid, {"n_trades": 0, "notional_cny": 0.0, "commission_cny": 0.0, "transfer_fee_cny": 0.0, "stamp_duty_cny": 0.0, "slippage_cost_cny": 0.0, "total_cost_cny": 0.0})
+            b = out["by_account"].setdefault(aid, {"n_trades": 0, "notional_cny": 0.0, "commission_cny": 0.0, "transfer_fee_cny": 0.0, "stamp_duty_cny": 0.0, "slippage_cost_cny": 0.0, "total_cost_cny": 0.0, "total_execution_cost_cny": 0.0})
             b["n_trades"] += 1
             b["notional_cny"] += notional
             b["commission_cny"] += comm
@@ -490,10 +492,11 @@ class ToolRegistry:
             b["stamp_duty_cny"] += stamp
             b["slippage_cost_cny"] += slip
             b["total_cost_cny"] += total
-        for key in ("buy_notional_cny", "sell_notional_cny", "total_notional_cny", "commission_cny", "transfer_fee_cny", "stamp_duty_cny", "slippage_cost_cny", "impact_cost_cny", "total_cost_cny"):
+            b["total_execution_cost_cny"] += total + slip + impact
+        for key in ("buy_notional_cny", "sell_notional_cny", "total_notional_cny", "commission_cny", "transfer_fee_cny", "stamp_duty_cny", "slippage_cost_cny", "impact_cost_cny", "total_cost_cny", "total_execution_cost_cny"):
             out[key] = round(out[key], 2)
         for b in out["by_account"].values():
-            for k in ("notional_cny", "commission_cny", "transfer_fee_cny", "stamp_duty_cny", "slippage_cost_cny", "total_cost_cny"):
+            for k in ("notional_cny", "commission_cny", "transfer_fee_cny", "stamp_duty_cny", "slippage_cost_cny", "total_cost_cny", "total_execution_cost_cny"):
                 b[k] = round(b[k], 2)
         return out
 
@@ -571,11 +574,12 @@ class ToolRegistry:
                 if stamp > 0:
                     stamp_on_buy += 1
         # fill vs reference / day high-low (raw bars read-only if available)
-        slippage_bps: list[float] = []
+        slippage_vs_open_bps: list[float] = []
+        fill_vs_order_reference_bps: list[float] = []
         above_high: list[dict[str, Any]] = []
         below_low: list[dict[str, Any]] = []
         bars_checked = 0
-        bar_map: dict[str, tuple[float | None, float | None]] = {}
+        bar_map: dict[str, tuple[float | None, float | None, float | None]] = {}
         if pl is not None:
             bars_dir = wctx.mode_ctx.standardized_dir / "stock_bars"
             d = dt.date.fromisoformat(date[:10])
@@ -586,20 +590,23 @@ class ToolRegistry:
                 if not p.exists():
                     continue
                 try:
-                    df = pl.read_parquet(p, columns=["date", "high", "low"]).filter(pl.col("date") == d)
+                    df = pl.read_parquet(p, columns=["date", "open", "high", "low"]).filter(pl.col("date") == d)
                     if df.height:
                         row = df.row(0, named=True)
-                        bar_map[sym] = (_num(row.get("high")), _num(row.get("low")))
+                        bar_map[sym] = (_num(row.get("open")), _num(row.get("high")), _num(row.get("low")))
                 except Exception:  # noqa: BLE001
                     continue
         for o in order_rows:
             ref = _num(o.get("reference_price"))
             fill = _num(o.get("average_fill_price"))
-            if ref and fill and ref > 0:
-                slippage_bps.append((fill / ref - 1.0) * 10000.0)
             sym = str(o.get("symbol"))
+            if ref and fill and ref > 0:
+                # orders.reference_price is the pre-open/prior reference, NOT the raw open: keep separately
+                fill_vs_order_reference_bps.append((fill / ref - 1.0) * 10000.0)
             if sym in bar_map and fill is not None:
-                hi, lo = bar_map[sym]
+                op, hi, lo = bar_map[sym]
+                if op and op > 0:
+                    slippage_vs_open_bps.append((fill / op - 1.0) * 10000.0)
                 bars_checked += 1
                 if hi is not None and fill > hi + 1e-9:
                     above_high.append({"order_id": o.get("order_id"), "symbol": sym, "fill": fill, "high": hi, "bps_above_high": round((fill / hi - 1.0) * 10000.0, 2)})
@@ -621,11 +628,12 @@ class ToolRegistry:
                 "lot_violations": len(lot_violations), "lot_violations_sample": lot_violations[:5],
                 "fee_mismatch_count": fee_mismatch, "stamp_duty_on_buy_count": stamp_on_buy,
                 "negative_cash_accounts": neg_cash, "min_available_cash_cny": round(min_cash, 2) if min_cash is not None else None,
-                "fill_vs_reference_bps": {"min": round(min(slippage_bps), 2) if slippage_bps else None, "max": round(max(slippage_bps), 2) if slippage_bps else None, "mean": round(sum(slippage_bps) / len(slippage_bps), 2) if slippage_bps else None},
+                "fill_vs_open_bps": {"min": round(min(slippage_vs_open_bps), 2) if slippage_vs_open_bps else None, "max": round(max(slippage_vs_open_bps), 2) if slippage_vs_open_bps else None, "mean": round(sum(slippage_vs_open_bps) / len(slippage_vs_open_bps), 2) if slippage_vs_open_bps else None, "basis": "average_fill_price vs raw stock_bars.open (theoretical open + adverse slippage)"},
+                "fill_vs_order_reference_bps": {"min": round(min(fill_vs_order_reference_bps), 2) if fill_vs_order_reference_bps else None, "max": round(max(fill_vs_order_reference_bps), 2) if fill_vs_order_reference_bps else None, "mean": round(sum(fill_vs_order_reference_bps) / len(fill_vs_order_reference_bps), 2) if fill_vs_order_reference_bps else None, "basis": "average_fill_price vs orders.reference_price (pre-open/prior reference, NOT raw open; includes overnight gap — not execution slippage)"},
                 "bars_checked": bars_checked, "fills_above_day_high": len(above_high), "fills_above_high_sample": above_high[:5], "fills_below_day_low": len(below_low), "fills_below_low_sample": below_low[:5],
             },
             "caveats": [
-                "All fills are THEORETICAL_OPEN simulation at the reference open plus adverse slippage; 100% filled does NOT imply real-market fillability.",
+                "All fills are THEORETICAL_OPEN simulation at the raw open plus adverse slippage (fill_vs_open_bps ≈ +5 bps for BUY); orders.reference_price is an older pre-open reference and must not be used as slippage. 100% filled does NOT imply real-market fillability.",
                 "V2 separates execution_price (= raw open) from effective_price (incl. slippage); high/low are used only for post-trade audit and never clip fills.",
                 "No auction volume / queue / participation / calibrated impact was modeled; historical limit prices and opening auction volume are data gaps.",
                 "Limit-status dataset does not cover 2026-12-30; suspension/ST tri-state limits apply (ST SH/BJ unknown).",

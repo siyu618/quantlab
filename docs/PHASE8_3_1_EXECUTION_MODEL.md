@@ -30,7 +30,7 @@ V1 and V2 have **identical quantities and economics** when quantities/config are
 
 - Orders **210**, trades **210** (buy 210, sell 0); audit status **PASS**; invariant issue rows **0**.
 - Fills above day high: effective price **23**, execution price **23** (legacy V1 has execution_price=effective; V2 replay has 0); below low **0**; open=high **22**.
-- Cost totals: commission **2,052.62**, transfer fee **68.35**, stamp duty **0.00**, slippage **3,428.36**, impact **0.00**; legacy total_cost **2,120.97**; total_execution_cost **5,549.33**; effective notional **6,841,860.56**; execution notional (V2 raw-open basis) **6,841,860.56**.
+- Cost totals: commission **2,052.62**, transfer fee **68.35**, stamp duty **0.00**, slippage **3,428.36**, impact **0.00**; legacy total_cost **2,120.97**; total_execution_cost **5,549.33**; effective notional **6,841,860.56** (V1 stored/effective basis); V2 raw-open execution notional **6,838,432.20** (isolated replay, difference = slippage 3,428.36).
 - Checks: notional = effective_price × qty, execution_notional = execution_price × qty, per-trade fee identity, buy stamp duty = 0, commission ≥ CNY 5, no duplicate trade IDs/idempotency keys, direction adverse (buy effective ≥ reference, sell effective ≤ reference).
 
 ### Why 23 fills exceeded the day high

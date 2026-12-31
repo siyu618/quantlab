@@ -119,6 +119,7 @@ const zh = {
     availability: '归因完整度', benchmarkRelative: '基准相对表现', derivedReadOnly: '只读派生 v2（未改写原库）',
     stampDutyCol: '印花税', transferFeeCol: '过户费', commissionCol: '佣金', overnightMarket: '隔夜损益', intradayMarket: '日内市场价格变动',
     tradeCount: '成交笔数', abnormalFillNote: '理论开盘价 + 5bps 滑点：高/低仅用于事后审计，绝不截断成交价。',
+    v1LegacyNote: 'V1 历史成交未单独存储理论成交价：成交价含滑点（等于经济成交价），参考开盘价与理论成交价显示为 —；V2 起才分开存储。',
     expand: '展开', collapse: '收起', modelUnavailable: '不可可靠模拟', benchmarkWarnNote: '基准为派生 v2；原库占位行保留并标注警告。',
     selectTradeHint: '点击任意成交行查看 V1/V2 执行字段与费用拆分', tradeDetail: '成交执行明细',
     ledger: '资金流水', eventType: '事件类型', amount: '金额', cashBefore: '变动前现金', cashAfter: '变动后现金',

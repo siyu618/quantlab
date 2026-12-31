@@ -563,23 +563,30 @@ def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = N
     ind_tot: dict[str, float] = {}
     for r in per_symbol:
         ind_tot[r["industry"]] = round(ind_tot.get(r["industry"], 0.0) + (r["total_contribution"] or 0.0), 2)
+    demo_pnl = round(float(last["actual_daily_pnl"]), 2)
+    demo_commission = -12.5
+    demo_overnight = round(demo_pnl * 0.4, 2)
+    demo_intraday = round(demo_pnl - demo_commission - demo_overnight, 2)
+    demo_residual = round(demo_pnl - (demo_overnight + demo_intraday + demo_commission), 2)
+    demo_bm_ret = 0.0012
+    demo_abs_ret = round(demo_pnl / 1_000_000, 8)
     latest = {
         "account_id": aid, "trading_date": last["trading_date"], "status": "DEMO_SYNTHETIC", "schema": "demo.attribution.v1",
-        "actual_daily_pnl_cny": last["actual_daily_pnl"], "residual_cny": last["residual"],
+        "actual_daily_pnl_cny": demo_pnl, "residual_cny": demo_residual,
         "components": {
-            "stock_selection_cny": last["security_selection"], "market_return_cny": last["market_return_contribution"], "fees_cny": last["transaction_cost"], "slippage_cny": 0.0, "corporate_action_cny": 0.0, "delisting_cny": 0.0, "residual_cny": last["residual"],
-            "overnight_pnl_cny": round((last["actual_daily_pnl"]) * 0.6, 2), "intraday_market_pnl_cny": round(last["actual_daily_pnl"] * 0.4, 2),
-            "commission_cny": last["transaction_cost"], "stamp_duty_cny": 0.0, "transfer_fee_cny": 0.0, "market_impact_cny": 0.0,
+            "stock_selection_cny": last["security_selection"], "market_return_cny": last["market_return_contribution"], "fees_cny": demo_commission, "slippage_cny": 0.0, "corporate_action_cny": 0.0, "delisting_cny": 0.0, "residual_cny": demo_residual,
+            "overnight_pnl_cny": demo_overnight, "intraday_market_pnl_cny": demo_intraday,
+            "commission_cny": demo_commission, "stamp_duty_cny": 0.0, "transfer_fee_cny": 0.0, "market_impact_cny": 0.0,
         },
-        "benchmark_relative_view": {"benchmark_status": "SYNTHETIC_DEMO", "benchmark_interval": "synthetic_demo", "benchmark_return": 0.0012, "absolute_return": round(last["actual_daily_pnl"] / 1_000_000, 8), "arithmetic_excess_return": None, "geometric_relative_return": None, "not_added_to_daily_pnl": True, "note": "DEMO synthetic"},
+        "benchmark_relative_view": {"benchmark_status": "SYNTHETIC_DEMO", "benchmark_interval": "synthetic_demo", "benchmark_return": demo_bm_ret, "absolute_return": demo_abs_ret, "arithmetic_excess_return": round(demo_abs_ret - demo_bm_ret, 8), "geometric_relative_return": round((1 + demo_abs_ret) / (1 + demo_bm_ret) - 1, 8), "not_added_to_daily_pnl": True, "note": "DEMO synthetic"},
         "availability": {"status": "DEMO_SYNTHETIC", "note": "DEMO synthetic attribution"},
         "derived_read_only": True, "origin": "DEMO_SYNTHETIC", "first_day_open_build": False,
-        "non_additive": {"cash_drag_cny": -8.2, "overnight_pnl_cny": round((last["actual_daily_pnl"]) * 0.6, 2), "intraday_pnl_cny": round(last["actual_daily_pnl"] * 0.4, 2), "benchmark_return": 0.0012, "gross_exposure_prev": 0.94, "cash_weight_prev": 0.06, "unfilled_order_opportunity_pnl_cny": 0.0, "stale_or_suspended_position_pnl_cny": 0.0},
+        "non_additive": {"cash_drag_cny": -8.2, "overnight_pnl_cny": demo_overnight, "intraday_pnl_cny": demo_intraday, "benchmark_return": demo_bm_ret, "gross_exposure_prev": 0.94, "cash_weight_prev": 0.06, "unfilled_order_opportunity_pnl_cny": 0.0, "stale_or_suspended_position_pnl_cny": 0.0},
         "per_symbol": per_symbol,
         "industry_contribution": [{"industry": k, "contribution_cny": v, "basis": "DEMO synthetic"} for k, v in sorted(ind_tot.items(), key=lambda kv: -kv[1])],
         "top_contributors": sorted([{"symbol": r["symbol"], "name": r["name"], "industry": r["industry"], "contribution_cny": r["total_contribution"]} for r in per_symbol], key=lambda x: -(x["contribution_cny"] or 0))[:2],
         "top_detractors": sorted([{"symbol": r["symbol"], "name": r["name"], "industry": r["industry"], "contribution_cny": r["total_contribution"]} for r in per_symbol], key=lambda x: (x["contribution_cny"] or 0))[:2],
-        "reconciliation": {"matches_actual_daily_pnl": False, "note": "DEMO synthetic values"}, "unfilled_orders": [], "anomalies": [], "note": "DEMO SYNTHETIC attribution — not real PnL decomposition",
+        "reconciliation": {"matches_actual_daily_pnl": abs(demo_overnight + demo_intraday + demo_commission + demo_residual - demo_pnl) <= 0.01, "note": "DEMO synthetic additive components"}, "unfilled_orders": [], "anomalies": [], "note": "DEMO SYNTHETIC attribution — not real PnL decomposition",
     }
     page_items, page = paginate(history, limit, offset)
     return _env(ctx, {

@@ -195,67 +195,67 @@
       "name": "01-overview-1440.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "e1f24711de3eba344ebb58de513d1c8844960b9eeb606461e522914ab154e769"
+      "sha256": "fa55e78356f9b043d4a53f7999c9e0b225a5e383c67178e05bbc387c470f1332"
     },
     {
       "name": "02-paper-accounts-1440.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "e9656d4865e21b725429e78b507a851ff6588666acaf603b0d94f8b08ebecd58"
+      "sha256": "94db79f57d606292bcaa44724604aefa97173b39cecaf82c7a731d93152a3198"
     },
     {
       "name": "03-trades-audit-detail-1440.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "de370ce0d54e46fa45cc3a6d4bc88a6a582bdf5807c1f06fcd144db872239db1"
+      "sha256": "58f69bd66f37ef75fd62625b2e8fdfa0d11ec8672a9807dc539cf931271d2e2e"
     },
     {
       "name": "04-attribution-granular-1440.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "a8db7b09945075454848a2dae591837e3831cdf2c75be7fea601643771833e2e"
+      "sha256": "e545e74f293416a40e2720206016edb790f7b7ebeac4b2b67e78079dc4840447"
     },
     {
       "name": "05-account-recon-1440.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "40eee0df71724ac7564dbf7721d5370953fc33182a115df5a89ae8d87dc494f9"
+      "sha256": "84c3663716bd0de7bc463360025c4439f7f10704d1fbdaf3d1ccfbcf03148676"
     },
     {
       "name": "06-assistant-streaming-1440.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "4b64ee00861f261fd386dd3dbbfaa876935df8166d2529d5a3e88cebe352e744"
+      "sha256": "ce8d260162adfde963e11bea168af89b82ed2d0ed3de099eefa78b0d4667459d"
     },
     {
       "name": "07-assistant-answer-1440.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "2db80f605144f24c5f98927f61d1a81cd8254d7a8cffb9fa320dc19bf1799d51"
+      "sha256": "79fd3a82b67c03b10253f3efc2ddf37dc4c010c144be8e8e72b86bcca724c280"
     },
     {
       "name": "08-overview-dark-1440.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "f622020dc02b7029d258630a728fcd21e532430b8edc9c17d95a1de03015f205"
+      "sha256": "c20923553d4d763201041dbcdbde689cfe7eb30fb51bb0f85e27dc3c1ef3603d"
     },
     {
       "name": "09-overview-en-1440.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "370c32b6e2ab32497fe15fd09cefa1e847177aa8b47527abc1b5abe1e7bd8f5b"
+      "sha256": "c9beb909dc6a11b1452221b422dd801ae90d832d707b3f52b09967665b4d77ef"
     },
     {
       "name": "10-overview-1920.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "aa400c4cf9efcf12623828c624fd0806daa2b54844c518947d23ff68c7d4b4f8"
+      "sha256": "5e81cce6912f98000ae146423be4b39d890a2898722d351edb44389824103a2d"
     },
     {
       "name": "11-overview-1280.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "1641e4de5eb5fc6cc5ab30ce0468801bd39f4b6c5345cb07a72fd2ca11d25410"
+      "sha256": "f31fdda215ca66589cb3461d2f9a639aaa85925f923f798bb8361a04217ca8c2"
     },
     {
       "name": "12-overview-390.png",
@@ -267,13 +267,13 @@
       "name": "13-trades-390.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "e10a46bdf408f354c8628a48d0031c3152dc1822dd0bde7fc98f92098cd4819d"
+      "sha256": "2dfec6dabb90a4d04fd7c459d8427df9f58a84f9f85ddcea97ed69fab1d357f5"
     },
     {
       "name": "14-attribution-390.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "3f047033cb7b44f4ae506c54ecc0af75b3766093097a5c458b8eda744d37c095"
+      "sha256": "bcd54a34e151e249be4d9d8fae98ac1d891186eb53e0f25d4d0dcaa41de1d5ec"
     },
     {
       "name": "15-overview-forward-paper-1440.png",
@@ -291,14 +291,14 @@
       "name": "17-attribution-p005-forward-panel.png",
       "overflow": 0,
       "errors": [],
-      "sha256": "812527fe700fcdfdac2581221a207e634c4b3f2be17373b8844ab88d29317666"
+      "sha256": "4767995ebc9cbb1283e71b7b11192723100db24709a780abeb854f0ff03feb05"
     },
     {
       "name": "forward-paper-http-load",
       "overflow": 0,
       "errors": [],
       "sha256": "",
-      "load_ms": 5959
+      "load_ms": 6474
     }
   ]
 }

@@ -30,7 +30,7 @@ FORWARD_PAPER distinct labels/status; KPI/benchmark value truncation checked.
 ### 3. Paper Trading › Trades — execution audit strip, V2 fields, expandable trade detail
 ![03 trades audit detail 1440](screenshots/phase8_3_1/03-trades-audit-detail-1440.png)
 
-### 4. Attribution — mutually exclusive v2 components, cost breakdown, benchmark-relative view
+### 4. Attribution — DEMO synthetic additive v2 components, cost breakdown, benchmark-relative view (synthetic values; real evidence is screenshot 17)
 ![04 attribution granular 1440](screenshots/phase8_3_1/04-attribution-granular-1440.png)
 
 ### 5. Account Detail › Reconciliation — independent reconciliation section

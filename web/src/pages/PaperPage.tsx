@@ -68,6 +68,16 @@ function AccountsTab({ filters, update }: { filters: Record<string, string>; upd
   const totalEquity = tradable.reduce((s: number, a: any) => s + (a.total_equity_cny || 0), 0);
   const initial = tradable.reduce((s: number, a: any) => s + (a.initial_capital_cny || 0), 0);
   const hasHistory = tradable.some((a: any) => a.cumulative_return !== null && a.cumulative_return !== undefined);
+  const paperAcctStatuses = items.filter((a: any) => a.account_type === 'PAPER').map((a: any) => a.accounting_reconciliation?.status).filter(Boolean);
+  const acctBadge: { label: string; variant: 'ok' | 'warn' | 'danger' | 'neutral' } = paperAcctStatuses.length === 0
+    ? { label: DASH, variant: 'neutral' }
+    : paperAcctStatuses.includes('SYNTHETIC_DEMO')
+      ? { label: paperAcctStatuses[0], variant: 'warn' }
+      : paperAcctStatuses.every((x: string) => x === 'PASS')
+        ? { label: 'PASS', variant: 'ok' }
+        : paperAcctStatuses.includes('FAIL')
+          ? { label: 'FAIL', variant: 'danger' }
+          : { label: paperAcctStatuses[0], variant: 'neutral' };
 
   const columns = useMemo<DataColumn<any>[]>(() => [
     { key: 'account_id', header: t('overview.accountId'), width: 80, cell: (r) => <span className="mono link" title={r.name || r.account_id}>{r.account_id}</span>, accessor: (r) => r.account_id },
@@ -105,7 +115,7 @@ function AccountsTab({ filters, update }: { filters: Record<string, string>; upd
           <span className="text-muted">{t('overview.benchmarkReturn')}: <span className="mono text-ink">{fmtPct(bmQ.data.aggregate?.benchmark_return)}</span></span>
           <span className="text-muted">{t('overview.arithmeticExcess')}: <span className="mono text-ink">{fmtPct(bmQ.data.aggregate?.arithmetic_excess_return)}</span></span>
           <span className="text-muted">{t('overview.geometricRelative')}: <span className="mono text-ink">{fmtPct(bmQ.data.aggregate?.geometric_relative_return)}</span></span>
-          <span className="text-muted">{t('paper.accountingStatus')}: <Badge variant={items.every((a: any) => a.accounting_reconciliation?.ok !== false) ? 'ok' : 'danger'}>{items.filter((a: any) => a.account_type === 'PAPER').map((a: any) => a.accounting_reconciliation?.status).filter(Boolean).slice(0,1)[0] || DASH}</Badge></span>
+          <span className="text-muted">{t('paper.accountingStatus')}: <Badge variant={acctBadge.variant}>{acctBadge.label}</Badge></span>
         </section>
       )}
       {!hasHistory && <InfoNote tone="muted">{t('paper.pendingStartHint')}</InfoNote>}

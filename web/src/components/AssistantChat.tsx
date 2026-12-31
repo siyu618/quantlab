@@ -444,8 +444,8 @@ export function ChatCore({ variant, onClose, onCollapse, onToggleFullscreen, ful
 
       {/* compact provenance / data quality strip */}
       <div className="px-3 py-1 border-b border-border bg-surface text-[10px] text-muted flex flex-wrap items-center gap-x-2.5 gap-y-0.5 shrink-0" data-testid="assistant-data-provenance">
-        <span>{t('assistant.dataSource')}: <span className="text-ink">{a.context?.context_type ? contextDisplayName(a.context, lang) : (a.currentSession?.mode || mode)}</span></span>
-        <span>{t('assistant.dataCutoff')}: <span className="mono text-ink">{a.context?.as_of || a.currentSession?.data_version || a.auth?.data_version || '—'}</span></span>
+        <span>{t('assistant.dataSource')}: <span className="text-ink">{a.context?.data_source || a.currentSession?.mode || mode}</span></span>
+        <span>{t('assistant.dataCutoff')}: <span className="mono text-ink">{a.context?.as_of || '—'}</span></span>
         {a.context?.data_version && <span>data_version: <span className="mono text-ink">{a.context.data_version}</span></span>}
         {a.currentSession?.mode === 'DEMO' && <Badge variant="warn" className="!py-0 !text-[9.5px]">{t('assistant.syntheticDemo')}</Badge>}
         {((a.context?.warnings && a.context.warnings.length > 0) || a.modeMismatch) && (

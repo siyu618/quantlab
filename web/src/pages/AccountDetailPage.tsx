@@ -136,13 +136,13 @@ export default function AccountDetailPage() {
         </section>
         {(acc.benchmark_view || acc.accounting_reconciliation) && (
           <section className="panel px-3.5 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px]" data-testid="account-benchmark-strip">
-            <span className="font-medium">{t('overview.benchmarkStripTitle')} <Badge variant={acc.benchmark_status === 'READY' ? 'ok' : 'neutral'}>{acc.benchmark_status || DASH}</Badge></span>
+            <span className="font-medium">{t('overview.benchmarkStripTitle')} <Badge variant={acc.benchmark_status === 'READY' ? 'ok' : acc.benchmark_status === 'SYNTHETIC_DEMO' ? 'warn' : 'neutral'}>{acc.benchmark_status || DASH}</Badge></span>
             <span className="text-muted">{t('overview.benchmarkInterval')}: <span className="mono text-ink">{acc.benchmark_interval || DASH}</span></span>
             <span className="text-muted">{t('overview.absoluteReturn')}: <span className="mono text-ink">{fmtPct(acc.benchmark_view?.absolute_return ?? acc.daily_return)}</span></span>
             <span className="text-muted">{t('overview.benchmarkReturn')}: <span className="mono text-ink">{fmtPct(acc.benchmark_return)}</span></span>
             <span className="text-muted">{t('overview.arithmeticExcess')}: <span className={`mono ${toneClass(acc.excess_return_arithmetic)}`}>{fmtPct(acc.excess_return_arithmetic)}</span></span>
             <span className="text-muted">{t('overview.geometricRelative')}: <span className="mono text-ink">{fmtPct(acc.excess_return_geometric)}</span></span>
-            <span className="text-muted">{t('overview.accountingStatus')}: <Badge variant={acc.accounting_reconciliation?.ok ? 'ok' : acc.accounting_reconciliation ? 'danger' : 'neutral'}>{acc.accounting_reconciliation?.status || DASH}</Badge>
+            <span className="text-muted">{t('overview.accountingStatus')}: <Badge variant={acc.accounting_reconciliation?.status === 'PASS' ? 'ok' : acc.accounting_reconciliation?.status === 'FAIL' ? 'danger' : 'neutral'}>{acc.accounting_reconciliation?.status || DASH}</Badge>
               {(acc.accounting_reconciliation?.n_errors ?? 0) > 0 && <span className="ml-1 text-danger">{acc.accounting_reconciliation.n_errors} {t('paper.reconErrors')}</span>}
               {(acc.accounting_reconciliation?.n_warnings ?? 0) > 0 && <span className="ml-1 text-muted">({acc.accounting_reconciliation.n_warnings} {t('paper.reconWarnings')})</span>}
             </span>

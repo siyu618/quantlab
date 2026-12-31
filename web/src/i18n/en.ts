@@ -120,6 +120,7 @@ const en = {
     availability: 'Attribution completeness', benchmarkRelative: 'Benchmark-relative view', derivedReadOnly: 'Read-only derived v2 (original DB unchanged)',
     stampDutyCol: 'Stamp duty', transferFeeCol: 'Transfer fee', commissionCol: 'Commission', overnightMarket: 'Overnight PnL', intradayMarket: 'Intraday market move',
     tradeCount: 'Trades', abnormalFillNote: 'Theoretical open + 5bps slippage: high/low are audit-only and never clip fills.',
+    v1LegacyNote: 'Legacy V1 trades did not store a separate theoretical execution price: the fill price embeds slippage (= effective price), so reference/execution price show —; V2 stores them separately.',
     expand: 'Expand', collapse: 'Collapse', modelUnavailable: 'Not reliably simulatable', benchmarkWarnNote: 'Benchmark is derived v2; original stored placeholder rows are preserved and flagged.',
     selectTradeHint: 'Click a trade row to expand V1/V2 execution fields and cost breakdown', tradeDetail: 'Trade execution details',
     ledger: 'Ledger', eventType: 'Event type', amount: 'Amount', cashBefore: 'Cash before', cashAfter: 'Cash after',

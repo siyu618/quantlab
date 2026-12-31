@@ -189,7 +189,10 @@ def compute_attribution(
         prev_mv = 0.0
         gross_w = 0.0
         cash_w = 1.0
-        deployed = sum(fnum((today_pos.get(s) or {}).get("market_value")) for s in today_pos)
+        # capital deployed at the open (raw effective notional excluding explicit fees); fallback to end market value
+        deployed = sum(fnum(t.get("notional")) for t in trades_today if str(t.get("side")).upper() == "BUY")
+        if deployed <= 0:
+            deployed = sum(fnum((today_pos.get(s) or {}).get("market_value")) for s in today_pos)
         deployed_weight = deployed / prev_equity if prev_equity > 0 else 0.0
         status = "FIRST_DAY_OPEN_BUILD" if (trades_today or today_pos) else "NO_PRIOR_DAY"
         if missing_bars and status == "FIRST_DAY_OPEN_BUILD":
@@ -201,7 +204,7 @@ def compute_attribution(
         ex = excess_return_metrics(daily_ret, bm_ret, benchmark_status=bm_status, benchmark_reason=bm.get("reason"), interval=bm.get("interval"))
         market_contribution = deployed_weight * (bm_ret or 0.0) * prev_equity if bm_status == "READY" and bm_ret is not None else 0.0
         security_selection = total_price_pnl - market_contribution
-        cash_drag = (1.0 - deployed_weight) * (bm_ret or 0.0) * prev_equity if bm_status == "READY" and bm_ret is not None else 0.0
+        cash_drag = -(1.0 - deployed_weight) * (bm_ret or 0.0) * prev_equity if bm_status == "READY" and bm_ret is not None else 0.0
         cost_total = comm_total + stamp_total + transfer_total + slip_total + impact_total
         result = {
             "schema": "quantlab.paper_attribution.v2",

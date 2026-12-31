@@ -6,23 +6,27 @@ Recomputes every invariant from raw SQLite tables (`accounts`, `positions`, `ord
 
 Checks:
 1. `cash + market_value = total_equity` (accounts row and nav snapshot).
-2. `previous_equity + daily_pnl = current_equity` (first day previous = initial capital); NAV/daily/cumulative return identities.
-3. Cash rebuilt from raw trade flows (`effective_notional ± explicit fees`) plus ledger dividends/delisting; compared to accounts and nav cash.
-4. Position quantities rebuilt from BUY/SELL/BONUS_SHARE/DELISTING_SETTLEMENT vs nav snapshot positions.
-5. Per-trade fee identity (`total_execution_cost = commission + stamp_duty + transfer_fee + slippage_cost + impact_cost`), notional = effective price × qty, buy stamp duty = 0, commission minimum, ledger fee events per trade/duplicate fees.
+2. `previous_equity + daily_pnl = current_equity` (first day previous = initial capital); NAV/daily/cumulative return identities (also applied to benchmark accounts; only the preserved ORIGINAL first-day placeholder `nav=1.000000` is a warning, any other mismatch is an error).
+3. Cash rebuilt from raw trade flows (`effective_notional ± explicit fees`) plus ledger dividends/delisting; compared to accounts and nav cash; final ledger `cash_after` compared to nav cash.
+4. Position quantities rebuilt from BUY/SELL/BONUS_SHARE/DELISTING_SETTLEMENT vs nav snapshot positions; on the latest date the live `positions` table is also independently compared (`POSITIONS_TABLE_REBUILD`).
+5. Per-trade fee identity (`total_execution_cost = commission + stamp_duty + transfer_fee + slippage_cost + impact_cost`), notional = effective price × qty, buy stamp duty = 0; ledger fee event amounts and per-type counts (exactly one commission/transfer, one stamp on sells, none on buys), missing/orphan fee events. The separate `paper execution-audit` additionally reports commission-minimum violations (BUY and SELL) as invariant issues; the independent reconciliation does not re-derive statutory fees from the schedule.
 6. NAV vs equity, daily/cumulative return, accounts vs latest nav, market value vs positions.
-7. Account/nav/trade ledger consistency plus attribution component sum identity.
-8. Duplicate order fill/trade IDs/idempotency keys/ledger keys.
-9. PIT/no future function: future-dated order/trade/ledger rows flagged; prediction signal_date must be strictly before target execution date.
-10. Benchmark matched interval/status/placeholder check per account/date.
+7. Attribution payload: non-empty numeric components, component sum + residual within 0.05 CNY of `actual_daily_pnl`, and `actual_daily_pnl` within 0.05 CNY of `nav_history.daily_pnl`. `residual` is an explicit plug in v2, so the component sum check is complemented by the cross-check to nav PnL.
+8. Duplicate order fill scoped to `(order_id, trading_date)` (legitimate multi-day partial fills allowed); duplicate trade IDs/idempotency keys/ledger keys.
+9. As-of PIT semantics: every rebuild query is bounded to the requested date; later-dated order/trade/ledger rows in a multi-day DB are excluded and reported as a `LATER_ROWS_EXCLUDED` warning (never a false failure). Stored `orders.filled_quantity` is compared only on the latest date (current-state table). Prediction `signal_date` must be strictly before target execution date (`LOOKAHEAD_PREDICTION`).
+10. Benchmark matched interval/status/placeholder check per account/date, mapped from `accounts.benchmark_id`; stored non-placeholder `benchmark_nav` / benchmark-account NAV is compared to the independently compounded derived benchmark NAV; `include_benchmark=False` suppresses benchmark checks.
+11. Vacuous checks never pass: unknown account IDs, inverted/empty date ranges, and days without a NAV row produce errors (`UNKNOWN_ACCOUNT`, `INVALID_RANGE`, `NO_DATES`, `NO_NAV_ROW`, `NO_RESULTS`) and a non-zero CLI exit.
 
-Errors include account/date/code/field/expected/actual and make `valid=false` (CLI non-zero exit). Warnings are preserved ORIGINAL placeholder rows (7 paper + 2 benchmark) surfaced by the derived v2 view.
+Known limits (not claimed): available/frozen/unsettled cash split is not rebuilt separately from the settlement schedule; statutory fee schedules are not re-derived independently (fee identity uses stored trade fields plus ledger cross-checks); board-lot eligibility is not re-checked beyond positive quantity; on historical dates current-state tables (`accounts`, `positions`, `orders.filled_quantity`) are not as-of snapshots, so as-of checks rely on nav snapshots and raw trades/ledger bounded to the date.
+
+Errors include account/date/code/field/expected/actual and make `valid=false` (CLI non-zero exit). Warnings are the preserved ORIGINAL placeholder rows (7 paper + 2 benchmark, all `BENCHMARK_STORED_PLACEHOLDER`) surfaced by the derived v2 view.
 
 ## 2. Real 2026-12-30 result (all 9 accounts, read-only)
 
 - **Result: PASS** — results 9, pass 9, fail 0, paper accounts 7, benchmark accounts 2, errors 0, warnings 9.
-- Per-account totals: all 7 PAPER accounts reconcile (cash + market value = equity; cash/positions/NAV rebuild match; daily PnL sum −38,234.21 matches nav_history −38,234.21; no duplicate/order/fee issues; no future rows). Warnings are only `BENCHMARK_STORED_PLACEHOLDER` (7 paper) and `BENCHMARK_NAV_VS_DERIVED` (2 benchmark) because ORIGINAL placeholder rows are preserved; derived v2 benchmark values are READY.
+- Per-account totals: all 7 PAPER accounts reconcile (cash + market value = equity; cash/positions/NAV rebuild match; daily PnL sum −38,234.21 matches nav_history −38,234.21; no duplicate/order/fee issues; no later rows). Warnings are only `BENCHMARK_STORED_PLACEHOLDER` (7 paper `benchmark_nav` + 2 benchmark-account `nav`, all preserved ORIGINAL placeholders); derived v2 benchmark values are READY.
 - Each account/date result includes explicit totals (initial capital, cash, market value, total equity, daily PnL, NAV, rebuilt cash, trade count, total execution cost) and check list.
+- `paper audit` additionally checks cross-surface consistency: accounts vs nav total equity/daily PnL, trades vs ledger fee totals, dashboard data (`build_dashboard_data`) vs accounts equity, and the Web read service (`list_accounts`) vs DB accounts. Real 2026-12-30: all 5 cross-surface checks pass (accounts/nav equity 6,961,765.79; daily PnL −38,234.21; fees equal; dashboard equity equal; 7 Web accounts match).
 
 ### P005 ledger reconciliation (fixing the 1,005,581.18 vs 1,005,581.59 discrepancy)
 
@@ -46,5 +50,5 @@ uv run quantlab ... paper execution-migrate --apply --target-db /tmp/isolated_co
 
 ## 4. Validation
 
-- Unit tests (`test_phase8_3_1_integrity.py`): synthetic pipeline passes all PAPER accounts; injected equity corruption produces `EQUITY_IDENTITY`/`ACCOUNTS_VS_NAV_EQUITY` with expected/actual; future-dated ledger row produces `FUTURE_LEDGER`; combined audit schema.
+- Unit tests (`test_phase8_3_1_integrity.py`): synthetic pipeline passes all PAPER accounts; injected equity corruption produces `EQUITY_IDENTITY`/`ACCOUNTS_VS_NAV_EQUITY` with expected/actual; a later-dated ledger row is excluded with `LATER_ROWS_EXCLUDED` warning and the as-of check still passes; unknown accounts/missing NAV/inverted ranges fail non-vacuously; a corrupted non-placeholder benchmark NAV fails; `--account` filter flows into the execution audit; `include_benchmark=False` suppresses benchmark checks; combined audit schema.
 - Real data (`scripts/phase83_1_data_acceptance.py`): 9/9 PASS, 0 errors, 9 expected preserved-placeholder warnings; repeat-run deterministic; production DB hashes unchanged before/after.

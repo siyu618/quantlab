@@ -222,6 +222,7 @@ def execution_audit(
     trading_date: str,
     *,
     account_id: str | None = None,
+    account_ids: list[str] | None = None,
     persist: bool = False,
 ) -> dict[str, Any]:
     """Independent read-only audit of orders/trades/fees/cash/fills for a date.
@@ -230,8 +231,11 @@ def execution_audit(
     """
     day = dt.date.fromisoformat(trading_date[:10])
     rows = paper_store.fetchall("SELECT * FROM accounts ORDER BY account_id")
-    if account_id:
-        rows = [a for a in rows if str(a["account_id"]) == account_id]
+    wanted = set(account_ids) if account_ids is not None else ({account_id} if account_id else None)
+    if account_id and account_ids is None:
+        wanted = {account_id}
+    if wanted is not None:
+        rows = [a for a in rows if str(a["account_id"]) in wanted]
     account_ids = [str(a["account_id"]) for a in rows]
     placeholders = ",".join("?" for _ in account_ids) or "''"
     trades = [dict(r) for r in paper_store.fetchall(f"SELECT * FROM trades WHERE trading_date=? AND account_id IN ({placeholders}) ORDER BY account_id, trade_id", (trading_date[:10], *account_ids))] if account_ids else []
@@ -297,6 +301,9 @@ def execution_audit(
             if ref is not None and eff > ref + 1e-9:
                 direction_violations += 1
                 issues.append({"code": "SELL_PRICE_ABOVE_REFERENCE", "trade_id": t["trade_id"], "reference": ref, "effective": eff})
+            if f["commission"] < 5.0 - 0.01 and eff > 0 and qty > 0:
+                fee_mismatch += 1
+                issues.append({"code": "COMMISSION_BELOW_MIN", "trade_id": t["trade_id"], "commission": f["commission"]})
         else:
             issues.append({"code": "INVALID_SIDE", "trade_id": t["trade_id"], "side": side})
         if qty <= 0:
@@ -520,27 +527,42 @@ def replay_v1_v2(paper_store: Any, data: Any, trading_date: str, *, account_id: 
     orig_trades = [dict(t) for t in paper_store.fetchall("SELECT * FROM trades WHERE trading_date=? ORDER BY account_id, trade_id", (trading_date[:10],))]
     if account_id:
         orig_trades = [t for t in orig_trades if str(t["account_id"]) == account_id]
+    orig_eff_notional = round(sum(fnum(t["notional"]) for t in orig_trades), 2)
+    orig_syms = sorted({str(t.get("symbol")) for t in orig_trades})
+    orig_bars = data.stock_day(day, orig_syms) if orig_syms else {}
+    orig_above_eff = orig_above_exec = orig_below_low = 0
+    for t in orig_trades:
+        ef = derive_trade_fields(t, open_price=(fnum(orig_bars.get(str(t.get("symbol")), {}).get("open")) if orig_bars.get(str(t.get("symbol")), {}).get("open") is not None else None))
+        b = orig_bars.get(str(t.get("symbol"))) or {}
+        hi = fnum(b.get("high")) if b.get("high") is not None else None
+        lo = fnum(b.get("low")) if b.get("low") is not None else None
+        if hi is not None and ef["effective_price"] > hi + 1e-9:
+            orig_above_eff += 1
+        if hi is not None and ef["execution_price"] is not None and ef["execution_price"] > hi + 1e-9:
+            orig_above_exec += 1
+        if lo is not None and ef["effective_price"] < lo - 1e-9:
+            orig_below_low += 1
     orig_totals = {
-        "n_trades": len(orig_trades), "effective_notional": round(sum(fnum(t["notional"]) for t in orig_trades), 2),
+        "n_trades": len(orig_trades), "effective_notional": orig_eff_notional,
+        "execution_notional": orig_eff_notional,
+        "total_quantity": sum(int(t.get("quantity") or 0) for t in orig_trades),
         "commission": round(sum(fnum(t["commission"]) for t in orig_trades), 2),
         "stamp_duty": round(sum(fnum(t["stamp_duty"]) for t in orig_trades), 2),
         "transfer_fee": round(sum(fnum(t["transfer_fee"]) for t in orig_trades), 2),
         "slippage_cost": round(sum(fnum(t["slippage_cost"]) for t in orig_trades), 2),
         "impact_cost": round(sum(fnum(t["impact_cost"]) for t in orig_trades), 2),
         "total_cost_legacy": round(sum(fnum(t["total_cost"]) for t in orig_trades), 2),
+        "total_execution_cost": round(sum(fnum(t["slippage_cost"]) + fnum(t["total_cost"]) for t in orig_trades), 2),
         "cash_total": round(sum(fnum(a.get("available_cash")) for a in accounts.values() if a.get("account_type") == "PAPER"), 2),
+        "market_value_total": round(sum(fnum(a.get("market_value")) for a in accounts.values() if a.get("account_type") == "PAPER"), 2),
         "equity_total": round(sum(fnum(a.get("total_equity")) for a in accounts.values() if a.get("account_type") == "PAPER"), 2),
         "pnl_total": round(sum(fnum(a.get("daily_pnl")) for a in accounts.values() if a.get("account_type") == "PAPER"), 2),
+        "n_above_day_high_effective": orig_above_eff, "n_above_day_high_execution": orig_above_exec,
+        "n_below_day_low_effective": orig_below_low,
     }
     def _diff(a: dict[str, Any], b: dict[str, Any]) -> dict[str, Any]:
         keys = ["n_trades", "total_quantity", "effective_notional", "execution_notional", "commission", "stamp_duty", "transfer_fee", "slippage_cost", "impact_cost", "total_cost_legacy", "total_execution_cost", "cash_total", "market_value_total", "equity_total", "pnl_total", "n_above_day_high_effective", "n_above_day_high_execution", "n_below_day_low_effective"]
-        out = {}
-        for k in keys:
-            if k in a and k in b:
-                out[k] = round(fnum(b.get(k)) - fnum(a.get(k)), 6)
-            elif k in b:
-                out[k] = b.get(k)
-        return out
+        return {k: round(fnum(b.get(k)) - fnum(a.get(k)), 6) for k in keys if k in a and k in b}
     return {
         "ok": True, "schema": "quantlab.execution_replay_comparison.v1", "trading_date": trading_date[:10],
         "mode": "ISOLATED_REPLAY_NO_DB_WRITE",

@@ -666,6 +666,7 @@ def _map_trade(r: dict[str, Any], layer: str) -> dict[str, Any]:
     from quantlab.paper.execution_model import derive_trade_fields
 
     ef = derive_trade_fields(r)
+    is_v1 = str(ef.get("execution_model_version") or "").endswith("_V1")
     return {
         "trade_id": r.get("trade_id"),
         "order_id": r.get("order_id"),
@@ -682,8 +683,8 @@ def _map_trade(r: dict[str, Any], layer: str) -> dict[str, Any]:
         "impact_cost_cny": clean_number(r.get("impact_cost")),
         "total_cost_cny": clean_number(r.get("total_cost")),
         "reference_price_cny": clean_number(ef.get("reference_price")),
-        "execution_price_cny": clean_number(ef.get("execution_price")),
-        "execution_notional_cny": clean_number(ef.get("execution_notional")),
+        "execution_price_cny": None if is_v1 else clean_number(ef.get("execution_price")),
+        "execution_notional_cny": None if is_v1 else clean_number(ef.get("execution_notional")),
         "effective_price_cny": clean_number(ef.get("effective_price")),
         "effective_notional_cny": clean_number(ef.get("effective_notional")),
         "total_execution_cost_cny": clean_number(ef.get("total_execution_cost")),
@@ -1326,15 +1327,18 @@ def performance(ctx: Any, account_id: str, *, start: str | None = None, end: str
     acct_bm = (bv.get("accounts") or {}).get(account_id) or (bv.get("benchmarks") or {}).get(account_id) or {}
     bm_date = bv.get("trading_date")
     points = []
-    for r in rows:
+    is_benchmark_acct = a["account_type"] != "PAPER"
+    for _idx_r, r in enumerate(rows):
         d = str(r["trading_date"])[:10]
         stored_bm = clean_number(r.get("benchmark_nav"))
+        if is_benchmark_acct and stored_bm is None:
+            stored_bm = clean_number(acct_bm.get("stored_nav"))
         # a.get from sqlite Row only includes selected columns; detect first row by position
         first_point = (d == str(rows[0]["trading_date"])[:10]) if rows else False
         derived = acct_bm if d == bm_date else {}
         derived_nav = None
         if derived.get("benchmark_status") == "READY" and derived.get("benchmark_return") is not None:
-            prev_nav = clean_number(rows[rows.index(r) - 1]["nav"]) if rows.index(r) > 0 else 1.0
+            prev_nav = clean_number(rows[_idx_r - 1]["nav"]) if _idx_r > 0 else 1.0
             derived_nav = round((prev_nav or 1.0) * (1.0 + float(derived["benchmark_return"])), 6)
         use_derived = bool(derived) and (stored_bm is None or (first_point and abs((stored_bm or 0.0) - 1.0) < 1e-9))
         pts = {

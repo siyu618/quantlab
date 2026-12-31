@@ -153,6 +153,45 @@ def test_benchmark_ew_pit_excludes_unlisted_delisted_and_missing_bars(tmp_path: 
     assert obs["open_to_close_return"] == pytest.approx(sum(exp) / len(exp))
 
 
+def test_benchmark_ew_universe_includes_delisted_symbols_absent_from_stock_list(tmp_path: Path) -> None:
+    """stock_list is a current snapshot; names delisted before it exist only in delistings.
+
+    They are still PIT-eligible on historical dates and must be included (no survivorship drop).
+    """
+    store, prov = seed_long_store(tmp_path)
+    data = MarketData(store)
+    start = prov.dates[270]
+    orig_stock_day = data.stock_day
+    orig_frame = data.frame
+    removed = "000002"
+    prior_bar = orig_stock_day(start).get(removed)
+    assert prior_bar is not None
+
+    def fake_frame(ds: str):
+        df = orig_frame(ds)
+        if ds == "stock_list":
+            import polars as pl
+            rows = [r for r in df.to_dicts() if r["symbol"] != removed]
+            return pl.DataFrame(rows, schema=df.schema)
+        return df
+
+    data.frame = fake_frame
+    data.delistings_map = lambda: {removed: {"list_date": (start - dt.timedelta(days=60)).isoformat(), "delist_date": (start + dt.timedelta(days=60)).isoformat()}}
+    obs = ew_market_observation(data, start, prov.dates[269], first_day=True)
+    assert obs["universe"]["n_listed_reference"] >= 1
+    # the delisted-only name is in the day's cross-section and contributes its bar
+    bar = prior_bar
+    expected = float(bar["close"]) / float(bar["open"]) - 1.0
+    bars = orig_stock_day(start)
+    rets = []
+    for sym, r in bars.items():
+        if sym in (removed,):
+            rets.append(expected)
+        elif float(r["open"]) > 0 and float(r["close"]) > 0:
+            rets.append(float(r["close"]) / float(r["open"]) - 1.0)
+    assert obs["open_to_close_return"] == pytest.approx(sum(rets) / len(rets))
+
+
 def test_pipeline_benchmark_first_day_is_computed_not_placeholder(tmp_path: Path) -> None:
     store, prov = seed_long_store(tmp_path)
     cal = prov.dates
@@ -317,11 +356,32 @@ def test_reconciliation_passes_synthetic_pipeline_and_detects_corruption(tmp_pat
     assert any(e["code"] in ("EQUITY_IDENTITY", "ACCOUNTS_VS_NAV_EQUITY") and e["account_id"] == "P001" for e in bad["errors"])
     with ps.transaction() as con:
         con.execute("UPDATE accounts SET total_equity=CAST(total_equity AS REAL)-100 WHERE account_id='P001'")
-    # future ledger row -> future function error
+    # later-dated rows are legitimate in a multi-day DB: as-of reconciliation excludes them and warns, never fails
     with ps.transaction() as con:
         con.execute("INSERT INTO ledger (event_id, account_id, trading_date, effective_timestamp, recorded_at, event_type, symbol, quantity, amount, fee, cash_before, cash_after, position_before, position_after, idempotency_key) VALUES ('ev_future','P001','2027-01-01','x','x','CORRECTION',NULL,0,'0','0','0','0',0,0,'future_key')")
     fut = reconcile_paper_store(ps, data, date=start.isoformat(), accounts=["P001"])
-    assert any(e["code"] == "FUTURE_LEDGER" for e in fut["errors"])
+    assert fut["valid"] is True
+    assert not any(e["code"].startswith("FUTURE_") for e in fut["errors"])
+    assert any(w["code"] == "LATER_ROWS_EXCLUDED" for w in fut["warnings"])
+    # vacuous checks must never report PASS
+    unknown = reconcile_paper_store(ps, data, date=start.isoformat(), accounts=["NOPE"])
+    assert unknown["valid"] is False and any(e["code"] == "UNKNOWN_ACCOUNT" for e in unknown["errors"])
+    missing_day = reconcile_paper_store(ps, data, date="2027-01-05", accounts=["P001"])
+    assert missing_day["valid"] is False and any(e["code"] == "NO_NAV_ROW" for e in missing_day["errors"])
+    no_dates = reconcile_paper_store(ps, data, start="2027-02-01", end="2027-01-01")
+    assert no_dates["valid"] is False and any(e["code"] == "INVALID_RANGE" for e in no_dates["errors"])
+    # benchmark account: corrupting non-placeholder NAV must fail (not warning-only)
+    with ps.transaction() as con:
+        con.execute("UPDATE nav_history SET nav='1.500000' WHERE account_id='B002' AND trading_date=?", (start.isoformat(),))
+    bm_bad = reconcile_paper_store(ps, data, date=start.isoformat(), accounts=["B002"])
+    assert bm_bad["valid"] is False
+    with ps.transaction() as con:
+        con.execute("UPDATE nav_history SET nav='1.000000' WHERE account_id='B002' AND trading_date=?", (start.isoformat(),))
+    # --account filter flows into the execution audit and include_benchmark is honoured
+    audit = audit_paper_store(ps, data, date=start.isoformat(), accounts=["P001"])
+    assert audit["execution_audit"]["accounts"] == ["P001"]
+    nb = reconcile_paper_store(ps, data, date=start.isoformat(), include_benchmark=False)
+    assert all(r.get("benchmark") is None for r in nb["results"])
     # combined audit
     audit = audit_paper_store(ps, data, date=start.isoformat())
     assert audit["schema"] == "quantlab.paper_audit.v2" and "execution_audit" in audit and "benchmark" in audit

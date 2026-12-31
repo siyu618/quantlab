@@ -28,8 +28,12 @@ def compute_derived_attribution(ctx: Any, account_id: str, date: str) -> dict[st
             from quantlab.storage.store import DataStore
 
             store = DataStore(ctx.settings)
+            import datetime as _dt
+
             data = MarketData(store)
-            data.prepare_range(__import__("datetime").date.fromisoformat(date[:10]), __import__("datetime").date.fromisoformat(date[:10]))
+            day = _dt.date.fromisoformat(date[:10])
+            prev = data.prev_trading_day(day) or (day - _dt.timedelta(days=7))
+            data.prepare_range(prev, day)
             with ro_connection(db, snapshot=True) as con:
                 class _ROStore:
                     def fetchall(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:

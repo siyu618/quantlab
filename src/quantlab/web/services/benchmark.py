@@ -57,7 +57,51 @@ def _empty(reason: str, *, date: str | None = None, status: str = "WAITING_FOR_D
 
 def _build(ctx: Any, date: str | None) -> dict[str, Any]:
     if ctx.mode == "DEMO":
-        return _empty("DEMO synthetic dataset has no real benchmark; synthetic benchmark series are labelled DEMO", date=date, status="SYNTHETIC_DEMO", synthetic=True)
+        # DEMO synthetic benchmark check consistent with the synthetic account rows (never real benchmark data).
+        base = _empty("DEMO synthetic dataset; synthetic benchmark view (not real market data)", date=date, status="SYNTHETIC_DEMO", synthetic=True)
+        try:
+            from quantlab.web.services import demo
+
+            listed = demo.list_accounts(ctx, limit=100)
+            items = listed.get("items") or []
+            paper = [i for i in items if i.get("account_type") == "PAPER"]
+            init = sum(float(i.get("initial_capital_cny") or 0.0) for i in paper)
+            eq = sum(float(i.get("total_equity_cny") or 0.0) for i in paper)
+            abs_ret = (eq / init - 1.0) if init > 0 and paper else None
+            bms = [float(i.get("benchmark_return")) for i in paper if i.get("benchmark_return") is not None]
+            bm_ret = (sum(bms) / len(bms)) if bms else None
+            arith = (abs_ret - bm_ret) if (abs_ret is not None and bm_ret is not None) else None
+            geo = ((1.0 + abs_ret) / (1.0 + bm_ret) - 1.0) if (abs_ret is not None and bm_ret is not None and (1.0 + bm_ret) != 0) else None
+            accounts = {}
+            for i in paper:
+                accounts[str(i["account_id"])] = {
+                    "account_id": i["account_id"], "strategy_id": i.get("strategy_id"), "account_type": "PAPER",
+                    "absolute_return": i.get("cumulative_return"), "benchmark_return": i.get("benchmark_return"),
+                    "benchmark_interval": i.get("benchmark_interval") or "synthetic_demo",
+                    "benchmark_status": "SYNTHETIC_DEMO",
+                    "standard_daily_return": None,
+                    "arithmetic_excess_return": i.get("excess_return_arithmetic"),
+                    "geometric_relative_return": i.get("excess_return_geometric"),
+                    "daily_pnl_cny": i.get("daily_pnl_cny"), "total_equity_cny": i.get("total_equity_cny"),
+                    "stored_benchmark_nav_is_placeholder": False,
+                }
+            base.update({
+                "available": True,
+                "trading_date": paper[0].get("last_nav_date") if paper else None,
+                "accounts": accounts,
+                "aggregate": {
+                    "absolute_return": abs_ret, "benchmark_return": bm_ret, "benchmark_interval": "synthetic_demo",
+                    "benchmark_status": "SYNTHETIC_DEMO",
+                    "arithmetic_excess_return": arith, "geometric_relative_return": geo,
+                    "standard_csi500_return": None, "matched_csi500_return": bm_ret, "matched_equal_weight_return": None,
+                    "total_equity_cny": round(eq, 2) if paper else None,
+                    "initial_capital_cny": round(init, 2) if paper else None,
+                },
+                "synthetic_demo": True,
+            })
+        except Exception as exc:  # noqa: BLE001
+            base["reason"] = f"{base.get('reason')}; aggregate unavailable: {type(exc).__name__}"
+        return base
     db = ctx.mode_ctx.paper_db
     if not db.exists():
         return _empty("paper.sqlite not found", date=date)
@@ -108,10 +152,20 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
             accounts[aid] = rec
             paper_rows.append(rec)
         else:
+            stored_nav = clean_number(r.get("stored_nav"))
+            stored_placeholder = bool(r.get("stored_nav_is_placeholder") or (bm.get("is_first_day") and stored_nav is not None and abs(stored_nav - 1.0) < 1e-9))
             benchmarks[aid] = {
                 **bm,
                 "account_id": aid, "strategy_id": r.get("strategy_id"),
-                "stored_nav": clean_number(r.get("stored_nav")),
+                "account_type": r.get("account_type"),
+                "benchmark_status": bm.get("status"),
+                "benchmark_reason": bm.get("reason"),
+                "benchmark_interval": bm.get("interval"),
+                "benchmark_return": clean_number(bm.get("matched_interval_return")),
+                "stored_nav": stored_nav,
+                "stored_daily_return": clean_number(r.get("stored_daily_return")),
+                "stored_nav_is_placeholder": stored_placeholder,
+                "stored_placeholder": stored_placeholder,
                 "deprecated_stored_value": clean_number(r.get("stored_daily_return")),
             }
     # aggregate across tradable PAPER accounts on the date

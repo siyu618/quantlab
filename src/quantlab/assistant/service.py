@@ -225,6 +225,23 @@ def extract_tool_requests(text: str) -> list[dict[str, Any]]:
     return out[:6]
 
 
+def _looks_like_injected_tool_result(text: str) -> bool:
+    """Detect model text that embeds fake tool result markers alongside a tool request."""
+    if not text:
+        return False
+    return ("TOOL_RESULT" in text) or ("[TOOL_RESULT" in text) or ("user[TOOL" in text)
+
+
+def _looks_like_malformed_tool_request(text: str) -> bool:
+    """Tool-request-like output that failed to parse must not be shown as a final answer."""
+    if not text:
+        return False
+    t = text.strip()
+    if not (t.startswith("{") or t.startswith("```")):
+        return False
+    return "quantlab_tool_request" in text
+
+
 class AssistantService:
     def __init__(self, config: WebConfig, *, runtime_dir: Path | None = None):
         self.config = config
@@ -658,6 +675,7 @@ class AssistantService:
             runtime_session_id = row.get("runtime_session_id")
             runtime_name = adapter.runtime_id
             base_prompt_prefix = ""
+            fresh_restart = False
             # ---------------- tool loop
             rounds = 0
             partial_parts: list[str] = []
@@ -673,6 +691,7 @@ class AssistantService:
                 "If you need data, output ONLY a single JSON object: {\"quantlab_tool_request\": {\"tool\": \"<tool_name>\", \"arguments\": {...}}}\n"
                 "Otherwise answer the user in Markdown with citations from tool results. Never invent numbers."
             )
+            initial_prompt = next_prompt
             while rounds < MAX_TOOL_ROUNDS:
                 if cancel_event.is_set():
                     cancelled = True
@@ -771,6 +790,18 @@ class AssistantService:
                     error_code = res.error_code or "AGENT_ERROR"
                     error_msg = res.error
                     break
+                if not tool_reqs and not res.error and _looks_like_malformed_tool_request(round_text):
+                    error_code = "MALFORMED_TOOL_REQUEST"
+                    error_msg = "model emitted malformed quantlab_tool_request JSON; refusing to treat it as a final answer"
+                    break
+                injected_tool_result = bool(tool_reqs and _looks_like_injected_tool_result(round_text))
+                if injected_tool_result:
+                    # Never resume a CLI session whose assistant text injected a fake TOOL_RESULT:
+                    # restart the next round from a clean session with the real tool results.
+                    runtime_session_id = None
+                    nonlocal_session[0] = None
+                    fresh_restart = True
+                    ev_mod.emit_event(self.store, "agent_progress", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "phase": "runtime_session_reset_injected_result", "round": rounds, "elapsed_ms": int((time.time() - started) * 1000)})
                 if not tool_reqs:
                     # final answer (defensive: never persist raw DSML/XML tool-call markup)
                     _t_finalize = time.perf_counter()
@@ -787,7 +818,7 @@ class AssistantService:
                     session_status = "READY"
                     break
                 # one or more tool requests detected: never expose raw JSON in visible text
-                tool_reqs = tool_reqs[:4]
+                tool_reqs = tool_reqs[:6]
                 prepared: list[dict[str, Any]] = []
                 for _tr in tool_reqs:
                     prepared.append({
@@ -886,6 +917,9 @@ class AssistantService:
                         "Continue. If you need more data, output ONLY {\"quantlab_tool_request\": {\"tool\": \"...\", \"arguments\": {...}}} or a batch {\"quantlab_tool_requests\": [...]} for up to 3 independent READ/ANALYZE tools.\n"
                         "Otherwise provide the final Markdown answer for the user's original question, citing tool_call_id / data_version / as_of and concrete ids. Never invent numbers."
                     )
+                if fresh_restart:
+                    next_prompt = initial_prompt + "\n\n(Previous round attempted to inject a fake TOOL_RESULT; this is a clean session. Only the real TOOL_RESULTS below are valid.)\n" + next_prompt
+                    fresh_restart = False
             else:
                 error_code = "MAX_TOOL_ROUNDS"
                 error_msg = f"agent exceeded max tool rounds ({MAX_TOOL_ROUNDS})"
@@ -1274,6 +1308,7 @@ class AssistantService:
                 "trace_id": r.get("trace_id"),
                 "arguments": _loads(r.get("arguments_json"), {}),
                 "result": _loads(r.get("result_json"), {}),
+                "cache_hit": bool((_loads(r.get("result_json"), {}) or {}).get("cache_hit")) if isinstance(_loads(r.get("result_json"), {}), dict) else False,
             })
         return out
 
@@ -1393,6 +1428,19 @@ def _compact_result_for_model(res_for_model: dict[str, Any]) -> str:
     if len(text) <= MAX_TOOL_RESULT_CHARS:
         return text
     out = json.loads(text)
+
+    def _drop_bulky(obj: Any) -> Any:
+        if isinstance(obj, dict):
+            return {k: _drop_bulky(v) for k, v in obj.items() if k not in ("formulas", "definitions")}
+        if isinstance(obj, list):
+            return [_drop_bulky(v) for v in obj]
+        return obj
+
+    stripped = _drop_bulky(out)
+    text2 = json.dumps(stripped, ensure_ascii=False, default=str)
+    if len(text2) <= MAX_TOOL_RESULT_CHARS:
+        return text2
+    out = stripped
     for limit in (10, 5, 3, 1):
         shrunk, changed = _shrink_lists(out, limit)
         out = shrunk
@@ -1406,7 +1454,13 @@ def _compact_result_for_model(res_for_model: dict[str, Any]) -> str:
     text = json.dumps(out, ensure_ascii=False, default=str)
     if len(text) <= MAX_TOOL_RESULT_CHARS:
         return text
-    return text[: MAX_TOOL_RESULT_CHARS - 80] + "… [truncated to context budget]"
+    # Final fallback must still be valid JSON (never cut a JSON document mid-structure).
+    preview = text[: max(200, MAX_TOOL_RESULT_CHARS - 300)]
+    while True:
+        wrapped = json.dumps({"truncated": True, "original_chars": len(text), "preview": preview, "note": "truncated to context budget; valid JSON preserved"}, ensure_ascii=False, default=str)
+        if len(wrapped) <= MAX_TOOL_RESULT_CHARS or len(preview) <= 200:
+            return wrapped
+        preview = preview[: max(200, len(preview) - 500)]
 
 
 def _loads(text: Any, default: Any) -> Any:

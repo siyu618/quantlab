@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Filter, Search } from 'lucide-react';
 import { useApiQuery, useDebounced } from '../../api/hooks';
 import { DataTable, type DataColumn } from '../../components/DataTable';
@@ -12,6 +12,7 @@ export default function TradesTab({ filters, update }: { filters: Record<string,
   const [qInput, setQInput] = useState(filters.q || '');
   const [selected, setSelected] = useState<any | null>(null);
   const qDeb = useDebounced(qInput, 300);
+  useEffect(() => { setSelected(null); }, [filters.account, filters.side, qDeb, filters.offset]);
   const limit = 50;
   const offset = Number(filters.offset || 0) || 0;
   const accountsRes = useApiQuery<any>('accounts-all', '/accounts', { limit: 100 });
@@ -79,8 +80,8 @@ export default function TradesTab({ filters, update }: { filters: Record<string,
         {audit?.available && (
           <div className="px-3.5 py-2 border-b border-border text-[11.5px]" data-testid="execution-audit-strip">
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-              <span className="font-medium">{t('paper.fillAudit')} <Badge variant={(audit.summary?.status || audit.summary?.n_issue_rows === 0) ? 'ok' : 'warn'}>{audit.summary?.status || audit.status}</Badge></span>
-              <span className="text-muted">{t('paper.executionModel')}: <span className="mono text-ink">{audit.trades?.[0]?.execution_model_version || 'V1/V2'}</span></span>
+              <span className="font-medium">{t('paper.fillAudit')} <Badge variant={audit.summary?.status === 'PASS' ? 'ok' : audit.summary?.status === 'WARNINGS' ? 'warn' : audit.summary?.status === 'SYNTHETIC_DEMO' ? 'warn' : 'neutral'}>{audit.summary?.status || audit.status}</Badge></span>
+              <span className="text-muted">{t('paper.executionModel')}: <span className="mono text-ink">{audit.trades?.[0]?.execution_model_version || DASH}</span></span>
               <span className="text-muted">{t('paper.tradeCount')}: <span className="mono text-ink">{audit.summary?.n_trades}</span></span>
               <span className="text-muted">{t('paper.fillVsHighEffective')}: <span className="mono text-ink">{audit.summary?.n_above_day_high_effective}</span></span>
               <span className="text-muted">{t('paper.fillVsHighExecution')}: <span className="mono text-ink">{audit.summary?.n_above_day_high_execution}</span></span>
@@ -127,6 +128,7 @@ export default function TradesTab({ filters, update }: { filters: Record<string,
             <KeyValue label={t('paper.marketImpact')} mono>{fmtMoney(selected.impact_cost_cny)}</KeyValue>
             <KeyValue label={t('paper.totalExecutionCost')} mono>{fmtMoney(selected.total_execution_cost_cny)}</KeyValue>
           </div>
+          {String(selected.execution_model_version || '').endsWith('_V1') && <div className="text-[10.5px] text-warn mt-2" data-testid="v1-legacy-note">{t('paper.v1LegacyNote')}</div>}
           <div className="text-[10.5px] text-muted mt-2">{t('paper.abnormalFillNote')} · {selected.fee_basis || ''}</div>
         </Panel>
       )}
