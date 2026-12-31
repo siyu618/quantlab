@@ -78,5 +78,6 @@ center while preserving the existing read-only GET API and production data guara
   `PHASE8_3_GALLERY.md`, `AGENT_GATEWAY.md`, `AGENT_ADAPTERS.md`, `AGENT_TOOLS.md`,
   `AGENT_PERMISSIONS.md`, `JOB_CENTER.md`, `NOTIFICATION_CENTER.md`,
   `AI_ASSISTANT_USER_GUIDE.md`; skill `skills/quant-ai-assistant/`.
-* **Verification (current):** backend 594 passed/2 skipped, ruff clean; Vitest 49;
-  Playwright 27/27; visual capture 26 unique DEMO screenshots with 0 overflow/errors.
+* **Verification (current):** backend 595 passed/2 skipped (597 collected), ruff clean;
+  Vitest 50; Playwright 28/28; visual capture 26 unique DEMO screenshots with 0
+  overflow/errors and 28/28 assertions.

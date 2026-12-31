@@ -314,3 +314,30 @@ test('Papers pages show paper quick prompts; strategy business names and panel c
   await page.getByTestId('assistant-expand').click();
   await expect(page.getByTestId('assistant-panel')).toBeVisible();
 });
+
+test('narrow topbar keeps language toggle and mode readable; 1440 workspace exposes history rail', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/?mode=FORWARD_PAPER');
+  const lang = page.getByTestId('language-toggle');
+  await expect(lang).toBeVisible();
+  const modeInfo = await page.locator('select[aria-label="数据模式"]').evaluate((el) => {
+    const sel = el as HTMLSelectElement;
+    const cs = getComputedStyle(sel);
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    let textW = 0;
+    if (ctx) { ctx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; textW = ctx.measureText(sel.options[sel.selectedIndex].text).width; }
+    return { value: sel.value, textW, clientW: sel.clientWidth, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth };
+  });
+  expect(modeInfo.value).toBe('FORWARD_PAPER');
+  expect(modeInfo.textW).toBeLessThanOrEqual(modeInfo.clientW - 2);
+  expect(modeInfo.overflow).toBeLessThanOrEqual(1);
+  await lang.click();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('ql_lang'))).toBe('en');
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/assistant?mode=DEMO');
+  const hist = page.getByTestId('workspace-history');
+  await expect(hist).toBeVisible();
+  const box = await hist.boundingBox();
+  expect(Boolean(box && box.x < 500 && box.y < 500)).toBe(true);
+});

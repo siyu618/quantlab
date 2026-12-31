@@ -173,6 +173,8 @@ __all__ = [
 
 
 _DSML_BLOCK_RE = re.compile(r"<[^>]*DSML[^>]*>.*?</[^>]*DSML[^>]*>", re.S | re.I)
+# Standalone / unpaired DSML tags, including full-width bar variants (e.g. </｜｜DSML｜｜ calls>).
+_DSML_TAG_RE = re.compile(r"</?[^>]*DSML[^>]*>", re.S | re.I)
 _XML_INVOKE_RE = re.compile(r"<invoke\s+name=[\"'][^\"']+[\"'][^>]*>.*?</invoke>", re.S | re.I)
 _UNPARSED_TOOL_NOTICE = "⚠ 无法解析的工具请求输出已隐藏 / unparsed tool-request output hidden"
 
@@ -192,6 +194,10 @@ def strip_tool_markup(text: str) -> tuple[str, bool]:
     if out2 != out:
         had = True
         out = out2
+    out3 = _DSML_TAG_RE.sub("\n", out)
+    if out3 != out:
+        had = True
+        out = out3
     if not had:
         return raw, False
     cleaned = re.sub(r"[ \t]+\n", "\n", out)

@@ -164,7 +164,8 @@ await page.getByText('validate_research_spec').first().waitFor({ state: 'visible
 check((await page.locator('body').textContent()).includes('feature.vol_20'), 'DAG node pills rendered from real plan.json shape');
 check((await page.locator('body').textContent()).includes('个节点'), 'DAG node count rendered');
 await page.waitForTimeout(300);
-await shot(page, '10-job-detail.png');
+check(!(await page.locator('body').textContent()).includes('[object Object]'), 'no [object Object] in real-shape DAG stages');
+await shot(page, '10-job-detail.png', { fullPage: true, wait: 400 });
 const timelinePanel = page.locator('section.panel').filter({ hasText: '时间线' }).first();
 await timelinePanel.scrollIntoViewIfNeeded();
 await timelinePanel.screenshot({ path: path.join(outDir, '11-job-timeline.png') });
@@ -193,6 +194,8 @@ await page.keyboard.press('Escape');
 // fullscreen workspace
 await page.goto(`${BASE}/assistant?mode=DEMO`, { waitUntil: 'networkidle' });
 await page.getByTestId('workspace-history').waitFor({ state: 'visible' });
+const histBox = await page.getByTestId('workspace-history').boundingBox();
+check(Boolean(histBox && histBox.x < 500 && histBox.y < 500), 'workspace history rail visible above fold at 1440');
 await shot(page, '08-assistant-fullscreen.png');
 
 // context screenshots on fresh clean sessions
@@ -240,6 +243,10 @@ await ctx.close();
   await openPanel(p4);
   await send(p4, '2026年12月30日为什么亏了？请分析每个策略和交易费用。');
   await waitIdle(p4);
+  const kpiClipped = await p4.evaluate(() => [...document.querySelectorAll('.kpi-value')]
+    .filter((el) => el.scrollWidth > el.clientWidth + 1)
+    .map((el) => (el.textContent || '').trim()));
+  check(kpiClipped.length === 0, 'no KPI value truncation at 1920 with panel open');
   await shot(p4, '19-assistant-1920x1080.png');
   if (!(await p4.getByTestId('assistant-panel').isVisible().catch(() => false))) await openPanel(p4);
   await p4.getByTestId('assistant-panel').getByRole('button', { name: '关闭' }).click().catch(() => undefined);
@@ -292,6 +299,32 @@ await ctx.close();
   await p6.locator('table tbody tr').first().waitFor({ state: 'visible', timeout: 10000 });
   await shot(p6, '25-jobs-390x844.png');
   await c6.close();
+}
+{
+  // narrow topbar: language toggle must stay visible and FORWARD_PAPER mode must fit/read cleanly
+  const { ctx: c7, page: p7 } = await newPage({ width: 390, height: 844 });
+  await p7.goto(`${BASE}/?mode=FORWARD_PAPER`, { waitUntil: 'networkidle' });
+  const topbar = await p7.evaluate(() => {
+    const sel = document.querySelector('select[aria-label="数据模式"]');
+    const lang = document.querySelector('[data-testid="language-toggle"]');
+    if (!sel || !lang) return null;
+    const cs = getComputedStyle(sel);
+    const canvas = document.createElement('canvas');
+    const c = canvas.getContext('2d');
+    let textW = 0;
+    if (c) { c.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`; textW = c.measureText(sel.options[sel.selectedIndex].text).width; }
+    const lr = lang.getBoundingClientRect();
+    return {
+      value: sel.value, textW, clientW: sel.clientWidth, langVisible: getComputedStyle(lang).display !== 'none',
+      langInView: lr.x >= 0 && lr.right <= 390, overflow: document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    };
+  });
+  check(Boolean(topbar && topbar.langVisible && topbar.langInView), '390 language toggle visible inside viewport');
+  check(Boolean(topbar && topbar.value === 'FORWARD_PAPER' && topbar.textW <= topbar.clientW - 2), '390 FORWARD_PAPER mode label fits without clipping');
+  check(Boolean(topbar && topbar.overflow <= 1), '390 topbar zero horizontal overflow');
+  await p7.getByTestId('language-toggle').click();
+  check((await p7.evaluate(() => localStorage.getItem('ql_lang'))) === 'en', '390 language toggle switches language');
+  await c7.close();
 }
 
 await browser.close();

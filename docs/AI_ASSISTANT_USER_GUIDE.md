@@ -89,10 +89,14 @@ are routed to the selected agent. A small `latency_ms` value is returned.
   after a plan decision or terminal job state. The popover fits mobile widths.
 * **Navigation & layout**: the assistant panel can collapse to a 48 px rail and restore;
   `/assistant?session_id=...&plan_id=...` deep links open the target session and focus the
-  plan; Job Detail “返回对话” returns to the session. On narrow screens the workspace
-  shows chat first with the composer reachable. Strategy names are shown as localized
+  plan; Job Detail “返回对话” returns to the session. At ≥1360 px the fullscreen
+  workspace shows a history rail beside chat (right status rail at ≥1536 px); below
+  1360 px chat comes first with the composer reachable. On narrow screens the topbar keeps
+  the language toggle visible (icon-only) and the data-mode select readable, and the
+  notification popover fits. Legacy DSML/XML pseudo-tool output—including unpaired closing
+  tags—is stripped with a hidden-output notice; strategy names are shown as localized
   business names with canonical IDs secondary; tables scroll horizontally; `tc_` citations
-  jump to their tool card; unparsed DSML/XML tool output is hidden with a notice.
+  jump to their tool card.
 
 ## Data honesty & limits
 

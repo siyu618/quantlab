@@ -178,9 +178,9 @@ local QuantLab tool executions recorded; **REAL-JOB** = real research engine job
 | 22 | Quick Query latency <500 ms? | Yes measured median 0.42 ms / max 1.87 ms on production metadata; ambiguous routed to agent | REAL-DATA |
 | 23 | Agent cold/warm/background performance reported separately? | Yes; real numbers in `AGENT_PERFORMANCE.md` (cold first tool 2.6 s, first visible 63.9 s, e2e 86.1 s; plan 4.6 s; job 9.22 s); no fabricated latency | REAL-AGENT, REAL-JOB |
 | 24 | Research protocol budget/validation/approval enforced? | Yes; deterministic spec gen → validate_spec_v2 → compile_spec_v2 → estimate; limits 30 configs/60 min/20GB/1 concurrency; over-budget requires ack (409 tested) | CODE, MOCK-TEST, REAL-JOB |
-| 25 | Frontend complete (panel/workspace/job center/notifications/overview briefing/i18n/dark/context)? | Yes; 13 assistant E2E flows + 26 screenshots; main content shrinks no overlay; resize/persist/restore; deep links, plan focus, notification resolution, safe Markdown/DSML/citations, strategy names, DAG, collapse and mobile layouts verified post-review | E2E, VISUAL |
+| 25 | Frontend complete (panel/workspace/job center/notifications/overview briefing/i18n/dark/context)? | Yes; 14 assistant E2E flows + 26 screenshots; main content shrinks no overlay; resize/persist/restore; deep links, plan focus, notification resolution, safe Markdown/DSML/citations, strategy names, DAG, collapse, 1440 history rail and mobile layouts verified post-review | E2E, VISUAL |
 | 26 | Security tests (CSRF/origin/host/traversal/size/permissions)? | Yes; 401/403/413/405, cross-origin, bad Host, path traversal, tool permissions, arg validation, secret scrub, no bypass flags, path containment | MOCK-TEST |
-| 27 | Full test suite & visual QA? | Current post-review: backend 594 passed/2 skipped (596 collected), ruff clean, frontend 49 passed, typecheck/lint 0 errors/build, Playwright 27/27, capture 26 unique/0 issues/21 checks; prior d5f59f0 acceptance was 580/42/24/21 | TESTS, VISUAL |
+| 27 | Full test suite & visual QA? | Current post-review: backend 595 passed/2 skipped (597 collected), ruff clean, frontend 50 passed, typecheck/lint 0 errors/build, Playwright 28/28, capture 26 unique/0 issues/28 checks; prior d5f59f0 acceptance was 580/42/24/21 | TESTS, VISUAL |
 | 28 | Honest gaps/limitations? | Codex cannot fully disable built-in shell (read-only sandbox + empty cwd + protocol); Codex streams item-level; model selection limited to verified models; benchmark B001/B002 placeholder (not marked-to-market 12-30); attribution NO_PRIOR_DAY; 4 stale adj factors; 23 theoretical fills > day high; current data 12-30 pending/research exploratory; some scenario queries return no matches and are reported as gaps | GAP |
 
 
@@ -221,9 +221,9 @@ Review verdict was FIX REQUIRED (0 P0, 2 P1, 12 P2). All P1s and concrete P2s we
   dedupes by sequence/event_id, does not resubscribe on status refreshes, and has a
   reconnect unit test; (5) distinct 11-job-timeline screenshot (timeline-panel element crop)
   — all 26 screenshots now unique; (6) doc counts/claims corrected (current: 16 backend
-  assistant tests + 14 review regression tests, 10 assistant component tests + 1 SSE API
-  test + 4 JobsPage tests, 49 Vitest, 27 E2E, 594 backend passed), real job wall 9.22 s (submit→complete 9.26 s, engine 8.55 s), all failed/retried
-  scenario attempts disclosed (s1,s3,s4×2,s5,s6,s7; 6 failed attempt sessions remain),
+  assistant tests + 15 review regression tests, 10 assistant component tests + 1 SSE API
+  test + 5 JobsPage tests, 50 Vitest, 28 E2E, 595 backend passed), real job wall 9.22 s (submit→complete 9.26 s, engine 8.55 s), all failed/retried
+  scenario attempts disclosed (5 FAILED rows: s4×2, s5, s6, s7; s1/s3 early attempts remain READY with DSML output sanitized at render),
   text deltas are now actually coalesced (~400 chars/80 ms, not per token; historical
   acceptance events predate batching); (7) absolute `/Users/...` paths sanitized to
   `$HOME`/`~` across docs/skills; (8) Mock runtime restricted server-side to DEMO or
@@ -274,14 +274,66 @@ actionable P2s were fixed and re-verified in real Chrome:
 * **Capture & docs**: `capture_phase83.mjs` rewritten with assertions, overflow checks,
   unique-hash check and 26 distinct shots across 1440/1920/1280/390 in light/dark zh/en;
   seeded synthetic DEMO job fixtures via `scripts/seed_phase83_capture_demo.py`; capture
-  result **26 screenshots (26 unique), issues=0, failedChecks=0, 21/21 checks**;
+  result **26 screenshots (26 unique), issues=0, failedChecks=0, 28/28 checks**;
   `PHASE8_3_GALLERY.md` rewritten; no raw production holdings/private paths.
 
 Final verification (post-fix): `uv run pytest -q` → **594 passed, 2 skipped**
-(596 collected); `uv run ruff check .` clean; frontend `npm run typecheck` pass,
-`npm run lint` 0 errors / 84 warnings, `npm test` **49 passed** (11 files), `npm run build`
-pass; Playwright `npx playwright test` **27 passed** (14 existing + 13 assistant);
-capture **26 unique, issues=0**; production paper/forward/papers/research DBs
-hash-unchanged; `data/meta.sqlite` and `data/quantlab.duckdb` were touched at 10:38 CST
-by a separate process (not by this worker, not restored); production web server on 8787
-untouched.
+(596 collected) at round 1; after round 2 see §10 (**595 passed, 2 skipped**, 597
+collected). `uv run ruff check .` clean; frontend typecheck pass, lint 0 errors / 84
+warnings, `npm test` **50 passed** (11 files), `npm run build` pass; Playwright
+`npx playwright test` **28 passed** (14 existing + 14 assistant); capture **26 unique,
+issues=0, 28/28 checks**; production paper/forward/papers/research DBs hash-unchanged;
+`data/meta.sqlite` and `data/quantlab.duckdb` were touched at 10:38 CST by a separate
+process (not by this worker, not restored); production web server on 8787 untouched.
+
+
+## 10. Round-2 visual review fixes (post-7fb4f4e)
+
+Independent round-2 visual review at `7fb4f4e` returned FIX REQUIRED with 1 remaining
+P1 (partial DSML fix), 6 new P2s and one doc-count note. All were addressed without
+modifying production data, acceptance sessions or the production assistant DB:
+
+* **P1-R1 stray DSML closing tag**: backend `strip_tool_markup` now strips standalone /
+  unpaired `<...DSML...>` tokens (including full-width `｜` bars) after block cleanup;
+  frontend `sanitizeAssistantMarkdown` applies the same standalone-tag stripping. Legacy
+  payloads from `ses_0a9b99e636da4772` (and paired sessions) render only the hidden-output
+  notice; message previews are sanitized at read time (no stored-message rewrite). Tests
+  cover the exact stray payload in backend message/preview and Vitest.
+* **P2-N1 DAG stages**: `formatDagStage` renders object-shaped real plan stages as
+  `stage: OK · N nodes / ops / datasets / steps` (no `[object Object]`); seeded DEMO DAG
+  uses the same object shape; JobsPage test + capture check added.
+* **P2-N2 KPI truncation**: Paper list uses `kpi-auto-grid`; KPI grid is a container
+  query lowering value font by container width (16px ≤1320px, 14.5px ≤860px) with
+  176px min columns, so values stay untruncated at 1920 Overview with panel open and
+  Paper 1440 with panel open (capture 19 check plus real-Chrome measurements).
+* **P2-N3 legacy notification/message status**: `list_notifications` derives effective
+  `resolved`/non-action state and reworded body for legacy plan notifications whose
+  linked plan is already EXECUTED/MODIFIED/CANCELLED, **without writing the DB**; UI uses
+  neutral type/status badges for resolved items (e.g. 计划确认 · 已处理) and excludes
+  resolved items from unread; legacy WAITING_FOR_USER message headers show the decided
+  plan badge instead of 等待你的操作. Backend test verifies DB bytes/columns unchanged.
+* **P2-N4 narrow topbar**: removed the CSS rule hiding the language button on ≤480px;
+  language toggle stays visible as an icon (text ≥450px) and clickable at 390px; mode
+  select keeps a 132px max with ellipsis and full `FORWARD_PAPER` fits (measured
+  93.8px text vs 128px client); gap reduced to keep document overflow 0. E2E 28 + capture
+  assertions cover language toggle, mode fit and overflow.
+* **P2-N5 workspace history rail**: at ≥1360px the workspace grid shows a 238px history
+  rail beside chat (right status rail remains ≥1536px); history is above the fold at
+  1440 (top ~198px), while <1360px retains chat-first mobile ordering. E2E 28 + capture
+  check added.
+* **P2-N6 screenshots/gallery**: 10-job-detail is now a full-page capture showing all
+  stage and node pills; 08-assistant-fullscreen shows the 1440 history rail + chat and
+  captions state the right rail is ≥1536px; 19 shows untruncated KPIs with a capture
+  assertion. Recapture: **26 screenshots (26 unique), issues=0, failedChecks=0,
+  28/28 checks**; gallery captions updated.
+* **Minor doc count**: scenario doc corrected to **5 FAILED rows** (s4×2, s5, s6, s7);
+  s1/s3 early attempts remain READY with DSML sanitized at render.
+
+Round-2 verification: `uv run pytest -q` → **595 passed, 2 skipped** (597 collected;
+16 assistant + 15 review-fix tests); `uv run ruff check .` clean; frontend
+`npm run typecheck` pass, `npm run lint` 0 errors / 84 warnings, `npm test` **50 passed**
+(11 files), `npm run build` pass; Playwright `npx playwright test` **28 passed**
+(14 existing + 14 assistant); DEMO visual capture **26 screenshots (26 unique),
+issues=0, failedChecks=0, 28/28 checks**; production paper/forward/papers/research DBs
+hash-unchanged; production assistant DB untouched (read-only derivation); production
+web server on 8787 untouched.

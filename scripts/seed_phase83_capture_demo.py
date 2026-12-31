@@ -64,7 +64,12 @@ def main() -> int:
         "schema": "quantlab.plan.v2", "synthetic_demo": True, "demo_label": "SYNTHETIC DEMO FIXTURE (visual capture only)",
         "research_id": "demo_low_vol_max_dag", "plan_hash": "demo0c4470f49aabb70ca",
         "data_version": "demo_dv_synthetic_v1", "nodes": nodes, "order": [n["node_id"] for n in nodes],
-        "stages": ["data", "features", "signals", "experiments", "analytics", "validation", "report"],
+        "stages": {
+            "capability_resolution": {"ok": True, "referenced_operators": ["existing_factor", "rolling_max", "ic"], "unavailable_referenced": []},
+            "dag_construction": {"n_nodes": len(nodes), "ok": True},
+            "execution_plan": {"ok": True, "order": [n["node_id"] for n in nodes]},
+            "semantic_validation": {"ok": True, "required_warmup_calendar_days": 120, "warnings": []},
+        },
         "experiment_plan": {"stats": {"n_unique": 2, "n_planned_raw": 2, "within_budget": True, "max_experiments": 30}},
     }
     spec = "apiVersion: quantlab/v2\nkind: Research\nmetadata:\n  id: demo_low_vol_max_dag\n  name: DEMO synthetic low-vol + MAX backtest\n  version: 1\n# SYNTHETIC DEMO FIXTURE for visual capture only\n"

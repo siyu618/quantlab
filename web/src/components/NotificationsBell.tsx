@@ -25,7 +25,7 @@ export function NotificationsBell() {
     return () => { window.removeEventListener('mousedown', onClick); window.removeEventListener('keydown', onKey); };
   }, [open]);
 
-  const items = (a.notifications || []).filter((n: any) => (filter === 'unread' ? !n.read : true));
+  const items = (a.notifications || []).filter((n: any) => (filter === 'unread' ? (!n.read && !n.resolved) : true));
 
   const clickItem = async (n: any) => {
     if (!n.read) await a.markNotificationRead(n.notification_id);
@@ -61,23 +61,28 @@ export function NotificationsBell() {
           </div>
           <div className="max-h-[360px] overflow-y-auto">
             {items.length === 0 && <div className="p-5 text-center text-[12px] text-muted">{t('notif.empty')}</div>}
-            {items.map((n: any) => (
+            {items.map((n: any) => {
+              const resolved = Boolean(n.resolved);
+              const typeVariant = resolved ? 'neutral' : (n.type.includes('FAILED') || n.type === 'TASK_FAILED' ? 'danger' : n.type === 'USER_INPUT_REQUIRED' ? 'warn' : n.type === 'RESEARCH_COMPLETED' ? 'ok' : 'blue');
+              const typeText = resolved && n.type === 'USER_INPUT_REQUIRED' ? t('notif.planConfirmation') : typeLabel(n.type);
+              return (
               <div key={n.notification_id} className={`px-3 py-2 border-b border-border/60 hover:bg-surface2 cursor-pointer ${n.requires_action && !n.read && !n.resolved ? 'border-l-2 border-l-warn bg-warn/5' : ''}`} onClick={() => clickItem(n)} data-testid="notification-item">
                 <div className="flex items-center gap-1.5">
-                  <Badge variant={n.type.includes('FAILED') || n.type === 'TASK_FAILED' ? 'danger' : n.type === 'USER_INPUT_REQUIRED' ? 'warn' : n.type === 'RESEARCH_COMPLETED' ? 'ok' : 'blue'}>{typeLabel(n.type)}</Badge>
-                  {n.resolved && <Badge variant="neutral">{t('notif.resolved')}</Badge>}
+                  <Badge variant={typeVariant}>{typeText}</Badge>
+                  {resolved && <Badge variant="neutral">{t('notif.resolved')}</Badge>}
                   {n.requires_action && !n.read && !n.resolved && <Badge variant="warn">{t('notif.action')}</Badge>}
-                  {!n.read && !n.resolved && <span className="w-1.5 h-1.5 rounded-full bg-brand" aria-label="unread" />}
+                  {!n.read && !resolved && <span className="w-1.5 h-1.5 rounded-full bg-brand" aria-label="unread" />}
                   <div className="flex-1" />
                   <span className="text-[10px] text-muted mono">{fmtDateTime(n.created_at).slice(5, 16)}</span>
                 </div>
-                <div className={`text-[12px] mt-1 ${(n.read || n.resolved) ? 'text-muted' : 'font-medium'}`}>{n.title}</div>
+                <div className={`text-[12px] mt-1 ${(n.read || resolved) ? 'text-muted' : 'font-medium'}`}>{n.title}</div>
                 {n.body && <div className="text-[11px] text-muted mt-0.5 line-clamp-2">{n.body}</div>}
                 <div className="flex justify-end gap-1 mt-1">
-                  {!n.read && !n.resolved && <button type="button" className="btn btn-ghost btn-sm !h-5 !px-1 text-[10.5px]" onClick={(e) => { e.stopPropagation(); a.markNotificationRead(n.notification_id); }}><Check size={10} /> {t('notif.markRead')}</button>}
+                  {!n.read && !resolved && <button type="button" className="btn btn-ghost btn-sm !h-5 !px-1 text-[10.5px]" onClick={(e) => { e.stopPropagation(); a.markNotificationRead(n.notification_id); }}><Check size={10} /> {t('notif.markRead')}</button>}
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
           <div className="px-3 py-1.5 text-[10px] text-muted border-t border-border">{t('notif.inAppOnly')}</div>
         </div>

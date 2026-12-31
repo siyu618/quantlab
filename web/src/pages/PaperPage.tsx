@@ -86,7 +86,7 @@ function AccountsTab({ filters, update }: { filters: Record<string, string>; upd
 
   return (
     <div className="space-y-3.5">
-      <section className="panel grid grid-cols-2 md:grid-cols-3 min-[1321px]:grid-cols-6 divide-x divide-y min-[1321px]:divide-y-0 divide-border">
+      <section className="panel kpi-auto-grid divide-x divide-y divide-border">
         <Kpi label={t('paper.accounts')} value={<span className="text-left">{data?.summary?.n_accounts ?? DASH}</span>} sub={`${t('paper.paper')}: ${data?.summary?.n_tradable ?? DASH} · ${t('paper.benchmark')}: ${data?.summary?.n_benchmark ?? DASH}`} />
         <Kpi label={t('overview.totalAssets')} value={<span className="text-left">{fmtMoney(totalEquity)}</span>} sub={`${t('overview.initialCapital')}: ${fmtMoney(initial)}`} hint={t('overview.aggMethod')} />
         <Kpi label={t('paper.cumulativeReturn')} value={<span className={toneClass(hasHistory ? (initial ? totalEquity / initial - 1 : null) : null)}>{hasHistory ? fmtPct(totalEquity / initial - 1) : DASH}</span>} sub={hasHistory ? t('overview.aggregate') : t('paper.pendingStartHint')} />

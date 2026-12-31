@@ -10,7 +10,7 @@ running-state shots; every fixture row is marked `DEMO` / `synthetic_demo`.
 Captured 2026-12-31 by `web/e2e/capture_phase83.mjs` covering 1440×900 (zh light),
 1440×900 dark, 1440×900 English, 1920×1080, 1280×800 and 390×844:
 **26 screenshots, 26 unique SHA-256 hashes, 0 console/page errors, `overflowX=0` on all
-page shots, 21/21 capture assertions passed** (`docs/screenshots/phase8_3/_capture_report.json`).
+page shots, 28/28 capture assertions passed** (`docs/screenshots/phase8_3/_capture_report.json`).
 `11-job-timeline.png` is a distinct timeline-panel element crop (not a duplicate of the
 job-detail page). Real production acceptance evidence is in `docs/PHASE8_3_RESULTS.md`
 and `docs/acceptance/first_day_pnl_analysis.md`.
@@ -41,7 +41,7 @@ and `docs/acceptance/first_day_pnl_analysis.md`.
 ### 8. Job Center list (counts, filters, seeded DEMO jobs clearly labelled)
 ![09 job center](screenshots/phase8_3/09-job-center.png)
 
-### 9. Job Detail (status, resources, artifacts, tool calls, DAG node pills)
+### 9. Job Detail — full page (status, resources, artifacts, timeline, logs, tool calls, DAG stage/node pills)
 ![10 job detail](screenshots/phase8_3/10-job-detail.png)
 
 ### 10. Job Timeline panel (distinct element crop of the timeline panel)
@@ -53,7 +53,7 @@ and `docs/acceptance/first_day_pnl_analysis.md`.
 ### 12. Notification Center (all/unread, action highlight, mark read/all)
 ![14 notification center](screenshots/phase8_3/14-notification-center.png)
 
-### 13. Fullscreen AI Workspace (`/assistant`, history/chat/rail layout)
+### 13. Fullscreen AI Workspace (`/assistant`, 1440: history rail + chat; right status rail at ≥1536)
 ![08 assistant fullscreen](screenshots/phase8_3/08-assistant-fullscreen.png)
 
 ### 14. Account context attached (localized display name, clean context card)
@@ -72,7 +72,7 @@ and `docs/acceptance/first_day_pnl_analysis.md`.
 
 ## Additional viewport sizes
 
-### 18. 1920 × 1080 — Assistant panel
+### 18. 1920 × 1080 — Assistant panel open (KPIs untruncated)
 ![19 assistant 1920](screenshots/phase8_3/19-assistant-1920x1080.png)
 
 ### 19. 1920 × 1080 — Job Center
@@ -84,7 +84,7 @@ and `docs/acceptance/first_day_pnl_analysis.md`.
 ### 21. 1280 × 800 — Fullscreen workspace
 ![27 workspace 1280](screenshots/phase8_3/27-workspace-1280x800.png)
 
-### 22. 390 × 844 — Assistant overlay drawer
+### 22. 390 × 844 — Assistant overlay drawer (language toggle visible, DEMO mode readable)
 ![22 assistant narrow](screenshots/phase8_3/22-assistant-narrow-390x844.png)
 
 ### 23. 390 × 844 — Notification popover (fits inside viewport)

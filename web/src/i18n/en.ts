@@ -927,6 +927,7 @@ const en = {
   notif: {
     title: 'Notifications',
     resolved: 'Resolved',
+    planConfirmation: 'Plan confirmation',
     all: 'All',
     unread: 'Unread',
     markAll: 'Mark all read',

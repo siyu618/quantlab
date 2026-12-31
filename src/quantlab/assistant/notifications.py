@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import datetime as dt
+import re
 import uuid
 from typing import Any
+from urllib.parse import parse_qs, urlparse
 
 from quantlab.assistant.events import emit_event
 from quantlab.assistant.security import scrub_secrets
@@ -85,18 +87,81 @@ def _row(r: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+_PLAN_DEDUPE_RE = re.compile(r"^plan:([^:]+):")
+_DECISION_LABELS = {"EXECUTE": "已执行", "EXECUTED": "已执行", "MODIFY": "已修改", "MODIFIED": "已修改", "CANCEL": "已取消", "CANCELLED": "已取消"}
+
+
+def _plan_id_from_row(row: dict[str, Any]) -> str | None:
+    m = _PLAN_DEDUPE_RE.match(str(row.get("dedupe_key") or ""))
+    if m:
+        return m.group(1)
+    url = str(row.get("action_url") or "")
+    if url:
+        try:
+            q = parse_qs(urlparse(url).query)
+            vals = q.get("plan_id") or []
+            if vals:
+                return vals[0]
+        except Exception:  # noqa: BLE001
+            pass
+    return None
+
+
+def _effective_row(store: Any, row: dict[str, Any]) -> dict[str, Any]:
+    """Derive resolved state for legacy rows without mutating the database.
+
+    Older rows created before lifecycle resolution can still have `resolved_at=NULL`
+    even though the linked research plan is already EXECUTED/MODIFIED/CANCELLED.
+    Render them as resolved history (neutral labels, no pending wording/action).
+    """
+    out = dict(row)
+    if out.get("resolved_at"):
+        return out
+    plan_id = _plan_id_from_row(out)
+    if not plan_id:
+        return out
+    try:
+        plan = store.one("SELECT plan_id, status, decision, job_id, decided_at FROM research_plans WHERE plan_id=?", (plan_id,))
+    except Exception:  # noqa: BLE001 - table may be absent in minimal stores
+        plan = None
+    if not plan:
+        return out
+    status = str(plan.get("status") or "").upper()
+    decision = str(plan.get("decision") or "").upper()
+    terminal = status in ("EXECUTED", "MODIFIED", "CANCELLED") or (
+        decision in ("EXECUTE", "MODIFY", "CANCEL") and status != "WAITING_FOR_USER"
+    )
+    if not terminal:
+        return out
+    out["resolved_at"] = out.get("resolved_at") or plan.get("decided_at") or out.get("created_at")
+    out["requires_action"] = 0
+    if not out.get("job_id") and plan.get("job_id"):
+        out["job_id"] = plan.get("job_id")
+    body = str(out.get("body") or "")
+    if body:
+        label = _DECISION_LABELS.get(decision) or _DECISION_LABELS.get(status) or "已处理"
+        body = re.sub(r"等待\s*执行/修改/取消[。.]?", f"已处理（{label}）。", body)
+        if "已处理" not in body:
+            body = f"{body} [已处理 / resolved: {decision or status}]"
+        out["body"] = body[:1000]
+    return out
+
+
 def list_notifications(store: Any, *, unread_only: bool = False, limit: int = 50) -> dict[str, Any]:
     limit = max(1, min(int(limit), 200))
-    where = "WHERE read_at IS NULL AND resolved_at IS NULL" if unread_only else ""
-    rows = store.query(f"SELECT * FROM notifications {where} ORDER BY created_at DESC, notification_id DESC LIMIT ?", (limit,))
-    unread = store.one("SELECT COUNT(*) AS n FROM notifications WHERE read_at IS NULL AND resolved_at IS NULL")
-    total = store.one("SELECT COUNT(*) AS n FROM notifications")
-    action = store.one("SELECT COUNT(*) AS n FROM notifications WHERE read_at IS NULL AND resolved_at IS NULL AND requires_action=1")
+    rows = store.query("SELECT * FROM notifications ORDER BY created_at DESC, notification_id DESC")
+    effective = [_effective_row(store, r) for r in rows]
+    visible = effective
+    if unread_only:
+        visible = [r for r in effective if not r.get("read_at") and not r.get("resolved_at")]
+    items = [_row(r) for r in visible[:limit]]
+    unread_count = sum(1 for r in effective if not r.get("read_at") and not r.get("resolved_at"))
+    unread_action_count = sum(1 for r in effective if not r.get("read_at") and not r.get("resolved_at") and r.get("requires_action"))
     return {
-        "items": [_row(r) for r in rows],
-        "unread_count": int((unread or {}).get("n") or 0),
-        "total": int((total or {}).get("n") or 0),
-        "unread_action_count": int((action or {}).get("n") or 0),
+        "items": items,
+        "unread_count": unread_count,
+        "total": len(effective),
+        "unread_action_count": unread_action_count,
         "in_app_only": True,
         "channels": ["in_app"],
     }

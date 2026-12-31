@@ -11,6 +11,28 @@ import { useI18n } from '../i18n';
 import { fmtDateTime, fmtSeconds } from '../lib/format';
 import { useAssistantOptional } from '../state/AssistantState';
 
+function formatDagStage(key: string, value: any): string {
+  if (value === null || value === undefined) return `${key}: —`;
+  if (typeof value !== 'object') return `${key}: ${String(value)}`;
+  if (Array.isArray(value)) return `${key}: ${value.length}`;
+  const parts: string[] = [];
+  if (typeof value.ok === 'boolean') parts.push(value.ok ? 'OK' : 'FAIL');
+  if (typeof value.n_nodes === 'number') parts.push(`${value.n_nodes} nodes`);
+  if (Array.isArray(value.referenced_operators)) parts.push(`${value.referenced_operators.length} ops`);
+  if (Array.isArray(value.required_datasets)) parts.push(`${value.required_datasets.length} datasets`);
+  if (value.dataset_status && typeof value.dataset_status === 'object' && value.dataset_status.datasets && typeof value.dataset_status.datasets === 'object') {
+    parts.push(`${Object.keys(value.dataset_status.datasets).length} datasets`);
+  }
+  if (Array.isArray(value.order)) parts.push(`${value.order.length} steps`);
+  if (typeof value.n_experiments === 'number') parts.push(`${value.n_experiments} exp`);
+  if (typeof value.required_warmup_calendar_days === 'number') parts.push(`warmup ${value.required_warmup_calendar_days}d`);
+  if (parts.length === 0) {
+    const keys = Object.keys(value);
+    parts.push(keys.length ? keys.slice(0, 3).join('/') : '—');
+  }
+  return `${key}: ${parts.join(' · ')}`;
+}
+
 const TERMINAL = ['SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED'];
 
 function typeLabel(type: string, t: (k: string) => string): string {
@@ -257,7 +279,7 @@ export default function JobsPage() {
                       const cat = String(n?.category || n?.stages || 'node');
                       catCounts[cat] = (catCounts[cat] || 0) + 1;
                     }
-                    const stageList = dag.stages ? (Array.isArray(dag.stages) ? dag.stages : Object.entries(dag.stages).map(([k, v]) => `${k}:${v}`)) : [];
+                    const stageList = dag.stages ? (Array.isArray(dag.stages) ? dag.stages.map((v: any, i: number) => formatDagStage(String(i), v)) : Object.entries(dag.stages).map(([k, v]) => formatDagStage(k, v))) : [];
                     return (
                       <div className="space-y-1.5">
                         <div className="text-[11px] text-muted break-all">plan_hash: <span className="mono">{dag.plan_hash || '—'}</span> · {t('jobs.nodesCount').replace('{n}', String(nodeCount))}{dag.data_version ? <> · data_version: <span className="mono">{dag.data_version}</span></> : null}</div>

@@ -127,6 +127,16 @@ describe('visual review regressions', () => {
     const { container } = render(<MemoryRouter><AppStateProvider><I18nProvider><Markdown content={raw} /></I18nProvider></AppStateProvider></MemoryRouter>);
     expect(container.textContent).not.toContain('DSML');
     expect(container.querySelector('[data-testid="unparsed-tool-hidden"]')).toBeTruthy();
+    // unpaired closing DSML tag with full-width bars (legacy session edge case)
+    const stray = '</｜｜DSML｜｜ calls>';
+    const san2 = sanitizeAssistantMarkdown(stray);
+    expect(san2.hidden).toBe(true);
+    expect(san2.text).not.toContain('DSML');
+    expect(san2.text).not.toContain('｜');
+    const { container: cStray } = render(<MemoryRouter><AppStateProvider><I18nProvider><Markdown content={`Answer text\n${stray}`} /></I18nProvider></AppStateProvider></MemoryRouter>);
+    expect(cStray.textContent).toContain('Answer text');
+    expect(cStray.textContent).not.toContain('DSML');
+    expect(cStray.querySelector('[data-testid="unparsed-tool-hidden"]')).toBeTruthy();
     // mixed answer + citation tc_
     const { container: c2 } = render(<MemoryRouter><AppStateProvider><I18nProvider><Markdown content={'Answer text with tc_40a5f50d27eb46 citation.'} /></I18nProvider></AppStateProvider></MemoryRouter>);
     const btn = c2.querySelector('button[title="tool_call_id: tc_40a5f50d27eb46"]');

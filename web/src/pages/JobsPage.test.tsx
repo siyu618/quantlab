@@ -112,4 +112,33 @@ describe('Job Detail DAG contract (real plan.json shape)', () => {
     expect(screen.getByText(/data × 1/)).toBeInTheDocument();
     expect(screen.getByText('validate_research_spec')).toBeInTheDocument();
   });
+
+  it('formats object-shaped DAG stages without [object Object]', async () => {
+    const detail = {
+      ...JOB,
+      status: 'SUCCEEDED', progress: 1, current_step: 'completed', error_message: null,
+      dag: {
+        plan_hash: 'c4470f49aabb70ca', data_version: 'dv_test',
+        order: ['data.load_market_data', 'feature.vol_20'],
+        nodes: [
+          { node_id: 'data.load_market_data', category: 'data' },
+          { node_id: 'feature.vol_20', category: 'feature' },
+        ],
+        stages: {
+          capability_resolution: { ok: true, referenced_operators: ['a', 'b'], unavailable_referenced: [] },
+          dag_construction: { n_nodes: 2, ok: true },
+          data_dependency_resolution: { ok: true, required_datasets: ['stock_bars'], dataset_status: { datasets: { stock_bars: { present: true } } } },
+          execution_plan: { ok: true, order: ['data.load_market_data', 'feature.vol_20'] },
+        },
+        experiment_plan: { stats: { n_unique: 1 } },
+      },
+    };
+    mockFetch.mockResolvedValue({ ok: true, job: detail });
+    wrap('/jobs/job_1');
+    await waitFor(() => expect(screen.getByText(/feature\.vol_20/)).toBeInTheDocument());
+    expect(screen.queryByText(/\[object Object\]/)).toBeNull();
+    expect(screen.getByText(/dag_construction: OK · 2 nodes/)).toBeInTheDocument();
+    expect(screen.getByText(/capability_resolution: OK · 2 ops/)).toBeInTheDocument();
+    expect(screen.getByText(/execution_plan: OK · 2 steps/)).toBeInTheDocument();
+  });
 });

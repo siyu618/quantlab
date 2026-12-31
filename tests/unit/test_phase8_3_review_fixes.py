@@ -603,5 +603,48 @@ def test_visual_p1_8_dsml_markup_never_returned_in_messages_or_previews(tmp_path
         from quantlab.assistant.security import strip_tool_markup
         clean, had = strip_tool_markup('Prefix answer\n<invoke name="list_factors"><parameter name="q">x</parameter></invoke>\nSuffix')
         assert had and "Prefix answer" in clean and "Suffix" in clean and "invoke" not in clean
+        # unpaired closing tag with full-width bars (legacy session payload)
+        stray = '<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="get_data_quality">\n\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>'
+        clean2, had2 = strip_tool_markup(stray)
+        assert had2 and "DSML" not in clean2 and "｜" not in clean2
+        assert "unparsed tool-request" in clean2
+        clean3, had3 = strip_tool_markup('Answer text\n</｜｜DSML｜｜ calls>')
+        assert had3 and "Answer text" in clean3 and "DSML" not in clean3 and "｜" not in clean3
+        sid2 = c.post("/api/v1/assistant/sessions", json={"title": "legacy stray dsml", "mode": "DEMO"}, headers=h).json()["session"]["session_id"]
+        svc.store.execute("INSERT INTO messages (message_id, session_id, sequence, role, content, status, turn_id, created_at, meta_json) VALUES (?,?,?,?,?,?,?,?,?)", ("msg_legacy_dsml2", sid2, 1, "assistant", stray, "FINAL", "turn_y", "2026-12-31T00:00:00Z", "{}"))
+        msg2 = c.get(f"/api/v1/assistant/sessions/{sid2}/messages").json()["messages"][-1]["content"]
+        assert "DSML" not in msg2 and "｜" not in msg2 and "unparsed tool-request" in msg2
+        sess2 = next(x for x in c.get("/api/v1/assistant/sessions").json()["sessions"] if x["session_id"] == sid2)
+        assert "DSML" not in (sess2.get("last_message_preview") or "") and "｜" not in (sess2.get("last_message_preview") or "")
+    finally:
+        c.close()
+
+
+def test_visual_r2_legacy_executed_plan_notification_is_rendered_resolved_without_db_write(tmp_path: Path) -> None:
+    c = _client(_demo_cfg(tmp_path))
+    try:
+        h, _ = _auth(c)
+        svc = c.app.state.assistant
+        svc.ensure_initialized()
+        spec = _spec_dict()
+        svc.create_research_plan(
+            plan_id="plan_legacy_resolved", session_id=None, turn_id=None, job_type="BACKTEST", title="legacy plan", spec_yaml=spec_to_yaml(spec),
+            plan_card={"title": "legacy plan", "estimate": {"within_budget": True}, "job_type": "BACKTEST"}, budget={"within_budget": True},
+            params={"job_type": "BACKTEST", "mode": "DEMO"}, mode="DEMO", replay_window=None,
+        )
+        # simulate a pre-fix legacy row and already-executed plan without using lifecycle resolution
+        svc.store.execute("UPDATE research_plans SET status='EXECUTED', decision='EXECUTE', decided_at='2026-12-31T02:00:00Z' WHERE plan_id='plan_legacy_resolved'")
+        svc.store.execute(
+            "UPDATE notifications SET read_at='2026-12-31T02:00:01Z', resolved_at=NULL, requires_action=1, body='计划 plan_legacy_resolved 等待 执行/修改/取消。' WHERE dedupe_key='plan:plan_legacy_resolved:waiting'"
+        )
+        before = svc.store.one("SELECT resolved_at, body, requires_action FROM notifications WHERE dedupe_key='plan:plan_legacy_resolved:waiting'")
+        res = c.get("/api/v1/notifications").json()
+        item = next(x for x in res["items"] if x.get("notification_id") and "plan_legacy_resolved" in (x.get("body") or ""))
+        assert item["resolved"] is True and item["requires_action"] is False
+        assert "DSML" not in (item.get("body") or "") and "等待" not in (item.get("body") or "")
+        assert "已处理" in (item.get("body") or "") and "已执行" in (item.get("body") or "")
+        assert res["unread_count"] == 0 and res["unread_action_count"] == 0
+        after = svc.store.one("SELECT resolved_at, body, requires_action FROM notifications WHERE dedupe_key='plan:plan_legacy_resolved:waiting'")
+        assert after == before and after["resolved_at"] is None and after["requires_action"] == 1
     finally:
         c.close()

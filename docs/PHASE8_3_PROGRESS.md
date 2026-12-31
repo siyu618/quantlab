@@ -35,10 +35,11 @@ Branch: `siyu618/phase8-3-ai-research-assistant` (base `main` e2c70e7). Updated 
 - [x] Performance: `scripts/benchmark_phase83.py`, `docs/AGENT_PERFORMANCE.md`.
 - [x] Natural-language scenarios 1–15 executed with real Claude Code + local tools; write-up `docs/acceptance/natural_language_scenarios.md` (honest gaps recorded).
 - [x] Docs finalization: `PHASE8_3_RESULTS.md` (28 answers), `PHASE8_3_REVIEW.md`, `PHASE8_3_GALLERY.md`, `PHASE8_3_DESIGN.md`, gateway/adapter/context/tools/permissions/job/notification/performance/guide docs, README/AGENTS/CLAUDE, skill `quant-ai-assistant`.
-- [x] Final test sweep (post-review, current): pytest 594 passed/2 skipped, ruff clean, frontend
-  typecheck/lint 0 errors/49 tests/build, Playwright 27/27, visual capture 26 unique/0 issues;
-  production paper/forward/papers/research DBs unchanged (separate process touched
-  `data/meta.sqlite`/`quantlab.duckdb` at 10:38 CST while idle); pushed branch.
+- [x] Final test sweep (post-round-2, current): pytest 595 passed/2 skipped (597 collected),
+  ruff clean, frontend typecheck/lint 0 errors/50 tests/build, Playwright 28/28, visual
+  capture 26 unique/0 issues/28 checks; production paper/forward/papers/research DBs
+  unchanged (separate process touched `data/meta.sqlite`/`quantlab.duckdb` at 10:38 CST
+  while idle); pushed branch.
 
 ## Engineering notes / issues found & fixed
 
@@ -75,9 +76,9 @@ Branch: `siyu618/phase8-3-ai-research-assistant` (base `main` e2c70e7). Updated 
   distinct timeline screenshot; doc counts/timings/retry disclosures corrected; absolute paths
   sanitized; Mock restricted to DEMO/explicit test env; cancel persists partial text; retry
   cleanup unconditional; streaming body size guard; positions summary defect disclosed.
-- [x] Full test sweep rerun after fixes: backend 594 passed/2 skipped, ruff clean, frontend
-  typecheck/lint 0 errors, Vitest 49, build; Playwright 27/27; visual capture 26 unique,
-  issues=0, failedChecks=0 (counts in PHASE8_3_RESULTS §8–§9).
+- [x] Full test sweep rerun after round 1: backend 594 passed/2 skipped, Vitest 49,
+  Playwright 27/27; round-2 sweep: backend 595 passed/2 skipped, Vitest 50, Playwright
+  28/28, capture 26 unique, issues=0, failedChecks=0, 28/28 checks (see RESULTS §8–§10).
 
 ## Post-review visual/UX fixes (independent visual review at d5f59f0)
 
@@ -98,3 +99,23 @@ Branch: `siyu618/phase8-3-ai-research-assistant` (base `main` e2c70e7). Updated 
   notification popover fits 390 px; localized streaming status row without raw progress codes.
 - [x] Capture script rewritten with seeded synthetic DEMO fixtures, assertions, unique-hash
   check and 26 distinct shots at 1440/1920/1280/390, light/dark, zh/en; `issues=0`.
+
+
+## Round-2 visual review fixes (post-7fb4f4e)
+
+- [x] P1-R1 stray/unpaired DSML tags (full-width `｜` variants) stripped in backend
+  `strip_tool_markup` (messages + previews) and frontend Markdown renderer; exact legacy
+  payload tests added; no stored-message rewrite.
+- [x] P2-N1 DAG `stages` objects formatted (`stage: OK · N nodes/ops/datasets/steps`), no
+  `[object Object]`; seeded DEMO job uses object stage shape.
+- [x] P2-N2 KPI truncation fixed via `kpi-auto-grid` on Paper list + container queries;
+  1920 panel-open and Paper 1440 panel-open values fit (capture 19 check).
+- [x] P2-N3 legacy EXECUTED-plan notification derived resolved/reworded at read time
+  (DB untouched); resolved badges neutral; legacy message header shows decided badge.
+- [x] P2-N4 390px language toggle visible/clickable, FORWARD_PAPER fits, zero overflow.
+- [x] P2-N5 workspace history rail shown at ≥1360px (above fold at 1440); right status
+  rail remains ≥1536px.
+- [x] P2-N6 screenshots recaptured: 10 full-page DAG, 08 history rail + chat, 19
+  untruncated KPI; gallery captions corrected; 26 unique, 28/28 checks.
+- [x] Minor doc count fixed: 5 FAILED scenario rows (s4×2, s5, s6, s7); s1/s3 early
+  READY attempts sanitized at render.

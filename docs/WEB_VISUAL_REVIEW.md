@@ -269,10 +269,20 @@ Independent visual/UX review of the Phase 8.3 UI at `d5f59f0` returned FIX REQUI
   reachable; KPI auto-fit grid; single localized streaming status row; localized job
   steps/events/states; running-state detail; panel collapse rail; localized error
   details; clickable `tc_` citations; narrow topbar select; English Mock answer/table.
+* **Round-2 fixes (post-7fb4f4e):** standalone/unpaired DSML closing tags (full-width
+  bars) stripped in backend+frontend rendering with exact legacy payload tests; DAG
+  object stages formatted without `[object Object]`; KPI grids container-responsive so
+  1920 Overview panel-open and Paper 1440 panel-open values never truncate; legacy
+  EXECUTED-plan notifications rendered resolved with neutral badges and reworded body
+  without DB writes (legacy message header shows decided badge); 390px topbar keeps
+  language toggle visible/clickable and `FORWARD_PAPER` fits with 0 overflow; workspace
+  shows a 238px history rail at ≥1360px (right status rail ≥1536px); 10-job-detail is
+  full-page, 08 shows the 1440 history rail+chat, 19 has untruncated KPIs; scenario doc
+  corrected to 5 FAILED rows.
 * **Capture:** `web/e2e/capture_phase83.mjs` + `scripts/seed_phase83_capture_demo.py`
   (synthetic DEMO fixtures only) captured **26 screenshots (26 unique SHA-256),
-  issues=0, failedChecks=0, 21/21 assertions**, across 1440×900 zh light/dark/en,
+  issues=0, failedChecks=0, 28/28 assertions**, across 1440×900 zh light/dark/en,
   1920×1080, 1280×800 and 390×844; every page shot `overflowX=0`. Gallery:
   `docs/PHASE8_3_GALLERY.md`; raw report `docs/screenshots/phase8_3/_capture_report.json`.
-* **Tests:** Vitest 49 passed (11 files), Playwright 27 passed (14 existing + 13
+* **Tests:** Vitest 50 passed (11 files), Playwright 28 passed (14 existing + 14
   assistant flows), frontend typecheck pass, lint 0 errors / 84 warnings, build pass.

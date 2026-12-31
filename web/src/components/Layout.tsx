@@ -222,8 +222,9 @@ function Topbar({ onOpenSearch, onOpenMobile, onOpenAssistant }: { onOpenSearch:
         <select
           aria-label={t('mode.dataMode')}
           value={mode}
+          title={mode}
           onChange={(e) => setMode(e.target.value as DataMode)}
-          className={clsx('bg-transparent outline-none text-[10.5px] sm:text-[11.5px] font-semibold pr-0.5 cursor-pointer max-w-[150px] sm:max-w-none', modeInfo.text)}
+          className={clsx('mode-select bg-transparent outline-none text-[10.5px] sm:text-[11.5px] font-semibold pr-0.5 cursor-pointer max-w-[150px] sm:max-w-none truncate', modeInfo.text)}
         >
           <option value="FORWARD_PAPER">FORWARD_PAPER</option>
           <option value="HISTORICAL_REPLAY">HISTORICAL_REPLAY</option>
@@ -251,8 +252,8 @@ function Topbar({ onOpenSearch, onOpenMobile, onOpenAssistant }: { onOpenSearch:
         <Sparkles size={14} /><span className="hidden sm:inline text-[11.5px] font-medium">{t('assistant.open')}</span>
       </button>
       <NotificationsBell />
-      <button type="button" className="btn btn-ghost btn-sm !px-1.5 sm:!px-2.5 mono text-[11px]" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')} title={t('common.language')} aria-label={t('common.language')}>
-        <Languages size={14} /><span>{lang === 'zh' ? 'EN' : '中'}</span>
+      <button type="button" className="lang-toggle btn btn-ghost btn-sm !px-1.5 sm:!px-2.5 mono text-[11px]" onClick={() => setLang(lang === 'zh' ? 'en' : 'zh')} title={t('common.language')} aria-label={t('common.language')} data-testid="language-toggle">
+        <Languages size={14} /><span className="hidden min-[450px]:inline">{lang === 'zh' ? 'EN' : '中'}</span>
       </button>
       <button type="button" className="btn btn-ghost btn-sm !px-1.5 sm:!px-2.5" onClick={cycleTheme} title={`${t('common.theme')}: ${themeLabel}`} aria-label={t('common.theme')}>
         <ThemeIcon size={15} />

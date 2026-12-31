@@ -30,7 +30,11 @@ highlighted (left warning bar + badge + amber unread badge).
   (`SUCCEEDED`/`CANCELLED`/`INTERRUPTED`/`FAILED`) resolve matching waiting/blocked
   notifications before any terminal notification is created. Plan execution also sets a
   job-completion notification on success. The UI shows a resolved state instead of a stale
-  pending action highlight.
+  pending action highlight; resolved items use neutral type/status badges (e.g.
+  `计划确认 · 已处理`). For legacy rows created before lifecycle resolution whose linked plan
+  is already EXECUTED/MODIFIED/CANCELLED, `list_notifications` derives resolved state,
+  non-action flag and reworded body at read time **without writing the database** (the
+  legacy WAITING_FOR_USER message header similarly shows the decided plan badge).
 * **API**: `GET /notifications?unread_only=&limit=` → `{items, unread_count, total,
   unread_action_count, in_app_only: true, channels: ["in_app"]}`;
   `POST /notifications/{id}/read`; `POST /notifications/read-all`.

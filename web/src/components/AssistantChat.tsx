@@ -435,8 +435,9 @@ export function ChatCore({ variant, onClose, onCollapse, onToggleFullscreen, ful
           const isLastAssistant = m.message_id === lastAssistantId;
           const plan = m.meta?.plan;
           const planRec = m.meta?.plan_id ? (a.currentSession?.plans || []).find((p: any) => p.plan_id === m.meta.plan_id) : null;
-          const decided = planRec?.decision || null;
+          const decided = planRec?.decision || m.meta?.decision || null;
           const planStillPending = m.status === 'WAITING_FOR_USER' && (planRec ? planRec.status === 'WAITING_FOR_USER' : (a.currentSession?.pending_plans || []).some((p: any) => p.plan_id === m.meta?.plan_id));
+          const decidedLabel = decided === 'EXECUTE' ? t('assistant.planExecuted') : decided === 'CANCEL' ? t('assistant.planCancelled') : decided === 'MODIFY' ? t('assistant.planModified') : null;
           const turnTools = callsByTurn[m.turn_id] || [];
           const content = m.content || '';
           return (
@@ -447,7 +448,13 @@ export function ChatCore({ variant, onClose, onCollapse, onToggleFullscreen, ful
                 <div className="space-y-1.5 min-w-0">
                   <div className="flex items-center gap-1.5 text-[10.5px] text-muted">
                     <Bot size={12} /> {m.meta?.runtime || a.currentSession?.agent_runtime || 'agent'}
-                    {m.status && m.status !== 'FINAL' && <StatusBadge status={m.status} label={m.status === 'WAITING_FOR_USER' ? t('assistant.waitingYou') : m.status === 'CANCELLED' ? t('assistant.stopped') : undefined} />}
+                    {m.status && m.status !== 'FINAL' && (
+                      m.status === 'WAITING_FOR_USER' ? (
+                        planStillPending
+                          ? <StatusBadge status="WAITING_FOR_USER" label={t('assistant.waitingYou')} />
+                          : decidedLabel ? <Badge variant={decided === 'EXECUTE' ? 'ok' : 'neutral'}>{decidedLabel}</Badge> : null
+                      ) : <StatusBadge status={m.status} label={m.status === 'CANCELLED' ? t('assistant.stopped') : undefined} />
+                    )}
                   </div>
                   {turnTools.length > 0 && (
                     <div className="space-y-1">

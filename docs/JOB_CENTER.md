@@ -105,6 +105,8 @@ States: `QUEUED`, `STARTING`, `RUNNING`, `WAITING_FOR_USER`, `WAITING_FOR_DATA`,
   config, cancel/retry, back-to-chat (returns to the originating session), 1 s polling while
   active, survives reload. The DAG panel renders the real plan schema: `nodes` with
   category pills and dependencies, `order`/topological order, category counts, `n_nodes`
-  fallback and data version. Step and event names are localized; running jobs show
+  fallback and data version; object-shaped `dag.stages` entries are summarized as
+  `stage: OK · N nodes/ops/datasets/steps` (never `[object Object]`). Step and event
+  names are localized; running jobs show
   elapsed/wall time and a progress bar; waiting/blocked states use warning styling.
   CLI: `uv run quantlab jobs list|status [job_id] [--json]`.

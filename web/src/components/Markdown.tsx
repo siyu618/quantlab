@@ -11,12 +11,15 @@ function escapeHtml(s: string): string {
 }
 
 const DSML_BLOCK_RE = /<[^>]*DSML[^>]*>[\s\S]*?<\/[^>]*DSML[^>]*>/gi;
+// Standalone / unpaired DSML tags incl. full-width bar variants.
+const DSML_TAG_RE = /<\/?[^>]*DSML[^>]*>/gi;
 const XML_INVOKE_RE = /<invoke\s+name=["'][^"']+["'][^>]*>[\s\S]*?<\/invoke>/gi;
 
 export function sanitizeAssistantMarkdown(text: string): { text: string; hidden: boolean } {
   let hidden = false;
   let out = String(text || '').replace(DSML_BLOCK_RE, () => { hidden = true; return ''; });
   out = out.replace(XML_INVOKE_RE, () => { hidden = true; return ''; });
+  out = out.replace(DSML_TAG_RE, () => { hidden = true; return ''; });
   out = out.replace(/\n{3,}/g, '\n\n').trim();
   return { text: out, hidden };
 }

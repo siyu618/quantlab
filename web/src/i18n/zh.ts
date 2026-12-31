@@ -926,6 +926,7 @@ const zh = {
   notif: {
     title: '通知中心',
     resolved: '已处理',
+    planConfirmation: '计划确认',
     all: '全部',
     unread: '未读',
     markAll: '全部已读',

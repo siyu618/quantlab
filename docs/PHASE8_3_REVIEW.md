@@ -176,10 +176,34 @@ the implementation details.
 | V11 (P1) | Mobile notification popover overflowed 390 px | `.notif-panel-mobile` fixed within viewport; capture bounding-box check + E2E 27 |
 | P2 | Density/toolbar, mobile workspace layout, KPI truncation, streaming duplicate/raw codes, job step/event localization and states, panel collapse, error details, topbar narrow width, citation links, English Mock persistence | compact toolbar; workspace chat-first mobile layout with composer reachable; KPI auto-fit grid; single localized streaming status row; localized job step/event names, running-state capture and count auto-fit; 48 px collapse rail; localized error details; narrow topbar select; clickable `tc_` citation → tool-card highlight; Mock language cache + English table; E2E/Vitest/capture evidence |
 
-Final post-review verification (current): backend **594 passed / 2 skipped** (596 collected),
-ruff clean; frontend typecheck pass, lint **0 errors / 84 warnings**, Vitest **49 passed**
-(11 files), build pass; Playwright **27 passed** (14 existing + 13 assistant); capture
-**26 screenshots (26 unique), issues=0, failedChecks=0, 21/21 checks**; production
+Final post-review verification: backend **595 passed / 2 skipped** (597 collected),
+ruff clean; frontend typecheck pass, lint **0 errors / 84 warnings**, Vitest **50 passed**
+(11 files), build pass; Playwright **28 passed** (14 existing + 14 assistant); capture
+**26 screenshots (26 unique), issues=0, failedChecks=0, 28/28 checks**; production
 paper/forward/papers/research DBs hash-unchanged; `data/meta.sqlite` and
 `data/quantlab.duckdb` were touched at 10:38 CST by a separate process (not by this
 worker, not restored); production server on 8787 untouched.
+
+
+## 9. Round-2 independent visual review response (post-7fb4f4e)
+
+Round-2 review returned **FIX REQUIRED** (0 P0, 1 remaining P1, 6 new P2s, 1 doc count
+note); technical round-2 passed with the doc-count note. All items were fixed without
+modifying production data, acceptance sessions or the production assistant DB.
+
+| # | Finding | Resolution / evidence |
+|---|---|---|
+| P1-R1 | Stray unpaired `</｜｜DSML｜｜ calls>` rendered in legacy `ses_0a9b99e636da4772` and its history preview | `strip_tool_markup` and frontend `sanitizeAssistantMarkdown` now remove standalone/unpaired `<...DSML...>` tags incl. full-width bars before deciding the hidden-output notice; previews sanitized at read time; backend exact-payload message+preview test and Vitest test added |
+| P2-N1 | Real DAG `stages` objects rendered `[object Object]` ×8 | `formatDagStage` renders `stage: OK · N nodes/ops/datasets/steps`; seeded DEMO DAG uses object shape; JobsPage test + capture check |
+| P2-N2 | KPI truncation at 1920 Overview panel-open and Paper 1440 panel-open | Paper grid switched to `kpi-auto-grid`; container-query value font (`16px` ≤1320px, `14.5px` ≤860px) and 176px min column; real-Chrome measurements + capture 19 check |
+| P2-N3 | Legacy read EXECUTED-plan notification kept orange action badge/pending body; resolved item kept orange type badge; legacy message header showed 等待你的操作 | read-time `_effective_row` derives resolved/reworded body for legacy rows without DB write; resolved badges neutral (计划确认 · 已处理); legacy WAITING_FOR_USER header shows decided badge; backend DB-unchanged test + capture 14 |
+| P2-N4 | 390px topbar hid language toggle; FORWARD_PAPER clipped | Removed hiding rule; icon-only language toggle stays visible/clickable at 390; mode select fits FORWARD_PAPER (93.8px text vs 128px client), gap tightened for 0 overflow; E2E 28 + capture assertions |
+| P2-N5 | 1440 workspace history below fold | ≥1360px shows 238px history rail beside chat (top ~198px), right status rail remains ≥1536; E2E 28 + capture check |
+| P2-N6 | Screenshot 10 node pills / 08 rail below fold; 19 truncated KPI; captions overclaimed | 10 is full-page (stage+node pills), 08 shows history rail + chat with accurate caption, 19 recaptured with untruncated KPI and assertion; gallery rewritten |
+| Doc count | Scenario doc claimed 6 failed attempt sessions | corrected to 5 FAILED rows (s4×2, s5, s6, s7); s1/s3 early READY attempts noted as DSML sanitized at render |
+
+Round-2 verification: pytest **595 passed / 2 skipped** (597 collected), ruff clean;
+frontend typecheck pass, lint 0 errors / 84 warnings, Vitest **50 passed**, build pass;
+Playwright **28 passed** (14 existing + 14 assistant); capture **26 unique, issues=0,
+failedChecks=0, 28/28 checks**; production paper/forward/papers/research DBs
+hash-unchanged; production assistant DB untouched; production 8787 untouched.

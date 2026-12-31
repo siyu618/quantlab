@@ -61,6 +61,10 @@
       "ok": true
     },
     {
+      "label": "no [object Object] in real-shape DAG stages",
+      "ok": true
+    },
+    {
       "label": "timeline panel screenshot differs from job detail",
       "ok": true
     },
@@ -69,11 +73,19 @@
       "ok": true
     },
     {
+      "label": "workspace history rail visible above fold at 1440",
+      "ok": true
+    },
+    {
       "label": "no banner after attaching matching account context",
       "ok": true
     },
     {
       "label": "English Mock response in English",
+      "ok": true
+    },
+    {
+      "label": "no KPI value truncation at 1920 with panel open",
       "ok": true
     },
     {
@@ -86,6 +98,22 @@
     },
     {
       "label": "mobile workspace input visible near viewport",
+      "ok": true
+    },
+    {
+      "label": "390 language toggle visible inside viewport",
+      "ok": true
+    },
+    {
+      "label": "390 FORWARD_PAPER mode label fits without clipping",
+      "ok": true
+    },
+    {
+      "label": "390 topbar zero horizontal overflow",
+      "ok": true
+    },
+    {
+      "label": "390 language toggle switches language",
       "ok": true
     }
   ],
