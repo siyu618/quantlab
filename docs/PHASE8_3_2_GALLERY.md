@@ -1,8 +1,8 @@
 # Phase 8.3.2 Gallery — Web Operations Center, Runtime, Forward Tracks & Notifications
 
-Captured with Playwright + real Chrome (`web/e2e/capture_phase832.mjs`), at clean commit `d578178` (isolated clean deploy `CONSISTENT`; docs-only evidence commit follows).
-Report: `docs/screenshots/phase8_3_2/_capture_report.json` — **30 unique screenshots,
-31 DOM/visual checks, 0 failed**, all viewports `overflowX=0`.
+Captured with Playwright + real Chrome (`web/e2e/capture_phase832.mjs`), at clean commit `1c7419751d05` (isolated clean deploy `CONSISTENT`; docs-only evidence commit follows).
+Report: `docs/screenshots/phase8_3_2/_capture_report.json` — **31 unique screenshots,
+46 DOM/visual checks, 0 failed**, all viewports `overflowX=0`.
 
 * DEMO screenshots (`*-demo.png`) use the isolated synthetic DEMO server on
   `127.0.0.1:8792` (temp dirs). They contain no real data.
@@ -21,7 +21,7 @@ Report: `docs/screenshots/phase8_3_2/_capture_report.json` — **30 unique scree
 | Forward Validation (two tracks + V3 rows) | `03-forward-1440-demo.png` | `10-forward-1440-real.png` | `17-forward-390-demo.png` | `17-forward-1280-demo.png` | `17-forward-1920-demo.png` | `21-forward-1440-demo-en.png` | — |
 | Operations — Runtime / Daily Ops / Data Integrity / Manifests | `04-operations-runtime-1440-demo.png` | `11-operations-runtime-1440-real.png` | `16-operations-runtime-390-demo.png` | `16-operations-runtime-1280-demo.png` | `16-operations-runtime-1920-demo.png` | `22-operations-runtime-1440-demo-en.png` | `20-operations-runtime-1440-demo-dark.png` |
 | Operations — Forward Tracks tab | `05-operations-forward-1440-demo.png` | — | — | — | — | — | — |
-| Operations — Overview | — | `12-operations-overview-1440-real.png` | — | — | — | — | — |
+| Operations — Overview | — | `12-operations-overview-1440-real.png` | `23-operations-overview-390-demo.png` | — | — | — | — |
 | System Health | `06-health-1440-demo.png` | `13-health-1440-real.png` | `18-health-390-demo.png` | — | `18-health-1920-demo.png` | — | — |
 | AI Assistant | `07-assistant-1440-demo.png` | — (real acceptance in `docs/acceptance/phase8_3_2_ai_acceptance.md`) | `19-assistant-390-demo.png` | — | `19-assistant-1920-demo.png` | — | — |
 | Notification Center (bell panel, derived system notices) | `08-notifications-1440-demo.png` | `14-notifications-1440-real.png` | — | — | — | — | — |
@@ -45,5 +45,5 @@ Report: `docs/screenshots/phase8_3_2/_capture_report.json` — **30 unique scree
 * Notifications: real server shows derived non-persistent system notices
   (benchmark placeholders preserved; V3 daily observations pending 9) with a
   “System” badge; DEMO shows in-app notification panel.
-* Responsive: 390/1280/1440/1920 have zero horizontal overflow; English and dark
-  theme rendered completely.
+* Responsive: 390/1280/1440/1920 have zero horizontal overflow; all Operations
+  tabs are checked at 390; English and dark theme rendered completely.

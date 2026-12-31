@@ -216,7 +216,7 @@
       }
     }
   },
-  "generated_at": "2026-12-31T14:58:30.136142Z",
+  "generated_at": "2026-12-31T15:33:50.417612Z",
   "items": {
     "benchmark_calculation_version": {
       "value": "quantlab.paper_benchmark.v2"
@@ -252,22 +252,22 @@
       "value": -0.0012286342857142918
     },
     "runtime_build_id": {
-      "value": "d5781785c5ac-src"
+      "value": "1c7419751d05-src"
     },
     "runtime_consistency_state": {
       "value": "CONSISTENT"
     },
     "runtime_frontend_build_commit": {
-      "value": "d5781785c5aceca6562cbe7cbb884d90d995a2b3"
+      "value": "1c7419751d051b7901e7daa584ba06848689abfe"
     },
     "runtime_loaded_code_version": {
-      "value": "0.1.0+d5781785c5ac"
+      "value": "0.1.0+1c7419751d05"
     },
     "runtime_process_start_commit": {
-      "value": "d5781785c5aceca6562cbe7cbb884d90d995a2b3"
+      "value": "1c7419751d051b7901e7daa584ba06848689abfe"
     },
     "runtime_source_head_commit": {
-      "value": "d5781785c5aceca6562cbe7cbb884d90d995a2b3"
+      "value": "1c7419751d051b7901e7daa584ba06848689abfe"
     }
   },
   "layer": "FORWARD_PAPER",
@@ -376,10 +376,10 @@
   },
   "runtime_consistency_state": "CONSISTENT",
   "runtime_identity": {
-    "build_commit": "d5781785c5aceca6562cbe7cbb884d90d995a2b3",
-    "build_id": "d5781785c5ac-src",
+    "build_commit": "1c7419751d051b7901e7daa584ba06848689abfe",
+    "build_id": "1c7419751d05-src",
     "build_timestamp": null,
-    "code_version": "0.1.0+d5781785c5ac",
+    "code_version": "0.1.0+1c7419751d05",
     "config_hash": "2b7a65e1898cd8c31a2538d2ad8fc69a35183a21cbd0b3b807b2ad2f7485fcb8",
     "consistency": {
       "consistent": true,
@@ -396,16 +396,16 @@
     "execution_model_version": "THEORETICAL_OPEN_V2",
     "frontend": {
       "frontend_available": true,
-      "frontend_build_commit": "d5781785c5aceca6562cbe7cbb884d90d995a2b3",
-      "frontend_build_id": "d5781785c5ac-2026-12-31T14:56:49.319281Z",
+      "frontend_build_commit": "1c7419751d051b7901e7daa584ba06848689abfe",
+      "frontend_build_id": "1c7419751d05-2026-12-31T15:32:17.131Z",
       "frontend_build_source": "build-info.json",
-      "frontend_build_timestamp": "2026-12-31T14:56:49.319281Z",
+      "frontend_build_timestamp": "2026-12-31T15:32:17.131Z",
       "frontend_dir_present": true
     },
-    "frontend_build_commit": "d5781785c5aceca6562cbe7cbb884d90d995a2b3",
-    "generated_at": "2026-12-31T14:58:25.993127Z",
+    "frontend_build_commit": "1c7419751d051b7901e7daa584ba06848689abfe",
+    "generated_at": "2026-12-31T15:33:47.032100Z",
     "git_branch": "siyu618/phase8-3-2-runtime-operations",
-    "git_commit": "d5781785c5aceca6562cbe7cbb884d90d995a2b3",
+    "git_commit": "1c7419751d051b7901e7daa584ba06848689abfe",
     "git_dirty": false,
     "last_daily_run": {
       "config_hash": "2b7a65e1898cd8c31a2538d2ad8fc69a35183a21cbd0b3b807b2ad2f7485fcb8",
@@ -418,17 +418,17 @@
     "last_daily_run_code_source": "UNKNOWN",
     "last_daily_run_commit": null,
     "loaded_process": {
-      "build_commit": "d5781785c5aceca6562cbe7cbb884d90d995a2b3",
-      "build_id": "d5781785c5ac-src",
+      "build_commit": "1c7419751d051b7901e7daa584ba06848689abfe",
+      "build_id": "1c7419751d05-src",
       "build_timestamp": null,
       "deploy_id": null,
       "package_version": "0.1.0",
       "platform": "Darwin",
-      "process_id": 30509,
+      "process_id": 40865,
       "process_start_branch": "siyu618/phase8-3-2-runtime-operations",
-      "process_start_commit": "d5781785c5aceca6562cbe7cbb884d90d995a2b3",
+      "process_start_commit": "1c7419751d051b7901e7daa584ba06848689abfe",
       "process_start_dirty": false,
-      "process_start_time": "2026-12-31T14:58:20Z",
+      "process_start_time": "2026-12-31T15:33:44Z",
       "process_start_time_source": "OS_PROCESS_START",
       "python_implementation": "CPython",
       "python_version": "3.11.5",
@@ -436,9 +436,9 @@
     },
     "note": "process_start_commit is captured at process start; source_head_commit is read from disk now. Historical run versions without recorded evidence are UNKNOWN and never backfilled.",
     "package_version": "0.1.0",
-    "process_id": 30509,
-    "process_start_commit": "d5781785c5aceca6562cbe7cbb884d90d995a2b3",
-    "process_start_time": "2026-12-31T14:58:20Z",
+    "process_id": 40865,
+    "process_start_commit": "1c7419751d051b7901e7daa584ba06848689abfe",
+    "process_start_time": "2026-12-31T15:33:44Z",
     "process_start_time_source": "OS_PROCESS_START",
     "python_version": "3.11.5",
     "restart_required": false,
@@ -449,10 +449,10 @@
     "source": {
       "source_dirty": false,
       "source_head_branch": "siyu618/phase8-3-2-runtime-operations",
-      "source_head_commit": "d5781785c5aceca6562cbe7cbb884d90d995a2b3",
+      "source_head_commit": "1c7419751d051b7901e7daa584ba06848689abfe",
       "source_head_detached": false
     },
-    "source_head_commit": "d5781785c5aceca6562cbe7cbb884d90d995a2b3",
+    "source_head_commit": "1c7419751d051b7901e7daa584ba06848689abfe",
     "strategy_version": "1.0.0",
     "warnings": []
   },

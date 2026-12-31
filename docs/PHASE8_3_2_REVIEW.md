@@ -62,8 +62,9 @@ own verification and known residual risks; it is NOT an independent PASS.
 * Operations/Health/Forward/Overview/Notifications panels accuracy & zh/en/dark;
   screenshots no real holdings/tickers/private paths.
 * AI acceptance 10 questions real tool calls (40), answers accurate and honest
-  about loaded version/NOT_INSTALLED/unknown historical version/pending V3.
-* Existing E2E 28 pass; Vitest 55 pass; typecheck/lint/build.
+  about loaded version (`1c7419751d05`, `CONSISTENT`), NOT_INSTALLED, unknown
+  historical run version and pending V3 (40 tool calls, median 26.55 s).
+* Existing E2E 28 pass; Vitest 57 pass; typecheck/lint/build.
 
 ### D — Data / Security
 * No production DB writes; hashes/mtimes unchanged; production 8787 untouched.
@@ -109,21 +110,22 @@ Reviewer C (Frontend/AI): pending/not yet incorporated at the time of this draft
 | B P2-3 digest Q9 stored B002 daily_return | P2 | `paper/digest.py` uses `benchmark_cumulative_nav`; test asserts derived daily return not stored placeholder. |
 | B P2-4 authority unavailable reason / Overview stored fallback / duplicate aggregate calc | P2 | Authority emits `benchmark_reason`/`reason` when unavailable; Overview fallback removed (null + `benchmark_unavailable_reason`); shared `capital_weighted_daily_return()` used by Web and authority. |
 | B P2-5 test coverage gaps | P2 | Added Overview KPI/series, PAPER contract, digest, reconciliation classification and settings-only forward schedule tests. |
-| D P2-1 real 6-digit tickers in acceptance docs | P2 | Exporter redacts all 6-digit codes (`[REDACTED_SYMBOL]`); `--resanitize-existing` regenerated JSON/MD; no bare ticker codes remain (only timestamp/cost fragments). |
+| D P2-1 real 6-digit tickers in acceptance docs | P2 | Exporter redacts standalone 6-digit security/index codes and `sh`/`sz`/`bj`-prefixed codes as `[REDACTED_SYMBOL]`, while preserving decimal NAV/return values, ISO timestamps, git SHAs, tool-call ids and backup ids (narrowed regex + unit test); `--resanitize-existing` remains available. |
 | D P2-2 scheduler label traversal + loose enable/disable status | P2 | Label validation + `REFUSED_INVALID_LABEL`; command-level results + final `launchd_state`; tests. |
 | D P2-3 docs stale/no-op assertion | P2 | Docs refreshed; `or True` no-op replaced with real assertions; runtime/data/instruction updates. |
 | D P2-4 same-day runtime snapshot refreshed in place | P2 | Documented design choice; older days untouched; snapshot commit disclosed. |
 | D P2-5 review-harness production artifacts side effects | P2 | Read paths no longer write; empty dirs created by buggy read paths removed; review server launched separately by coordinator. |
 
 | C P1-1 abnormal statuses not clickable / reconciliation ERROR no reason | P1 | `StatusBadge` now accepts `reason` and renders an accessible clickable popover (role=button, tabIndex, Enter/Space/Escape, aria-expanded, `data-testid=status-badge-clickable/status-reason-popover`); wired to reconciliation ERROR (full reason + error codes + classification note + sample errors), scheduler state, runtime consistency, data-integrity/benchmark status, health areas, Overview accounting/reconciliation/benchmark. `daily_operations` now derives `reconciliation_result.reason` (counts + error codes + classification note + errors sample) and falls back `recent_error` to the reconciliation error when the latest run has no error. Vitest + backend tests added. |
-| C P1-2 AI acceptance generated on 4fd3223 dirty tree; Q5 `source_times` contradicted final code | P1 | Re-ran the 10 real Claude Code questions on a clean isolated deploy of the final review-fix commit (fresh process, clean tree, `--out-*` to temp so the worktree stayed clean during the run, `CONSISTENT`). Regenerated `docs/acceptance/phase8_3_2_ai_acceptance.{md,json}` with actual loaded commit and six scheduler slots; Q5 now reflects the final API. |
-| C P2-1 390px overflow on default Operations tab (recent logs row) | P2 | Log-row spans now `min-w-0`/`truncate`/bounded; capture script checks all Operations tabs at 390 (`overflowX=0`) and adds `23-operations-overview-390-demo.png` (31 unique screenshots). |
+| C P1-2 AI acceptance generated on 4fd3223 dirty tree; Q5 `source_times` contradicted final code | P1 | Re-ran the 10 real Claude Code questions on a clean isolated deploy of final commit `1c7419751d05` (fresh process, clean tree, outputs to temp so the worktree stayed clean during the run, `CONSISTENT`, loaded `0.1.0+1c7419751d05`, `process_start_dirty=false`). Regenerated `docs/acceptance/phase8_3_2_ai_acceptance.{md,json}`: 10/10 answered, 40 tool calls, median 26.55 s; Q5 reports `NOT_INSTALLED`/`cli_daily_run` and its six scheduler slots match the final API. |
+| C P2-1 390px overflow on default Operations tab (recent logs row) | P2 | Log-row spans now `min-w-0`/`truncate`/bounded; capture script checks all Operations tabs at 390 (`overflowX=0`) and adds `23-operations-overview-390-demo.png` (31 unique screenshots, 46 checks, 0 failed). |
 | C P2-2 Runtime panel showed backend build id/time instead of frontend build id/timestamp | P2 | RuntimePanel now shows `frontend_build_id` and `frontend_build_timestamp` explicitly, with backend/source build id/time separately labelled; Vitest test. |
 | C P2-3 Data Integrity panel missing validation/readiness summary | P2 | Panel now shows gaps total, validation failed / passed-with-warnings, readiness status, expected trading date, missing symbols from `data_quality`; Vitest test. |
 | C P2-4 Daily Operations "recent error" silent while reconciliation ERROR | P2 | Derived reconciliation recent error + inline reason/error codes; backend + frontend tests. |
 | C P2-5 minor AI answer wording issues | P2 | Re-run on final clean build; verbatim answers recorded (wording caveats disclosed, not edited). |
 | C P2-6 cold heavy endpoints slow/not coalesced; concurrent tabs saturate server | P2 | `TTLCache.get_or_set` now single-flight coalesces concurrent same-key cold loads (leader computes once, followers wait/reuse; `coalesced` stat; test with 6 threads → 1 loader call); `/accounts` list cached (ttl 10s, fingerprint-invalidated) alongside `/overview` and `/health`; React Query default retry reduced to 1. |
 | C P2-7 worktree drift during review | P2 | Final commit ordering: code commit → clean isolated deploy → acceptance + screenshots + runtime export generated while worktree clean → docs/evidence commit; coordinator final deploy from merged commit. |
+| C P2-8 acceptance redaction over-matched decimals, timestamps, SHAs and ids | P2 | Initial ticker regex redacted any 6 digits (corrupting `1.000000` NAVs and fractional seconds); narrowed to standalone/prefixed codes with lookarounds and added unit test; re-ran acceptance and screenshots on a clean deploy of final commit `1c7419751d05`. |
 
 Additional reviews/fixes may follow; final independent PASS is still required.
 
@@ -140,8 +142,10 @@ Additional reviews/fixes may follow; final independent PASS is still required.
 3. **Scheduler not installed/enabled**; unattended daily automation is available
    as a runbook but not active (requires owner authorization).
 4. Historical daily-run code versions remain `UNKNOWN` (never fabricated).
-5. Isolated real screenshots were captured from an `--allow-dirty` branch build
-   at commit `4fd3223` (disclosed); clean production deploy after merge will show
-   the merged commit.
+5. Final isolated real screenshots and AI acceptance were generated on a clean
+   isolated deploy of commit `1c7419751d05` (`CONSISTENT`, clean tree); the
+   docs/evidence commit follows and the coordinator's production deploy will
+   run from the merged commit (restart required to move off old `9001082`).
 6. AI acceptance model answers can contain minor wording inaccuracies; stored
-   verbatim (secrets scrubbed), tool calls are fully recorded.
+   verbatim (secrets/paths scrubbed, standalone ticker/index codes redacted),
+   tool calls are fully recorded.

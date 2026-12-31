@@ -202,6 +202,11 @@ against temporary artifact directories; production 8787 PID 30465 (old code
   `RESTORED_PREVIOUS_RELEASE`; redeploy latest: `DEPLOYED` / `CONSISTENT`.
 * `ops verify` on isolated 8790: `ok=True` (listening, QuantLab process, runtime
   API, smoke, local consistency).
+* Final review-C verification on isolated 8790: clean deploy of `1c7419751d05`
+  (`rel_1c7419751d05_f67be97a_3b1848e9`), state `CONSISTENT`, process-start /
+  source / frontend commits all `1c74197…`, rollback target preserved; final
+  acceptance (10/10, 40 tool calls) and 31 screenshots / 46 checks captured from
+  this deploy with a clean worktree.
 * Clean committed-tree deploy on isolated 8790: `DEPLOYED`, `CONSISTENT`, verify
   `ok=true`, database bytes unchanged.
 * Failure rollback, lock/active-job refusal (including rollback/restart),

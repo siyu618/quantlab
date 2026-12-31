@@ -277,52 +277,72 @@ Script: `scripts/phase83_2_ai_acceptance.py` against live isolated server
 question; no hardcoded answers. Results:
 `docs/acceptance/phase8_3_2_ai_acceptance.{json,md}`.
 
+Run environment: isolated clean deploy on commit `1c7419751d05`
+(`rel_1c7419751d05_f67be97a_3b1848e9`), loaded `0.1.0+1c7419751d05`,
+process-start/source/frontend all `1c74197…`, `CONSISTENT`,
+`process_start_dirty=false`, `source_dirty=false`; the worktree stayed clean
+throughout (outputs written to temp files first, then copied).
+
 Summary: **10/10 answered**, **10/10 with real tool calls**, **40 total tool
-calls**, median elapsed **28.82 s** (range 9.55–36.47 s). Tools included
+calls**, median elapsed **26.55 s** (range 9.53–41.56 s). Tools included
 `get_runtime_identity`, `get_daily_operations`, `get_run_manifests`,
 `get_benchmark_check`, `get_data_integrity`, `get_account_daily_pnl`,
 `get_forward_summary`, `get_forward_quality`, `get_pipeline_status`,
 `get_system_health`, `get_data_quality`, `get_execution_parity`.
 
 Spot-check of accuracy (paraphrased; verbatim in JSON/MD):
-1. Runtime: reported loaded `0.1.0+4fd322309112`, commit == Git HEAD,
-   `CONSISTENT`, and explicitly noted dirty isolated build.
+1. Runtime: reported loaded `0.1.0+1c7419751d05`, process-start/source/frontend
+   commit all `1c7419751d05`, `CONSISTENT`, `restart_required=false`,
+   `process_start_dirty=false`, `source_dirty=false`; last daily run code
+   version honestly `UNKNOWN` (not inferred from the running process).
 2. 12-31 settlement: stated code commit is `UNKNOWN` (run manifest inferred, no
-   recorded evidence), but execution model `THEORETICAL_OPEN_V2`, protocol,
-   config hash and data version are recorded.
+   recorded evidence), while data version `dv_3d1780008440`, execution model
+   `THEORETICAL_OPEN_V2`, protocol and config hash are recorded.
 3. CSI500 difference: explained 12-30 `1.000000` placeholder omitted first-day
-   matched return; derived v2 12-31 cumulative +2.5369% vs stored +2.1064%;
-   single-day returns match.
-4. Seven accounts two-day cumulative −0.1229% vs CSI500 +2.5369% → underperformed.
-5. Unattended automation: **not implemented** — scheduler not installed/enabled;
-   manual `cli_daily_run` triggers.
-6. Forward: separated Track A legacy (18 frozen, 9 TP / 9 BACKFILLED, 14 eval,
-   4 partial, 6 valid returns) from Track B V3 (18 frozen, 9 eval, 9 pending).
+   matched return; derived v2 12-31 cumulative +2.5369% vs stored +2.1064%
+   (12-30 derived 1.004216).
+4. Seven accounts two-day cumulative −0.1229% vs CSI500 +2.5369% → all
+   underperformed.
+5. Unattended automation: **not implemented** — scheduler `NOT_INSTALLED`
+   (not installed/enabled), last trigger `cli_daily_run`; the six configured
+   scheduler slots (`source_times`) match the final API.
+6. Forward: separated Track A legacy (`forward.sqlite`: 18 frozen, 9
+   TRUE_PROSPECTIVE / 9 BACKFILLED, 14 evaluated, 6 valid realised returns)
+   from Track B V3 (`daily_observation/daily.sqlite`: 18 frozen all
+   TRUE_PROSPECTIVE, 9 evaluated / 9 pending).
 7. 12-31 frozen V3 observations evaluate on 2027-01-04 after data lands.
-8. Data-trust issues listed: tiny sample, confirmation gaps, placeholder history,
-   unused/uncertain data gaps, historical research exploratory.
+8. Data-trust issues listed: 4 benchmark placeholder rows, tiny sample,
+   confirmation gaps, unused/uncertain data gaps, historical research
+   exploratory.
 9. No market data tomorrow: 2027-01-01 is not a trading day → calendar skip;
-   trading-day missing data → readiness gate/retry, no fabricated predictions.
-10. Restart/manual items: scheduler not installed; historical run code version
-   unknown; placeholder ledger rows; workspace dirty build (isolated).
+   nothing auto-triggers because the scheduler is not installed; a manual
+   trading-day run with missing data goes through the readiness gate/retry
+   path with no fabricated predictions.
+10. Restart/manual items: no restart required (`CONSISTENT`); scheduler not
+    installed; historical run code version unknown; placeholder ledger rows;
+    parity PARTIAL; backup standalone.
 Known caveat: model answers can contain minor wording issues; they were not
-edited and are stored verbatim (secrets/paths scrubbed). All bare 6-digit
-security/index codes (including `missing_symbols` examples quoted by the model)
-are redacted as `[REDACTED_SYMBOL]` in JSON and Markdown while aggregate counts,
-dates and account IDs are preserved; the exporter applies the same redaction on
-future runs and `--resanitize-existing` regenerated the committed files.
+edited and are stored verbatim (secrets/paths scrubbed). Only standalone
+6-digit security/index codes (and `sh`/`sz`/`bj`-prefixed codes) are redacted as
+`[REDACTED_SYMBOL]`; decimal NAV/return values (`1.000000`, `1.025369`), ISO
+timestamps, git SHAs, tool-call ids and backup ids are preserved. The exporter
+applies the same redaction on future runs and `--resanitize-existing`
+regenerates existing files without calling the model.
 
 ## 10. Visual QA & Playwright — complete
 
-`web/e2e/capture_phase832.mjs`: **30 unique screenshots, 31 checks, 0 failures**,
-zero horizontal overflow across 390/1280/1440/1920, zh/en, light/dark.
+`web/e2e/capture_phase832.mjs`: **31 unique screenshots, 46 checks, 0 failures**,
+zero horizontal overflow across 390/1280/1440/1920, zh/en, light/dark, and all
+Operations tabs (Runtime/Daily Ops/Data Integrity/Manifests/Forward Tracks/
+Overview) checked at 390. Captured on the clean isolated deploy of commit
+`1c7419751d05` (worktree clean throughout).
 Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
 `docs/screenshots/phase8_3_2/_capture_report.json`.
 
 ## 11. Tests & regression evidence
 
-* Backend: `ruff check .` clean; `pytest` **666 collected → 664 passed, 2 skipped**
-  (baseline 630 passed / 2 skipped + 34 new tests in
+* Backend: `ruff check .` clean; `pytest` **669 collected → 667 passed, 2 skipped**
+  in 253.47 s (baseline 630 passed / 2 skipped + 37 new tests in
   `tests/unit/test_phase8_3_2_runtime_ops.py`). New tests cover eager startup
   capture/real Git HEAD moved after start, dirty-at-start, process/frontend
   version mismatch, deploy dry-run/lock/active-job refusal/failure rollback/
@@ -336,15 +356,17 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
   forward separation + settings-only missed cadence, historical placeholder
   restatement, job manifest types/cancel/interrupt, runtime export
   sanitization/v2 summary, Web ops endpoints/CLI, cold benchmark-check smoke
-  timeout. Clean isolated deploy at review-fix commits (`d578178`, then
-  `a3bf75e`) returned `DEPLOYED`, `CONSISTENT`, verify `ok=true`, database bytes
-  unchanged, rollback target available, and redeploy same release returned
-  `UNCHANGED_ALREADY_DEPLOYED` (`idempotent_noop=true`).
+  timeout, and (C fixes) ticker redaction preserving decimals/SHAs/timestamps.
+  Clean isolated deploy at final code commit `1c7419751d05`
+  (`rel_1c7419751d05_f67be97a_3b1848e9`) returned `DEPLOYED`, `CONSISTENT`
+  (process-start/source/frontend all `1c74197…`), verify `ok=true`, database
+  bytes unchanged, rollback target available; earlier review-fix deploys
+  (`d578178`, `a3bf75e`, `9126ee8`) also verified idempotent no-op.
 * Frontend: `npm run typecheck` clean, `npm run lint` 0 errors (pre-existing
-  warnings only), `npm test` **55 passed** (50 baseline + 5 new ops panel tests),
-  `npm run build` succeeds (production bundle + `build-info.json`), Playwright
-  E2E **28 passed** (baseline), visual QA capture **30 unique screenshots / 31
-  checks / 0 failed**.
+  warnings only), `npm test` **57 passed** (12 files; 50 baseline + 7 new/updated
+  ops/status tests), `npm run build` succeeds (production bundle +
+  `build-info.json` at `1c7419751d05`), Playwright E2E **28 passed** (40.2 s),
+  visual QA capture **31 unique screenshots / 46 checks / 0 failed**.
 
 ## 12. Evidence separation, protection & unresolved risks
 
@@ -354,9 +376,9 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
   `paper/scheduler/`. Empty `run_manifests/` and `deployments/releases/` dirs
   created earlier by the buggy read paths in production artifacts were removed
   (rmdir-if-empty); no user data/DB file touched.
-* **docs/runtime snapshot honesty**: committed export generated at `dea5850`
-  (docs-only HEAD `34bf3f4` followed); same-day 2026-12-31 snapshot refreshed in
-  place, earlier days/screenshots unchanged.
+* **docs/runtime snapshot honesty**: committed export generated at clean commit
+  `1c7419751d05` on the isolated deploy (clean tree during export); same-day
+  2026-12-31 snapshot refreshed in place, earlier days unchanged.
 * **Historical data protected**: production `artifacts/paper/paper.sqlite`
   (`1a930e74e9dc8cee…`, mtime 2026-12-31 18:32:37), `artifacts/forward/forward.sqlite`
   (`a08bc81a57823d5a…`, 18:32:22), `artifacts/paper/daily_observation/daily.sqlite`
