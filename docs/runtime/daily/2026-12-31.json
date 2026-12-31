@@ -1,16 +1,67 @@
 {
   "account_aggregate": {
+    "arithmetic_excess_return": -0.016807665748499012,
+    "benchmark_source": "recomputed_from_local_standardized_data",
+    "benchmark_status": "READY",
+    "calculation_version": "quantlab.paper_benchmark.v2",
+    "csi500_cumulative_return": 0.025369,
+    "csi500_derived_nav": 1.025369,
+    "csi500_matched_return": 0.021064311388972135,
+    "csi500_original_stored_nav": 1.021064,
+    "cumulative_return": -0.0012286342857142918,
+    "derived_cumulative_return": -0.0012286342857142918,
+    "derived_daily_return": 0.004256645640473122,
+    "equal_weight_cumulative_return": 0.005853,
+    "equal_weight_derived_nav": 1.005853,
+    "equal_weight_matched_return": 0.019393222158636425,
+    "geometric_relative_return": -0.016460927642878098,
+    "initial_capital_cny": 7000000.0,
     "latest_run": {
       "status": "COMPLETED_WITH_WARNINGS"
     },
+    "matched_interval": "close_to_close",
     "paper_max_nav": 1.010868,
     "paper_mean_cumulative_return": -0.001229,
     "paper_mean_nav": 0.998771,
     "paper_min_nav": 0.969836,
-    "risk_alerts_total": 4
+    "risk_alerts_total": 4,
+    "total_equity_cny": 6991399.56
   },
   "daily_date": "2026-12-31",
   "data_version": "dv_3d1780008440",
+  "derived_benchmark": {
+    "aggregate": {
+      "absolute_return": 0.004256645640473122,
+      "arithmetic_excess_return": -0.016807665748499012,
+      "benchmark_source": "recomputed_from_local_standardized_data",
+      "benchmark_status": "READY",
+      "calculation_version": "quantlab.paper_benchmark.v2",
+      "capital_weighted_daily_return": 0.004256645640473122,
+      "csi500_cumulative_return": 0.025369,
+      "csi500_derived_nav": 1.025369,
+      "csi500_matched_return": 0.021064311388972135,
+      "csi500_original_stored_nav": 1.021064,
+      "cumulative_return": -0.0012286342857142918,
+      "daily_pnl_cny": 29633.77,
+      "derived_cumulative_return": -0.0012286342857142918,
+      "derived_daily_return": 0.004256645640473122,
+      "equal_weight_cumulative_return": 0.005853,
+      "equal_weight_derived_nav": 1.005853,
+      "equal_weight_matched_return": 0.019393222158636425,
+      "geometric_relative_return": -0.016460927642878098,
+      "initial_capital_cny": 7000000.0,
+      "matched_interval": "close_to_close",
+      "n_paper_accounts": 7,
+      "total_equity_cny": 6991399.56,
+      "trading_date": "2026-12-31"
+    },
+    "available": true,
+    "calculation_version": "quantlab.paper_benchmark.v2",
+    "original_paper_db_modified": false,
+    "placeholders_count": 2,
+    "trading_date": "2026-12-31",
+    "view_label": "RESTATED_DERIVED_BENCHMARK_VIEW"
+  },
   "forward_headline": {
     "available": true,
     "by_provenance": {
@@ -36,12 +87,199 @@
     "valid_realized_returns": 6,
     "waiting_for_data": 0
   },
-  "generated_at": "2026-12-31T10:34:03.625301Z",
+  "forward_tracks": {
+    "available": true,
+    "headline": {
+      "daily_v3_evaluated": 9,
+      "daily_v3_frozen": 18,
+      "daily_v3_pending": 9,
+      "daily_v3_proof_grade": "PERSISTENCE_CONFIRMED_V3",
+      "legacy_backfilled": 9,
+      "legacy_evaluated": 14,
+      "legacy_frozen": 18,
+      "legacy_partially_evaluated": 4,
+      "legacy_true_prospective": 9,
+      "legacy_valid_realized_returns": 6
+    },
+    "schema": "quantlab.forward_summary.v2",
+    "separation": {
+      "independent_models": true,
+      "merged_counts": false,
+      "rule": "two independent forward tracks are never merged or summed; backfilled legacy records are not true prospective; daily observations are not paper orders"
+    },
+    "tracks": {
+      "CONTINUOUS_PAPER_ACCOUNT_FORWARD": {
+        "available": true,
+        "backfilled_count": 9,
+        "by_provenance": {
+          "BACKFILLED": {
+            "evaluated": 8,
+            "frozen": 9,
+            "partially_evaluated": 1,
+            "pending": 0,
+            "valid_realized_returns": 0
+          },
+          "TRUE_PROSPECTIVE": {
+            "evaluated": 6,
+            "frozen": 9,
+            "partially_evaluated": 3,
+            "pending": 0,
+            "valid_realized_returns": 6
+          }
+        },
+        "cadence": "weekly_rebalance_anchor (paper account rebalance_frequency/every_n; NOT daily)",
+        "data_cutoff": "2026-12-29",
+        "data_version": null,
+        "duplicate_conflicts": 0,
+        "evaluated_count": 14,
+        "evaluation_records": 9,
+        "failed_count": 0,
+        "frozen_count": 18,
+        "insufficient_data_count": 0,
+        "invalid_count": 0,
+        "latest_evaluation_date": "2026-12-31T10:32:12Z",
+        "latest_signal_date": "2026-12-29",
+        "legacy_insufficient_data_evaluation_records": 9,
+        "missed_count": 0,
+        "missed_schedule": {
+          "expected_recent_targets": 0,
+          "missed": [],
+          "n_missed": 0,
+          "reason": "calendar/data latest date unavailable",
+          "schedule": null
+        },
+        "model": "signal_observation_ledger (9 registered strategies; prediction write-once; independent evaluations)",
+        "partially_evaluated_count": 4,
+        "pending_count": 0,
+        "per_day": [
+          {
+            "backfilled": 9,
+            "data_cutoff": "2026-12-28",
+            "evaluated": 8,
+            "frozen": 9,
+            "missed": 0,
+            "partially_evaluated": 1,
+            "pending": 0,
+            "provenance": {
+              "BACKFILLED": 9
+            },
+            "signal_date": "2026-12-28",
+            "target_execution_date": "2026-12-29",
+            "true_prospective": 0,
+            "valid_realized_returns": 0
+          },
+          {
+            "backfilled": 0,
+            "data_cutoff": "2026-12-29",
+            "evaluated": 6,
+            "frozen": 9,
+            "missed": 0,
+            "partially_evaluated": 3,
+            "pending": 0,
+            "provenance": {
+              "TRUE_PROSPECTIVE": 9
+            },
+            "signal_date": "2026-12-29",
+            "target_execution_date": "2026-12-30",
+            "true_prospective": 9,
+            "valid_realized_returns": 6
+          }
+        ],
+        "proof_grade": "LEGACY_V2",
+        "proof_grade_counts": {
+          "LEGACY_V1": 9,
+          "LEGACY_V2": 9
+        },
+        "provenance": "legacy_forward_observation",
+        "signal_date": "2026-12-29",
+        "source_label": "legacy forward observation ledger",
+        "target_execution_date": "2026-12-30",
+        "track": "CONTINUOUS_PAPER_ACCOUNT_FORWARD",
+        "true_prospective_count": 9,
+        "valid_realized_return_count": 6
+      },
+      "DAILY_FACTOR_OBSERVATION_V3": {
+        "available": true,
+        "by_provenance": {
+          "TRUE_PROSPECTIVE": 18
+        },
+        "cadence": "daily_trading_day (frozen before target open; evaluation on target execution date)",
+        "data_cutoff": "2026-12-31",
+        "data_version": "dv_3d1780008440,dv_5d0a2d11d41b",
+        "evaluated_count": 9,
+        "failed_count": 0,
+        "frozen_count": 18,
+        "latest_evaluation_date": "2026-12-31T10:32:32.555626Z",
+        "latest_signal_date": "2026-12-31",
+        "missed_count": 0,
+        "missed_schedule": {
+          "expected_recent_targets": 0,
+          "latest_data_date": "2026-12-31",
+          "missed": [],
+          "n_missed": 0,
+          "schedule": "daily"
+        },
+        "model": "full_cross_section_factor_observation_v3 (observation-only; no paper orders, no positions)",
+        "partially_evaluated_count": 0,
+        "pending_count": 9,
+        "per_day": [
+          {
+            "data_cutoff": "2026-12-30",
+            "data_version": "dv_5d0a2d11d41b",
+            "evaluated": 9,
+            "frozen": 9,
+            "missed": 0,
+            "n_symbols": 5028,
+            "partially_evaluated": 0,
+            "pending": 0,
+            "proof_grade": "PERSISTENCE_CONFIRMED_V3",
+            "provenance": "TRUE_PROSPECTIVE",
+            "signal_date": "2026-12-30",
+            "target_execution_date": "2026-12-31",
+            "valid_realized_returns": 9
+          },
+          {
+            "data_cutoff": "2026-12-31",
+            "data_version": "dv_3d1780008440",
+            "evaluated": 0,
+            "frozen": 9,
+            "missed": 0,
+            "n_symbols": 5027,
+            "partially_evaluated": 0,
+            "pending": 9,
+            "proof_grade": "PERSISTENCE_CONFIRMED_V3",
+            "provenance": "TRUE_PROSPECTIVE",
+            "signal_date": "2026-12-31",
+            "target_execution_date": "2027-01-04",
+            "valid_realized_returns": 0
+          }
+        ],
+        "proof_grade": "PERSISTENCE_CONFIRMED_V3",
+        "proof_grade_counts": {
+          "PERSISTENCE_CONFIRMED_V3": 18
+        },
+        "provenance": "TRUE_PROSPECTIVE",
+        "signal_date": "2026-12-31",
+        "source_label": "daily factor observation V3 ledger",
+        "target_execution_date": "2027-01-04",
+        "track": "DAILY_FACTOR_OBSERVATION_V3",
+        "valid_realized_return_count": 9
+      }
+    }
+  },
+  "generated_at": "2026-12-31T14:18:57.221461Z",
   "health_headline": {
     "code_version": {
-      "code_version": "0.1.0+2135e35c2f05",
-      "git_commit": "2135e35c2f05ccd5649a74f0fe5f42397df5584e",
-      "package_version": "0.1.0"
+      "build_commit": "dea5850632181b63f74659a40e589d8e65d0a3e9",
+      "build_id": "dea585063218-src",
+      "code_version": "0.1.0+dea585063218",
+      "git_branch": "siyu618/phase8-3-2-runtime-operations",
+      "git_commit": "dea5850632181b63f74659a40e589d8e65d0a3e9",
+      "git_dirty": false,
+      "package_version": "0.1.0",
+      "process_start_commit": "dea5850632181b63f74659a40e589d8e65d0a3e9",
+      "process_start_time": "2026-12-31T14:18:53.445217Z",
+      "version_source": "PROCESS_START_SNAPSHOT"
     },
     "overall_state": "HEALTHY",
     "states": {
@@ -55,8 +293,8 @@
   "items": {
     "backup_latest": {
       "value": {
-        "mtime": "2026-12-31T10:33:55.275462Z",
-        "name": "backup_20261231T103355Z_after_1231_real_run"
+        "mtime": "2026-12-31T13:48:18.304342Z",
+        "name": "backup_20261230T235628Z_after_1230_real_run"
       }
     },
     "daily_run_last_success": {
@@ -156,6 +394,181 @@
   "layer_note": "real local paper-trading simulation state (not a broker, no real money)",
   "n_summary_items": 26,
   "note": "field-allowlist export; no holdings, prediction tickers, target weights, raw bars, secrets, env vars, absolute paths or local database files",
+  "run_manifests": {
+    "inferred_count": 5,
+    "items": [
+      {
+        "code_version": "UNKNOWN",
+        "config_hash": "2b7a65e1898cd8c31a2538d2ad8fc69a35183a21cbd0b3b807b2ad2f7485fcb8",
+        "data_version": "dv_3d1780008440",
+        "end_time": "2026-12-31T10:32:37.760442Z",
+        "error_reason": null,
+        "execution_model_version": "THEORETICAL_OPEN_V2",
+        "inferred": true,
+        "report_generation_version": null,
+        "run_id": "day_forward_paper_20261231",
+        "run_type": "DAILY_RUN",
+        "start_time": "2026-12-31T09:39:17.247313Z",
+        "status": "COMPLETED_WITH_WARNINGS",
+        "strategy_version": "paper_continuous_v1__6ba0c2406808",
+        "task_execution_version_provenance": "UNKNOWN",
+        "trigger": "daily_pipeline",
+        "warnings_count": 0
+      },
+      {
+        "code_version": "UNKNOWN",
+        "config_hash": "985eee9d678e04cab17e02c55457a3e79a5de2e7cff94a8db1b4529277ad665a",
+        "data_version": "dv_5d0a2d11d41b",
+        "end_time": "2026-12-30T23:54:59.547964Z",
+        "error_reason": null,
+        "execution_model_version": "THEORETICAL_OPEN_V2",
+        "inferred": true,
+        "report_generation_version": null,
+        "run_id": "day_forward_paper_20261230",
+        "run_type": "DAILY_RUN",
+        "start_time": "2026-12-29T14:27:12.944901Z",
+        "status": "COMPLETED_WITH_WARNINGS",
+        "strategy_version": "paper_continuous_v1__6ba0c2406808",
+        "task_execution_version_provenance": "UNKNOWN",
+        "trigger": "daily_pipeline",
+        "warnings_count": 0
+      },
+      {
+        "code_version": "UNKNOWN",
+        "config_hash": "7abcca3a5ca0e40a627f2c8696e69524d333f8ef227365f0a75797edf0be0642",
+        "data_version": "dv_78cf1f31192d",
+        "end_time": "2026-12-29T14:07:58.408337Z",
+        "error_reason": null,
+        "execution_model_version": "THEORETICAL_OPEN_V2",
+        "inferred": true,
+        "report_generation_version": null,
+        "run_id": "day_forward_paper_20261229",
+        "run_type": "DAILY_RUN",
+        "start_time": "2026-12-29T13:57:55.135592Z",
+        "status": "COMPLETED",
+        "strategy_version": "paper_continuous_v1__6ba0c2406808",
+        "task_execution_version_provenance": "UNKNOWN",
+        "trigger": "daily_pipeline",
+        "warnings_count": 0
+      },
+      {
+        "code_version": "1a951c62b4fa9130",
+        "config_hash": null,
+        "data_version": "dv_5d0a2d11d41b",
+        "end_time": "2026-12-31T01:14:25.749723Z",
+        "error_reason": null,
+        "execution_model_version": "THEORETICAL_OPEN_V2",
+        "inferred": true,
+        "report_generation_version": null,
+        "run_id": "daily_observation_2026-12-30",
+        "run_type": "FORWARD_EVALUATION",
+        "start_time": "2026-12-31T01:14:24.910822Z",
+        "status": "EVALUATED",
+        "strategy_version": null,
+        "task_execution_version_provenance": "RECORDED",
+        "trigger": "daily_observation",
+        "warnings_count": 0
+      },
+      {
+        "code_version": "8eec0dd891b67f6c",
+        "config_hash": null,
+        "data_version": "dv_3d1780008440",
+        "end_time": "2026-12-31T10:32:30.769684Z",
+        "error_reason": null,
+        "execution_model_version": "THEORETICAL_OPEN_V2",
+        "inferred": true,
+        "report_generation_version": null,
+        "run_id": "daily_observation_2026-12-31",
+        "run_type": "FORWARD_EVALUATION",
+        "start_time": "2026-12-31T10:32:29.816825Z",
+        "status": "FROZEN",
+        "strategy_version": null,
+        "task_execution_version_provenance": "RECORDED",
+        "trigger": "daily_observation",
+        "warnings_count": 0
+      }
+    ],
+    "recorded_count": 0,
+    "schema": "quantlab.run_manifest_headline.v1"
+  },
+  "runtime_consistency_state": "CONSISTENT",
+  "runtime_identity": {
+    "build_commit": "dea5850632181b63f74659a40e589d8e65d0a3e9",
+    "build_id": "dea585063218-src",
+    "build_timestamp": null,
+    "code_version": "0.1.0+dea585063218",
+    "config_hash": "2b7a65e1898cd8c31a2538d2ad8fc69a35183a21cbd0b3b807b2ad2f7485fcb8",
+    "consistency": {
+      "consistent": true,
+      "frontend_outdated": false,
+      "mixed_version_risk": false,
+      "restart_required": false,
+      "source_ahead": false,
+      "state": "CONSISTENT",
+      "warnings": []
+    },
+    "consistency_state": "CONSISTENT",
+    "data_version": "dv_3d1780008440",
+    "execution_model_version": "THEORETICAL_OPEN_V2",
+    "frontend": {
+      "frontend_available": true,
+      "frontend_build_commit": "dea5850632181b63f74659a40e589d8e65d0a3e9",
+      "frontend_build_id": "dea585063218-2026-12-31T14:18:46.046Z",
+      "frontend_build_source": "build-info.json",
+      "frontend_build_timestamp": "2026-12-31T14:18:46.046Z",
+      "frontend_dir_present": true
+    },
+    "frontend_build_commit": "dea5850632181b63f74659a40e589d8e65d0a3e9",
+    "generated_at": "2026-12-31T14:18:53.550456Z",
+    "git_branch": "siyu618/phase8-3-2-runtime-operations",
+    "git_commit": "dea5850632181b63f74659a40e589d8e65d0a3e9",
+    "git_dirty": false,
+    "last_daily_run": {
+      "config_hash": "2b7a65e1898cd8c31a2538d2ad8fc69a35183a21cbd0b3b807b2ad2f7485fcb8",
+      "data_version": "dv_3d1780008440",
+      "run_date": "2026-12-31",
+      "run_id": "day_forward_paper_20261231",
+      "status": "COMPLETED_WITH_WARNINGS"
+    },
+    "last_daily_run_code_source": "UNKNOWN",
+    "last_daily_run_commit": null,
+    "loaded_process": {
+      "build_commit": "dea5850632181b63f74659a40e589d8e65d0a3e9",
+      "build_id": "dea585063218-src",
+      "build_timestamp": null,
+      "deploy_id": null,
+      "package_version": "0.1.0",
+      "platform": "Darwin",
+      "process_id": 4805,
+      "process_start_branch": "siyu618/phase8-3-2-runtime-operations",
+      "process_start_commit": "dea5850632181b63f74659a40e589d8e65d0a3e9",
+      "process_start_dirty": false,
+      "process_start_time": "2026-12-31T14:18:53.445217Z",
+      "python_implementation": "CPython",
+      "python_version": "3.11.5",
+      "runtime_environment": "local"
+    },
+    "note": "process_start_commit is captured at process start; source_head_commit is read from disk now. Historical run versions without recorded evidence are UNKNOWN and never backfilled.",
+    "package_version": "0.1.0",
+    "process_id": 4805,
+    "process_start_commit": "dea5850632181b63f74659a40e589d8e65d0a3e9",
+    "process_start_time": "2026-12-31T14:18:53.445217Z",
+    "python_version": "3.11.5",
+    "restart_required": false,
+    "runtime_environment": "local",
+    "sanitized": true,
+    "schema": "quantlab.runtime_identity.v1",
+    "snapshot_commit": null,
+    "source": {
+      "source_dirty": false,
+      "source_head_branch": "siyu618/phase8-3-2-runtime-operations",
+      "source_head_commit": "dea5850632181b63f74659a40e589d8e65d0a3e9",
+      "source_head_detached": false
+    },
+    "source_head_commit": "dea5850632181b63f74659a40e589d8e65d0a3e9",
+    "strategy_version": "1.0.0",
+    "warnings": []
+  },
   "scheduler_headline": {
     "gate_action": "SKIP_ALREADY_COMPLETED",
     "state": "HEALTHY"
