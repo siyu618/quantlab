@@ -170,8 +170,38 @@ scheduler 7, track_ab 4 (70 Phase 7.1 test functions total).
 * DONE: production valid 7.1 backup `backup_20261230T032316Z_phase7_1_pre_real_run` created,
   verified, dry-run checked and isolated restore drill passed with `production_untouched=true`;
   sanitized runtime export refreshed after backup (verify ok, 0 banned hits, 9 files).
-* PENDING by clock (2026-12-30 11:30 CST, market open): real 2026-12-30 data update and
-  recovery of `day_forward_paper_20261230` after real bars are published; no future data,
-  fill, or realized return is fabricated. A one-off Orca reminder is scheduled for
-  2026-12-30 17:30 CST to run the real recovery if data is available.
+* DONE (2026-12-31 07:55 CST): first real 2026-12-30 data recovery and simulated trading
+  completed (details below); no future data, fill, or realized return was fabricated.
 * Any timer installation still requires explicit owner authorization (none installed).
+
+## First real 2026-12-30 paper run (observed 2026-12-31 07:54–07:55 CST)
+
+* **Run**: `day_forward_paper_20261230`, status `COMPLETED_WITH_WARNINGS`; 17-step pipeline
+  ran steps 1–12 and 15–17 `COMPLETED` (steps 3/4 `COMPLETED_WITH_WARNINGS`), steps 13–14
+  `SKIPPED_NOT_REBALANCE_DAY` (weekly frozen protocol, first signal 2026-12-29; no new
+  prediction is legitimate on 2026-12-30).
+* **Data**: 2026-12-30 `stock_bars` received 5,576 symbols (expected 5,584; 8 suspended /
+  not-traded), `index_bars` 4/4 (000300/000905/000852/932000), trade_calendar READY,
+  corporate_actions PARTIAL (4 ex-date dividend symbols missing adj_factor:
+  000688, 000833, 600909, 603100); readiness overall PARTIAL; data version
+  `dv_5d0a2d11d41b`; 4 recently-traded isolated absent symbols flagged in step 4.
+* **First real simulated fills**: 210 orders → 210 FILLED trades (30 per paper account
+  P001–P007; B001/B002 theoretical benchmarks have no cash/position orders by protocol);
+  210 positions; all 7 paper accounts `ACTIVE` and `reconcile ok=true` (errors none);
+  benchmark accounts are handled under the theoretical-NAV rule in pipeline step 11
+  (standalone generic `account reconcile` reports cash/position identity errors for them by
+  design, since they have no ledger positions).
+* **Observed NAV/returns at 2026-12-30 close**: 7-account mean NAV 0.994538, mean cumulative
+  return -0.5462%, NAV range 0.983841–1.005611; aggregate total assets 6,961,765.79 on
+  7,000,000 initial (account-level exact; runtime export uses normalized aggregates);
+  risk alerts total 2.
+* **Forward ledger**: 9 `TRUE_PROSPECTIVE` remain `WAITING_FOR_EXIT` (signal 2026-12-29,
+  target open 2026-12-30; open-to-next-open realization needs 2026-12-31 open data, not yet
+  published); **0 valid realized returns**; 9 backfilled legacy rows remain legacy
+  `INSUFFICIENT_DATA` (8 EVALUATED, 1 PARTIALLY_EVALUATED); forward audit 18 observations /
+  9 strategies intact / 0 issues; original 9 true prediction hashes unchanged.
+* **Artifacts**: daily report `artifacts/paper/reports/daily/2026-12-30_FORWARD_PAPER.{md,json}`,
+  dashboard `artifacts/paper/reports/dashboard_forward_paper.html`
+  (`has_real_trading_data=true`), runtime export refreshed (26 items, verify ok, 0 banned
+  hits, 9 files, 317,007 bytes), post-run backup
+  `backup_20261230T235628Z_after_1230_real_run` created with verify ok (20 files).
