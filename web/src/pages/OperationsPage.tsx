@@ -61,7 +61,7 @@ function OverviewTab({ onGo }: { onGo: (tab: string) => void }) {
       )}
       {data?.forward_tracks && <ForwardTracksPanel tracks={data.forward_tracks} compact />}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
-        <Panel title={<><Activity size={14} /> {t('operations.health')}</>} actions={<StatusBadge status={health.overall_state} />}>
+        <Panel title={<><Activity size={14} /> {t('operations.health')}</>} actions={<StatusBadge status={health.overall_state} reason={health.run_state?.blocked_reason || health.run_state?.error_summary || undefined} />}>
           <div className="space-y-1.5">
             {Object.entries(health.sections || {}).map(([k, v]) => (
               <div key={k} className="flex justify-between items-center text-[12px]"><span className="text-muted">{HEALTH_SECTION_KEYS[k] ? t(HEALTH_SECTION_KEYS[k]) : localizeKnown(k, lang)}</span><StatusBadge status={String(v)} /></div>
@@ -83,7 +83,7 @@ function OverviewTab({ onGo }: { onGo: (tab: string) => void }) {
           ) : <EmptyState title={t('common.noData')} />}
           <Button size="sm" variant="ghost" className="mt-1.5 -ml-1" onClick={() => onGo('pipeline')}>{t('common.details')} <ArrowRight size={12} /></Button>
         </Panel>
-        <Panel title={<><Timer size={14} /> {t('operations.scheduler')}</>} actions={<StatusBadge status={sched.installed_state || 'UNKNOWN'} />}>
+        <Panel title={<><Timer size={14} /> {t('operations.scheduler')}</>} actions={<StatusBadge status={sched.installed_state || 'UNKNOWN'} reason={sched.installed_note || sched.installedNote} />}>
           <div className="space-y-1.5">
             {sched.installed_state === 'NOT_INSTALLED' && <InfoNote tone="warn">{t('operations.notInstalled')} · {t('operations.installedNote')}</InfoNote>}
             <KeyValue label={t('operations.lastRun')}>{sched.last_run ? `${sched.last_run.trading_date} ${t(`status.${sched.last_run.status}`)}` : DASH}</KeyValue>
@@ -112,12 +112,12 @@ function OverviewTab({ onGo }: { onGo: (tab: string) => void }) {
       <Panel title={<><FileText size={14} /> {t('operations.logs')}</>} noPadding actions={<Button size="sm" variant="ghost" onClick={() => onGo('logs')}>{t('overview.viewAll')}</Button>}>
         <div className="divide-y divide-border">
           {(data?.recent_logs || []).map((r: any, i: number) => (
-            <div key={i} className="flex items-center gap-2 px-3.5 py-1.5 text-[11.5px]">
-              <span className="mono text-muted shrink-0 w-[126px]">{fmtDateTime(r.ts).slice(5)}</span>
-              <Badge variant={r.level === 'ERROR' ? 'danger' : r.level === 'WARNING' ? 'warn' : 'neutral'} className="font-mono">{r.level || 'INFO'}</Badge>
-              <span className="mono text-muted">{r.component}</span>
-              <span className="mono">{r.event}</span>
-              <span className="text-muted truncate">{r.run_id || r.trace_id || ''}</span>
+            <div key={i} className="flex items-center gap-2 px-3.5 py-1.5 text-[11.5px] min-w-0 overflow-hidden">
+              <span className="mono text-muted shrink-0 w-[88px] sm:w-[126px] truncate">{fmtDateTime(r.ts).slice(5)}</span>
+              <Badge variant={r.level === 'ERROR' ? 'danger' : r.level === 'WARNING' ? 'warn' : 'neutral'} className="font-mono shrink-0">{r.level || 'INFO'}</Badge>
+              <span className="mono text-muted shrink-0 max-w-[72px] truncate">{r.component}</span>
+              <span className="mono min-w-0 flex-1 truncate" title={String(r.event || '')}>{r.event}</span>
+              <span className="text-muted truncate min-w-0 max-w-[34%] hidden sm:inline">{r.run_id || r.trace_id || ''}</span>
             </div>
           ))}
           {(!data?.recent_logs || data.recent_logs.length === 0) && <EmptyState title={t('common.empty')} />}

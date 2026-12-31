@@ -29,7 +29,7 @@ export function RuntimePanel({ runtime, consistencyState, warnings, deployment }
   return (
     <Panel
       title={<><Cpu size={14} /> {t('ops.runtimeTitle')}</>}
-      actions={<span className="flex items-center gap-1.5"><StatusBadge status={state} /><Badge variant={state === 'CONSISTENT' ? 'ok' : state === 'MIXED_VERSION_RISK' || state === 'UNKNOWN' ? 'danger' : 'warn'}>{runtime.code_version || DASH}</Badge></span>}
+      actions={<span className="flex items-center gap-1.5"><StatusBadge status={state} reason={(warnings && warnings.length ? warnings.join(' · ') : (state === 'CONSISTENT' ? t('ops.runtimeFootNote') : undefined))} /><Badge variant={state === 'CONSISTENT' ? 'ok' : state === 'MIXED_VERSION_RISK' || state === 'UNKNOWN' ? 'danger' : 'warn'}>{runtime.code_version || DASH}</Badge></span>}
       subtitle={t('ops.runtimeSubtitle')}
     >
       <div className="space-y-2.5">
@@ -47,12 +47,14 @@ export function RuntimePanel({ runtime, consistencyState, warnings, deployment }
           <KeyValue label={t('ops.sourceHead')} mono><Mono>{runtime.source_head_commit}</Mono></KeyValue>
           <KeyValue label={t('ops.sourceBranch')} mono><Mono>{src.source_head_branch || DASH}</Mono></KeyValue>
           <KeyValue label={t('ops.frontendBuild')} mono><Mono>{runtime.frontend_build_commit || 'UNKNOWN'}</Mono></KeyValue>
+          <KeyValue label={t('ops.frontendBuildId')} mono><Mono>{fe.frontend_build_id || DASH}</Mono></KeyValue>
+          <KeyValue label={t('ops.frontendBuildTime')} mono><Mono>{fmtDateTime(fe.frontend_build_timestamp)}</Mono></KeyValue>
           <KeyValue label={t('ops.processStart')} mono><Mono>{fmtDateTime(runtime.process_start_time)}</Mono></KeyValue>
           <KeyValue label={t('ops.processId')} mono><Mono>{runtime.process_id ?? DASH}</Mono></KeyValue>
           <KeyValue label={t('ops.pythonVersion')} mono><Mono>{lp.python_version || runtime.python_version || DASH}</Mono></KeyValue>
-          <KeyValue label={t('ops.buildId')} mono><Mono>{runtime.build_id || DASH}</Mono></KeyValue>
+          <KeyValue label={t('ops.backendBuildId')} mono><Mono>{runtime.build_id || DASH}</Mono></KeyValue>
           <KeyValue label={t('ops.buildCommit')} mono><Mono>{runtime.build_commit || DASH}</Mono></KeyValue>
-          <KeyValue label={t('ops.buildTimestamp')} mono><Mono>{fmtDateTime(runtime.build_timestamp)}</Mono></KeyValue>
+          <KeyValue label={t('ops.backendBuildTime')} mono><Mono>{fmtDateTime(runtime.build_timestamp)}</Mono></KeyValue>
           <KeyValue label={t('ops.sourceDirty')}><span className="mono text-[11.5px]">{String(src.source_dirty ?? runtime.git_dirty ?? DASH)}</span></KeyValue>
           <KeyValue label={t('ops.lastDailyRunCode')} mono><Mono>{runtime.last_daily_run_commit || 'UNKNOWN'} <span className="text-muted">({runtime.last_daily_run_code_source || 'UNKNOWN'})</span></Mono></KeyValue>
           <KeyValue label={t('common.dataVersion')} mono><Mono>{runtime.data_version || DASH}</Mono></KeyValue>
@@ -80,7 +82,7 @@ export function DailyOpsPanel({ daily }: { daily?: any }) {
   return (
     <Panel
       title={<><Layers size={14} /> {t('ops.dailyTitle')}</>}
-      actions={<StatusBadge status={daily.scheduler_installed ? (daily.scheduler_enabled ? 'INSTALLED_ENABLED' : 'INSTALLED_DISABLED') : 'NOT_INSTALLED'} />}
+      actions={<StatusBadge status={daily.scheduler_installed ? (daily.scheduler_enabled ? 'INSTALLED_ENABLED' : 'INSTALLED_DISABLED') : 'NOT_INSTALLED'} reason={daily.scheduler_note || t('operations.installedNote')} />}
       subtitle={t('ops.dailySubtitle')}
     >
       <div className="grid grid-cols-2 md:grid-cols-3 gap-x-4 gap-y-2.5">
@@ -92,8 +94,15 @@ export function DailyOpsPanel({ daily }: { daily?: any }) {
         <KeyValue label={t('ops.nextPlanned')} mono><Mono>{fmtDateTime(daily.next_planned_time)} {daily.next_planned_timezone ? `(${daily.next_planned_timezone})` : ''}</Mono></KeyValue>
         <KeyValue label={t('ops.triggerSource')} mono><Mono>{daily.last_trigger_source || DASH}</Mono></KeyValue>
         <KeyValue label={t('ops.readiness')}><StatusBadge status={daily.data_readiness} /></KeyValue>
-        <KeyValue label={t('ops.reconciliation')}>
-          <span className="flex items-center gap-1.5"><StatusBadge status={recon.status} /> <span className="text-[11px] text-muted">{recon.date || ''}</span></span>
+        <KeyValue label={t('ops.reconciliation')} className="col-span-2 md:col-span-3">
+          <span className="flex items-start gap-2 flex-wrap">
+            <StatusBadge status={recon.status} reason={recon.reason || recon.classification_note || (recon.errors_sample || []).map((e: any) => `${e.account_id} ${e.date} ${e.code}`).join(' · ') || undefined} />
+            <span className="text-[11px] text-muted">{recon.date || ''}</span>
+            {recon.reason && <span className="text-[11px] text-muted break-words leading-4">{recon.reason}</span>}
+            {recon.error_codes && Object.keys(recon.error_codes).length > 0 && (
+              <span className="flex flex-wrap gap-1">{Object.entries(recon.error_codes).map(([code, n]) => <Badge key={code} variant="danger" className="font-mono">{code}: {String(n)}</Badge>)}</span>
+            )}
+          </span>
         </KeyValue>
         <KeyValue label={t('ops.backupStatus')}>
           <span className="mono text-[11px]">{backup.latest_backup_id || DASH}{backup.integrity_ok === false ? ` (${t('operations.invalid')})` : backup.integrity_ok ? ` (${t('operations.valid')})` : ''}</span>
@@ -117,7 +126,7 @@ export function DataIntegrityPanel({ integrity }: { integrity?: any }) {
   return (
     <Panel
       title={<><GitBranch size={14} /> {t('ops.integrityTitle')}</>}
-      actions={<Badge variant={integrity.historical_placeholders_present ? 'warn' : 'ok'}>{integrity.historical_placeholders_present ? t('ops.placeholdersPresent') : t('ops.noPlaceholders')}</Badge>}
+      actions={<StatusBadge status={integrity.historical_placeholders_present ? 'WARNING' : 'READY'} label={integrity.historical_placeholders_present ? t('ops.placeholdersPresent') : t('ops.noPlaceholders')} reason={(integrity.historical_data_quality_warnings || []).join(' · ') || undefined} />}
       subtitle={t('ops.integritySubtitle')}
     >
       <div className="grid grid-cols-2 md:grid-cols-3 gap-x-4 gap-y-2.5">
@@ -125,11 +134,25 @@ export function DataIntegrityPanel({ integrity }: { integrity?: any }) {
         <KeyValue label={t('ops.latestMarketDate')} mono><Mono>{integrity.latest_market_date || DASH}</Mono></KeyValue>
         <KeyValue label={t('ops.benchmarkView')} mono><Mono>{integrity.benchmark_derived_view_used || DASH}</Mono></KeyValue>
         <KeyValue label={t('ops.benchmarkVersion')} mono><Mono>{integrity.benchmark_calculation_version || DASH}</Mono></KeyValue>
-        <KeyValue label={t('ops.benchmarkStatus')}><StatusBadge status={integrity.benchmark_status} /></KeyValue>
+        <KeyValue label={t('ops.benchmarkStatus')}><StatusBadge status={integrity.benchmark_status} reason={integrity.benchmark_reason || integrity.benchmark_unavailable_reason || integrity.benchmark_restatement_reason || undefined} /></KeyValue>
         <KeyValue label={t('ops.benchmarkDate')} mono><Mono>{integrity.benchmark_trading_date || DASH}</Mono></KeyValue>
         <KeyValue label={t('ops.placeholdersCount')}><span className="mono text-[11.5px]">{integrity.benchmark_placeholders_count ?? 0}</span></KeyValue>
         <KeyValue label={t('ops.originalLedgerModified')}><Badge variant={integrity.original_paper_db_modified ? 'danger' : 'ok'}>{integrity.original_paper_db_modified ? t('ops.yes') : t('ops.no')}</Badge></KeyValue>
         <KeyValue label={t('ops.qualityWarnings')}><span className="mono text-[11.5px]">{integrity.warnings_count ?? warnings.length}</span></KeyValue>
+        {(() => {
+          const dq = integrity.data_quality || {};
+          const val = dq.validation || {};
+          return (
+            <>
+              <KeyValue label={t('ops.gapsTotal')} mono><Mono>{dq.gaps_total ?? DASH}</Mono></KeyValue>
+              <KeyValue label={t('ops.validationFailed')} mono><Mono>{val.failed ?? DASH}</Mono></KeyValue>
+              <KeyValue label={t('ops.validationWarnings')} mono><Mono>{val.passed_with_warnings ?? DASH}</Mono></KeyValue>
+              <KeyValue label={t('ops.readinessDetail')}><StatusBadge status={dq.readiness_status} /></KeyValue>
+              <KeyValue label={t('ops.expectedDate')} mono><Mono>{dq.expected_trading_date || DASH}</Mono></KeyValue>
+              <KeyValue label={t('ops.missingSymbols')} mono><Mono>{dq.missing_count ?? DASH}</Mono></KeyValue>
+            </>
+          );
+        })()}
       </div>
       {rows.length > 0 && (
         <div className="mt-3 overflow-auto">

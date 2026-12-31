@@ -81,6 +81,7 @@ const en = {
     aggShort: '{n} tradable accounts only ({b} benchmarks excluded)',
     replayRangeHint: 'Replay window contains only {window} trading days; larger ranges equal all available replay data.',
     restatedNote: 'Historical placeholder benchmark rows are preserved; display and relative returns use the derived benchmark v2 restated values (original ledger immutable).',
+    reconciliationStatus: 'Reconciliation status',
     placeholderRows: '{n} historical placeholder row(s)',
     aiBriefing: 'AI Research Briefing',
     aiBriefingSubtitle: 'Briefing from local read-only facts; clicking a question makes the local agent re-read real data through QuantLab tools.',
@@ -1000,6 +1001,10 @@ const en = {
     runId: 'Run ID', runType: 'Run type', trigger: 'Trigger', codeVersion: 'Code version', versionProvenance: 'Version provenance',
     inferred: 'Inferred', recorded: 'Recorded', startTime: 'Start time',
     runtimeWarningShort: 'Runtime version consistency issue',
+    reasonDetail: 'Reason', clickForReason: 'Click for reason', frontendBuildId: 'Frontend build ID', frontendBuildTime: 'Frontend build time',
+    backendBuildId: 'Backend/source build ID', backendBuildTime: 'Backend/source build time',
+    validationFailed: 'Validation failed', validationWarnings: 'Passed with warnings', gapsTotal: 'Known data gaps', readinessDetail: 'Data readiness',
+    expectedDate: 'Expected trading date', missingSymbols: 'Missing symbols', reconciliationErrors: 'Reconciliation errors',
     yes: 'Yes', no: 'No',
   },
 }; 

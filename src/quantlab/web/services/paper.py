@@ -325,6 +325,26 @@ def list_accounts(
         from quantlab.web.services import demo
 
         return demo.list_accounts(ctx, account_type=account_type, status=status, q=q, portfolio=portfolio, sort=sort, limit=limit, offset=offset)
+    # Heavy cold endpoint (~8s on real data): cache + single-flight coalesce identical requests.
+    return ctx.cached(
+        "accounts_list",
+        {"account_type": account_type, "status": status, "q": q, "portfolio": portfolio, "sort": sort, "limit": limit, "offset": offset},
+        lambda: _list_accounts_build(ctx, account_type=account_type, status=status, q=q, portfolio=portfolio, sort=sort, limit=limit, offset=offset),
+        ttl=10.0,
+    )
+
+
+def _list_accounts_build(
+    ctx: Any,
+    *,
+    account_type: str | None = None,
+    status: str | None = None,
+    q: str | None = None,
+    portfolio: str | None = None,
+    sort: str = "account_id",
+    limit: int = 50,
+    offset: int = 0,
+) -> dict[str, Any]:
     con = _conn(ctx)
     if con is None:
         return envelope(ctx, {"available": False, "items": [], "n_items": 0, "total": 0, "page": page_meta(0, limit, offset), "reason": "paper database not found", "filters": {}}, source=SOURCE)

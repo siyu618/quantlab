@@ -293,7 +293,7 @@ export default function OverviewPage() {
           <section className="panel px-3.5 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px]" data-testid="benchmark-strip">
             <span className="font-medium flex items-center gap-1.5">
               {t('overview.benchmarkStripTitle')}
-              <Badge variant={data.benchmark_view?.status === 'READY' ? 'ok' : data.benchmark_view?.status === 'SYNTHETIC_DEMO' ? 'warn' : 'neutral'}>{data.benchmark_view?.status || DASH}</Badge>
+              <StatusBadge status={data.benchmark_view?.status} reason={k?.benchmark_unavailable_reason || k?.benchmark_reason || k?.benchmark_restatement_reason || undefined} />
             </span>
             <span className="text-muted">{t('overview.benchmarkInterval')}: <span className="mono text-ink">{data.benchmark_view?.aggregate?.benchmark_interval || DASH}</span></span>
             <span className="text-muted">{t('overview.absoluteReturn')}: <span className={`mono text-ink ${toneClass(data.benchmark_view?.aggregate?.absolute_return)}`}>{fmtPct(data.benchmark_view?.aggregate?.absolute_return)}</span></span>
@@ -301,9 +301,12 @@ export default function OverviewPage() {
             <span className="text-muted">{t('overview.arithmeticExcess')}: <span className={`mono text-ink ${toneClass(k?.relative_csi500_return)}`}>{fmtPct(k?.relative_csi500_return)}</span></span>
             <span className="text-muted">{t('overview.geometricRelative')}: <span className="mono text-ink">{fmtPct(k?.relative_csi500_geometric_return ?? data.benchmark_view?.aggregate?.geometric_relative_return)}</span></span>
             <span className="text-muted">{t('overview.standardDaily')}: <span className="mono text-ink">{fmtPct(k?.csi500_standard_daily_return ?? data.benchmark_view?.aggregate?.standard_csi500_return)}</span></span>
-            <span className="text-muted">{t('overview.accountingStatus')}: <Badge variant={data.accounting_reconciliation?.status === 'PASS' ? 'ok' : data.accounting_reconciliation?.status === 'FAIL' ? 'danger' : 'neutral'}>{data.accounting_reconciliation?.status || DASH}</Badge>
+            <span className="text-muted">{t('overview.accountingStatus')}: <StatusBadge status={k?.accounting_status || data.accounting_reconciliation?.status} reason={k?.accounting_reason || data.accounting_reconciliation?.classification_note || undefined} />
               {isNum(data.accounting_reconciliation?.summary?.n_warnings) && data.accounting_reconciliation.summary.n_warnings > 0 && <span className="ml-1 text-muted">({data.accounting_reconciliation.summary.n_warnings} {t('overview.accountingWarnings')})</span>}
             </span>
+            {k?.reconciliation_status && k.reconciliation_status !== k?.accounting_status && (
+              <span className="text-muted">{t('overview.reconciliationStatus')}: <StatusBadge status={k.reconciliation_status} reason={k?.accounting_reason || undefined} /></span>
+            )}
             {data.benchmark_view?.view_label && <span className="ml-auto text-muted" title={data.benchmark_view?.restatement?.note || ''}>{data.benchmark_view.view_label}</span>}
           </section>
         )}

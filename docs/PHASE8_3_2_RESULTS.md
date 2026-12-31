@@ -215,9 +215,23 @@ New panels/components (`web/src/components/OpsPanels.tsx`) and pages:
   placeholders, V3 pending) exposed read-only by `/api/v1/notifications`
   `system_notices` and rendered with a “System” badge — no DB writes, no popups.
 * zh/en complete (i18n key test passes), light/dark/system, dense design,
-  abnormal state badges show reasons, no keys/private paths. Web ops API source
-  labels no longer expose `.sqlite` database filenames (tested across ops/
-  health/forward GET responses) and all ops GETs create no files/directories.
+  no keys/private paths. **Abnormal status badges are actionable**: `StatusBadge`
+  with a `reason` renders a keyboard-accessible clickable popover (Enter/Space/
+  Escape, `aria-expanded`, dialog role) showing the exact reason; wired to
+  reconciliation ERROR (full derived reason + error codes + classification note
+  + sample errors), scheduler state, runtime consistency, data-integrity/
+  benchmark status, health areas, Overview accounting/reconciliation/benchmark.
+  Daily Operations now derives `reconciliation_result.reason` and falls back
+  `recent_error` to the reconciliation error when no daily-run error exists.
+  Runtime panel shows `frontend_build_id`/`frontend_build_timestamp` separately
+  from backend build metadata; Data Integrity shows gaps/validation/readiness
+  rows. 390px default Operations tab overflow fixed (log rows) and all
+  Operations tabs are checked at 390.
+* **Performance / coalescing**: `TTLCache.get_or_set` is single-flight (leader
+  computes once, concurrent same-key followers wait and reuse; `coalesced`
+  stat); `/accounts` is cached like `/overview` and `/health`; React Query
+  retry reduced to 1. Web ops API source labels no longer expose `.sqlite`
+  filenames and all ops GETs create no files/directories.
 
 ## 7. Run Manifest / Version Provenance / Runtime Export — code complete
 

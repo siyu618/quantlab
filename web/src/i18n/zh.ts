@@ -81,6 +81,7 @@ const zh = {
     aggShort: '仅 {n} 个可交易账户（排除 {b} 个基准）',
     replayRangeHint: '回放窗口仅包含 {window} 个交易日；超出窗口的时间范围等同全部可用回放数据。',
     restatedNote: '历史占位基准行按原样保留；显示与相对收益使用衍生基准 v2 重述值（原始账本不可变）。',
+    reconciliationStatus: '对账状态',
     placeholderRows: '{n} 条历史占位行',
     aiBriefing: 'AI 研究简报',
     aiBriefingSubtitle: '基于本地只读事实的简报；点击问题由本地 Agent 使用 QuantLab 工具重新读取真实数据。',
@@ -998,6 +999,10 @@ const zh = {
     runId: '运行 ID', runType: '运行类型', trigger: '触发方式', codeVersion: '代码版本', versionProvenance: '版本来源',
     inferred: '推断', recorded: '已记录', startTime: '开始时间',
     runtimeWarningShort: '运行时版本一致性异常',
+    reasonDetail: '异常原因', clickForReason: '点击查看原因', frontendBuildId: '前端构建 ID', frontendBuildTime: '前端构建时间',
+    backendBuildId: '后端/源码构建 ID', backendBuildTime: '后端/源码构建时间',
+    validationFailed: '校验失败', validationWarnings: '校验通过（有警告）', gapsTotal: '已知数据缺口', readinessDetail: '数据就绪度',
+    expectedDate: '预期交易日', missingSymbols: '缺失标的数', reconciliationErrors: '对账错误',
     yes: '是', no: '否',
   },
 }; 

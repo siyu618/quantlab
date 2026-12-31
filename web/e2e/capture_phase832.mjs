@@ -162,6 +162,22 @@ for (const width of [390, 1280, 1920]) {
   await page.getByText('CONTINUOUS_PAPER_ACCOUNT_FORWARD').first().waitFor({ state: 'visible', timeout: 12000 });
   const res3 = await shot(page, `17-forward-${width}-demo.png`);
   check(res3.overflow <= 1, `forward no horizontal overflow at ${width} (overflowX=${res3.overflow})`);
+  if (width === 390) {
+    // default Operations tab + all remaining Operations tabs must not overflow at 390
+    await page.goto(`${DEMO}/operations?mode=DEMO`, { waitUntil: 'networkidle' });
+    await page.getByText(/运维中心|Operations/).first().waitFor({ state: 'visible', timeout: 12000 });
+    const resOv = await shot(page, '23-operations-overview-390-demo.png', { fullPage: true });
+    check(resOv.overflow <= 1, `operations overview no horizontal overflow at 390 (overflowX=${resOv.overflow})`);
+    for (const tab of ['overview', 'pipeline', 'scheduler', 'logs', 'health', 'backups', 'parity']) {
+      await page.goto(`${DEMO}/operations?tab=${tab}&mode=DEMO`, { waitUntil: 'networkidle' });
+      await page.waitForTimeout(350);
+      const ov = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+      check(ov <= 1, `operations tab ${tab} no horizontal overflow at 390 (overflowX=${ov})`);
+      const errs = [...page._errors];
+      page._errors.length = 0;
+      check(errs.length === 0, `operations tab ${tab} no console errors (${errs.slice(0, 2).join(' | ')})`);
+    }
+  }
   if (width === 390 || width === 1920) {
     await page.goto(`${DEMO}/health?mode=DEMO`, { waitUntil: 'networkidle' });
     await page.getByText(/运行时版本与一致性|Runtime Version & Consistency/).first().waitFor({ state: 'visible', timeout: 12000 });

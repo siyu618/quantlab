@@ -26,6 +26,7 @@ export function useApiQuery<T = any>(
     queryKey,
     queryFn: ({ signal }) => apiGet<T>(path, params, { signal, modeOverride: { mode, replayWindow } }),
     staleTime: options?.staleTime ?? 15000,
+    retry: options?.retry ?? 1,
     placeholderData: options?.keepPrevious ? keepPreviousData : undefined,
     ...options,
   });

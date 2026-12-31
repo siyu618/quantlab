@@ -3,7 +3,7 @@ import {
   AlertTriangle, CheckCircle2, ChevronLeft, ChevronRight, CircleDashed, Clock3, Info, Loader2,
   RefreshCw, X, XCircle,
 } from 'lucide-react';
-import { useEffect, type ButtonHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
+import { useEffect, useState, type ButtonHTMLAttributes, type ReactNode, type SelectHTMLAttributes } from 'react';
 import { useT } from '../i18n';
 import { ApiError } from '../api/client';
 import { DASH, fmtPct } from '../lib/format';
@@ -62,18 +62,72 @@ const STATUS_GLYPH: Record<string, string> = {
   WAITING_FOR_USER: '◷', WAITING_FOR_TOOL: '◐', CANCELLING: '◷', STARTING: '◐', QUEUED: '○', SUCCEEDED: '✓', INTERRUPTED: '!',
 };
 
-export function StatusBadge({ status, label, className }: { status?: string | null; label?: string; className?: string }) {
+export function StatusBadge({ status, label, className, reason }: { status?: string | null; label?: string; className?: string; reason?: string | null }) {
   const t = useT();
+  const [open, setOpen] = useState(false);
   const raw = String(status || 'UNKNOWN');
   const variant = STATUS_VARIANT[raw] ?? 'neutral';
   const glyph = STATUS_GLYPH[raw] ?? '·';
   const translated = t(`status.${raw}`);
   const finalText = label ?? (translated === `status.${raw}` ? raw : translated);
-  return (
-    <Badge variant={variant} className={clsx('font-mono text-[10.5px]', className)} title={raw}>
+  const content = (
+    <>
       <span aria-hidden="true" className="text-[10px] leading-none">{glyph}</span>
       <span className="font-sans">{finalText}</span>
-    </Badge>
+    </>
+  );
+  if (!reason) {
+    return (
+      <Badge variant={variant} className={clsx('font-mono text-[10.5px]', className)} title={raw}>
+        {content}
+      </Badge>
+    );
+  }
+  const toggle = (e: any) => {
+    e?.stopPropagation?.();
+    setOpen((v) => !v);
+  };
+  return (
+    <span className="relative inline-flex items-center align-middle" data-testid="status-badge-clickable">
+      <span
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        aria-label={`${finalText} — ${t('ops.clickForReason')}`}
+        title={`${raw} · ${t('ops.clickForReason')}`}
+        onClick={toggle}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            e.stopPropagation();
+            setOpen((v) => !v);
+          } else if (e.key === 'Escape') {
+            setOpen(false);
+          }
+        }}
+        className={clsx('badge font-mono text-[10.5px] cursor-pointer select-none focus:outline-none focus:ring-2 focus:ring-brand/40', {
+          'badge-neutral': variant === 'neutral', 'badge-blue': variant === 'blue', 'badge-up': variant === 'up', 'badge-down': variant === 'down',
+          'badge-warn': variant === 'warn', 'badge-danger': variant === 'danger', 'badge-ok': variant === 'ok',
+        }, className)}
+      >
+        {content}
+      </span>
+      {open && (
+        <span
+          role="dialog"
+          aria-label={t('ops.reasonDetail')}
+          data-testid="status-reason-popover"
+          className="absolute left-0 top-full mt-1 z-[90] w-[340px] max-w-[calc(100vw-24px)] rounded-md border border-border bg-surface p-2.5 shadow-lg text-left whitespace-normal normal-case font-sans text-[11.5px] leading-[18px] text-ink cursor-default"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <span className="flex items-center justify-between gap-2 mb-1">
+            <span className="text-[10.5px] font-semibold uppercase tracking-wide text-muted">{t('ops.reasonDetail')} · <span className="font-mono">{raw}</span></span>
+            <button type="button" className="btn btn-ghost btn-sm !h-5 !px-1 text-[10.5px]" onClick={(e) => { e.stopPropagation(); setOpen(false); }} aria-label={t('common.close')}>×</button>
+          </span>
+          <span className="block break-words text-ink">{reason}</span>
+        </span>
+      )}
+    </span>
   );
 }
 

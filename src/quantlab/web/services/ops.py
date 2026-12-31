@@ -158,6 +158,25 @@ def daily_operations(ctx: Any) -> dict[str, Any]:
     latest = runs[0] if runs else None
     last_success = next((r for r in runs if r.get("status") in ("COMPLETED", "COMPLETED_WITH_WARNINGS")), None)
     recon = recon_svc.get_reconciliation_view(ctx)
+    recon_status = recon.get("status")
+    recon_errors = recon.get("errors") or []
+    recon_codes: dict[str, int] = {}
+    for e in recon_errors:
+        c = str(e.get("code") or "UNKNOWN")
+        recon_codes[c] = recon_codes.get(c, 0) + 1
+    recon_reason = None
+    if recon_status not in (None, "PASS", "DEMO_SYNTHETIC_NOT_APPLICABLE", "UNAVAILABLE") or recon_errors:
+        rsum = recon.get("summary") or {}
+        recon_reason = (
+            f"Independent reconciliation {recon_status or 'ERROR'}: {len(recon_errors)} error(s), "
+            f"{len(recon.get('warnings') or [])} warning(s), "
+            f"{rsum.get('n_fail', 0)}/{rsum.get('n_results', rsum.get('n_results', 0))} result(s) FAIL "
+            f"(accounting errors: {recon.get('n_accounting_errors', 0)}, benchmark restatement errors: {recon.get('n_benchmark_restatement_errors', 0)})."
+        )
+        if recon_codes:
+            recon_reason += " Codes: " + ", ".join(f"{k}={v}" for k, v in sorted(recon_codes.items()))
+        if recon.get("classification_note"):
+            recon_reason += " " + str(recon.get("classification_note"))
     try:
         readiness = data_center.readiness_cached(ctx)
     except Exception:  # noqa: BLE001
@@ -191,9 +210,11 @@ def daily_operations(ctx: Any) -> dict[str, Any]:
     enabled = launchd_state == "INSTALLED_ENABLED" if installed else False
     recent_error = None
     if latest and latest.get("error"):
-        recent_error = {"run_id": latest.get("pipeline_run_id") or latest.get("run_id"), "trading_date": latest.get("trading_date"), "error": latest.get("error")}
+        recent_error = {"source": "daily_run", "run_id": latest.get("pipeline_run_id") or latest.get("run_id"), "trading_date": latest.get("trading_date"), "error": latest.get("error")}
     elif sched.get("last_failure"):
-        recent_error = sched.get("last_failure")
+        recent_error = {"source": "scheduler", **(sched.get("last_failure") or {})}
+    elif recon_reason and (recon.get("ok") is False):
+        recent_error = {"source": "reconciliation", "run_id": None, "trading_date": recon.get("date"), "error": recon_reason, "code": "RECONCILIATION_ERROR"}
     return envelope(ctx, {
         "available": True,
         "scheduler_installed": installed,
@@ -210,7 +231,18 @@ def daily_operations(ctx: Any) -> dict[str, Any]:
         "last_trigger_source": trigger or "UNKNOWN",
         "data_readiness": readiness.get("overall_status") or "UNKNOWN",
         "data_expected_date": readiness.get("expected_trading_date"),
-        "reconciliation_result": {"status": recon.get("status"), "ok": recon.get("ok"), "date": recon.get("date"), "summary": recon.get("summary"), "n_errors": len(recon.get("errors") or []), "n_warnings": len(recon.get("warnings") or []), "accounting_ok": recon.get("accounting_ok"), "benchmark_restatement_ok": recon.get("benchmark_restatement_ok"), "n_accounting_errors": recon.get("n_accounting_errors"), "n_benchmark_restatement_errors": recon.get("n_benchmark_restatement_errors"), "publishable_absolute": recon.get("publishable_absolute"), "excess_publishable": recon.get("excess_publishable")},
+        "reconciliation_result": {
+            "status": recon_status, "ok": recon.get("ok"), "date": recon.get("date"), "summary": recon.get("summary"),
+            "n_errors": len(recon_errors), "n_warnings": len(recon.get("warnings") or []),
+            "error_codes": dict(sorted(recon_codes.items())),
+            "errors_sample": recon_errors[:20],
+            "warnings_sample": (recon.get("warnings") or [])[:10],
+            "reason": recon_reason,
+            "accounting_ok": recon.get("accounting_ok"), "benchmark_restatement_ok": recon.get("benchmark_restatement_ok"),
+            "n_accounting_errors": recon.get("n_accounting_errors"), "n_benchmark_restatement_errors": recon.get("n_benchmark_restatement_errors"),
+            "publishable_absolute": recon.get("publishable_absolute"), "excess_publishable": recon.get("excess_publishable"),
+            "classification_note": recon.get("classification_note"),
+        },
         "recent_error": recent_error,
         "backup_status": {
             "latest_backup_id": latest_backup.get("backup_id") if latest_backup else None,
@@ -286,6 +318,9 @@ def data_integrity(ctx: Any) -> dict[str, Any]:
         "benchmark_calculation_version": "quantlab.paper_benchmark.v2",
         "benchmark_source": bm.get("source"),
         "benchmark_status": bm.get("status"),
+        "benchmark_reason": bm.get("reason") or bm.get("benchmark_reason"),
+        "benchmark_restatement_reason": (bm.get("benchmarks") or {}).get("B002", {}).get("restatement_reason") or (bm.get("restatement") or {}).get("reason"),
+        "benchmark_unavailable_reason": (bm.get("aggregate") or {}).get("benchmark_unavailable_reason") if bm.get("status") != "READY" else None,
         "benchmark_trading_date": bm_date,
         "benchmark_placeholders_count": len(placeholders),
         "historical_placeholders_present": bool(placeholders),

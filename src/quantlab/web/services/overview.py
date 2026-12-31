@@ -333,6 +333,16 @@ def _build(ctx: Any, range_: str = "3M", account_ids: list[str] | None = None) -
         "reconciliation_errors": len(recon_view.get("errors") or []),
         "accounting_warnings": len(recon_view.get("warnings") or []),
         "accounting_date": recon_view.get("date"),
+        "accounting_reason": (
+            (
+                f"Independent reconciliation {recon_view.get('status')}: {len(recon_view.get('errors') or [])} error(s) "
+                f"({recon_view.get('n_accounting_errors', 0)} accounting, {recon_view.get('n_benchmark_restatement_errors', 0)} benchmark restatement), "
+                f"{len(recon_view.get('warnings') or [])} warning(s)"
+                + ("; codes: " + ", ".join(sorted({str(e.get('code')) for e in (recon_view.get('errors') or []) if e.get('code')})) if recon_view.get("errors") else "")
+            )
+            if (recon_view.get("status") not in (None, "PASS", "DEMO_SYNTHETIC_NOT_APPLICABLE")) or recon_view.get("errors")
+            else None
+        ),
         "current_max_drawdown": max_dd,
         "worst_account_max_drawdown": worst_account_dd,
         "active_strategy_count": active_count,

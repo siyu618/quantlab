@@ -44,8 +44,10 @@ export default function HealthView() {
         {order.map((key) => {
           const a = areas[key] || {};
           const state = a.state || a.readiness_status || states[key] || 'UNKNOWN';
+          const reasonParts = [a.reason, a.reason_zh && lang === 'zh' ? a.reason_zh : null, a.summary?.reason, a.summary?.blocked_reason, a.summary?.error, a.error].filter((x: any) => x && String(x).trim());
+          const reason = reasonParts.length ? reasonParts.map(String).join(' · ') : undefined;
           return (
-            <Panel key={key} title={<>{labelFor[key] || key}</>} actions={<StatusBadge status={state} />}>
+            <Panel key={key} title={<>{labelFor[key] || key}</>} actions={<StatusBadge status={state} reason={reason} />}>
               {key === 'data' && (
                 <div className="grid grid-cols-2 gap-2.5">
                   <KeyValue label={t('health.latestCompleteTradingDay')} mono>{a.latest_trading_day || DASH}</KeyValue>

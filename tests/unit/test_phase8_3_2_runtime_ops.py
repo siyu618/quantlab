@@ -14,6 +14,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -1322,3 +1323,67 @@ def test_smoke_check_uses_generous_timeout_for_slow_benchmark_endpoint(monkeypat
     assert res["ok"] is True
     bench = [t for u, t in calls if u.endswith("/api/v1/benchmark-check")]
     assert bench and bench[0] >= 10.0
+
+
+def test_ttlcache_singleflight_coalesces_concurrent_cold_loads() -> None:
+    import threading
+    import time as _time
+
+    from quantlab.web.cache import TTLCache
+
+    cache = TTLCache(maxsize=10, default_ttl=10)
+    calls = {"n": 0}
+    lock = threading.Lock()
+
+    def loader() -> dict[str, int]:
+        with lock:
+            calls["n"] += 1
+        _time.sleep(0.25)
+        return {"value": 42}
+
+    results: list[Any] = []
+    barrier = threading.Barrier(6)
+
+    def worker() -> None:
+        barrier.wait()
+        results.append(cache.get_or_set("heavy-key", loader, ttl=10.0))
+
+    threads = [threading.Thread(target=worker) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert calls["n"] == 1, calls
+    assert results == [{"value": 42}] * 6
+    stats = cache.snapshot_stats()
+    assert stats["coalesced"] >= 1 and stats["hits"] >= 1
+
+
+def test_ops_daily_surfaces_reconciliation_reason_and_recent_error(tmp_path: Path, monkeypatch) -> None:
+    from tests.phase8_helpers import client_for, make_workspace
+
+    cfg = make_workspace(tmp_path)
+    fake_recon = {
+        "status": "ERROR", "level": "ERROR", "ok": False, "available": True, "date": "2026-12-31",
+        "errors": [
+            {"account_id": "P001", "date": "2026-12-31", "code": "BENCHMARK_STORED_MISMATCH", "field": "nav_history.benchmark_nav", "expected": 1.025369, "actual": 1.021064, "message": "benchmark nav mismatch", "severity": "ERROR"},
+            {"account_id": "B002", "date": "2026-12-31", "code": "BENCHMARK_NAV_VS_DERIVED", "field": "nav_history.nav", "expected": 1.025369, "actual": 1.021064, "message": "benchmark nav mismatch", "severity": "ERROR"},
+        ],
+        "warnings": [{"account_id": "B002", "date": "2026-12-30", "code": "BENCHMARK_PRIOR_PLACEHOLDER", "severity": "WARNING"}],
+        "summary": {"n_results": 9, "n_pass": 0, "n_fail": 9, "n_errors": 2, "n_warnings": 1},
+        "accounting_ok": True, "benchmark_restatement_ok": False,
+        "n_accounting_errors": 0, "n_benchmark_restatement_errors": 2,
+        "publishable_absolute": True, "excess_publishable": False,
+        "classification_note": "errors are never suppressed; accounting validity is separate from benchmark restatement",
+    }
+    monkeypatch.setattr("quantlab.web.services.reconciliation.get_reconciliation_view", lambda ctx, date=None: fake_recon)
+    c = client_for(cfg)
+    d = c.get("/api/v1/ops/daily").json()
+    rr = d["reconciliation_result"]
+    assert rr["status"] == "ERROR" and rr["reason"]
+    assert "Independent reconciliation ERROR" in rr["reason"] and "BENCHMARK_STORED_MISMATCH=1" in rr["reason"]
+    assert rr["error_codes"] == {"BENCHMARK_NAV_VS_DERIVED": 1, "BENCHMARK_STORED_MISMATCH": 1}
+    assert len(rr["errors_sample"]) == 2 and rr["errors_sample"][0]["code"] == "BENCHMARK_STORED_MISMATCH"
+    assert rr["accounting_ok"] is True and rr["benchmark_restatement_ok"] is False
+    assert d["recent_error"] and d["recent_error"]["source"] == "reconciliation"
+    assert "Independent reconciliation ERROR" in d["recent_error"]["error"]

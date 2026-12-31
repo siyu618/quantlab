@@ -24,6 +24,7 @@ class CacheStats:
     misses: int = 0
     evictions: int = 0
     entries: int = 0
+    coalesced: int = 0
 
 
 def file_signature(paths: list[Path]) -> str:
@@ -51,6 +52,7 @@ class TTLCache:
         self.default_ttl = default_ttl
         self._data: OrderedDict[str, tuple[float, Any]] = OrderedDict()
         self._lock = threading.RLock()
+        self._inflight: dict[str, threading.Event] = {}
         self.stats = CacheStats()
 
     def make_key(self, namespace: str, params: dict[str, Any], fingerprint: str) -> str:
@@ -82,9 +84,38 @@ class TTLCache:
                 self.stats.evictions += 1
 
     def get_or_set(self, key: str, loader: Callable[[], Any], ttl: float | None = None) -> Any:
+        """Single-flight TTL cache: concurrent misses for the same key share one loader call.
+
+        Heavy cold endpoints (e.g. /overview, /accounts, /health) can take several seconds;
+        without coalescing, N concurrent browser tabs would launch N full recomputations.
+        """
         ok, val = self.get(key)
         if ok:
             return val
+        for _attempt in range(3):
+            with self._lock:
+                ev = self._inflight.get(key)
+                if ev is None:
+                    ev = threading.Event()
+                    self._inflight[key] = ev
+                    leader = True
+                else:
+                    leader = False
+                    self.stats.coalesced += 1
+            if leader:
+                try:
+                    val = loader()
+                    self.set(key, val, ttl=ttl)
+                    return val
+                finally:
+                    with self._lock:
+                        self._inflight.pop(key, None)
+                    ev.set()
+            # follower waits for the leader, then re-reads the cache
+            ev.wait(timeout=60.0)
+            ok, val = self.get(key)
+            if ok:
+                return val
         val = loader()
         self.set(key, val, ttl=ttl)
         return val
@@ -101,4 +132,5 @@ class TTLCache:
                 "misses": self.stats.misses,
                 "evictions": self.stats.evictions,
                 "entries": len(self._data),
+                "coalesced": self.stats.coalesced,
             }
