@@ -900,22 +900,31 @@ class DailyPipeline:
         if hist and hist[-1]["trading_date"] == day.isoformat():
             return {"account_id": aid, "status": "already_marked", "nav": fnum(hist[-1]["nav"])}
         initial = fnum(acc["initial_capital"], 1.0)
-        if day.isoformat() == inc or not hist:
-            nav = 1.0
-            r_today = 0.0
-            detail = {"first_day": True, "inception_date": inc}
-        else:
-            prev_nav = fnum(hist[-1]["nav"])
-            if sid == "csi500_index":
-                p_c = self.data.index_close("000905", prev_day) if prev_day else None
-                t_c = self.data.index_close("000905", day)
-                r_today = (t_c / p_c - 1.0) if (p_c and t_c and p_c > 0) else 0.0
-                detail = {"index": "000905", "prev_close": p_c, "close": t_c}
-            else:
-                r, n = self.data.ew_market_return(prev_day, day) if prev_day else (None, 0)
-                r_today = r if r is not None else 0.0
-                detail = {"method": "equal_weight_all_stock_bars_close_to_close (theoretical; no costs/lots)", "n_symbols": n, "raw_return": r_today}
-            nav = prev_nav * (1.0 + r_today)
+        from quantlab.paper.benchmark import benchmark_for_account
+
+        first_day = (not hist) or (bool(inc) and day.isoformat() == str(inc)[:10])
+        obs = benchmark_for_account(
+            self.data, account_id=aid, strategy_id=sid, trading_date=day,
+            inception_date=inc, has_prior_nav=bool(hist), previous_trading_day=prev_day,
+        )
+        if not obs.get("evaluable") or obs.get("matched_interval_return") is None:
+            return {
+                "account_id": aid, "status": "WAITING_FOR_DATA", "reason": obs.get("reason") or "benchmark return unavailable",
+                "benchmark": obs, "first_day": first_day,
+            }
+        r_today = float(obs["matched_interval_return"])
+        prev_nav = 1.0 if first_day else fnum(hist[-1]["nav"])
+        nav = prev_nav * (1.0 + r_today)
+        detail = {
+            "first_day": first_day,
+            "inception_date": inc,
+            "benchmark_schema": obs.get("schema"),
+            "interval": obs.get("interval"),
+            "matched_interval_return": r_today,
+            "standard_daily_return": obs.get("standard_daily_return"),
+            "status": obs.get("status"),
+            "benchmark": {k: obs.get(k) for k in ("benchmark_id", "interval", "status", "reason", "reference", "universe")},
+        }
         equity = initial * nav
         prev_equity = fnum(hist[-1]["total_equity"]) if hist else initial
         daily_pnl = equity - prev_equity
@@ -959,11 +968,15 @@ class DailyPipeline:
         anomalies: list[str] = []
         # benchmarks first so benchmark_nav is available for paper accounts
         bench_navs: dict[str, float] = {}
+        benchmark_anomalies: list[str] = []
         for acc in self._benchmark_accounts():
             res = self._update_benchmark_nav(acc, day, prev_day, bench_navs.get("B002"))
             results.append(res)
-            bench_navs[acc["account_id"]] = fnum(res.get("nav"))
-        benchmark_nav = bench_navs.get("B002")
+            if res.get("status") == "marked" and res.get("nav") is not None:
+                bench_navs[acc["account_id"]] = fnum(res.get("nav"))
+            else:
+                benchmark_anomalies.append(f"{acc['account_id']} benchmark unavailable: {res.get('reason') or res.get('status')}")
+        benchmark_nav = bench_navs.get("B002") if "B002" in bench_navs else None
         for acc_row in self._paper_accounts():
             aid = acc_row["account_id"]
             acc = self.svc.get_account(aid)
@@ -1036,8 +1049,9 @@ class DailyPipeline:
                 "delisted_settled": delisted_settled,
                 "stale_positions": res["snapshot"]["stale_valuation_count"],
             })
+        anomalies = benchmark_anomalies + anomalies
         status = "COMPLETED_WITH_WARNINGS" if anomalies else "COMPLETED"
-        return {"status": status, "gate": True, "accounts": results, "anomalies": anomalies, "benchmark_navs": bench_navs}
+        return {"status": status, "gate": True, "accounts": results, "anomalies": anomalies, "benchmark_navs": bench_navs, "benchmark_status": {aid: (next((r.get("benchmark", {}).get("status") for r in results if r.get("account_id") == aid), None)) for aid in ("B001", "B002")}}
 
     def _step11_reconcile(self, rc: dict[str, Any]) -> dict[str, Any]:
         day_s = rc["run_date_s"]

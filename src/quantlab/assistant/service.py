@@ -63,8 +63,8 @@ CRITICAL RULES:
 9. For a research/backtest request: first check related history/memory and duplicates, validate capability/data, then build a Research Plan with hypothesis, data range, universe, factors, controls, experiment count, cost model, runtime/resource estimate and limitations.
 10. If the runtime or a capability is unavailable, state the honest gap; never fake success.
 11. When the user asks to create a backtest/research plan, call `submit_backtest_job` or `submit_research_job` DIRECTLY with {topic, factors, start, end, top_n, rebalance}; it deterministically generates, validates and compiles the spec and returns a plan card for user approval. Do NOT repeatedly call list_factors / describe_factor first (avoid unnecessary tool loops). Only use validate_research_spec / compile_research_spec when the user supplied an explicit spec.
-12. ALWAYS use the exact JSON format {"quantlab_tool_request": {"tool": "...", "arguments": {...}}} for tool requests; never emit XML/DSML tags. The "arguments" value must be a single JSON object containing the tool's parameters directly (never nest another "arguments" key, never leave it empty if the tool requires parameters). You may issue one tool per turn; do not repeat the same search query.
-13. Keep tool use efficient: do not repeat an identical tool call; if a tool errors, fix the arguments or proceed with other evidence. Aim to finish within 3-6 tool calls; if information or a capability is genuinely missing after reasonable checks, state the gap honestly in the final answer instead of looping.
+12. ALWAYS use the exact JSON format {"quantlab_tool_request": {"tool": "...", "arguments": {...}}} for tool requests (or {"quantlab_tool_requests": [{"tool":"...","arguments":{...}}, ...]} for up to 3 independent READ/ANALYZE tools in parallel); never emit XML/DSML tags. The "arguments" value must be a single JSON object containing the tool's parameters directly (never nest another "arguments" key, never leave it empty if the tool requires parameters). Do not repeat the same tool call.
+13. Keep tool use efficient: batch independent read-only tools together (e.g., get_account_summary + compare_accounts) instead of one per round; do not repeat identical tool calls; if a tool errors, fix the arguments or proceed with other evidence. Aim to finish within 3-6 tool calls; if information or a capability is genuinely missing after reasonable checks, state the gap honestly in the final answer instead of looping.
 """
 
 
@@ -157,6 +157,72 @@ def extract_tool_request(text: str) -> dict[str, Any] | None:
             pass
         start = text.rfind("{", 0, start)
     return None
+
+
+def _normalize_tool_request_item(req: Any) -> dict[str, Any] | None:
+    if not isinstance(req, dict) or not isinstance(req.get("tool"), str):
+        return None
+    args = req.get("arguments")
+    if args is None:
+        args = {}
+    if isinstance(args, str):
+        args = _parse_jsonish(args)
+    if not isinstance(args, dict):
+        return None
+    return {"tool": req["tool"], "arguments": args}
+
+
+def extract_tool_requests(text: str) -> list[dict[str, Any]]:
+    """Extract one or more tool requests (single object, array batch, or XML fallback)."""
+    if not text:
+        return []
+    out: list[dict[str, Any]] = []
+
+    def _add_obj(obj: Any) -> None:
+        if not isinstance(obj, dict):
+            return
+        if "quantlab_tool_requests" in obj and isinstance(obj["quantlab_tool_requests"], list):
+            for it in obj["quantlab_tool_requests"]:
+                norm = _normalize_tool_request_item(it)
+                if norm:
+                    out.append(norm)
+        if "quantlab_tool_request" in obj:
+            req = obj["quantlab_tool_request"]
+            if isinstance(req, list):
+                for it in req:
+                    norm = _normalize_tool_request_item(it)
+                    if norm:
+                        out.append(norm)
+            else:
+                norm = _normalize_tool_request_item(req)
+                if norm:
+                    out.append(norm)
+
+    dec = json.JSONDecoder()
+    pos = 0
+    n = len(text)
+    seen_spans: set[tuple[int, int]] = set()
+    while pos < n:
+        idx = text.find("{", pos)
+        if idx < 0:
+            break
+        try:
+            obj, end = dec.raw_decode(text[idx:])
+            if isinstance(obj, dict) and ("quantlab_tool_request" in obj or "quantlab_tool_requests" in obj):
+                if (idx, end) not in seen_spans:
+                    seen_spans.add((idx, end))
+                    _add_obj(obj)
+                pos = idx + end
+                continue
+        except Exception:  # noqa: BLE001
+            pass
+        pos = idx + 1
+    # XML/DSML single fallback
+    if not out:
+        one = extract_tool_request(text)
+        if one:
+            out.append(one)
+    return out[:6]
 
 
 class AssistantService:
@@ -416,6 +482,7 @@ class AssistantService:
         regenerate: bool = False,
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
+        _t_submit = time.perf_counter()
         row = self.store.one("SELECT * FROM sessions WHERE session_id=?", (session_id,))
         if not row:
             raise LookupError(f"session {session_id} not found")
@@ -500,7 +567,8 @@ class AssistantService:
             done_event = threading.Event()
             entry = {"turn_id": turn_id, "cancel_event": cancel_event, "done": done_event, "runtime_session_id": row.get("runtime_session_id"), "run_id": None}
             self._active_turns[session_id] = entry
-            t = threading.Thread(target=self._run_turn, args=(session_id, turn_id, text, built_ctx, model, cancel_event, user_msg_id, assistant_msg_id, done_event), daemon=True, name=f"quantlab-agent-{turn_id[-6:]}")
+            _submit_ms = round((time.perf_counter() - _t_submit) * 1000.0, 2)
+            t = threading.Thread(target=self._run_turn, args=(session_id, turn_id, text, built_ctx, model, cancel_event, user_msg_id, assistant_msg_id, done_event, _t_submit, _submit_ms), daemon=True, name=f"quantlab-agent-{turn_id[-6:]}")
             t.start()
         except Exception:
             self._agent_slots.release()
@@ -510,6 +578,7 @@ class AssistantService:
             "assistant_message_id": assistant_msg_id, "status": "RUNNING", "runtime": row["agent_runtime"],
             "context": built_ctx, "context_warnings": ctx_warnings,
             "event_sequence_before_turn": max(0, int(started_ev.get("sequence") or 1) - 1),
+            "server_submit_ms": _submit_ms,
         }
 
     def stop_turn(self, session_id: str, *, reason: str = "stopped by user") -> dict[str, Any]:
@@ -542,9 +611,15 @@ class AssistantService:
             params.append(message_id)
             self.store.execute(f"UPDATE messages SET {', '.join(parts)} WHERE message_id=?", tuple(params))
 
-    def _run_turn(self, session_id: str, turn_id: str, user_text: str, context: dict[str, Any] | None, model: str | None, cancel_event: threading.Event, user_msg_id: str, assistant_msg_id: str, done_event: threading.Event) -> None:
+    def _run_turn(self, session_id: str, turn_id: str, user_text: str, context: dict[str, Any] | None, model: str | None, cancel_event: threading.Event, user_msg_id: str, assistant_msg_id: str, done_event: threading.Event, submit_perf: float | None = None, request_ingest_ms: float | None = None) -> None:
         started = time.time()
-        timings: dict[str, Any] = {"started_at": now_iso()}
+        queue_wait_ms = round((time.perf_counter() - submit_perf) * 1000.0, 2) if submit_perf else None
+        timings: dict[str, Any] = {"started_at": now_iso(), "request_ingest_ms": request_ingest_ms, "queue_wait_ms": queue_wait_ms}
+        rounds_detail: list[dict[str, Any]] = []
+        tool_exec_total_ms = 0.0
+        tool_exec_by_tool: dict[str, float] = {}
+        model_runtime_ms_total = 0.0
+        response_finalize_ms = 0.0
         tool_calls: list[dict[str, Any]] = []
         usage_total = {"input_tokens": 0, "output_tokens": 0, "total_cost_usd": None}
         error_msg: str | None = None
@@ -578,7 +653,7 @@ class AssistantService:
                 return
             session_status = "RUNNING"
             self.store.execute("UPDATE sessions SET status='RUNNING', updated_at=? WHERE session_id=?", (now_iso(), session_id))
-            catalog = self.tools.catalog_text(None)
+            catalog = self.tools.catalog_text(None, compact=True)
             ctx_block = context_brief(context, max_chars=2200)
             runtime_session_id = row.get("runtime_session_id")
             runtime_name = adapter.runtime_id
@@ -586,8 +661,13 @@ class AssistantService:
             # ---------------- tool loop
             rounds = 0
             partial_parts: list[str] = []
+            _wctx_meta = self.wctx(row["mode"], None)
+            _latest_complete = _wctx_meta.latest_complete_trading_day() or "—"
+            _data_version = _wctx_meta.data_version() or "—"
             next_prompt = (
                 f"USER MESSAGE:\n{user_text}\n\n"
+                f"CURRENT LOCAL DATA CONTEXT: data_mode={row['mode']}, latest_complete_trading_day={_latest_complete}, data_version={_data_version}. "
+                "When the user does not specify a date, use the latest complete trading day / each tool's default latest date; never assume today's calendar date has settled data (e.g. 2026-12-31 may be pending/empty).\n\n"
                 f"ATTACHED PAGE CONTEXT (trusted backend snapshot; context_type={ (context or {}).get('context_type') }, data_mode={row['mode']}, as_of={(context or {}).get('as_of') or '—'}):\n{ctx_block}\n\n"
                 f"AVAILABLE TOOLS (whitelisted; use exact names):\n{catalog}\n\n"
                 "If you need data, output ONLY a single JSON object: {\"quantlab_tool_request\": {\"tool\": \"<tool_name>\", \"arguments\": {...}}}\n"
@@ -605,6 +685,7 @@ class AssistantService:
                 is_resume = bool(runtime_session_id)
                 if is_resume:
                     resume_used = True
+                ev_mod.emit_event(self.store, "agent_progress", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "phase": "runtime_calling", "round": rounds, "runtime": runtime_name, "elapsed_ms": int((time.time() - started) * 1000), "completed_steps": len(tool_calls)}, dedupe_key=f"prog:{turn_id}:{rounds}:call")
                 req = TurnRequest(
                     prompt=next_prompt, system_prompt=SYSTEM_PROMPT if not is_resume else None,
                     runtime_session_id=runtime_session_id, model=model, timeout_s=180.0 if row["agent_runtime"] != "mock" else 30.0,
@@ -660,6 +741,12 @@ class AssistantService:
                 if not st["tool_like"]:
                     _flush_delta(self.store, st, session_id=session_id, trace_id=turn_id, turn_id=turn_id, assistant_msg_id=assistant_msg_id)
                     st["pending_len"] = 0
+                model_runtime_ms_total += float(res.duration_ms or 0)
+                rounds_detail.append({
+                    "round": rounds, "runtime": runtime_name, "resumed": is_resume,
+                    "duration_ms": res.duration_ms, "first_event_ms": res.first_event_ms,
+                    "first_token_ms": res.first_token_ms, "timed_out": res.timed_out, "cancelled": res.cancelled,
+                })
                 runtime_session_id = res.runtime_session_id or runtime_session_id
                 nonlocal_session[0] = runtime_session_id
                 if res.first_event_ms is not None and first_event_ms is None:
@@ -679,41 +766,81 @@ class AssistantService:
                     error_msg = res.error
                     break
                 round_text = res.text or "".join(round_text_parts)
-                tool_req = extract_tool_request(round_text)
-                if tool_req is None and res.error:
+                tool_reqs = extract_tool_requests(round_text)
+                if not tool_reqs and res.error:
                     error_code = res.error_code or "AGENT_ERROR"
                     error_msg = res.error
                     break
-                if tool_req is None:
+                if not tool_reqs:
                     # final answer (defensive: never persist raw DSML/XML tool-call markup)
+                    _t_finalize = time.perf_counter()
                     raw_final = round_text.strip()
                     if "DSML" in raw_final or "<invoke" in raw_final.lower():
                         final_text, _had = strip_tool_markup(raw_final)
                     else:
                         final_text = raw_final
                     visible_text = final_text
-                    # full text may include streamed prefix; flush any remaining
                     self._update_message(assistant_msg_id, final_text, "FINAL", {"runtime": runtime_name, "runtime_session_id": runtime_session_id, "usage": usage_total, "timings": timings, "tool_calls": len(tool_calls)})
                     ev_mod.emit_event(self.store, "agent_message_final", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "message_id": assistant_msg_id, "content": final_text, "status": "FINAL", "citations": []})
+                    response_finalize_ms += (time.perf_counter() - _t_finalize) * 1000.0
                     final_status = "FINAL"
                     session_status = "READY"
                     break
-                # tool request detected: suppress raw JSON in visible message
-                tool_name = tool_req["tool"]
-                tool_args = tool_req["arguments"]
-                tool_call_id = f"tc_{uuid.uuid4().hex[:14]}"
+                # one or more tool requests detected: never expose raw JSON in visible text
+                tool_reqs = tool_reqs[:4]
+                prepared: list[dict[str, Any]] = []
+                for _tr in tool_reqs:
+                    prepared.append({
+                        "tool_name": _tr["tool"], "tool_args": _tr["arguments"],
+                        "tool_call_id": f"tc_{uuid.uuid4().hex[:14]}",
+                    })
                 if first_tool_ms is None:
                     first_tool_ms = int((time.time() - started) * 1000)
-                ev_mod.emit_event(self.store, "tool_started", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "tool_call_id": tool_call_id, "tool_name": tool_name, "arguments": sanitize_deep(_short_args(tool_args)), "round": rounds})
+                for _p in prepared:
+                    ev_mod.emit_event(self.store, "tool_started", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "tool_call_id": _p["tool_call_id"], "tool_name": _p["tool_name"], "arguments": sanitize_deep(_short_args(_p["tool_args"])), "round": rounds, "batch_size": len(prepared)})
                 self.store.execute("UPDATE sessions SET status='WAITING_FOR_TOOL', updated_at=? WHERE session_id=?", (now_iso(), session_id))
+                ev_mod.emit_event(self.store, "agent_progress", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "phase": "tool_executing", "round": rounds, "tools": [p["tool_name"] for p in prepared], "elapsed_ms": int((time.time() - started) * 1000), "completed_steps": len(tool_calls)}, dedupe_key=f"prog:{turn_id}:{rounds}:tools")
                 wctx = self.wctx(row["mode"], None)
-                result = self.tools.execute(tool_name, tool_args, svc=self, wctx=wctx, tool_call_id=tool_call_id, session_id=session_id, turn_id=turn_id, trace_id=turn_id)
-                tool_calls.append({"tool_call_id": tool_call_id, "tool": tool_name, "ok": bool(result.get("ok")), "summary": str(result.get("summary") or "")[:300], "duration_ms": result.get("duration_ms")})
-                if result.get("ok"):
-                    ev_mod.emit_event(self.store, "tool_completed", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "tool_call_id": tool_call_id, "tool_name": tool_name, "summary": result.get("summary"), "data_mode": result.get("data_mode"), "data_version": result.get("data_version"), "as_of": result.get("as_of"), "duration_ms": result.get("duration_ms"), "citations": result.get("citations") or [], "requires_user_action": bool(result.get("requires_user_action")), "action_type": result.get("action_type")})
+                from concurrent.futures import ThreadPoolExecutor
+
+                def _parallel_ok(_p: dict[str, Any]) -> bool:
+                    _sp = self.tools.specs.get(_p["tool_name"])
+                    return bool(_sp is not None and _sp.permission_level in ("READ", "ANALYZE") and str(_sp.side_effect or "").startswith("none"))
+                parallel_ok = len(prepared) > 1 and all(_parallel_ok(_p) for _p in prepared)
+                if rounds_detail:
+                    rounds_detail[-1]["parallel"] = bool(parallel_ok)
+                    rounds_detail[-1]["n_tools"] = len(prepared)
+                _tool_wall_t0 = time.perf_counter()
+                if parallel_ok:
+                    with ThreadPoolExecutor(max_workers=min(3, len(prepared)), thread_name_prefix="ql-tool") as _ex:
+                        _futs = [
+                            _ex.submit(self.tools.execute, _p["tool_name"], _p["tool_args"], svc=self, wctx=wctx, tool_call_id=_p["tool_call_id"], session_id=session_id, turn_id=turn_id, trace_id=turn_id)
+                            for _p in prepared
+                        ]
+                        results = [_f.result() for _f in _futs]
                 else:
-                    ev_mod.emit_event(self.store, "tool_failed", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "tool_call_id": tool_call_id, "tool_name": tool_name, "error_code": result.get("error_code"), "error": result.get("error"), "summary": result.get("summary"), "duration_ms": result.get("duration_ms")})
-                if result.get("requires_user_action") and result.get("action_type") == "RESEARCH_PLAN_APPROVAL":
+                    results = [
+                        self.tools.execute(_p["tool_name"], _p["tool_args"], svc=self, wctx=wctx, tool_call_id=_p["tool_call_id"], session_id=session_id, turn_id=turn_id, trace_id=turn_id)
+                        for _p in prepared
+                    ]
+                tool_exec_total_ms += (time.perf_counter() - _tool_wall_t0) * 1000.0
+                plan_hit: tuple[dict[str, Any], dict[str, Any]] | None = None
+                completed_steps: list[dict[str, Any]] = []
+                for _p, result in zip(prepared, results, strict=False):
+                    _tool_name = _p["tool_name"]
+                    _tool_call_id = _p["tool_call_id"]
+                    tool_calls.append({"tool_call_id": _tool_call_id, "tool": _tool_name, "ok": bool(result.get("ok")), "summary": str(result.get("summary") or "")[:300], "duration_ms": result.get("duration_ms"), "cache_hit": bool(result.get("cache_hit"))})
+                    tool_exec_by_tool[_tool_name] = round(tool_exec_by_tool.get(_tool_name, 0.0) + float(result.get("duration_ms") or 0), 2)
+                    if result.get("ok"):
+                        ev_mod.emit_event(self.store, "tool_completed", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "tool_call_id": _tool_call_id, "tool_name": _tool_name, "summary": result.get("summary"), "data_mode": result.get("data_mode"), "data_version": result.get("data_version"), "as_of": result.get("as_of"), "duration_ms": result.get("duration_ms"), "cache_hit": bool(result.get("cache_hit")), "citations": result.get("citations") or [], "requires_user_action": bool(result.get("requires_user_action")), "action_type": result.get("action_type")})
+                    else:
+                        ev_mod.emit_event(self.store, "tool_failed", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "tool_call_id": _tool_call_id, "tool_name": _tool_name, "error_code": result.get("error_code"), "error": result.get("error"), "summary": result.get("summary"), "duration_ms": result.get("duration_ms")})
+                    completed_steps.append({"tool": _tool_name, "tool_call_id": _tool_call_id, "ok": bool(result.get("ok")), "duration_ms": result.get("duration_ms"), "cache_hit": bool(result.get("cache_hit")), "summary": str(result.get("summary") or "")[:160]})
+                    if plan_hit is None and result.get("requires_user_action") and result.get("action_type") == "RESEARCH_PLAN_APPROVAL":
+                        plan_hit = (_p, result)
+                ev_mod.emit_event(self.store, "agent_progress", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "phase": "tools_completed", "round": rounds, "steps": completed_steps, "elapsed_ms": int((time.time() - started) * 1000), "completed_steps": len(tool_calls), "parallel": bool(parallel_ok)}, dedupe_key=f"prog:{turn_id}:{rounds}:done")
+                if plan_hit is not None:
+                    _p, result = plan_hit
                     plan_data = result.get("data") or {}
                     pending_plan_id = plan_data.get("plan_id")
                     plan_card = plan_data.get("plan") or {}
@@ -737,18 +864,28 @@ class AssistantService:
                     break
                 self.store.execute("UPDATE sessions SET status='RUNNING', updated_at=? WHERE session_id=?", (now_iso(), session_id))
                 self.store.execute("UPDATE sessions SET runtime_session_id=?, updated_at=? WHERE session_id=?", (runtime_session_id, now_iso(), session_id))
-                # feed sanitized tool result back to the model (compact)
-                res_for_model = {
-                    "tool": tool_name, "tool_call_id": tool_call_id, "ok": result.get("ok"),
-                    "summary": result.get("summary"), "data_mode": result.get("data_mode"), "data_version": result.get("data_version"),
-                    "as_of": result.get("as_of"), "citations": result.get("citations"), "data": result.get("data"),
-                }
-                res_text = _compact_result_for_model(res_for_model)
-                next_prompt = (
-                    f"TOOL_RESULT {res_text}\n\n"
-                    "Continue. If you need more data, output ONLY a single JSON object {\"quantlab_tool_request\": {\"tool\": \"...\", \"arguments\": {...}}}.\n"
-                    "Otherwise provide the final Markdown answer for the user's original question, citing tool_call_id / data_version / as_of and concrete ids. Never invent numbers."
-                )
+                # feed sanitized tool result(s) back to the model (compact)
+                model_results: list[tuple[str, str, str]] = []
+                for _p, result in zip(prepared, results, strict=False):
+                    res_for_model = {
+                        "tool": _p["tool_name"], "tool_call_id": _p["tool_call_id"], "ok": result.get("ok"),
+                        "summary": result.get("summary"), "data_mode": result.get("data_mode"), "data_version": result.get("data_version"),
+                        "as_of": result.get("as_of"), "citations": result.get("citations"), "data": result.get("data"),
+                    }
+                    model_results.append((_p["tool_name"], _p["tool_call_id"], _compact_result_for_model(res_for_model)))
+                if len(model_results) == 1:
+                    next_prompt = (
+                        f"TOOL_RESULT {model_results[0][2]}\n\n"
+                        "Continue. If you need more data, output ONLY {\"quantlab_tool_request\": {\"tool\": \"...\", \"arguments\": {...}}} or a batch {\"quantlab_tool_requests\": [...]} for up to 3 independent READ/ANALYZE tools.\n"
+                        "Otherwise provide the final Markdown answer for the user's original question, citing tool_call_id / data_version / as_of and concrete ids. Never invent numbers."
+                    )
+                else:
+                    joined = "\n".join(f"TOOL_RESULT[{i + 1}] tool={tn} tool_call_id={tid} {txt}" for i, (tn, tid, txt) in enumerate(model_results))
+                    next_prompt = (
+                        f"TOOL_RESULTS ({len(model_results)}; executed in one parallel batch):\n{joined}\n\n"
+                        "Continue. If you need more data, output ONLY {\"quantlab_tool_request\": {\"tool\": \"...\", \"arguments\": {...}}} or a batch {\"quantlab_tool_requests\": [...]} for up to 3 independent READ/ANALYZE tools.\n"
+                        "Otherwise provide the final Markdown answer for the user's original question, citing tool_call_id / data_version / as_of and concrete ids. Never invent numbers."
+                    )
             else:
                 error_code = "MAX_TOOL_ROUNDS"
                 error_msg = f"agent exceeded max tool rounds ({MAX_TOOL_ROUNDS})"
@@ -798,7 +935,29 @@ class AssistantService:
                 "tool_count": len(tool_calls), "resume_count": 1 if resume_used else 0,
                 "rounds": rounds if 'rounds' in locals() else 0,
             })
-            timings["timings"] = {k: timings.get(k) for k in ("first_event_ms", "first_visible_token_ms", "first_tool_ms", "end_to_end_ms", "tool_count", "resume_count", "rounds")}
+            timings["breakdown"] = {
+                "http_request_ingest_ms": request_ingest_ms,
+                "server_submit_ms": request_ingest_ms,
+                "queue_wait_ms": queue_wait_ms,
+                "runtime_startup_ms_by_round": [r.get("first_event_ms") for r in rounds_detail],
+                "model_first_event_ms": first_event_ms,
+                "model_first_text_ms": first_visible_ms,
+                "tool_planning_ms": None,
+                "tool_planning_note": "model planning duration is inside the external runtime duration; not separable from process output",
+                "tool_execution_ms_total": round(tool_exec_total_ms, 2),
+                "tool_execution_wall_note": "wall time of tool batches; per-tool durations in tool_execution_ms_by_tool overlap when executed in parallel",
+                "tool_execution_ms_by_tool": tool_exec_by_tool,
+                "model_runtime_ms_total_recorded_only": round(model_runtime_ms_total, 2),
+                "model_reasoning_ms_recorded_only": round(model_runtime_ms_total, 2),
+                "model_reasoning_note": "external CLI/model call duration recorded only; includes CLI startup and tool-result round-trip, not internal chain-of-thought",
+                "response_finalize_ms": round(response_finalize_ms, 2),
+                "total_duration_ms": end_ms,
+                "rounds_detail": rounds_detail,
+                "tool_cache_hits": sum(1 for t in tool_calls if t.get("cache_hit")),
+                "parallel_batches": sum(1 for r in rounds_detail if r.get("parallel")),
+            }
+            timings["response_finalize_ms"] = round(response_finalize_ms, 2)
+            timings["timings"] = {k: timings.get(k) for k in ("first_event_ms", "first_visible_token_ms", "first_tool_ms", "end_to_end_ms", "tool_count", "resume_count", "rounds", "queue_wait_ms", "response_finalize_ms")}
             meta_row = self.store.one("SELECT meta_json, runtime_session_id, resume_count FROM sessions WHERE session_id=?", (session_id,))
             try:
                 meta = json.loads((meta_row or {}).get("meta_json") or "{}")

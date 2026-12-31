@@ -443,3 +443,57 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
 * **Acceptance:** real first-day PnL via Claude Code (3 turns, 20 tool calls) → `docs/acceptance/first_day_pnl_analysis.md`; real research plan + real engine job (`job_20261231014521_131516a4`, ~10.6 s); real job cancel; scenarios 1–15 → `docs/acceptance/natural_language_scenarios.md`; production DB hashes unchanged; tests backend 580 passed/2 skipped, frontend 42, Playwright 24/24, ruff clean.
 * **Honest gaps:** Codex shell cannot be fully disabled (read-only sandbox + empty cwd + protocol), Codex item-level streaming; benchmark B001/B002 placeholder on 2026-12-30; attribution NO_PRIOR_DAY; 4 stale adj factors; 23 theoretical fills above day high; historical research EXPLORATORY; some scenario queries return honest gaps.
 * **Docs:** `docs/PHASE8_3_DESIGN.md`, `PHASE8_3_PROGRESS.md`, `PHASE8_3_RESULTS.md` (28 acceptance answers), `PHASE8_3_REVIEW.md`, `PHASE8_3_GALLERY.md`, `PHASE8_CORRECTIONS.md`, `AGENT_RUNTIME_AUDIT.md`, `AGENT_ADAPTERS.md`, `AGENT_GATEWAY.md`, `AGENT_CONTEXT.md`, `AGENT_TOOLS.md`, `AGENT_PERMISSIONS.md`, `JOB_CENTER.md`, `NOTIFICATION_CENTER.md`, `AGENT_PERFORMANCE.md`, `AI_ASSISTANT_USER_GUIDE.md`, `docs/acceptance/*`; skill `skills/quant-ai-assistant/`.
+
+## Phase 8.3.1 (paper trading integrity & AI performance) quick reference
+
+* Docs: `docs/PHASE8_3_1_DESIGN.md`, `PHASE8_3_1_RESULTS.md`, `PHASE8_3_1_REVIEW.md`,
+  `PHASE8_3_1_GALLERY.md`, `PHASE8_3_1_ACCOUNTING_AUDIT.md`, `PHASE8_3_1_BENCHMARK.md`,
+  `PHASE8_3_1_EXECUTION_MODEL.md`, `PHASE8_3_1_PERFORMANCE.md`,
+  `PHASE8_3_1_FIRST_DAY_ANALYSIS.md`, `docs/acceptance/phase8_3_1_ai_acceptance.{md,json}`,
+  `docs/screenshots/phase8_3_1/` (17 unique screenshots + `_capture_report.json`).
+* **Benchmark v2**: `paper/benchmark.py`; matched interval = first-day open→close (account
+  built at open), later close→close; standard close-to-close always reported separately;
+  B001 PIT equal-weight gross price proxy (missing bars excluded/counted, never 0-filled);
+  B002 local index_bars; statuses READY/PARTIAL/MISSING/NOT_TRADING_DAY/WAITING; null + reason
+  when unavailable; excess = arithmetic `a−b` and geometric `(1+a)/(1+b)−1`. Production
+  ORIGINAL placeholder rows are preserved and shown via read-only derived v2 view
+  (`RESTATED_DERIVED_BENCHMARK_VIEW`).
+* **Execution v2**: `paper/execution_model.py`; `THEORETICAL_OPEN_V1` legacy rows vs
+  `THEORETICAL_OPEN_V2` (reference/execution_price=raw open, execution_notional,
+  effective_price/effective_notional, commission/stamp/transfer, slippage_cost/impact_cost,
+  total_execution_cost, execution_model_version); slippage/impact embedded once in effective
+  price; cash identity `execution_notional ± total_execution_cost`; high/low audit-only never
+  clip; copy-only migration (`paper execution-migrate`, dry-run default, refuses in-place
+  production apply). V1/V2 isolated first-day replay (`paper execution-audit --replay`)
+  proves identical cash/equity/NAV/PnL/fees and separates execution_notional(−slippage) /
+  execution-price-above-high (0 vs 23).
+* **Independent reconciliation**: `paper/reconciliation.py`; CLI `paper reconcile|audit|
+  execution-audit|benchmark-check|execution-migrate` with `--date/--start/--end/--account`,
+  Markdown default / `--json` / `--output`, non-zero exit on errors/unavailable benchmark.
+  Checks cash+market=equity, equity roll-forward, cash/position rebuild from raw trades/
+  ledger, fee/ledger consistency, duplicates, future-dated/PIT rows, attribution sum,
+  benchmark interval/status. Production 2026-12-30: 9/9 PASS, 0 errors, 9 preserved-
+  placeholder warnings.
+* **Attribution v2**: first-day `FIRST_DAY_OPEN_BUILD` (overnight 0, intraday close−open,
+  slippage/impact/commission/stamp/transfer/corporate action/residual mutually exclusive;
+  missing bars → PARTIAL with residual); subsequent days granular; benchmark-relative view
+  non-additive; ORIGINAL `NO_PRIOR_DAY` rows preserved, Web derives v2 read-only. P005 exact
+  ledger equity **1,005,581.59** (old 1,005,581.18 differed by 0.41).
+* **AI performance**: compact tool catalog; data-version+context-keyed tool result cache
+  (READ/ANALYZE, TTL 30 s, still audited); bounded parallel READ/ANALYZE tool batches
+  (≤3, batch JSON `quantlab_tool_requests`); `timings.breakdown` (request/queue/runtime
+  startup/model first event+text/tool wall/per-tool/model runtime recorded only/response
+  finalize/total/rounds); UI elapsed/current step/completed steps/cache badge/data
+  provenance strip. Real 8-question acceptance n=8 all READY: first event p50 166 ms,
+  first visible p50 12.3 s (p95 56.5 s), e2e p50 27.3 s (p95 62.9 s); external model is
+  bottleneck (p95 targets not met; disclosed).
+* **Web**: compact benchmark/accounting strip on Overview/Paper/Account Detail; benchmark/
+  excess columns; Trades execution audit strip + V2 columns + click-row detail; granular
+  attribution/cost breakdown/benchmark-relative; independent recon panel; DEMO
+  `SYNTHETIC_DEMO` vs FORWARD_PAPER `READY/PASS` distinct; visual QA 390/1280/1440/1920,
+  zh/en, light/dark, 17 unique screenshots / 46 assertions.
+* **Protection**: production paper/forward DB hashes unchanged; no migration applied; no
+  production predictions/accounts/observations modified; temp-copy read-only servers for
+  real screenshots; no broker/live orders/timers. Tests: backend 606 passed/2 skipped,
+  ruff clean; frontend 50 Vitest/28 Playwright; `tests/unit/test_phase8_3_1_integrity.py`.
+

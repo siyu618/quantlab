@@ -278,6 +278,32 @@ def list_factors(
         r = dict(r)
         r["_search_boost"] = rank
         items.append(r)
+    if not items and q:
+        # fallback: multi-token queries (e.g. "低波 low volatility") match any token/alias
+        import re as _re
+        tokens = [tok for tok in _re.split(r"[\s,，/]+", str(q).lower()) if tok]
+        mapped_tokens: list[str] = []
+        for tok in tokens:
+            mapped_tokens.append(tok)
+            for zh_kw, en_list in FACTOR_ZH_SEARCH_ALIASES.items():
+                if tok in zh_kw or zh_kw in tok:
+                    mapped_tokens.extend(en_list)
+        for r0 in rows:
+            if family and r0["family"] != family:
+                continue
+            if lifecycle and r0["lifecycle"] != lifecycle:
+                continue
+            if quality:
+                ql = quality.lower()
+                overall = str((r0["quality_gate"] or {}).get("bias_audit_overall") or "").lower()
+                status = str((r0["quality_gate"] or {}).get("screening_status") or "").lower()
+                if ql not in (overall, status):
+                    continue
+            hay = " ".join(str(r0.get(k) or "").lower() for k in ("factor_id", "name", "family", "expression", "rationale", "description"))
+            if any(tok and tok in hay for tok in mapped_tokens):
+                rr = dict(r0)
+                rr["_search_boost"] = 4
+                items.append(rr)
     try:
         items = sort_items(items, sort, {
             "factor_id": "factor_id", "name": "name", "family": "family", "rank_ic": "rank_ic",

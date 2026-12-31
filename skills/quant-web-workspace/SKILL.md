@@ -69,3 +69,10 @@ and `curl --noproxy '*'`.
 `docs/PHASE8_DESIGN.md`, `PHASE8_DATA_MAPPING.md`, `WEB_ARCHITECTURE.md`, `WEB_API.md`,
 `WEB_USER_GUIDE.md`, `WEB_VISUAL_REVIEW.md`, `WEB_PERFORMANCE.md`, `PHASE8_GALLERY.md`,
 `PHASE8_RESULTS.md` (22 acceptance answers + real numbers), `PHASE8_REVIEW.md`, `PHASE8_PROGRESS.md`.
+
+## Phase 8.3.1 web additions
+- Overview/Paper/Account Detail benchmark & accounting strip (`/api/v1/benchmark-check`, derived status READY/`SYNTHETIC_DEMO`, matched interval, absolute/benchmark/arithmetic/geometric excess, standard daily, accounting PASS/warnings; derived label).
+- Trades: `/api/v1/execution-audit` strip (model version, above-high effective vs execution, below-low, expandable abnormal fills), V2 columns, click-row execution detail.
+- Attribution: granular v2 components/cost breakdown/benchmark-relative/completeness; Account Detail independent reconciliation expandable section.
+- AI panel: elapsed timer/current step/completed steps/cache badge/data provenance strip. Visual QA: `web/e2e/capture_phase831.mjs` (DEMO 8792 + FORWARD_PAPER read-only copy 8793) → `docs/screenshots/phase8_3_1/` (17 unique, 46 assertions).
+

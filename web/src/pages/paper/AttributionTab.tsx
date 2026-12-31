@@ -2,10 +2,10 @@ import { useMemo } from 'react';
 import { useApiQuery } from '../../api/hooks';
 import LazyChart from '../../charts/LazyChart';
 import { DataTable, type DataColumn } from '../../components/DataTable';
-import { EmptyState, ErrorState, InfoNote, KeyValue, Panel, Select, StatusBadge } from '../../components/ui';
+import { Badge, EmptyState, ErrorState, InfoNote, KeyValue, Panel, Select, StatusBadge } from '../../components/ui';
 import { useI18n } from '../../i18n';
 import { baseAxis, baseTooltip, useChartTheme } from '../../lib/chartTheme';
-import { DASH, fmtMoney, fmtPct, fmtSignedMoney, toneClass } from '../../lib/format';
+import { DASH, fmtMoney, fmtPct, fmtSignedMoney, isNum, toneClass } from '../../lib/format';
 import { localizeKnown, localizeKnownList } from '../../lib/localize';
 
 export default function AttributionTab({ filters, update }: { filters: Record<string, string>; update: (p: Record<string, string | null>) => void }) {
@@ -20,8 +20,15 @@ export default function AttributionTab({ filters, update }: { filters: Record<st
   const historyOption = useMemo(() => {
     const h = data?.history || [];
     if (!h.length || !latest) return null;
-    const keys = ['security_selection', 'market_return_contribution', 'transaction_cost', 'corporate_action', 'residual'];
-    const names: Record<string, string> = {
+    const v2Keys = ['overnight_pnl', 'intraday_market_pnl', 'slippage', 'market_impact', 'commission', 'stamp_duty', 'transfer_fee', 'corporate_action', 'residual'];
+    const v2Names: Record<string, string> = {
+      overnight_pnl: t('paper.overnightMarket'), intraday_market_pnl: t('paper.intradayMarket'), slippage: t('paper.slippageC'),
+      market_impact: t('paper.marketImpact'), commission: t('paper.commission'), stamp_duty: t('paper.stampDuty'),
+      transfer_fee: t('paper.transferFee'), corporate_action: t('paper.corporateAction'), residual: t('paper.residual'),
+    };
+    const isV2 = h.some((r: any) => v2Keys.some((k) => typeof r[k] === 'number'));
+    const keys = isV2 ? v2Keys : ['security_selection', 'market_return_contribution', 'transaction_cost', 'corporate_action', 'residual'];
+    const names: Record<string, string> = isV2 ? v2Names : {
       security_selection: t('paper.stockSelection'), market_return_contribution: t('paper.marketReturn'),
       transaction_cost: t('paper.feesC'), corporate_action: t('paper.corporateAction'), residual: t('paper.residual'),
     };
@@ -50,7 +57,10 @@ export default function AttributionTab({ filters, update }: { filters: Record<st
     { key: 'end_quantity', header: t('paper.positionAfter'), align: 'right', width: 62, cell: (r) => <span className="num">{r.end_quantity ?? DASH}</span>, accessor: (r) => r.end_quantity },
     { key: 'overnight_pnl', header: t('paper.overnight'), align: 'right', width: 76, cell: (r) => <span className={`num ${toneClass(r.overnight_pnl)}`}>{fmtSignedMoney(r.overnight_pnl)}</span>, accessor: (r) => r.overnight_pnl },
     { key: 'intraday_pnl', header: t('paper.intraday'), align: 'right', width: 76, cell: (r) => <span className={`num ${toneClass(r.intraday_pnl)}`}>{fmtSignedMoney(r.intraday_pnl)}</span>, accessor: (r) => r.intraday_pnl },
-    { key: 'fees', header: t('paper.feesC'), align: 'right', width: 54, cell: (r) => <span className="num">{fmtMoney(r.fees)}</span>, accessor: (r) => r.fees },
+    { key: 'slippage', header: t('paper.slippageC'), align: 'right', width: 70, cell: (r) => <span className="num">{fmtSignedMoney(r.slippage)}</span>, accessor: (r) => r.slippage },
+    { key: 'market_impact', header: t('paper.marketImpact'), align: 'right', width: 68, cell: (r) => <span className="num">{fmtSignedMoney(r.market_impact)}</span>, accessor: (r) => r.market_impact },
+    { key: 'commission', header: t('paper.commissionCol'), align: 'right', width: 62, cell: (r) => <span className="num">{fmtSignedMoney(r.commission)}</span>, accessor: (r) => r.commission },
+    { key: 'transfer_fee', header: t('paper.transferFeeCol'), align: 'right', width: 58, cell: (r) => <span className="num">{fmtSignedMoney(r.transfer_fee)}</span>, accessor: (r) => r.transfer_fee },
     { key: 'total_contribution', header: t('paper.stockSelection'), align: 'right', width: 92, cell: (r) => <span className={`num font-medium ${toneClass(r.total_contribution)}`}>{fmtSignedMoney(r.total_contribution)}</span>, accessor: (r) => r.total_contribution },
   ], [t]);
 
@@ -73,32 +83,38 @@ export default function AttributionTab({ filters, update }: { filters: Record<st
         ) : (
           <div className="p-3.5 space-y-3">
             <div className="flex items-center gap-2 flex-wrap">
-              <StatusBadge status={latest.status === 'NO_PRIOR_DAY' || latest.pending_start ? 'PENDING' : latest.status === 'DEMO_SYNTHETIC' ? 'UNKNOWN' : 'ACTIVE'} label={latest.status === 'NO_PRIOR_DAY' ? t('paper.statusNoPrior') : latest.pending_start ? t('paper.statusPending') : latest.status} />
+              <StatusBadge status={latest.status === 'NO_PRIOR_DAY' || latest.pending_start ? 'PENDING' : latest.status === 'DEMO_SYNTHETIC' ? 'UNKNOWN' : latest.status === 'FIRST_DAY_OPEN_BUILD' ? 'ACTIVE' : latest.status === 'PARTIAL' ? 'WARNING' : 'ACTIVE'} label={latest.status === 'NO_PRIOR_DAY' ? t('paper.statusNoPrior') : latest.pending_start ? t('paper.statusPending') : latest.status === 'FIRST_DAY_OPEN_BUILD' ? t('paper.firstDayOpenBuild') : latest.status} />
               <span className="text-[12px] text-muted">{t('paper.attributionDate')}: <span className="mono text-ink">{latest.trading_date}</span></span>
               <span className="text-[12px] text-muted">{t('paper.actualDailyPnl')}: <span className={`mono font-semibold ${decompositionKnown ? toneClass(latest.actual_daily_pnl_cny) : 'text-muted'}`}>{fmtSignedMoney(latest.actual_daily_pnl_cny)}</span></span>
+              {latest.derived_read_only && <Badge variant="neutral">{t('paper.derivedReadOnly')}</Badge>}
+              {latest.availability?.status && <span className="text-[11px] text-muted">{t('paper.availability')}: <span className="mono">{latest.availability.status}</span></span>}
             </div>
             {latest.status === 'NO_PRIOR_DAY' && <InfoNote tone="muted">{t('paper.noPriorDay')}</InfoNote>}
             {latest.pending_start && <InfoNote tone="muted">{t('paper.pendingAttribution')}</InfoNote>}
-            <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2.5">
-              <KeyValue label={t('paper.stockSelection')}><span className="mono">{fmtSignedMoney(latest.components.stock_selection_cny)}</span></KeyValue>
-              <KeyValue label={t('paper.marketReturn')}><span className="mono">{fmtSignedMoney(latest.components.market_return_cny)}</span></KeyValue>
-              <KeyValue label={t('paper.feesC')}><span className="mono">{fmtSignedMoney(latest.components.fees_cny)}</span></KeyValue>
+            <div className="text-[11px] font-medium text-muted">{t('paper.costBreakdown')}</div>
+            <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-5 gap-2.5">
+              <KeyValue label={t('paper.overnightMarket')}><span className="mono">{fmtSignedMoney(latest.components.overnight_pnl_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.intradayMarket')}><span className="mono">{fmtSignedMoney(latest.components.intraday_market_pnl_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.commissionCol')}><span className="mono">{fmtSignedMoney(latest.components.commission_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.stampDutyCol')}><span className="mono">{fmtSignedMoney(latest.components.stamp_duty_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.transferFeeCol')}><span className="mono">{fmtSignedMoney(latest.components.transfer_fee_cny)}</span></KeyValue>
               <KeyValue label={t('paper.slippageC')}><span className="mono">{fmtSignedMoney(latest.components.slippage_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.marketImpact')}><span className="mono">{fmtSignedMoney(latest.components.market_impact_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.totalExecutionCost')}><span className="mono">{fmtSignedMoney(latest.cost_breakdown?.total_execution_cost_cny ?? (isNum(latest.components.commission_cny) ? -(Math.abs(latest.components.commission_cny || 0) + Math.abs(latest.components.stamp_duty_cny || 0) + Math.abs(latest.components.transfer_fee_cny || 0) + Math.abs(latest.components.slippage_cny || 0) + Math.abs(latest.components.market_impact_cny || 0)) : null))}</span></KeyValue>
               <KeyValue label={t('paper.corporateAction')}><span className="mono">{fmtSignedMoney(latest.components.corporate_action_cny)}</span></KeyValue>
               <KeyValue label={t('paper.delisting')}><span className="mono">{fmtSignedMoney(latest.components.delisting_cny)}</span></KeyValue>
               <KeyValue label={t('paper.residual')}><span className="mono">{fmtSignedMoney(latest.components.residual_cny)}</span></KeyValue>
-              <KeyValue label={t('paper.reconciliation')}>{latest.reconciliation?.matches_actual_daily_pnl === false ? <span className="text-danger">{t('paper.reconLabelMismatch')}</span> : latest.reconciliation?.matches_actual_daily_pnl === true ? <span className="text-ok">{t('paper.reconLabelOk')}</span> : <span className="text-muted">{DASH}</span>}</KeyValue>
             </div>
             <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-2.5 border-t border-border pt-2.5">
+              <KeyValue label={t('paper.absoluteReturn')}><span className="mono">{fmtPct(latest.benchmark_relative_view?.absolute_return)}</span></KeyValue>
+              <KeyValue label={t('paper.benchmarkReturn')}><span className="mono">{fmtPct(latest.benchmark_relative_view?.benchmark_return)}</span></KeyValue>
+              <KeyValue label={t('paper.arithmeticExcess')}><span className="mono">{fmtPct(latest.benchmark_relative_view?.arithmetic_excess_return)}</span></KeyValue>
+              <KeyValue label={t('paper.geometricRelative')}><span className="mono">{fmtPct(latest.benchmark_relative_view?.geometric_relative_return)}</span></KeyValue>
+              <KeyValue label={t('paper.benchmarkInterval')}><span className="mono">{latest.benchmark_relative_view?.benchmark_interval || DASH} ({latest.benchmark_relative_view?.benchmark_status || DASH})</span></KeyValue>
               <KeyValue label={t('paper.cashDrag')}><span className="mono">{fmtSignedMoney(latest.non_additive.cash_drag_cny)}</span></KeyValue>
-              <KeyValue label={t('paper.overnight')}><span className="mono">{fmtSignedMoney(latest.non_additive.overnight_pnl_cny)}</span></KeyValue>
-              <KeyValue label={t('paper.intraday')}><span className="mono">{fmtSignedMoney(latest.non_additive.intraday_pnl_cny)}</span></KeyValue>
-              <KeyValue label={t('paper.benchmarkReturn')}><span className="mono">{fmtPct(latest.non_additive.benchmark_return)}</span></KeyValue>
-              <KeyValue label={t('paper.grossExposurePrev')}><span className="mono">{fmtPct(latest.non_additive.gross_exposure_prev)}</span></KeyValue>
-              <KeyValue label={t('paper.cashWeightPrev')}><span className="mono">{fmtPct(latest.non_additive.cash_weight_prev)}</span></KeyValue>
-              <KeyValue label={t('paper.unfilledOppPnl')}><span className="mono">{fmtSignedMoney(latest.non_additive.unfilled_order_opportunity_pnl_cny)}</span></KeyValue>
+              <KeyValue label={t('paper.reconciliation')}>{latest.reconciliation?.matches_actual_daily_pnl === false ? <span className="text-danger">{t('paper.reconLabelMismatch')}</span> : latest.reconciliation?.matches_actual_daily_pnl === true ? <span className="text-ok">{t('paper.reconLabelOk')}</span> : <span className="text-muted">{DASH}</span>}</KeyValue>
             </div>
-            <InfoNote>{t('paper.nonAdditiveNote')}</InfoNote>
+            <InfoNote>{t('paper.nonAdditiveNote')} · {t('paper.benchmarkRelative')}</InfoNote>
           </div>
         )}
       </Panel>

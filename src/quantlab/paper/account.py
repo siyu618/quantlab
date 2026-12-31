@@ -393,18 +393,49 @@ class AccountService:
             if abs(D(trade.notional) - px * qty) > D("0.05"):
                 raise ValueError("trade notional != price * quantity")
             idem = trade.idempotency_key or trade.trade_id
-            con.execute(
-                """INSERT INTO trades (trade_id, order_id, account_id, symbol, side, quantity, price,
-                   notional, commission, stamp_duty, transfer_fee, slippage_cost, impact_cost, total_cost,
-                   trading_date, executed_at, broker_model, idempotency_key, meta_json)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-                (
-                    trade.trade_id, trade.order_id, trade.account_id, trade.symbol, trade.side, qty,
-                    dec_str(px, PRICE_Q), dec_str(notional), dec_str(comm), dec_str(stamp),
-                    dec_str(transfer), dec_str(slip), dec_str(impact), dec_str(fees + impact),
-                    td, trade.executed_at, trade.broker_model, idem, None,
-                ),
-            )
+            trade_cols = {str(r[1]) for r in con.execute("PRAGMA table_info(trades)").fetchall()}
+            exec_meta = {
+                "schema": "quantlab.execution_model_trade.v2",
+                "reference_price": None if trade.reference_price is None else dec_str(D(trade.reference_price), PRICE_Q),
+                "execution_price": None if trade.execution_price is None else dec_str(D(trade.execution_price), PRICE_Q),
+                "execution_notional": None if trade.execution_notional is None else dec_str(trade.execution_notional),
+                "effective_price": None if trade.effective_price is None else dec_str(D(trade.effective_price), PRICE_Q),
+                "total_execution_cost": None if trade.total_execution_cost is None else dec_str(trade.total_execution_cost),
+                "execution_model_version": trade.execution_model_version or "THEORETICAL_OPEN_V1",
+            }
+            if {"reference_price", "execution_price", "execution_notional", "effective_price", "total_execution_cost", "execution_model_version"} <= trade_cols:
+                con.execute(
+                    """INSERT INTO trades (trade_id, order_id, account_id, symbol, side, quantity, price,
+                       notional, commission, stamp_duty, transfer_fee, slippage_cost, impact_cost, total_cost,
+                       trading_date, executed_at, broker_model, idempotency_key, meta_json,
+                       reference_price, execution_price, execution_notional, effective_price,
+                       total_execution_cost, execution_model_version)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        trade.trade_id, trade.order_id, trade.account_id, trade.symbol, trade.side, qty,
+                        dec_str(px, PRICE_Q), dec_str(notional), dec_str(comm), dec_str(stamp),
+                        dec_str(transfer), dec_str(slip), dec_str(impact), dec_str(fees + impact),
+                        td, trade.executed_at, trade.broker_model, idem, None,
+                        exec_meta["reference_price"], exec_meta["execution_price"], exec_meta["execution_notional"],
+                        exec_meta["effective_price"], exec_meta["total_execution_cost"], exec_meta["execution_model_version"],
+                    ),
+                )
+            else:
+                # Legacy schema (no automatic migration of formal DBs): keep fields in meta_json;
+                # explicit migration must be run on an isolated copy / approved apply.
+                con.execute(
+                    """INSERT INTO trades (trade_id, order_id, account_id, symbol, side, quantity, price,
+                       notional, commission, stamp_duty, transfer_fee, slippage_cost, impact_cost, total_cost,
+                       trading_date, executed_at, broker_model, idempotency_key, meta_json)
+                       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    (
+                        trade.trade_id, trade.order_id, trade.account_id, trade.symbol, trade.side, qty,
+                        dec_str(px, PRICE_Q), dec_str(notional), dec_str(comm), dec_str(stamp),
+                        dec_str(transfer), dec_str(slip), dec_str(impact), dec_str(fees + impact),
+                        td, trade.executed_at, trade.broker_model, idem,
+                        __import__("json").dumps({"execution_model": exec_meta}, ensure_ascii=False, sort_keys=True),
+                    ),
+                )
             pos = ensure_position(con, trade.account_id, trade.symbol, recorded)
             qty_before = int(pos["total_quantity"])
             basis_before = D(pos["cost_basis"])

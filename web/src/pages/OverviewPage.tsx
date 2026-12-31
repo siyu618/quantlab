@@ -166,7 +166,8 @@ export default function OverviewPage() {
     { key: 'nav', header: t('common.nav'), align: 'right', cell: (r) => <span className="mono">{fmtNav(r.nav)}</span>, accessor: (r) => r.nav },
     { key: 'daily_return', header: t('overview.todayPnl'), align: 'right', cell: (r) => <ToneValue v={r.daily_return} />, accessor: (r) => r.daily_return },
     { key: 'cumulative_return', header: t('overview.cumReturn'), align: 'right', cell: (r) => <ToneValue v={r.cumulative_return} />, accessor: (r) => r.cumulative_return },
-    { key: 'excess_return', header: t('overview.excess'), align: 'right', cell: (r) => <ToneValue v={r.excess_return} />, accessor: (r) => r.excess_return },
+    { key: 'benchmark_return', header: t('overview.benchmarkReturn'), align: 'right', cell: (r) => <ToneValue v={r.benchmark_return} />, accessor: (r) => r.benchmark_return, width: 96 },
+    { key: 'excess_return', header: t('overview.excess'), align: 'right', cell: (r) => <span title={r.excess_basis || ''}><ToneValue v={r.excess_return} /></span>, accessor: (r) => r.excess_return, width: 96 },
     { key: 'max_drawdown', header: t('common.maxDrawdown'), align: 'right', cell: (r) => <span className="num text-muted">{fmtPctAbs(r.max_drawdown)}</span>, accessor: (r) => r.max_drawdown },
     { key: 'holdings_count', header: t('overview.holdings'), align: 'right', cell: (r) => <span className="num">{r.holdings_count ?? DASH}</span>, accessor: (r) => r.holdings_count },
     { key: 'cash_ratio', header: t('overview.cashRatio'), align: 'right', cell: (r) => <span className="num">{fmtWeight(r.cash_ratio)}</span>, accessor: (r) => r.cash_ratio },
@@ -278,6 +279,24 @@ export default function OverviewPage() {
             hint={k?.aggregation_method}
           />
         </section>
+        {data && (data.benchmark_view || data.accounting_reconciliation) && (
+          <section className="panel px-3.5 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px]" data-testid="benchmark-strip">
+            <span className="font-medium flex items-center gap-1.5">
+              {t('overview.benchmarkStripTitle')}
+              <Badge variant={data.benchmark_view?.status === 'READY' ? 'ok' : data.benchmark_view?.status === 'UNAVAILABLE' ? 'danger' : data.benchmark_view?.status === 'SYNTHETIC_DEMO' ? 'warn' : 'neutral'}>{data.benchmark_view?.status || DASH}</Badge>
+            </span>
+            <span className="text-muted">{t('overview.benchmarkInterval')}: <span className="mono text-ink">{data.benchmark_view?.aggregate?.benchmark_interval || DASH}</span></span>
+            <span className="text-muted">{t('overview.absoluteReturn')}: <span className={`mono text-ink ${toneClass(data.benchmark_view?.aggregate?.absolute_return)}`}>{fmtPct(data.benchmark_view?.aggregate?.absolute_return)}</span></span>
+            <span className="text-muted">{t('overview.benchmarkReturn')}: <span className="mono text-ink">{fmtPct(data.benchmark_view?.aggregate?.benchmark_return)}</span></span>
+            <span className="text-muted">{t('overview.arithmeticExcess')}: <span className={`mono text-ink ${toneClass(k?.relative_csi500_return)}`}>{fmtPct(k?.relative_csi500_return)}</span></span>
+            <span className="text-muted">{t('overview.geometricRelative')}: <span className="mono text-ink">{fmtPct(k?.relative_csi500_geometric_return)}</span></span>
+            <span className="text-muted">{t('overview.standardDaily')}: <span className="mono text-ink">{fmtPct(k?.csi500_standard_daily_return)}</span></span>
+            <span className="text-muted">{t('overview.accountingStatus')}: <Badge variant={data.accounting_reconciliation?.ok ? 'ok' : data.accounting_reconciliation?.status === 'UNAVAILABLE' ? 'neutral' : 'danger'}>{data.accounting_reconciliation?.status || DASH}</Badge>
+              {isNum(data.accounting_reconciliation?.summary?.n_warnings) && data.accounting_reconciliation.summary.n_warnings > 0 && <span className="ml-1 text-muted">({data.accounting_reconciliation.summary.n_warnings} {t('overview.accountingWarnings')})</span>}
+            </span>
+            {data.benchmark_view?.view_label && <span className="ml-auto text-muted" title={data.benchmark_view?.restatement?.note || ''}>{data.benchmark_view.view_label}</span>}
+          </section>
+        )}
 
         {/* main chart + ranking */}
         <section className="grid grid-cols-1 xl:grid-cols-10 gap-3.5">
@@ -336,7 +355,7 @@ export default function OverviewPage() {
                       <div className={`num text-left text-[12px] ${toneClass(r.daily_return)}`}>{fmtPct(r.daily_return)}</div>
                     </div>
                     <div>
-                      <div className="text-[10px] text-muted">{t('overview.excess')}</div>
+                      <div className="text-[10px] text-muted">{t('overview.excess')} <span className="mono">({t('overview.benchmarkReturn')} {fmtPct(r.benchmark_return)})</span></div>
                       <div className={`num text-left text-[12px] ${toneClass(r.excess_return)}`}>{fmtPct(r.excess_return)}</div>
                     </div>
                   </div>

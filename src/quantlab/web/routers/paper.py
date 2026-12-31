@@ -31,6 +31,30 @@ POSITION_CSV_COLUMNS = [
 ]
 
 
+@router.get("/benchmark-check", response_model=Envelope)
+def benchmark_check(date: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"), ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
+    """Derived v2 benchmark check (read-only; ORIGINAL stored placeholder rows preserved)."""
+    from quantlab.web.serializers.common import envelope
+    from quantlab.web.services.benchmark import SOURCE as BM_SOURCE
+    from quantlab.web.services.benchmark import get_benchmark_view
+
+    return envelope(ctx, get_benchmark_view(ctx, date=date), source=BM_SOURCE, as_of=date)
+
+
+@router.get("/execution-audit", response_model=Envelope)
+def execution_audit(
+    date: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+    account_id: str | None = None,
+    ctx: WorkspaceContext = Depends(get_ctx),
+) -> dict[str, Any]:
+    """Independent execution audit (V1/V2 fields, fees, abnormal fills, high/low post-trade only)."""
+    from quantlab.web.serializers.common import envelope
+    from quantlab.web.services.execution import SOURCE as EX_SOURCE
+    from quantlab.web.services.execution import get_execution_audit
+
+    return envelope(ctx, get_execution_audit(ctx, date=date, account_id=account_id), source=EX_SOURCE, as_of=date)
+
+
 @router.get("/accounts", response_model=PagedResponse)
 def accounts(
     account_type: str | None = None,
@@ -224,9 +248,19 @@ def ledger(
 
 
 @router.get("/reconciliation", response_model=Envelope)
-def reconciliation(account_id: str | None = None, ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
+def reconciliation(account_id: str | None = None, date: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"), ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
     res = svc.list_ledger(ctx, account_id=account_id, limit=1, include_reconciliation=True)
-    return {**res, "items": [], "reconciliation": res.get("reconciliation", [])}
+    from quantlab.web.services.reconciliation import SOURCE as REC_SOURCE
+    from quantlab.web.services.reconciliation import get_reconciliation_view
+
+    indep = get_reconciliation_view(ctx, date=date)
+    accounts = indep.get("accounts") or {}
+    if account_id and account_id in accounts:
+        scoped = {account_id: accounts[account_id]}
+    else:
+        scoped = accounts
+    return {**res, "items": [], "reconciliation": res.get("reconciliation", []),
+            "independent": {**indep, "accounts": scoped}, "independent_source": REC_SOURCE}
 
 
 @router.get("/attribution", response_model=Envelope)

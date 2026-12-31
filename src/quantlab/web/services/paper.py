@@ -190,6 +190,51 @@ def _map_alert(a: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _attach_benchmark_and_reconciliation(ctx: Any, items: list[dict[str, Any]]) -> None:
+    """Attach derived v2 benchmark/excess and independent reconciliation summaries (read-only)."""
+    try:
+        from quantlab.web.services.benchmark import get_benchmark_view
+        from quantlab.web.services.reconciliation import get_reconciliation_view
+
+        bv = get_benchmark_view(ctx)
+        rv = get_reconciliation_view(ctx)
+    except Exception:  # noqa: BLE001
+        return
+    for it in items:
+        aid = str(it.get("account_id"))
+        if aid in (bv.get("accounts") or {}):
+            b = bv["accounts"][aid]
+            it["benchmark_status"] = b.get("benchmark_status")
+            it["benchmark_interval"] = b.get("benchmark_interval")
+            it["benchmark_reason"] = b.get("benchmark_reason")
+            it["benchmark_return"] = b.get("benchmark_return")
+            it["benchmark_standard_daily_return"] = b.get("standard_daily_return")
+            it["absolute_return_latest"] = b.get("absolute_return")
+            it["excess_return_arithmetic"] = b.get("arithmetic_excess_return")
+            it["excess_return_geometric"] = b.get("geometric_relative_return")
+            it["excess_status"] = b.get("excess_status")
+            it["benchmark_view"] = b
+        elif aid in (bv.get("benchmarks") or {}):
+            b = bv["benchmarks"][aid]
+            it["benchmark_status"] = b.get("status")
+            it["benchmark_interval"] = b.get("interval")
+            it["benchmark_reason"] = b.get("reason")
+            it["benchmark_return"] = b.get("matched_interval_return")
+            it["benchmark_standard_daily_return"] = b.get("standard_daily_return")
+            it["benchmark_view"] = b
+        it["benchmark_view_status"] = bv.get("status")
+        it["benchmark_view_label"] = bv.get("view_label")
+        rec = (rv.get("accounts") or {}).get(aid)
+        if rec:
+            it["accounting_reconciliation"] = {
+                "status": rec.get("status"), "ok": rec.get("ok"), "valid": rec.get("valid"),
+                "n_errors": rec.get("n_errors"), "n_warnings": rec.get("n_warnings"),
+                "errors": rec.get("errors"), "warnings": rec.get("warnings"),
+                "totals": rec.get("totals"), "date": rec.get("date"),
+            }
+        it["accounting_reconciliation_view"] = {"status": rv.get("status"), "date": rv.get("date"), "source": rv.get("source")}
+
+
 def _map_account(a: dict[str, Any], *, latest_nav: dict[str, Any] | None, risk: dict[str, Any] | None, n_positions: int, n_alerts: int, layer: str) -> dict[str, Any]:
     initial = clean_number(a.get("initial_capital"))
     total_equity = clean_number(a.get("total_equity"))
@@ -314,6 +359,7 @@ def list_accounts(
             items.append(item)
     finally:
         con.close()
+    _attach_benchmark_and_reconciliation(ctx, items)
     try:
         items = sort_items(items, sort, {"account_id": "account_id", "strategy_id": "strategy_id", "nav": "nav", "total_equity_cny": "total_equity_cny", "cumulative_return": "cumulative_return", "daily_return": "daily_return", "status": "status", "max_drawdown": "max_drawdown"}, "account_id")
     except ValueError as exc:
@@ -379,6 +425,7 @@ def get_account(ctx: Any, account_id: str) -> dict[str, Any] | None:
         item["latest_risk"] = risks.get(account_id)
         item["latest_alerts"] = (alerts.get(account_id) or [])[:10]
         item["benchmark_account_type"] = "BENCHMARK_THEORETICAL" if a.get("account_type") != "PAPER" else None
+        _attach_benchmark_and_reconciliation(ctx, [item])
         return envelope(ctx, {"available": True, "account": item}, source=SOURCE, as_of=item.get("last_nav_date") or ctx.latest_stock_date())
     finally:
         con.close()
@@ -616,6 +663,9 @@ def _map_order(r: dict[str, Any], layer: str) -> dict[str, Any]:
 
 
 def _map_trade(r: dict[str, Any], layer: str) -> dict[str, Any]:
+    from quantlab.paper.execution_model import derive_trade_fields
+
+    ef = derive_trade_fields(r)
     return {
         "trade_id": r.get("trade_id"),
         "order_id": r.get("order_id"),
@@ -631,11 +681,19 @@ def _map_trade(r: dict[str, Any], layer: str) -> dict[str, Any]:
         "slippage_cost_cny": clean_number(r.get("slippage_cost")),
         "impact_cost_cny": clean_number(r.get("impact_cost")),
         "total_cost_cny": clean_number(r.get("total_cost")),
+        "reference_price_cny": clean_number(ef.get("reference_price")),
+        "execution_price_cny": clean_number(ef.get("execution_price")),
+        "execution_notional_cny": clean_number(ef.get("execution_notional")),
+        "effective_price_cny": clean_number(ef.get("effective_price")),
+        "effective_notional_cny": clean_number(ef.get("effective_notional")),
+        "total_execution_cost_cny": clean_number(ef.get("total_execution_cost")),
+        "execution_model_version": ef.get("execution_model_version"),
+        "fee_basis": ef.get("fee_basis"),
         "trading_date": str(r.get("trading_date"))[:10] if r.get("trading_date") else None,
         "executed_at": r.get("executed_at"),
         "broker_model": r.get("broker_model"),
         "layer": layer,
-        "note": "local simulation fill; no broker/live orders",
+        "note": "local simulation fill; no broker/live orders; V1 legacy rows derive v2 fields from stored price/cost (original row preserved)",
     }
 
 
@@ -976,6 +1034,51 @@ def risk(ctx: Any, *, account_id: str | None = None, start: str | None = None, e
     }, source=SOURCE)
 
 
+def _attr_component_map(p: dict[str, Any], pnl_known: bool) -> dict[str, Any]:
+    """Map attribution v1/v2 payloads to the web component fields (all null when unknown)."""
+    comps = p.get("components") or {}
+    v2 = p.get("schema") == "quantlab.paper_attribution.v2" or "intraday_market_pnl" in comps or "commission" in comps
+    brv = p.get("benchmark_relative_view") or {}
+    if not pnl_known:
+        return {
+            "stock_selection_cny": None, "market_return_cny": None, "fees_cny": None,
+            "slippage_cny": None, "market_impact_cny": None, "commission_cny": None,
+            "stamp_duty_cny": None, "transfer_fee_cny": None, "overnight_pnl_cny": None,
+            "intraday_market_pnl_cny": None, "corporate_action_cny": None,
+            "delisting_cny": None, "residual_cny": None,
+        }
+    if v2:
+        explicit = sum(float(comps.get(k) or 0.0) for k in ("commission", "stamp_duty", "transfer_fee"))
+        return {
+            "stock_selection_cny": clean_number(brv.get("security_selection")),
+            "market_return_cny": clean_number(brv.get("market_return_contribution")),
+            "fees_cny": clean_number(explicit),
+            "slippage_cny": clean_number(comps.get("slippage")),
+            "market_impact_cny": clean_number(comps.get("market_impact")),
+            "commission_cny": clean_number(comps.get("commission")),
+            "stamp_duty_cny": clean_number(comps.get("stamp_duty")),
+            "transfer_fee_cny": clean_number(comps.get("transfer_fee")),
+            "overnight_pnl_cny": clean_number(comps.get("overnight_pnl")),
+            "intraday_market_pnl_cny": clean_number(comps.get("intraday_market_pnl")),
+            "corporate_action_cny": clean_number(comps.get("corporate_action")),
+            "delisting_cny": clean_number(comps.get("delisting_loss")),
+            "residual_cny": clean_number(comps.get("residual")),
+        }
+    return {
+        "stock_selection_cny": clean_number(comps.get("security_selection")),
+        "market_return_cny": clean_number(comps.get("market_return_contribution")),
+        "fees_cny": clean_number(comps.get("transaction_cost")),
+        "slippage_cny": clean_number(comps.get("slippage")),
+        "market_impact_cny": None,
+        "commission_cny": None, "stamp_duty_cny": None, "transfer_fee_cny": None,
+        "overnight_pnl_cny": clean_number((p.get("informational_non_additive") or {}).get("overnight_pnl")),
+        "intraday_market_pnl_cny": clean_number((p.get("informational_non_additive") or {}).get("intraday_pnl")),
+        "corporate_action_cny": clean_number(comps.get("corporate_action")),
+        "delisting_cny": clean_number(comps.get("delisting_loss")),
+        "residual_cny": clean_number(comps.get("residual")),
+    }
+
+
 def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = None, limit: int = 30, offset: int = 0) -> dict[str, Any]:
     if _demo(ctx):
         from quantlab.web.services import demo
@@ -1004,20 +1107,30 @@ def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = N
             history = []
             for r in rows[:120]:
                 p = parse_json_obj(r.get("payload_json"))
-                comps = p.get("components") or {}
                 info = p.get("informational_non_additive") or {}
                 no_prior = str(p.get("status")) == "NO_PRIOR_DAY"
                 pnl_known = not (acct_not_started or no_prior)
+                cmap = _attr_component_map(p, pnl_known)
+                brv_h = p.get("benchmark_relative_view") or {}
                 history.append({
                     "trading_date": str(r["trading_date"])[:10],
                     "actual_daily_pnl": clean_number(p.get("actual_daily_pnl")) if pnl_known else None,
-                    "market_return_contribution": clean_number(comps.get("market_return_contribution")),
-                    "security_selection": clean_number(comps.get("security_selection")),
-                    "corporate_action": clean_number(comps.get("corporate_action")),
-                    "transaction_cost": clean_number(comps.get("transaction_cost")),
-                    "slippage": clean_number(comps.get("slippage")),
-                    "delisting_loss": clean_number(comps.get("delisting_loss")),
-                    "residual": clean_number(p.get("residual")) if pnl_known else None,
+                    "market_return_contribution": cmap["market_return_cny"],
+                    "security_selection": cmap["stock_selection_cny"],
+                    "corporate_action": cmap["corporate_action_cny"],
+                    "transaction_cost": cmap["fees_cny"],
+                    "slippage": cmap["slippage_cny"],
+                    "market_impact": cmap["market_impact_cny"],
+                    "commission": cmap["commission_cny"],
+                    "stamp_duty": cmap["stamp_duty_cny"],
+                    "transfer_fee": cmap["transfer_fee_cny"],
+                    "overnight_pnl": cmap["overnight_pnl_cny"],
+                    "intraday_market_pnl": cmap["intraday_market_pnl_cny"],
+                    "delisting_loss": cmap["delisting_cny"],
+                    "residual": cmap["residual_cny"],
+                    "benchmark_return": clean_number(brv_h.get("benchmark_return")),
+                    "arithmetic_excess_return": clean_number(brv_h.get("arithmetic_excess_return")),
+                    "geometric_relative_return": clean_number(brv_h.get("geometric_relative_return")),
                     "status": p.get("status"),
                     "cash_drag_vs_benchmark": clean_number(info.get("cash_drag_vs_benchmark")),
                 })
@@ -1025,7 +1138,21 @@ def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = N
         latest = None
         if chosen is not None:
             payload = sanitize_deep(parse_json_obj(chosen.get("payload_json")))
-            comps = payload.get("components") or {}
+            payload_date = str(chosen["trading_date"])[:10]
+            derived_v2 = None
+            if str(payload.get("status")) == "NO_PRIOR_DAY" and not acct_not_started:
+                try:
+                    from quantlab.web.services.attribution import compute_derived_attribution
+
+                    derived_v2 = compute_derived_attribution(ctx, str(target_account), payload_date)
+                except Exception:  # noqa: BLE001
+                    derived_v2 = None
+            if derived_v2 is not None and str(derived_v2.get("status")) not in ("NO_PRIOR_DAY", ""):
+                # use derived v2 for display; preserve the original stored payload for audit
+                original_status = payload.get("status")
+                payload = sanitize_deep(derived_v2)
+                payload["stored_original_status"] = original_status
+                payload["derived_read_only"] = True
             info = payload.get("informational_non_additive") or {}
             no_prior = str(payload.get("status")) == "NO_PRIOR_DAY"
             pnl_known = not (acct_not_started or no_prior)
@@ -1046,6 +1173,10 @@ def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = N
                     "intraday_pnl": clean_number(s.get("intraday_pnl")),
                     "fees": clean_number(s.get("fees")),
                     "slippage": clean_number(s.get("slippage")),
+                    "market_impact": clean_number(s.get("market_impact")),
+                    "commission": clean_number(s.get("commission")),
+                    "stamp_duty": clean_number(s.get("stamp_duty")),
+                    "transfer_fee": clean_number(s.get("transfer_fee")),
                     "corporate_action": clean_number(s.get("corporate_action")),
                     "delisting": clean_number(s.get("delisting")),
                     "total_contribution": contrib,
@@ -1064,6 +1195,9 @@ def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = N
                 sym = str(c.get("symbol") or "")
                 meta = ctx.enrich_symbol(sym)
                 top_detractors.append({"symbol": sym, "name": meta.get("name"), "industry": meta.get("industry"), "contribution_cny": clean_number(c.get("contribution"))})
+            cmap = _attr_component_map(payload, pnl_known)
+            brv = payload.get("benchmark_relative_view") or {}
+            cost_bd = payload.get("cost_breakdown") or {}
             latest = {
                 "account_id": target_account,
                 "trading_date": str(chosen["trading_date"])[:10],
@@ -1073,20 +1207,45 @@ def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = N
                 "pending_start": acct_not_started,
                 "actual_daily_pnl_cny": clean_number(payload.get("actual_daily_pnl")) if pnl_known else None,
                 "residual_cny": clean_number(payload.get("residual")) if pnl_known else None,
-                "components": {
-                    "stock_selection_cny": clean_number(comps.get("security_selection")) if pnl_known else None,
-                    "market_return_cny": clean_number(comps.get("market_return_contribution")) if pnl_known else None,
-                    "fees_cny": clean_number(comps.get("transaction_cost")) if pnl_known else None,
-                    "slippage_cny": clean_number(comps.get("slippage")) if pnl_known else None,
-                    "corporate_action_cny": clean_number(comps.get("corporate_action")) if pnl_known else None,
-                    "delisting_cny": clean_number(comps.get("delisting_loss")) if pnl_known else None,
-                    "residual_cny": clean_number(comps.get("residual")) if pnl_known else None,
-                },
+                "components": cmap,
+                "cost_breakdown": {
+                    "commission_cny": clean_number(cost_bd.get("commission")),
+                    "stamp_duty_cny": clean_number(cost_bd.get("stamp_duty")),
+                    "transfer_fee_cny": clean_number(cost_bd.get("transfer_fee")),
+                    "slippage_cny": clean_number(cost_bd.get("slippage")),
+                    "market_impact_cny": clean_number(cost_bd.get("market_impact")),
+                    "total_execution_cost_cny": clean_number(cost_bd.get("total_execution_cost")),
+                    "cost_ratio_of_abs_pnl": clean_number(cost_bd.get("cost_ratio_of_abs_pnl")),
+                    "cost_ratio_of_equity": clean_number(cost_bd.get("cost_ratio_of_equity")),
+                    "note": sanitize_text(cost_bd.get("note"), max_len=300),
+                } if cost_bd else None,
+                "benchmark_relative_view": {
+                    "benchmark_status": brv.get("benchmark_status"),
+                    "benchmark_interval": brv.get("benchmark_interval"),
+                    "benchmark_reason": brv.get("benchmark_reason"),
+                    "benchmark_return": clean_number(brv.get("benchmark_return")),
+                    "standard_daily_return": clean_number(brv.get("standard_daily_return")),
+                    "absolute_return": clean_number(brv.get("absolute_return")),
+                    "arithmetic_excess_return": clean_number(brv.get("arithmetic_excess_return")),
+                    "geometric_relative_return": clean_number(brv.get("geometric_relative_return")),
+                    "market_return_contribution": clean_number(brv.get("market_return_contribution")),
+                    "security_selection": clean_number(brv.get("security_selection")),
+                    "not_added_to_daily_pnl": True,
+                    "note": sanitize_text(brv.get("note"), max_len=300),
+                } if brv else None,
+                "availability": payload.get("availability"),
+                "missing_bars": payload.get("missing_bars") or [],
+                "derived_read_only": bool(payload.get("derived_read_only")),
+                "origin": "DERIVED_V2_READ_ONLY" if payload.get("derived_read_only") else "ORIGINAL_STORED",
+                "stored_original_status": payload.get("stored_original_status"),
+                "first_day_open_build": payload.get("first_day_open_build"),
                 "non_additive": {
                     "cash_drag_cny": clean_number(info.get("cash_drag_vs_benchmark")),
                     "overnight_pnl_cny": clean_number(info.get("overnight_pnl")),
                     "intraday_pnl_cny": clean_number(info.get("intraday_pnl")),
-                    "benchmark_return": clean_number(info.get("benchmark_return")),
+                    "benchmark_return": clean_number(brv.get("benchmark_return")) if brv else clean_number(info.get("benchmark_return")),
+                    "arithmetic_excess_return": clean_number(brv.get("arithmetic_excess_return")) if brv else None,
+                    "geometric_relative_return": clean_number(brv.get("geometric_relative_return")) if brv else None,
                     "gross_exposure_prev": clean_number(info.get("gross_exposure_prev")),
                     "cash_weight_prev": clean_number(info.get("cash_weight_prev")),
                     "unfilled_order_opportunity_pnl_cny": clean_number(info.get("unfilled_order_opportunity_pnl")),
@@ -1161,10 +1320,24 @@ def performance(ctx: Any, account_id: str, *, start: str | None = None, end: str
     if end:
         rows = [r for r in rows if str(r["trading_date"])[:10] <= end]
     bench_map = {str(r["trading_date"])[:10]: clean_number(r["nav"]) for r in bench_rows}
+    from quantlab.web.services.benchmark import get_benchmark_view
+
+    bv = get_benchmark_view(ctx, date=(str(rows[-1]["trading_date"])[:10] if rows else None)) if benchmark else {}
+    acct_bm = (bv.get("accounts") or {}).get(account_id) or (bv.get("benchmarks") or {}).get(account_id) or {}
+    bm_date = bv.get("trading_date")
     points = []
     for r in rows:
         d = str(r["trading_date"])[:10]
-        points.append({
+        stored_bm = clean_number(r.get("benchmark_nav"))
+        # a.get from sqlite Row only includes selected columns; detect first row by position
+        first_point = (d == str(rows[0]["trading_date"])[:10]) if rows else False
+        derived = acct_bm if d == bm_date else {}
+        derived_nav = None
+        if derived.get("benchmark_status") == "READY" and derived.get("benchmark_return") is not None:
+            prev_nav = clean_number(rows[rows.index(r) - 1]["nav"]) if rows.index(r) > 0 else 1.0
+            derived_nav = round((prev_nav or 1.0) * (1.0 + float(derived["benchmark_return"])), 6)
+        use_derived = bool(derived) and (stored_bm is None or (first_point and abs((stored_bm or 0.0) - 1.0) < 1e-9))
+        pts = {
             "trading_date": d,
             "nav": clean_number(r.get("nav")),
             "total_equity_cny": clean_number(r.get("total_equity")),
@@ -1174,8 +1347,21 @@ def performance(ctx: Any, account_id: str, *, start: str | None = None, end: str
             "daily_pnl_cny": clean_number(r.get("daily_pnl")),
             "cumulative_return": clean_number(r.get("cumulative_return")),
             "drawdown": clean_number(r.get("drawdown")),
-            "benchmark_nav": clean_number(r.get("benchmark_nav")) if clean_number(r.get("benchmark_nav")) is not None else bench_map.get(d),
-        })
+            "benchmark_nav": derived_nav if use_derived else (stored_bm if stored_bm is not None else bench_map.get(d)),
+        }
+        if derived:
+            pts.update({
+                "benchmark_status": derived.get("benchmark_status"),
+                "benchmark_interval": derived.get("benchmark_interval") or derived.get("interval"),
+                "benchmark_reason": derived.get("benchmark_reason") or derived.get("reason"),
+                "benchmark_return": derived.get("benchmark_return") if "benchmark_return" in derived else derived.get("matched_interval_return"),
+                "standard_csi500_daily_return": derived.get("standard_daily_return"),
+                "arithmetic_excess_return": derived.get("arithmetic_excess_return"),
+                "geometric_relative_return": derived.get("geometric_relative_return"),
+                "stored_benchmark_nav": stored_bm,
+                "stored_benchmark_nav_is_placeholder": bool(derived.get("stored_benchmark_nav_is_placeholder") or (first_point and stored_bm is not None and abs(stored_bm - 1.0) < 1e-9)),
+            })
+        points.append(pts)
     return envelope(ctx, {
         "available": True,
         "account_id": account_id,
@@ -1189,7 +1375,9 @@ def performance(ctx: Any, account_id: str, *, start: str | None = None, end: str
         "end_date": points[-1]["trading_date"] if points else None,
         "filters": {"start": start, "end": end, "range": range_},
         "layer": _layer(ctx),
-        "note": "benchmark_nav is CSI500 (000905) close-to-close; unavailable before account start" if benchmark else None,
+        "benchmark_view": {k: bv.get(k) for k in ("schema", "view_label", "status", "reason", "trading_date", "previous_trading_day", "aggregate", "restatement")} if bv else None,
+        "benchmark_account_summary": acct_bm if bv else None,
+        "note": "benchmark_nav: v2 matched interval (first day open-to-close, later close-to-close) derived from local standardized data when stored row is placeholder; ORIGINAL stored placeholder preserved and flagged" if benchmark else None,
     }, source=SOURCE, as_of=points[-1]["trading_date"] if points else None)
 
 

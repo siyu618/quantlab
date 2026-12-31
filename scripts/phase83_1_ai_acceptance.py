@@ -1,0 +1,140 @@
+"""Phase 8.3.1 real Web AI Assistant acceptance: 8 questions through the real Claude Code adapter.
+
+Reads production paper/forward data READ-ONLY via local tools; uses an isolated temporary
+runtime directory (never the production assistant DB). Saves sanitized tool-call records
+and answers for documentation. No broker, no live orders, no production writes.
+
+Run: uv run python scripts/phase83_1_ai_acceptance.py \
+       --data-dir $HOME/quantlab/data --artifacts-dir $HOME/quantlab/artifacts \
+       --out-json docs/acceptance/phase8_3_1_ai_acceptance.json \
+       --out-md docs/acceptance/phase8_3_1_ai_acceptance.md
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import shutil
+import time
+from pathlib import Path
+from typing import Any
+
+QUESTIONS = [
+    ("q1_first_day_loss", "2026年12月30日为什么亏了38234.21元？"),
+    ("q2_beat_csi500", "哪些策略跑赢了中证500？"),
+    ("q3_excluding_costs", "如果不计交易成本，当天收益是多少？"),
+    ("q4_top_loss_stocks", "哪些股票贡献了最多亏损？"),
+    ("q5_23_above_high", "为什么有23笔成交价格超过当日最高价？"),
+    ("q6_accounting_anomaly", "当前模拟账户是否存在账务异常？"),
+    ("q7_price_vs_costs", "首日亏损有多少来自市场价格变化，有多少来自费用？"),
+    ("q8_low_vol_proof", "当前数据是否足以证明低波动率策略有效？"),
+]
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data-dir", default=None)
+    ap.add_argument("--artifacts-dir", default=None)
+    ap.add_argument("--runtime", default="claude_code")
+    ap.add_argument("--out-json", default="docs/acceptance/phase8_3_1_ai_acceptance.json")
+    ap.add_argument("--out-md", default="docs/acceptance/phase8_3_1_ai_acceptance.md")
+    ap.add_argument("--timeout-s", type=float, default=240.0)
+    ap.add_argument("--only", default="", help="Comma-separated question keys to run (default all)")
+    args = ap.parse_args()
+
+    from quantlab.assistant.security import scrub_secrets
+    from quantlab.assistant.service import AssistantService
+    from quantlab.config import Settings
+    from quantlab.web.config import WebConfig
+
+    settings = Settings(data_dir=Path(args.data_dir) if args.data_dir else None, artifacts_dir=Path(args.artifacts_dir) if args.artifacts_dir else None)
+    cfg = WebConfig(settings=settings, default_mode="FORWARD_PAPER")
+    tmp = Path(__import__("tempfile").mkdtemp(prefix="ql_ai_accept831_"))
+    svc = AssistantService(cfg, runtime_dir=tmp)
+    svc.ensure_initialized()
+    only = {x.strip() for x in args.only.split(",") if x.strip()}
+    records: list[dict[str, Any]] = []
+    started_at = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
+    try:
+        for key, question in QUESTIONS:
+            if only and key not in only:
+                continue
+            t0 = time.time()
+            sess = svc.create_session(title=f"Phase 8.3.1 acceptance {key}", mode="FORWARD_PAPER", agent_runtime=args.runtime)
+            sid = sess["session_id"]
+            svc.start_turn(sid, question)
+            deadline = time.time() + args.timeout_s
+            while time.time() < deadline:
+                cur = svc.get_session(sid)
+                st = cur.get("status") if cur else None
+                if st not in ("CREATED", "INITIALIZING", "RUNNING", "WAITING_FOR_TOOL", "WAITING_FOR_USER", "CANCELLING"):
+                    break
+                time.sleep(0.5)
+            cur = svc.get_session(sid, include_messages=True) or {}
+            meta = cur.get("meta") or {}
+            last = meta.get("last_turn") or {}
+            msgs = cur.get("messages") or []
+            answer = ""
+            for m in reversed(msgs):
+                if m.get("role") == "assistant" and (m.get("content") or "").strip():
+                    answer = m.get("content") or ""
+                    break
+            tcs = svc.tool_calls(session_id=sid, limit=100)
+            tool_records = []
+            for t in reversed(tcs):
+                tool_records.append({
+                    "tool_call_id": t.get("tool_call_id"), "tool_name": t.get("tool_name"), "status": t.get("status"),
+                    "permission_level": t.get("permission_level"), "duration_ms": t.get("duration_ms"),
+                    "cache_hit": bool((t.get("result") or {}).get("cache_hit")),
+                    "arguments": t.get("arguments"), "summary": scrub_secrets(str(t.get("summary") or ""))[:800],
+                })
+            records.append({
+                "key": key, "question": question, "session_id": sid, "runtime": args.runtime,
+                "status": cur.get("status"), "elapsed_s": round(time.time() - t0, 2),
+                "answer": scrub_secrets(answer),
+                "tool_calls": tool_records,
+                "timings": last.get("timings"),
+                "usage": last.get("usage"),
+                "error": last.get("error_code"),
+            })
+            print(f"DONE {key} status={cur.get('status')} elapsed={round(time.time() - t0, 1)}s tools={len(tool_records)} answer_len={len(answer)}", flush=True)
+    finally:
+        svc.shutdown()
+        shutil.rmtree(tmp, ignore_errors=True)
+
+    out = {
+        "schema": "quantlab.phase8_3_1_ai_acceptance.v1",
+        "generated_at": started_at,
+        "runtime": args.runtime,
+        "data_mode": "FORWARD_PAPER",
+        "read_only_data": True,
+        "isolated_runtime_dir": True,
+        "note": "Real Claude Code adapter through the local QuantLab tool gateway; production data read-only; answers/tool records sanitized (absolute paths/secrets scrubbed). Historical 2016-2025 results are EXPLORATORY.",
+        "questions": records,
+    }
+    pj = Path(args.out_json)
+    pj.parent.mkdir(parents=True, exist_ok=True)
+    pj.write_text(json.dumps(out, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
+
+    lines = ["# Phase 8.3.1 — Real Web AI Assistant Acceptance (8 Questions)", "", f"- generated_at (UTC): {started_at}", f"- runtime: `{args.runtime}` (real local CLI via restricted tool gateway)", "- data mode: FORWARD_PAPER (local production data read-only; temporary isolated assistant runtime; no production DB writes)", "- all tool records and answers sanitized (paths/secrets scrubbed)", ""]
+    for r in records:
+        lines += [f"## {r['key']}", "", f"**Question:** {r['question']}", "", f"- status: `{r['status']}` · elapsed: {r['elapsed_s']}s · tool calls: {len(r['tool_calls'])}", ""]
+        tr = r.get("timings") or {}
+        if tr:
+            lines.append(f"- timings: first_event_ms={tr.get('first_event_ms')}, first_visible_token_ms={tr.get('first_visible_token_ms')}, first_tool_ms={tr.get('first_tool_ms')}, end_to_end_ms={tr.get('end_to_end_ms')}, rounds={tr.get('rounds')}")
+        lines += ["", "**Tool calls:**", ""]
+        for t in r["tool_calls"]:
+            lines.append(f"- `{t['tool_name']}` ({t['tool_call_id']}, {t['status']}, {t['duration_ms']}ms{', cache_hit' if t.get('cache_hit') else ''}): {t['summary']}")
+        if not r["tool_calls"]:
+            lines.append("- (none)")
+        lines += ["", "**Answer:**", "", r["answer"] or "_(no answer)_", "", "---", ""]
+    pm = Path(args.out_md)
+    pm.parent.mkdir(parents=True, exist_ok=True)
+    pm.write_text("\n".join(lines).rstrip() + "\n", encoding="utf-8")
+    print(f"WROTE {pj} and {pm}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

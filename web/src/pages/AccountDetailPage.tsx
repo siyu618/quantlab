@@ -134,6 +134,20 @@ export default function AccountDetailPage() {
           <Kpi label={t('paper.marketValue')} value={<span className="text-left">{fmtMoney(acc.market_value_cny)}</span>} sub={`${t('paper.holdingsCount')}: ${acc.holdings_count}`} />
           <Kpi label={t('paper.turnover')} value={<span className="text-left">{fmtX(acc.turnover)}</span>} sub={<span>{t('paper.riskState')}: {acc.risk_state === 'PENDING_START' ? t('paper.statusPending') : acc.risk_state}</span>} />
         </section>
+        {(acc.benchmark_view || acc.accounting_reconciliation) && (
+          <section className="panel px-3.5 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px]" data-testid="account-benchmark-strip">
+            <span className="font-medium">{t('overview.benchmarkStripTitle')} <Badge variant={acc.benchmark_status === 'READY' ? 'ok' : 'neutral'}>{acc.benchmark_status || DASH}</Badge></span>
+            <span className="text-muted">{t('overview.benchmarkInterval')}: <span className="mono text-ink">{acc.benchmark_interval || DASH}</span></span>
+            <span className="text-muted">{t('overview.absoluteReturn')}: <span className="mono text-ink">{fmtPct(acc.benchmark_view?.absolute_return ?? acc.daily_return)}</span></span>
+            <span className="text-muted">{t('overview.benchmarkReturn')}: <span className="mono text-ink">{fmtPct(acc.benchmark_return)}</span></span>
+            <span className="text-muted">{t('overview.arithmeticExcess')}: <span className={`mono ${toneClass(acc.excess_return_arithmetic)}`}>{fmtPct(acc.excess_return_arithmetic)}</span></span>
+            <span className="text-muted">{t('overview.geometricRelative')}: <span className="mono text-ink">{fmtPct(acc.excess_return_geometric)}</span></span>
+            <span className="text-muted">{t('overview.accountingStatus')}: <Badge variant={acc.accounting_reconciliation?.ok ? 'ok' : acc.accounting_reconciliation ? 'danger' : 'neutral'}>{acc.accounting_reconciliation?.status || DASH}</Badge>
+              {(acc.accounting_reconciliation?.n_errors ?? 0) > 0 && <span className="ml-1 text-danger">{acc.accounting_reconciliation.n_errors} {t('paper.reconErrors')}</span>}
+              {(acc.accounting_reconciliation?.n_warnings ?? 0) > 0 && <span className="ml-1 text-muted">({acc.accounting_reconciliation.n_warnings} {t('paper.reconWarnings')})</span>}
+            </span>
+          </section>
+        )}
 
         <Tabs
           value={tab}
@@ -188,9 +202,11 @@ export default function AccountDetailPage() {
                 { key: 'symbol', header: t('common.symbol'), width: 62, cell: (r) => <span className="mono">{r.symbol}</span>, accessor: (r) => r.symbol },
                 { key: 'side', header: t('paper.side'), width: 52, cell: (r) => <Badge variant={r.side === 'BUY' ? 'up' : 'down'}>{r.side === 'BUY' ? `${t('status.BUY')} BUY` : `${t('status.SELL')} SELL`}</Badge>, accessor: (r) => r.side },
                 { key: 'quantity', header: t('paper.quantity'), align: 'right', cell: (r) => <span className="num">{r.quantity}</span>, accessor: (r) => r.quantity },
-                { key: 'price_cny', header: t('paper.price'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.price_cny)}</span>, accessor: (r) => r.price_cny },
+                { key: 'reference_price_cny', header: t('paper.referencePrice'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.reference_price_cny)}</span>, accessor: (r) => r.reference_price_cny },
+                { key: 'execution_price_cny', header: t('paper.executionPrice'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.execution_price_cny)}</span>, accessor: (r) => r.execution_price_cny },
+                { key: 'price_cny', header: t('paper.effectivePrice'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.price_cny)}</span>, accessor: (r) => r.price_cny },
                 { key: 'notional_cny', header: t('paper.notional'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.notional_cny)}</span>, accessor: (r) => r.notional_cny },
-                { key: 'total_cost_cny', header: t('paper.totalCost'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.total_cost_cny)}</span>, accessor: (r) => r.total_cost_cny },
+                { key: 'total_execution_cost_cny', header: t('paper.totalExecutionCost'), align: 'right', cell: (r) => <span className="num">{fmtMoney(r.total_execution_cost_cny)}</span>, accessor: (r) => r.total_execution_cost_cny },
               ]}
               rows={trdQ.data?.items || []}
               rowKey={(r) => r.trade_id}
@@ -211,13 +227,18 @@ export default function AccountDetailPage() {
                 </div>
                 {attr.status === 'NO_PRIOR_DAY' && <InfoNote>{t('paper.noPriorDay')}</InfoNote>}
                 {attr.pending_start && <InfoNote>{t('paper.pendingAttribution')}</InfoNote>}
-                <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-7 gap-3">
-                  <KeyValue label={t('paper.stockSelection')}><span className="mono">{fmtSignedMoney(attr.components.stock_selection_cny)}</span></KeyValue>
-                  <KeyValue label={t('paper.marketReturn')}><span className="mono">{fmtSignedMoney(attr.components.market_return_cny)}</span></KeyValue>
-                  <KeyValue label={t('paper.feesC')}><span className="mono">{fmtSignedMoney(attr.components.fees_cny)}</span></KeyValue>
+                <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-6 gap-3">
+                  <KeyValue label={t('paper.overnightMarket')}><span className="mono">{fmtSignedMoney(attr.components.overnight_pnl_cny)}</span></KeyValue>
+                  <KeyValue label={t('paper.intradayMarket')}><span className="mono">{fmtSignedMoney(attr.components.intraday_market_pnl_cny)}</span></KeyValue>
+                  <KeyValue label={t('paper.commissionCol')}><span className="mono">{fmtSignedMoney(attr.components.commission_cny)}</span></KeyValue>
+                  <KeyValue label={t('paper.stampDutyCol')}><span className="mono">{fmtSignedMoney(attr.components.stamp_duty_cny)}</span></KeyValue>
+                  <KeyValue label={t('paper.transferFeeCol')}><span className="mono">{fmtSignedMoney(attr.components.transfer_fee_cny)}</span></KeyValue>
                   <KeyValue label={t('paper.slippageC')}><span className="mono">{fmtSignedMoney(attr.components.slippage_cny)}</span></KeyValue>
+                  <KeyValue label={t('paper.marketImpact')}><span className="mono">{fmtSignedMoney(attr.components.market_impact_cny)}</span></KeyValue>
                   <KeyValue label={t('paper.corporateAction')}><span className="mono">{fmtSignedMoney(attr.components.corporate_action_cny)}</span></KeyValue>
                   <KeyValue label={t('paper.residual')}><span className="mono">{fmtSignedMoney(attr.components.residual_cny)}</span></KeyValue>
+                  <KeyValue label={t('paper.benchmarkReturn')}><span className="mono">{fmtPct(attr.benchmark_relative_view?.benchmark_return)}</span></KeyValue>
+                  <KeyValue label={t('paper.arithmeticExcess')}><span className="mono">{fmtPct(attr.benchmark_relative_view?.arithmetic_excess_return)}</span></KeyValue>
                   <KeyValue label={t('paper.cashDrag')}><span className="mono">{fmtSignedMoney(attr.non_additive.cash_drag_cny)}</span></KeyValue>
                 </div>
                 <Button size="sm" onClick={() => navigate(`/paper?tab=attribution&account=${acc.account_id}`)}>{t('overview.viewAll')}</Button>
@@ -274,6 +295,33 @@ export default function AccountDetailPage() {
                     ))}
                   </tbody>
                 </table>
+                {acc.accounting_reconciliation && (
+                  <details className="mt-3 border-t border-border pt-2" data-testid="independent-recon">
+                    <summary className="cursor-pointer text-[12px] font-medium flex items-center gap-2 flex-wrap">
+                      {t('paper.independentRecon')}
+                      <Badge variant={acc.accounting_reconciliation.ok ? 'ok' : 'danger'}>{acc.accounting_reconciliation.status}</Badge>
+                      <span className="text-[11px] text-muted">errors={acc.accounting_reconciliation.n_errors} warnings={acc.accounting_reconciliation.n_warnings} {acc.accounting_reconciliation.date || ''}</span>
+                    </summary>
+                    <div className="mt-2 space-y-2 text-[11.5px]">
+                      <div className="text-muted">{t('paper.reconErrors')}: {(acc.accounting_reconciliation.errors || []).length === 0 ? DASH : ''}</div>
+                      {(acc.accounting_reconciliation.errors || []).slice(0, 20).map((e: any, i: number) => (
+                        <div key={i} className="text-danger mono break-all">{e.date} {e.account_id} {e.code} {e.field}: expected={String(e.expected)} actual={String(e.actual)}</div>
+                      ))}
+                      <div className="text-muted">{t('paper.reconWarnings')}: {(acc.accounting_reconciliation.warnings || []).length === 0 ? DASH : ''}</div>
+                      {(acc.accounting_reconciliation.warnings || []).slice(0, 20).map((w: any, i: number) => (
+                        <div key={i} className="text-warn mono break-all">{w.date} {w.account_id} {w.code} {w.field}: expected={String(w.expected)} actual={String(w.actual)}</div>
+                      ))}
+                      {acc.accounting_reconciliation.totals && (
+                        <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-1">
+                          <KeyValue label="cash" mono>{fmtMoney(acc.accounting_reconciliation.totals.cash)}</KeyValue>
+                          <KeyValue label="market_value" mono>{fmtMoney(acc.accounting_reconciliation.totals.market_value)}</KeyValue>
+                          <KeyValue label="total_equity" mono>{fmtMoney(acc.accounting_reconciliation.totals.total_equity)}</KeyValue>
+                          <KeyValue label="exp_cash_rebuilt" mono>{fmtMoney(acc.accounting_reconciliation.totals.exp_cash_rebuilt)}</KeyValue>
+                        </div>
+                      )}
+                    </div>
+                  </details>
+                )}
               </div>
             )}
           </Panel>

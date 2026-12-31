@@ -58,6 +58,7 @@ class BrokerConfig:
     stress_impact_frac: float = 0.002
     delisted_haircut: float = 0.0
     dividend_tax_rate: float = 0.0
+    execution_model_version: str = "THEORETICAL_OPEN_V2"
 
     def cost_model(self) -> CostModel:
         slip = self.slippage_bps * (self.stress_slippage_mult if self.model == str(BrokerModel.STRESS_EXECUTION) else 1.0)
@@ -85,6 +86,7 @@ class BrokerConfig:
             "stress_slippage_mult": self.stress_slippage_mult,
             "stress_impact_frac": self.stress_impact_frac,
             "delisted_haircut": self.delisted_haircut,
+            "execution_model_version": self.execution_model_version,
             "assumptions": DEFAULT_ASSUMPTIONS,
         }
 
@@ -118,25 +120,56 @@ class PaperBroker:
         return min(remaining_qty, max(0, cap)), info
 
     def _fees(self, day: dt.date, side: str, open_price: float, qty: int) -> dict[str, Any]:
+        """Compute execution-price and cost decomposition.
+
+        Version semantics (both versions keep identical cash economics: cash uses
+        ``effective_price``/``notional`` + explicit commission/stamp/transfer):
+
+        * ``THEORETICAL_OPEN_V1`` (legacy): execution_price is the slippage-adjusted
+          fill price; slippage is embedded in price and only reported informationally.
+        * ``THEORETICAL_OPEN_V2`` (Phase 8.3.1): reference_price = execution_price =
+          legal opening price (theoretical open market fill); effective_price is the
+          economic price including adverse slippage/impact; slippage_cost and
+          impact_cost are recorded as separate components.  The difference between
+          execution_notional (at open) and effective notional is exactly the total
+          execution friction, deducted once via cash flow.
+        """
+        version = str(self.config.execution_model_version or "THEORETICAL_OPEN_V2")
         impact_frac = self.config.stress_impact_frac if self.config.model == str(BrokerModel.STRESS_EXECUTION) else 0.0
+        reference_price = quantize_price(open_price)
         base_price = quantize_price(self.cost.execution_price(open_price, side, 0.0))
-        exec_price = quantize_price(self.cost.execution_price(open_price, side, impact_frac))
-        notional = money(D(qty) * D(exec_price))
-        commission = money(self.cost.commission(float(notional)))
-        stamp = money(self.cost.stamp_duty(day, side, float(notional)))
-        transfer = money(self.cost.transfer_fee(day, float(notional)))
-        slip_cost = money(D(qty) * abs(D(base_price) - D(open_price)))
-        impact_cost = money(D(qty) * abs(D(exec_price) - D(base_price)))
+        effective_price = quantize_price(self.cost.execution_price(open_price, side, impact_frac))
+        execution_price = reference_price if version.endswith("_V2") else effective_price
+        execution_notional = money(D(qty) * D(execution_price))
+        effective_notional = money(D(qty) * D(effective_price))
+        commission = money(self.cost.commission(float(effective_notional)))
+        stamp = money(self.cost.stamp_duty(day, side, float(effective_notional)))
+        transfer = money(self.cost.transfer_fee(day, float(effective_notional)))
+        # slippage is measured from the legal open to the no-impact execution price;
+        # impact is the remainder between no-impact and effective price (mutually exclusive).
+        slip_cost = money(D(qty) * abs(D(base_price) - D(reference_price)))
+        impact_cost = money(D(qty) * abs(D(effective_price) - D(base_price)))
+        total_execution_cost = commission + stamp + transfer + slip_cost + impact_cost
         return {
             "open_price": open_price,
-            "exec_price": float(exec_price),
-            "notional": notional,
+            "reference_price": reference_price,
+            "execution_price": execution_price,
+            "execution_notional": execution_notional,
+            "base_price": base_price,
+            "exec_price": float(effective_price),
+            "effective_price": effective_price,
+            "effective_notional": effective_notional,
+            "notional": effective_notional,
             "commission": commission,
             "stamp_duty": stamp,
             "transfer_fee": transfer,
             "slippage_cost": slip_cost,
             "impact_cost": impact_cost,
+            # backward-compatible total_cost excludes embedded slippage (V1 semantics)
             "total_fees": commission + stamp + transfer + impact_cost,
+            "total_execution_cost": total_execution_cost,
+            "execution_model_version": version,
+            "fee_basis": "effective_notional (execution price including adverse slippage/impact)",
         }
 
     def _listing_days(self, symbol: str, day: dt.date) -> int:
@@ -314,12 +347,22 @@ class PaperBroker:
             executed_at=f"{day_str}T09:30:00+08:00",
             broker_model=self.config.model,
             idempotency_key=f"{oid}|{day_str}|{fill_seq}",
+            reference_price=float(fees["reference_price"]),
+            execution_price=float(fees["execution_price"]),
+            execution_notional=float(fees["execution_notional"]),
+            effective_price=float(fees["effective_price"]),
+            total_execution_cost=float(fees["total_execution_cost"]),
+            execution_model_version=str(fees["execution_model_version"]),
         )
         filled_all = qty >= int(order["remaining_quantity"])
         status = "FILLED" if filled_all else "PARTIALLY_FILLED"
         detail = {
             "open_price": open_px,
             "reference_price": ref_price,
+            "execution_reference": fees["reference_price"],
+            "execution_price": fees["execution_price"],
+            "effective_price": fees["effective_price"],
+            "execution_model_version": fees["execution_model_version"],
             "requested_remaining": remaining_qty,
             "filled_quantity": qty,
             "limit_check": limit_reason,
@@ -338,6 +381,7 @@ class PaperBroker:
                 "commission": float(fees["commission"]), "stamp_duty": float(fees["stamp_duty"]),
                 "transfer_fee": float(fees["transfer_fee"]), "slippage_cost": float(fees["slippage_cost"]),
                 "impact_cost": float(fees["impact_cost"]),
+                "total_execution_cost": float(fees["total_execution_cost"]),
             },
             detail=detail,
         )

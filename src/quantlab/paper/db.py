@@ -134,7 +134,13 @@ CREATE TABLE IF NOT EXISTS trades (
     executed_at TEXT NOT NULL,
     broker_model TEXT NOT NULL,
     idempotency_key TEXT UNIQUE,
-    meta_json TEXT
+    meta_json TEXT,
+    reference_price TEXT,
+    execution_price TEXT,
+    execution_notional TEXT,
+    effective_price TEXT,
+    total_execution_cost TEXT,
+    execution_model_version TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_trades_account_date ON trades (account_id, trading_date);
 CREATE TABLE IF NOT EXISTS ledger (

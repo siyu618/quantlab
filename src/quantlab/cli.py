@@ -9408,6 +9408,274 @@ def jobs_status_cmd(
             console.print(f"  {j['job_id']} [{j['job_type']}] {j['status']} {round((j['progress'] or 0) * 100)}% {j.get('current_step') or ''}")
 
 
+
+
+# ------------------------------------------------------- Phase 8.3.1 paper integrity CLI
+def _paper_ro_store(ctx: typer.Context, paper_db: Path | None = None):
+    from quantlab.paper.db import PaperStore
+    from quantlab.paper.protocol import default_paper_store
+
+    if paper_db is not None:
+        p = Path(paper_db)
+        if not p.exists():
+            raise FileNotFoundError(f"paper DB not found: {p}")
+        return PaperStore(p, read_only=True)
+    store = _state(ctx).store()
+    p = Path(store.settings.artifacts_dir) / "paper" / "paper.sqlite"
+    if not p.exists():
+        return default_paper_store(store)
+    return PaperStore(p, read_only=True)
+
+
+def _paper_data(ctx: typer.Context):
+    from quantlab.paper.data import MarketData
+
+    return MarketData(_state(ctx).store())
+
+
+def _latest_paper_date(ps: Any) -> str | None:
+    for table, col in (("nav_history", "trading_date"), ("trades", "trading_date")):
+        try:
+            r = ps.fetchone(f"SELECT MAX({col}) d FROM {table}")
+            if r and r["d"]:
+                return str(r["d"])[:10]
+        except Exception:  # noqa: BLE001
+            continue
+    return None
+
+
+def _benchmark_markdown(res: dict[str, Any]) -> str:
+    from quantlab.paper.benchmark import EXCESS_FORMULAS
+
+    lines = [f"# Paper Benchmark Check — {res.get('trading_date')}", "", f"- schema: `{res.get('schema')}`", f"- previous trading day: {res.get('previous_trading_day')}", f"- summary: {res.get('summary')}", ""]
+    lines.append("## Benchmark accounts")
+    lines.append("| Account | Strategy | Interval | Status | Matched return | Standard daily (close-to-close) | Reason |")
+    lines.append("|---|---|---|---|---:|---:|---|")
+    for r in res.get("accounts", []):
+        b = r.get("benchmark") or {}
+        if r.get("account_type") != "PAPER":
+            lines.append(f"| {r.get('account_id')} | {r.get('strategy_id')} | {b.get('interval')} | {b.get('status')} | {b.get('matched_interval_return')} | {b.get('standard_daily_return')} | {b.get('reason') or ''} |")
+    lines.append("")
+    lines.append("## Paper accounts (matched benchmark / excess)")
+    lines.append("| Account | Strategy | Absolute | Benchmark | Interval | Arith excess | Geometric relative | Status | Stored placeholder |")
+    lines.append("|---|---|---:|---:|---|---:|---:|---|---|")
+    for r in res.get("accounts", []):
+        if r.get("account_type") != "PAPER":
+            continue
+        b = r.get("benchmark") or {}
+        e = r.get("excess") or {}
+        lines.append(f"| {r.get('account_id')} | {r.get('strategy_id')} | {r.get('absolute_return')} | {b.get('matched_interval_return')} | {b.get('interval')} | {e.get('arithmetic_excess_return')} | {e.get('geometric_relative_return')} | {b.get('status')} | {r.get('stored_benchmark_nav_is_placeholder')} |")
+    lines.append("")
+    lines.append("## Formulas")
+    for k, v in EXCESS_FORMULAS.items():
+        lines.append(f"- **{k}**: {v}")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _execution_markdown(res: dict[str, Any]) -> str:
+    s = res.get("summary") or {}
+    f = s.get("fee_totals") or {}
+    lines = [f"# Paper Execution Audit — {res.get('trading_date')}", "", f"- schema: `{res.get('schema')}`", f"- status: **{s.get('status')}**", f"- orders={s.get('n_orders')} trades={s.get('n_trades')} buys={s.get('n_buy')} sells={s.get('n_sell')}", ""]
+    lines.append("## Checks")
+    for k in ("n_above_day_high_effective", "n_above_day_high_execution", "n_below_day_low_effective", "n_high_equals_open", "n_issue_rows", "n_fee_mismatch", "n_lot_violations", "n_notional_mismatch", "n_cost_identity_mismatch", "n_direction_violations", "n_duplicate_trade_ids", "n_duplicate_idempotency_keys"):
+        lines.append(f"- {k}: {s.get(k)}")
+    lines.append("")
+    lines.append("## Public facts vs model assumptions (V2)")
+    lines.append("- `reference_price` = legal raw open; `execution_price` = theoretical open market fill (= raw open); `effective_price` = economic price incl. adverse slippage/impact.")
+    lines.append("- `execution_notional` = qty × execution_price; `effective_notional` (= trade.notional) = qty × effective_price; `total_execution_cost` = commission + stamp_duty + transfer_fee + slippage_cost + impact_cost; cash uses effective_notional ± explicit fees, so slippage is deducted exactly once.")
+    lines.append("- High/low are used ONLY post-trade for audit; V2 `execution_price` above day high = 0; effective price above high counts adverse 5bps when open=high.")
+    lines.append("")
+    lines.append("## Costs")
+    for k in ("commission_cny", "stamp_duty_cny", "transfer_fee_cny", "slippage_cost_cny", "impact_cost_cny", "total_cost_cny_legacy", "total_execution_cost_cny", "effective_notional_cny", "execution_notional_cny"):
+        lines.append(f"- {k}: {f.get(k)}")
+    lines.append("")
+    if s.get("abnormal_fills"):
+        lines.append("## Abnormal fills (post-trade audit only)")
+        lines.append(f"- count: {s['abnormal_fills'].get('n_events')}")
+        lines.append(f"- explanation: {s['abnormal_fills'].get('explanation')}")
+        lines.append("")
+    lines.append("## Per-account")
+    lines.append("| Account | Trades | Above high (effective) | Above high (execution) | Notional | Total execution cost |")
+    lines.append("|---|---:|---:|---:|---:|---:|")
+    for aid, a in (s.get("by_account") or {}).items():
+        lines.append(f"| {aid} | {a.get('n_trades')} | {a.get('n_above_high_effective')} | {a.get('n_above_high_execution')} | {a.get('notional_cny')} | {a.get('total_execution_cost_cny')} |")
+    lines.append("")
+    lines.append("## Unavailable capabilities")
+    for c in res.get("unavailable_capabilities") or []:
+        lines.append(f"- {c}")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+@paper_app.command("reconcile")
+def paper_reconcile_cmd(
+    ctx: typer.Context,
+    date: str | None = typer.Option(None, "--date", help="YYYY-MM-DD (single date)"),
+    start: str | None = typer.Option(None, "--start", help="YYYY-MM-DD range start"),
+    end: str | None = typer.Option(None, "--end", help="YYYY-MM-DD range end"),
+    account: str | None = typer.Option(None, "--account", help="Comma-separated account IDs (default all)"),
+    paper_db: Path | None = typer.Option(None, "--paper-db", help="Optional read-only paper DB path"),
+    as_json: bool = typer.Option(False, "--json", help="JSON output (default Markdown)"),
+    output: Path | None = typer.Option(None, "--output", help="Write report to file"),
+) -> None:
+    """Independent accounting reconciliation (raw tables, no ledger-writer reuse). Non-zero exit on errors."""
+    from quantlab.paper.reconciliation import reconcile_paper_store, reconciliation_markdown
+
+    try:
+        ps = _paper_ro_store(ctx, paper_db)
+        data = _paper_data(ctx)
+        accs = [a.strip() for a in (account or "").split(",") if a.strip()] or None
+        res = reconcile_paper_store(ps, data, date=date, start=start, end=end, accounts=accs)
+        text = json.dumps(res, ensure_ascii=False, indent=2, default=str) if as_json else reconciliation_markdown(res)
+        if output:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(text, encoding="utf-8")
+        typer.echo(text)
+        if not res.get("valid"):
+            raise typer.Exit(code=1)
+    except typer.Exit:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("paper reconcile", exc)
+
+
+@paper_app.command("audit")
+def paper_audit_cmd(
+    ctx: typer.Context,
+    date: str | None = typer.Option(None, "--date", help="YYYY-MM-DD (default latest nav date)"),
+    account: str | None = typer.Option(None, "--account", help="Comma-separated account IDs"),
+    paper_db: Path | None = typer.Option(None, "--paper-db"),
+    as_json: bool = typer.Option(False, "--json"),
+    output: Path | None = typer.Option(None, "--output"),
+) -> None:
+    """Combined audit: independent reconciliation + execution audit + benchmark v2. Non-zero exit on blocking errors."""
+    from quantlab.paper.reconciliation import audit_paper_store, reconciliation_markdown
+
+    try:
+        ps = _paper_ro_store(ctx, paper_db)
+        data = _paper_data(ctx)
+        d = date or _latest_paper_date(ps) or dt.date.today().isoformat()
+        accs = [a.strip() for a in (account or "").split(",") if a.strip()] or None
+        res = audit_paper_store(ps, data, date=d, accounts=accs)
+        text = json.dumps(res, ensure_ascii=False, indent=2, default=str) if as_json else reconciliation_markdown(res)
+        if output:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(text, encoding="utf-8")
+        typer.echo(text)
+        if not res.get("valid"):
+            raise typer.Exit(code=1)
+    except typer.Exit:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("paper audit", exc)
+
+
+@paper_app.command("execution-audit")
+def paper_execution_audit_cmd(
+    ctx: typer.Context,
+    date: str | None = typer.Option(None, "--date"),
+    account: str | None = typer.Option(None, "--account"),
+    paper_db: Path | None = typer.Option(None, "--paper-db"),
+    replay: bool = typer.Option(False, "--replay", help="Include isolated V1/V2 replay comparison"),
+    as_json: bool = typer.Option(False, "--json"),
+    output: Path | None = typer.Option(None, "--output"),
+) -> None:
+    """Independent execution audit: V1/V2 fields, fees, cash, abnormal fills (high/low post-trade only)."""
+    from quantlab.paper.execution_model import execution_audit, replay_v1_v2
+
+    try:
+        ps = _paper_ro_store(ctx, paper_db)
+        data = _paper_data(ctx)
+        d = date or _latest_paper_date(ps) or dt.date.today().isoformat()
+        res = execution_audit(ps, data, d, account_id=account)
+        if replay:
+            res = {**res, "v1_v2_replay": replay_v1_v2(ps, data, d, account_id=account)}
+        text = json.dumps(res, ensure_ascii=False, indent=2, default=str) if as_json else _execution_markdown(res)
+        if output:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(text, encoding="utf-8")
+        typer.echo(text)
+        s = res.get("summary") or {}
+        if (s.get("n_issue_rows") or 0) > 0 or (s.get("n_duplicate_trade_ids") or 0) > 0 or (s.get("n_duplicate_idempotency_keys") or 0) > 0:
+            raise typer.Exit(code=2)
+    except typer.Exit:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("paper execution-audit", exc)
+
+
+@paper_app.command("benchmark-check")
+def paper_benchmark_check_cmd(
+    ctx: typer.Context,
+    date: str | None = typer.Option(None, "--date"),
+    account: str | None = typer.Option(None, "--account"),
+    paper_db: Path | None = typer.Option(None, "--paper-db"),
+    write_artifact: Path | None = typer.Option(None, "--write-artifact", help="Directory to write versioned computed benchmark JSON"),
+    as_json: bool = typer.Option(False, "--json"),
+    output: Path | None = typer.Option(None, "--output"),
+) -> None:
+    """Derived v2 benchmark check: matched interval (first-day open-to-close / later close-to-close), standard daily, excess. Non-zero if unavailable."""
+    from quantlab.paper.benchmark import (
+        BENCHMARK_DEFINITIONS,
+        EXCESS_FORMULAS,
+        READY,
+        benchmark_check_for_paper_store,
+    )
+
+    try:
+        ps = _paper_ro_store(ctx, paper_db)
+        data = _paper_data(ctx)
+        d = date or _latest_paper_date(ps) or dt.date.today().isoformat()
+        accs = [a.strip() for a in (account or "").split(",") if a.strip()] or None
+        res = benchmark_check_for_paper_store(ps, data, d, accounts=accs)
+        res["definitions"] = BENCHMARK_DEFINITIONS
+        res["formulas"] = EXCESS_FORMULAS
+        res["view_label"] = "RESTATED_DERIVED_BENCHMARK_VIEW"
+        res["note"] = "Derived v2 read-only check; ORIGINAL stored placeholder NAVs are preserved and flagged. First day uses open-to-close; later days close-to-close; standard close-to-close reported separately."
+        if write_artifact:
+            write_artifact.mkdir(parents=True, exist_ok=True)
+            p = write_artifact / f"benchmark_v2_{d[:10]}.json"
+            p.write_text(json.dumps(res, ensure_ascii=False, indent=2, default=str), encoding="utf-8")
+            res["artifact_path"] = str(p)
+        text = json.dumps(res, ensure_ascii=False, indent=2, default=str) if as_json else _benchmark_markdown(res)
+        if output:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(text, encoding="utf-8")
+        typer.echo(text)
+        if any((r.get("benchmark") or {}).get("status") != READY for r in res.get("accounts", [])):
+            raise typer.Exit(code=2)
+    except typer.Exit:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("paper benchmark-check", exc)
+
+
+@paper_app.command("execution-migrate")
+def paper_execution_migrate_cmd(
+    ctx: typer.Context,
+    apply: bool = typer.Option(False, "--apply/--dry-run", help="Dry-run by default; --apply requires --target-db (isolated copy)"),
+    source_db: Path | None = typer.Option(None, "--source-db"),
+    target_db: Path | None = typer.Option(None, "--target-db", help="Isolated copy path for --apply"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Dry-run / apply additive execution-v2 columns on an ISOLATED COPY (never the production DB in place)."""
+    from quantlab.paper.execution_model import migrate_execution_schema
+
+    try:
+        src = source_db or (Path(_state(ctx).store().settings.artifacts_dir) / "paper" / "paper.sqlite")
+        res = migrate_execution_schema(src, target_db=target_db, apply=apply)
+        if as_json:
+            _print_json(res)
+        else:
+            console.print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
+        if not res.get("ok"):
+            raise typer.Exit(code=1)
+    except typer.Exit:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("paper execution-migrate", exc)
+
+
+
 __all__ = ["app"]
 
 

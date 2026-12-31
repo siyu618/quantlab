@@ -263,11 +263,11 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         setLiveText((prev) => prev + String(p.delta || ''));
         setBusy(true);
       } else if (evt.event_type === 'tool_started') {
-        setLiveTools((prev) => [...prev.filter((t) => t.tool_call_id !== p.tool_call_id), { tool_call_id: p.tool_call_id, tool_name: p.tool_name, status: 'RUNNING', arguments: p.arguments }]);
+        setLiveTools((prev) => [...prev.filter((t) => t.tool_call_id !== p.tool_call_id), { tool_call_id: p.tool_call_id, tool_name: p.tool_name, status: 'RUNNING', arguments: p.arguments, started_at: evt.timestamp }]);
         setLiveProgress(`tool_started:${p.tool_name}`);
         setBusy(true);
       } else if (evt.event_type === 'tool_completed' || evt.event_type === 'tool_failed') {
-        setLiveTools((prev) => prev.map((t) => (t.tool_call_id === p.tool_call_id ? { ...t, status: evt.event_type === 'tool_completed' ? 'OK' : 'ERROR', summary: p.summary, error: p.error } : t)));
+        setLiveTools((prev) => prev.map((t) => (t.tool_call_id === p.tool_call_id ? { ...t, status: evt.event_type === 'tool_completed' ? 'OK' : 'ERROR', summary: p.summary, error: p.error, duration_ms: p.duration_ms, cache_hit: p.cache_hit } : t)));
         setLiveProgress(null);
       } else if (evt.event_type === 'agent_message_final') {
         setLiveText(String(p.content || ''));

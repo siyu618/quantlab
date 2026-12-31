@@ -276,6 +276,15 @@ def list_accounts(ctx: Any, *, account_type: str | None = None, status: str | No
             continue
         if q and q.lower() not in f"{row['account_id']} {row['strategy_id']} {row['name']}".lower():
             continue
+        b902 = _ACCOUNT_CURVES["B902"]
+        bm_ret = b902[-1]["nav"] / b902[0]["nav"] - 1 if b902 else None
+        if row.get("account_type") == "PAPER":
+            row["benchmark_status"] = "SYNTHETIC_DEMO"
+            row["benchmark_interval"] = "synthetic_demo"
+            row["benchmark_return"] = round(bm_ret, 6) if bm_ret is not None else None
+            row["excess_return_arithmetic"] = round((row.get("cumulative_return") or 0.0) - bm_ret, 6) if (bm_ret is not None and row.get("cumulative_return") is not None) else None
+            row["excess_return_geometric"] = round((1 + (row.get("cumulative_return") or 0.0)) / (1 + bm_ret) - 1, 6) if (bm_ret is not None and row.get("cumulative_return") is not None) else None
+        row["accounting_reconciliation"] = {"status": "SYNTHETIC_DEMO", "ok": True, "n_errors": 0, "n_warnings": 0, "errors": [], "warnings": [], "date": DATES[-1], "source": "DEMO synthetic", "totals": None}
         items.append(row)
     try:
         items = sort_items(items, sort, {"account_id": "account_id", "strategy_id": "strategy_id", "nav": "nav", "total_equity_cny": "total_equity_cny", "cumulative_return": "cumulative_return", "daily_return": "daily_return", "status": "status", "max_drawdown": "max_drawdown"}, "account_id")
@@ -301,6 +310,16 @@ def get_account(ctx: Any, account_id: str) -> dict[str, Any] | None:
     row["performance_end"] = pts[-1]["trading_date"]
     row["counts"] = {"positions": len([p for p in _POSITIONS if p["account_id"] == account_id]), "orders": len([o for o in _ORDERS if o["account_id"] == account_id]), "trades": len([t for t in _TRADES if t["account_id"] == account_id]), "ledger_events": len([led for led in _LEDGER if led["account_id"] == account_id]), "risk_alerts": 1 if account_id == "D002" else 0, "track_a_eval": 0}
     row["reconciliation"] = {"account_id": account_id, "ok": True, "status": "DEMO_SYNTHETIC", "checks": [{"name": "demo_consistency", "ok": True, "note": "synthetic demo row, not a real reconciliation"}]}
+    b902 = _ACCOUNT_CURVES["B902"]
+    bm_ret = (b902[-1]["nav"] / b902[0]["nav"] - 1) if b902 else None
+    if row.get("account_type") == "PAPER":
+        row["benchmark_status"] = "SYNTHETIC_DEMO"
+        row["benchmark_interval"] = "synthetic_demo"
+        row["benchmark_return"] = round(bm_ret, 6) if bm_ret is not None else None
+        row["excess_return_arithmetic"] = round((row.get("cumulative_return") or 0.0) - bm_ret, 6) if (bm_ret is not None and row.get("cumulative_return") is not None) else None
+        row["excess_return_geometric"] = round((1 + (row.get("cumulative_return") or 0.0)) / (1 + bm_ret) - 1, 6) if (bm_ret is not None and row.get("cumulative_return") is not None) else None
+    row["benchmark_view"] = {"status": "SYNTHETIC_DEMO", "absolute_return": row.get("cumulative_return"), "matched_interval_return": bm_ret}
+    row["accounting_reconciliation"] = {"status": "SYNTHETIC_DEMO", "ok": True, "n_errors": 0, "n_warnings": 0, "errors": [], "warnings": [], "date": DATES[-1], "source": "DEMO synthetic", "totals": None}
     row["latest_risk"] = _demo_risk_payload(account_id)
     row["latest_alerts"] = [a for a in _demo_alerts() if a["account_id"] == account_id]
     return _env(ctx, {"available": True, "account": row}, source="DEMO synthetic account", as_of=pts[-1]["trading_date"])
@@ -418,7 +437,21 @@ def list_trades(ctx: Any, *, account_id: str | None = None, side: str | None = N
             continue
         if q and q.lower() not in f"{t['trade_id']} {t['order_id']} {t['symbol']} {t['account_id']}".lower():
             continue
-        items.append(_map_trade(t, "DEMO"))
+        m = _map_trade(t, "DEMO")
+        if m.get("reference_price_cny") is None:
+            side = str(t.get("side") or "BUY").upper()
+            eff = float(t.get("price") or 0.0)
+            ref = round(eff / 1.0005, 4) if side == "BUY" else round(eff / 0.9995, 4)
+            qty = int(t.get("quantity") or 0)
+            m["reference_price_cny"] = ref
+            m["execution_price_cny"] = ref
+            m["execution_notional_cny"] = round(ref * qty, 2)
+            m["effective_price_cny"] = eff
+            m["effective_notional_cny"] = float(t.get("notional") or 0.0)
+            m["total_execution_cost_cny"] = round(float(t.get("total_cost") or 0.0) + float(t.get("slippage_cost") or 0.0), 2)
+            m["execution_model_version"] = "THEORETICAL_OPEN_V2 (DEMO synthetic)"
+            m["fee_basis"] = "DEMO synthetic"
+        items.append(m)
     try:
         items = sort_items(items, sort, {"trading_date": "trading_date", "trade_id": "trade_id", "account_id": "account_id", "notional_cny": "notional_cny", "total_cost_cny": "total_cost_cny", "quantity": "quantity", "symbol": "symbol"}, "-trading_date")
     except ValueError as exc:
@@ -533,7 +566,14 @@ def attribution(ctx: Any, *, account_id: str | None = None, date: str | None = N
     latest = {
         "account_id": aid, "trading_date": last["trading_date"], "status": "DEMO_SYNTHETIC", "schema": "demo.attribution.v1",
         "actual_daily_pnl_cny": last["actual_daily_pnl"], "residual_cny": last["residual"],
-        "components": {"stock_selection_cny": last["security_selection"], "market_return_cny": last["market_return_contribution"], "fees_cny": last["transaction_cost"], "slippage_cny": 0.0, "corporate_action_cny": 0.0, "delisting_cny": 0.0, "residual_cny": last["residual"]},
+        "components": {
+            "stock_selection_cny": last["security_selection"], "market_return_cny": last["market_return_contribution"], "fees_cny": last["transaction_cost"], "slippage_cny": 0.0, "corporate_action_cny": 0.0, "delisting_cny": 0.0, "residual_cny": last["residual"],
+            "overnight_pnl_cny": round((last["actual_daily_pnl"]) * 0.6, 2), "intraday_market_pnl_cny": round(last["actual_daily_pnl"] * 0.4, 2),
+            "commission_cny": last["transaction_cost"], "stamp_duty_cny": 0.0, "transfer_fee_cny": 0.0, "market_impact_cny": 0.0,
+        },
+        "benchmark_relative_view": {"benchmark_status": "SYNTHETIC_DEMO", "benchmark_interval": "synthetic_demo", "benchmark_return": 0.0012, "absolute_return": round(last["actual_daily_pnl"] / 1_000_000, 8), "arithmetic_excess_return": None, "geometric_relative_return": None, "not_added_to_daily_pnl": True, "note": "DEMO synthetic"},
+        "availability": {"status": "DEMO_SYNTHETIC", "note": "DEMO synthetic attribution"},
+        "derived_read_only": True, "origin": "DEMO_SYNTHETIC", "first_day_open_build": False,
         "non_additive": {"cash_drag_cny": -8.2, "overnight_pnl_cny": round((last["actual_daily_pnl"]) * 0.6, 2), "intraday_pnl_cny": round(last["actual_daily_pnl"] * 0.4, 2), "benchmark_return": 0.0012, "gross_exposure_prev": 0.94, "cash_weight_prev": 0.06, "unfilled_order_opportunity_pnl_cny": 0.0, "stale_or_suspended_position_pnl_cny": 0.0},
         "per_symbol": per_symbol,
         "industry_contribution": [{"industry": k, "contribution_cny": v, "basis": "DEMO synthetic"} for k, v in sorted(ind_tot.items(), key=lambda kv: -kv[1])],
@@ -1225,6 +1265,14 @@ def overview(ctx: Any, range_: str = "3M") -> dict[str, Any]:
     return _env(ctx, {
         "available": True, "range": (range_ or "3M").upper(), "dates": dates, "dates_available": {"start": DATES[0], "end": DATES[-1], "n_total": len(DATES)},
         "kpis": kpis,
+        "benchmark_view": {
+            "schema": "quantlab.paper_benchmark.v2", "view_label": "DEMO_SYNTHETIC_BENCHMARK", "status": "SYNTHETIC_DEMO",
+            "reason": "DEMO synthetic dataset — benchmark series are synthetic, not real market data",
+            "trading_date": dates[-1], "previous_trading_day": dates[-2] if len(dates) > 1 else None,
+            "aggregate": {"absolute_return": cum, "benchmark_return": csi_ret, "benchmark_interval": "synthetic_demo", "benchmark_status": "SYNTHETIC_DEMO", "arithmetic_excess_return": cum - csi_ret, "geometric_relative_return": (1 + cum) / (1 + csi_ret) - 1, "standard_csi500_return": None, "matched_csi500_return": csi_ret, "matched_equal_weight_return": ew_ret},
+            "restatement": {"label": "DEMO_SYNTHETIC_BENCHMARK", "note": "synthetic demo only — never forward evidence or real data"},
+        },
+        "accounting_reconciliation": {"status": "SYNTHETIC_DEMO", "ok": True, "date": dates[-1], "summary": {"n_results": 4, "n_pass": 4, "n_errors": 0, "n_warnings": 0}, "errors": [], "warnings": [], "source": "DEMO synthetic"},
         "series": {"available": True, "dates": dates, "strategies": strategies, "benchmarks": bseries, "aggregate": {"nav": agg_nav, "total_equity_cny": agg_eq, "daily_pnl_cny": agg_pnl, "daily_return": agg_ret, "drawdown": agg_dd, "cash_ratio": agg_cash, "capital_utilization": agg_util}, "empty_reason": None},
         "ranking": ranking, "comparison": ranking,
         "recent_tasks": tasks, "research_findings": findings, "data_issues": issues, "risk_alerts": alerts,

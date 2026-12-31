@@ -1,0 +1,304 @@
+{
+  "base": "DEMO+FORWARD_PAPER(read-only copy)",
+  "shots": 17,
+  "uniqueShots": 17,
+  "issues": [],
+  "checks": [
+    {
+      "label": "DEMO overview benchmark/accounting strip clearly labelled synthetic",
+      "ok": true
+    },
+    {
+      "label": "DEMO overview KPI values not truncated at 1440",
+      "ok": true
+    },
+    {
+      "label": "Paper accounts strip labelled synthetic",
+      "ok": true
+    },
+    {
+      "label": "Paper accounts KPI values not truncated at 1440",
+      "ok": true
+    },
+    {
+      "label": "Paper accounts list renders",
+      "ok": true
+    },
+    {
+      "label": "Trades execution audit strip visible in DEMO",
+      "ok": true
+    },
+    {
+      "label": "Trade execution detail expands with V2 fields (DEMO synthetic)",
+      "ok": true
+    },
+    {
+      "label": "Attribution shows granular v2 components and benchmark-relative view",
+      "ok": true
+    },
+    {
+      "label": "Account detail shows independent reconciliation (DEMO synthetic)",
+      "ok": true
+    },
+    {
+      "label": "Assistant streaming shows elapsed timer",
+      "ok": true
+    },
+    {
+      "label": "Assistant streaming has no raw progress codes",
+      "ok": true
+    },
+    {
+      "label": "Assistant data provenance strip visible",
+      "ok": true
+    },
+    {
+      "label": "No KPI truncation after assistant panel (1440)",
+      "ok": true
+    },
+    {
+      "label": "English overview benchmark strip translated",
+      "ok": true
+    },
+    {
+      "label": "KPI values fit at 1920px (DEMO)",
+      "ok": true
+    },
+    {
+      "label": "KPI values fit at 1280px (DEMO)",
+      "ok": true
+    },
+    {
+      "label": "KPI values fit at 390px (DEMO)",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER benchmark status READY",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER first-day matched interval open_to_close",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER accounting status PASS",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER strip clearly distinct from DEMO",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER Overview KPI not truncated 1440",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER total assets displayed in full",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER CSI500 matched return displayed",
+      "ok": true
+    },
+    {
+      "label": "P005 account benchmark READY + accounting PASS",
+      "ok": true
+    },
+    {
+      "label": "P005 total equity shows exact ledger value 1,005,581.59",
+      "ok": true
+    },
+    {
+      "label": "P005 old inconsistent value 1,005,581.18 not shown",
+      "ok": true
+    },
+    {
+      "label": "P005 first-day attribution status visible",
+      "ok": true
+    },
+    {
+      "label": "P005 attribution components match ledger (intraday 6,375.50, slippage -489.85)",
+      "ok": true
+    },
+    {
+      "label": "Attribution benchmark-relative return shown",
+      "ok": true
+    },
+    {
+      "label": "attribution panel screenshot unique",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER KPI not truncated 390px zh light",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER no overflow 390px zh light",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER strip READY distinct from DEMO 390px zh light",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER KPI not truncated 1280px zh light",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER no overflow 1280px zh light",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER strip READY distinct from DEMO 1280px zh light",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER KPI not truncated 1920px zh light",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER no overflow 1920px zh light",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER strip READY distinct from DEMO 1920px zh light",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER KPI not truncated 1440px en light",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER no overflow 1440px en light",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER strip READY distinct from DEMO 1440px en light",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER KPI not truncated 1440px zh dark",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER no overflow 1440px zh dark",
+      "ok": true
+    },
+    {
+      "label": "FORWARD_PAPER strip READY distinct from DEMO 1440px zh dark",
+      "ok": true
+    }
+  ],
+  "failedChecks": [],
+  "results": [
+    {
+      "name": "01-overview-1440.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "e1f24711de3eba344ebb58de513d1c8844960b9eeb606461e522914ab154e769"
+    },
+    {
+      "name": "02-paper-accounts-1440.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "e9656d4865e21b725429e78b507a851ff6588666acaf603b0d94f8b08ebecd58"
+    },
+    {
+      "name": "03-trades-audit-detail-1440.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "de370ce0d54e46fa45cc3a6d4bc88a6a582bdf5807c1f06fcd144db872239db1"
+    },
+    {
+      "name": "04-attribution-granular-1440.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "a8db7b09945075454848a2dae591837e3831cdf2c75be7fea601643771833e2e"
+    },
+    {
+      "name": "05-account-recon-1440.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "40eee0df71724ac7564dbf7721d5370953fc33182a115df5a89ae8d87dc494f9"
+    },
+    {
+      "name": "06-assistant-streaming-1440.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "4b64ee00861f261fd386dd3dbbfaa876935df8166d2529d5a3e88cebe352e744"
+    },
+    {
+      "name": "07-assistant-answer-1440.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "2db80f605144f24c5f98927f61d1a81cd8254d7a8cffb9fa320dc19bf1799d51"
+    },
+    {
+      "name": "08-overview-dark-1440.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "f622020dc02b7029d258630a728fcd21e532430b8edc9c17d95a1de03015f205"
+    },
+    {
+      "name": "09-overview-en-1440.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "370c32b6e2ab32497fe15fd09cefa1e847177aa8b47527abc1b5abe1e7bd8f5b"
+    },
+    {
+      "name": "10-overview-1920.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "aa400c4cf9efcf12623828c624fd0806daa2b54844c518947d23ff68c7d4b4f8"
+    },
+    {
+      "name": "11-overview-1280.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "1641e4de5eb5fc6cc5ab30ce0468801bd39f4b6c5345cb07a72fd2ca11d25410"
+    },
+    {
+      "name": "12-overview-390.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "30bc1afdfb1411a0aa2886317c5612b45d276beb954b250a5390b32753993ba7"
+    },
+    {
+      "name": "13-trades-390.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "e10a46bdf408f354c8628a48d0031c3152dc1822dd0bde7fc98f92098cd4819d"
+    },
+    {
+      "name": "14-attribution-390.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "3f047033cb7b44f4ae506c54ecc0af75b3766093097a5c458b8eda744d37c095"
+    },
+    {
+      "name": "15-overview-forward-paper-1440.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "6a722589a32884e501afc556f8b62d415a36c59f1e1726a5bf15230f2825c037"
+    },
+    {
+      "name": "16-account-p005-forward-paper-1440.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "c92a8149b195a43faab57d431125e9751bc68031f32309b0e17d09cfa814091e"
+    },
+    {
+      "name": "17-attribution-p005-forward-panel.png",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "812527fe700fcdfdac2581221a207e634c4b3f2be17373b8844ab88d29317666"
+    },
+    {
+      "name": "forward-paper-http-load",
+      "overflow": 0,
+      "errors": [],
+      "sha256": "",
+      "load_ms": 5959
+    }
+  ]
+}

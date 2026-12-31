@@ -56,3 +56,9 @@ QL_BASE_URL=http://127.0.0.1:8792 node e2e/capture_phase83.mjs docs ../docs/scre
   `pages/{JobsPage,AssistantWorkspacePage}.tsx`.
 * Tests: `tests/unit/test_phase8_3_assistant.py`, `web/src/components/assistant.test.tsx`,
   `web/src/pages/JobsPage.test.tsx`, `web/e2e/assistant.spec.ts`.
+
+## Phase 8.3.1 performance/integrity extensions
+- Tool result cache (READ/ANALYZE, mode+data_version+fingerprint+tool+args, TTL 30 s, audited), compact catalog, parallel batch `quantlab_tool_requests` (≤3 safe read tools); `timings.breakdown` in session meta; UI elapsed/progress/provenance strip.
+- Real acceptance: `uv run python scripts/phase83_1_ai_acceptance.py --data-dir ... --artifacts-dir ...` (temp runtime, production data read-only, 8 questions, sanitized records); `scripts/benchmark_phase83_1.py` cold/warm tool+HTTP; docs `PHASE8_3_1_PERFORMANCE.md`, `docs/acceptance/phase8_3_1_ai_acceptance.*`.
+- Paper CLI: `uv run quantlab paper reconcile|audit|execution-audit|benchmark-check|execution-migrate` (Markdown/JSON, non-zero exit, dry-run copy migration only); `docs/PHASE8_3_1_*.md`.
+

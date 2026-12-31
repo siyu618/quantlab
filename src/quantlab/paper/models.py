@@ -178,6 +178,13 @@ class Trade:
     executed_at: str
     broker_model: str
     idempotency_key: str | None = None
+    # Phase 8.3.1 versioned execution fields (optional for legacy positional construction)
+    reference_price: float | None = None
+    execution_price: float | None = None
+    execution_notional: float | None = None
+    effective_price: float | None = None
+    total_execution_cost: float | None = None
+    execution_model_version: str = "THEORETICAL_OPEN_V1"
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

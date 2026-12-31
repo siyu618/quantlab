@@ -4,11 +4,11 @@ import { Filter, Search, Wallet } from 'lucide-react';
 import { useApiQuery, useDebounced } from '../api/hooks';
 import { DataTable, type DataColumn } from '../components/DataTable';
 import { PageBody, PageHeader } from '../components/PageHeader';
-import { Button, EmptyState, ErrorState, InfoNote, Input, Kpi, Panel, Segmented, Select, StatusBadge, Tabs, ToneValue } from '../components/ui';
+import { Badge, Button, EmptyState, ErrorState, InfoNote, Input, Kpi, Panel, Segmented, Select, StatusBadge, Tabs, ToneValue } from '../components/ui';
 import { useI18n } from '../i18n';
 import { useUrlParams } from '../hooks/useUrlState';
 import { strategyDisplayName } from '../lib/strategies';
-import { DASH, fmtMoney, fmtNav, fmtPct, fmtPctAbs, fmtWeight, fmtX, toneClass } from '../lib/format';
+import { DASH, fmtMoney, fmtNav, fmtPct, fmtPctAbs, fmtWeight, fmtX, isNum, toneClass } from '../lib/format';
 import AttributionTab from './paper/AttributionTab';
 import LedgerTab from './paper/LedgerTab';
 import OrdersTab from './paper/OrdersTab';
@@ -62,6 +62,7 @@ function AccountsTab({ filters, update }: { filters: Record<string, string>; upd
   const qDeb = useDebounced(qInput, 250);
   const portfolio = filters.portfolio || 'all';
   const { data, isLoading, error, refetch } = useApiQuery<any>('accounts', '/accounts', { portfolio: portfolio === 'all' ? undefined : portfolio, status: filters.status || undefined, q: qDeb || undefined, limit: 100 }, { keepPrevious: true });
+  const bmQ = useApiQuery<any>('benchmark-check', '/benchmark-check');
   const items = data?.items || [];
   const tradable = items.filter((a: any) => a.account_type === 'PAPER');
   const totalEquity = tradable.reduce((s: number, a: any) => s + (a.total_equity_cny || 0), 0);
@@ -77,6 +78,8 @@ function AccountsTab({ filters, update }: { filters: Record<string, string>; upd
     { key: 'total_equity_cny', header: t('paper.totalEquity'), align: 'right', width: 100, cell: (r) => <span className="num">{fmtMoney(r.total_equity_cny)}</span>, accessor: (r) => r.total_equity_cny },
     { key: 'daily_return', header: t('paper.dailyReturn'), align: 'right', width: 76, cell: (r) => <ToneValue v={r.daily_return} />, accessor: (r) => r.daily_return },
     { key: 'cumulative_return', header: t('paper.cumulativeReturn'), align: 'right', width: 84, cell: (r) => <ToneValue v={r.cumulative_return} />, accessor: (r) => r.cumulative_return },
+    { key: 'benchmark_return', header: t('paper.benchmarkReturn'), align: 'right', width: 86, cell: (r) => <span className="num" title={r.benchmark_interval || ''}>{fmtPct(r.benchmark_return)}</span>, accessor: (r) => r.benchmark_return },
+    { key: 'excess_return_arithmetic', header: t('paper.arithmeticExcess'), align: 'right', width: 88, cell: (r) => <span title={r.benchmark_status || ''}><ToneValue v={r.excess_return_arithmetic} /></span>, accessor: (r) => r.excess_return_arithmetic },
     { key: 'max_drawdown', header: t('common.maxDrawdown'), align: 'right', width: 70, cell: (r) => <span className="num text-muted">{fmtPctAbs(r.max_drawdown, 2)}</span>, accessor: (r) => r.max_drawdown },
     { key: 'holdings_count', header: t('paper.holdingsCount'), align: 'right', width: 52, cell: (r) => <span className="num">{r.holdings_count}</span>, accessor: (r) => r.holdings_count },
     { key: 'cash_ratio', header: t('paper.cashRatio'), align: 'right', width: 68, cell: (r) => <span className="num">{fmtWeight(r.cash_ratio)}</span>, accessor: (r) => r.cash_ratio },
@@ -94,6 +97,17 @@ function AccountsTab({ filters, update }: { filters: Record<string, string>; upd
         <Kpi label={t('paper.realizedPnl')} value={<span className="text-left">{fmtMoney(tradable.reduce((s: number, a: any) => s + (a.realized_pnl_cny || 0), 0))}</span>} sub={t('overview.aggShort', { n: data?.summary?.n_tradable ?? DASH, b: data?.summary?.n_benchmark ?? DASH })} />
         <Kpi label={t('paper.marketValue')} value={<span className="text-left">{fmtMoney(tradable.reduce((s: number, a: any) => s + (a.market_value_cny || 0), 0))}</span>} sub={t('overview.aggregate')} />
       </section>
+      {bmQ.data && (
+        <section className="panel px-3.5 py-2 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px]" data-testid="paper-benchmark-strip">
+          <span className="font-medium">{t('overview.benchmarkStripTitle')} <Badge variant={bmQ.data.status === 'READY' ? 'ok' : bmQ.data.status === 'SYNTHETIC_DEMO' ? 'warn' : 'neutral'}>{bmQ.data.status}</Badge></span>
+          <span className="text-muted">{t('overview.benchmarkInterval')}: <span className="mono text-ink">{bmQ.data.aggregate?.benchmark_interval || DASH}</span></span>
+          <span className="text-muted">{t('overview.absoluteReturn')}: <span className="mono text-ink">{fmtPct(bmQ.data.aggregate?.absolute_return)}</span></span>
+          <span className="text-muted">{t('overview.benchmarkReturn')}: <span className="mono text-ink">{fmtPct(bmQ.data.aggregate?.benchmark_return)}</span></span>
+          <span className="text-muted">{t('overview.arithmeticExcess')}: <span className="mono text-ink">{fmtPct(bmQ.data.aggregate?.arithmetic_excess_return)}</span></span>
+          <span className="text-muted">{t('overview.geometricRelative')}: <span className="mono text-ink">{fmtPct(bmQ.data.aggregate?.geometric_relative_return)}</span></span>
+          <span className="text-muted">{t('paper.accountingStatus')}: <Badge variant={items.every((a: any) => a.accounting_reconciliation?.ok !== false) ? 'ok' : 'danger'}>{items.filter((a: any) => a.account_type === 'PAPER').map((a: any) => a.accounting_reconciliation?.status).filter(Boolean).slice(0,1)[0] || DASH}</Badge></span>
+        </section>
+      )}
       {!hasHistory && <InfoNote tone="muted">{t('paper.pendingStartHint')}</InfoNote>}
       <Panel noPadding>
         <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5 border-b border-border">

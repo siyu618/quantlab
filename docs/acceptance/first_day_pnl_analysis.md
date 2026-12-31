@@ -1,6 +1,7 @@
 # First-Day PnL Acceptance — 2026-12-30 (Real Web AI Assistant + Claude Code Runtime + QuantLab Tools)
 
 - Acceptance date: 2026-12-31 (Asia/Shanghai), pre-open session; production state read-only.
+- **Phase 8.3.1 correction note (2026-12-31):** P005's total equity in the original table was transcribed as 1,005,581.18; the actual ledger and independent reconciliation give **1,005,581.59** (initial 1,000,000 − buy effective notional 980,878.45 − commission 294.28 − transfer 9.78 + market value 986,764.10). First-day attribution is no longer `NO_PRIOR_DAY`: it is now computed as `FIRST_DAY_OPEN_BUILD` with mutually exclusive components (see `docs/PHASE8_3_1_FIRST_DAY_ANALYSIS.md`). Benchmark B001/B002 placeholders are preserved in the ORIGINAL DB and shown via a derived v2 view; original acceptance numbers below remain historical ORIGINAL evidence, not rewritten.
 - Data mode: `FORWARD_PAPER`; data version: `dv_5d0a2d11d41b`; as_of: `2026-12-30`.
 - Runtime: real `claude_code` CLI `2.1.358` in restricted, tool-free structured tool-request mode (`--restricted --tools ""`, no permission bypass). Observed model from CLI usage metadata: `deepseek-reasoner` (configured local default).
 - Agent session: `ses_9736edb557704d5c`; 3 real user turns (multi-turn with runtime session resume across a server restart).
@@ -24,7 +25,7 @@ Follow-ups asked in the same real session:
 | P002 | min_float_market_cap_top30 | -16,159.46 | 983,840.54 | 0.983841 |
 | P003 | low_volatility_top30 | 5,611.18 | 1,005,611.18 | 1.005611 |
 | P004 | ivol_proxy_top30 | -4,215.90 | 995,784.10 | 0.995784 |
-| P005 | max_lottery_low_top30 | 5,581.59 | 1,005,581.18 | 1.005582 |
+| P005 | max_lottery_low_top30 | 5,581.59 | 1,005,581.59 | 1.005582 |
 | P006 | reversal20_negative_control | -4,420.29 | 995,579.71 | 0.995580 |
 | P007 | random_top30_seed20260101 | -14,073.10 | 985,926.90 | 0.985927 |
 | **Total (7 PAPER)** | — | **-38,234.21** | **6,961,765.79** | — |

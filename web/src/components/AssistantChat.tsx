@@ -108,6 +108,7 @@ interface ToolCall {
   arguments?: any;
   result?: any;
   duration_ms?: number;
+  cache_hit?: boolean;
 }
 
 function PlanCard({ plan, planId, status, decided, highlighted, onApprove, t }: { plan: any; planId?: string | null; status: string; decided?: string | null; highlighted?: boolean; onApprove: (decision: 'EXECUTE' | 'MODIFY' | 'CANCEL', ack: boolean) => Promise<void>; t: (k: string) => string }) {
@@ -187,6 +188,7 @@ function ToolCallCard({ call, t }: { call: ToolCall; t: (k: string) => string })
         {call.status === 'RUNNING' ? <Loader2 size={12} className="animate-spin text-brand" /> : ok ? <Check size={12} className="text-ok" /> : <XCircle size={12} className="text-danger" />}
         <span className="mono font-medium">{call.tool_name}</span>
         <span className="text-muted truncate flex-1">{call.summary || call.error || ''}</span>
+        {call.cache_hit && <Badge variant="neutral">{t('assistant.cacheHit')}</Badge>}
         {call.duration_ms != null && <span className="mono text-muted">{call.duration_ms}ms</span>}
         <Badge variant={call.status === 'RUNNING' ? 'blue' : ok ? 'ok' : 'danger'}>{call.status === 'RUNNING' ? t('assistant.toolRunning') : ok ? 'OK' : t('assistant.toolFailed')}</Badge>
       </button>
@@ -225,6 +227,8 @@ export function ChatCore({ variant, onClose, onCollapse, onToggleFullscreen, ful
   const [renaming, setRenaming] = useState<string | null>(null);
   const [renameText, setRenameText] = useState('');
   const [ctxDismissed, setCtxDismissed] = useState<string>('');
+  const [elapsedMs, setElapsedMs] = useState<number>(0);
+  const turnStartRef = useRef<number | null>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
@@ -263,6 +267,24 @@ export function ChatCore({ variant, onClose, onCollapse, onToggleFullscreen, ful
   useEffect(() => {
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [a.currentMessages.length, a.liveText, a.liveTools.length, a.currentSession?.updated_at]);
+
+  useEffect(() => {
+    if (!(a.busy || a.sending)) {
+      turnStartRef.current = null;
+      setElapsedMs(0);
+      return;
+    }
+    if (turnStartRef.current == null) turnStartRef.current = Date.now();
+    const tick = () => setElapsedMs(Date.now() - (turnStartRef.current || Date.now()));
+    tick();
+    const timer = window.setInterval(tick, 500);
+    return () => window.clearInterval(timer);
+  }, [a.busy, a.sending]);
+
+  const fmtElapsed = (ms: number) => {
+    const s = Math.max(0, ms) / 1000;
+    return s < 60 ? `${s.toFixed(1)}s` : `${Math.floor(s / 60)}m${String(Math.floor(s % 60)).padStart(2, '0')}s`;
+  };
 
   const pageChanged = Boolean(a.context && pageSpec && !contextsEquivalent(pageSpec, a.context) && ctxDismissed !== specKey(pageSpec));
 
@@ -420,6 +442,17 @@ export function ChatCore({ variant, onClose, onCollapse, onToggleFullscreen, ful
         )}
       </div>
 
+      {/* compact provenance / data quality strip */}
+      <div className="px-3 py-1 border-b border-border bg-surface text-[10px] text-muted flex flex-wrap items-center gap-x-2.5 gap-y-0.5 shrink-0" data-testid="assistant-data-provenance">
+        <span>{t('assistant.dataSource')}: <span className="text-ink">{a.context?.context_type ? contextDisplayName(a.context, lang) : (a.currentSession?.mode || mode)}</span></span>
+        <span>{t('assistant.dataCutoff')}: <span className="mono text-ink">{a.context?.as_of || a.currentSession?.data_version || a.auth?.data_version || '—'}</span></span>
+        {a.context?.data_version && <span>data_version: <span className="mono text-ink">{a.context.data_version}</span></span>}
+        {a.currentSession?.mode === 'DEMO' && <Badge variant="warn" className="!py-0 !text-[9.5px]">{t('assistant.syntheticDemo')}</Badge>}
+        {((a.context?.warnings && a.context.warnings.length > 0) || a.modeMismatch) && (
+          <span className="text-warn" title={String((a.context?.warnings || []).join('; '))}>{t('assistant.qualityWarnings')}: {(a.context?.warnings || []).slice(0, 2).join('; ') || t('assistant.modeMismatch').replace('{mode}', mode)}</span>
+        )}
+      </div>
+
       {/* messages */}
       <div className="flex-1 min-h-0 overflow-y-auto px-3 py-3 space-y-3" ref={listRef} data-testid="assistant-messages">
         {a.currentMessages.length === 0 && !a.liveText && !a.busy && (
@@ -491,6 +524,10 @@ export function ChatCore({ variant, onClose, onCollapse, onToggleFullscreen, ful
                 const running = (a.liveTools || []).find((c: any) => c.status === 'RUNNING');
                 return running ? t('assistant.callingTool').replace('{name}', running.tool_name) : t('assistant.thinking');
               })()}</span>
+              <span className="mono" data-testid="assistant-elapsed">{t('assistant.elapsed')} {fmtElapsed(elapsedMs)}</span>
+              {(a.liveTools || []).length > 0 && (
+                <span className="text-muted">{t('assistant.completedSteps')} {(a.liveTools || []).filter((c: any) => c.status !== 'RUNNING').length}/{(a.liveTools || []).length}</span>
+              )}
             </div>
             {a.liveTools.length > 0 && (
               <div className="space-y-1">

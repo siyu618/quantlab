@@ -20,3 +20,9 @@ Additive attribution (must reconcile to actual daily PnL; residual disclosed): m
 ### Phase 7.1 additions
 - Read-only domain queries: `quantlab.operations.webapi.ReadOnlyQueryAPI` (accounts/positions/performance/orders/trades/risk/audit schemas); never writes.
 - Backup/recovery drill: `uv run quantlab backup create|verify|restore --dry-run|status`; compare accounts/cash/positions/orders/trades/NAV/ledger/daily runs on isolated restore.
+
+## Phase 8.3.1 accounting & execution additions
+- `uv run quantlab paper reconcile --date 2026-12-30` / `paper audit --date ...` / `paper execution-audit --date ... [--replay]` / `paper benchmark-check --date ...` / `paper execution-migrate --dry-run`.
+- Independent checks in `paper/reconciliation.py` (raw tables + bars, no ledger-writer reuse); execution V2 fields/cash identity in `paper/execution_model.py`; benchmark v2 matched interval (first-day open→close, later close→close; standard close-to-close separate) in `paper/benchmark.py`; attribution v2 `FIRST_DAY_OPEN_BUILD`/granular mutually exclusive components + non-additive benchmark-relative view in `paper/attribution.py`.
+- ORIGINAL production DBs are not rewritten; derived views are read-only (`RESTATED_DERIVED_BENCHMARK_VIEW`, `DERIVED_V2_READ_ONLY`); execution migrate apply requires isolated copy. Never deduct slippage twice: embedded once in effective price; explicit fees separate.
+
