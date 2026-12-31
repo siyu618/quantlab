@@ -936,10 +936,11 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   `uv run quantlab ops scheduler status|install|uninstall|enable|disable|logs [--dry-run|--apply]`;
   `uv run quantlab ops forward-summary|benchmark|manifest [--json]`;
   `uv run python scripts/verify_phase8_3_2_deploy.py --port 8787 --json`.
-* **Runtime identity:** process-start snapshot vs source HEAD vs frontend build;
-  states `CONSISTENT/SOURCE_AHEAD/RESTART_REQUIRED/FRONTEND_OUTDATED/MIXED_VERSION_RISK/UNKNOWN`;
+* **Runtime identity:** eager process-start snapshot (real OS start time) vs
+  source HEAD vs frontend build; states `CONSISTENT/SOURCE_AHEAD/RESTART_REQUIRED/
+  FRONTEND_OUTDATED/MIXED_VERSION_RISK/UNKNOWN` (dirty-at-start → RESTART_REQUIRED);
   health no longer lazily reports current git HEAD; historical unknown versions
-  are `UNKNOWN` (never fabricated).
+  are `UNKNOWN` with evidence (never fabricated).
 * **Benchmark authority:** single canonical resolver across Web/Overview/AI/CLI/
   digest/export; real 2026-12-31 B002 derived NAV 1.025369 (daily +2.106431%,
   cumulative +2.536861%), B001 1.005853 (+0.5853%), Overview relative −2.6597% /
@@ -959,8 +960,9 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   `timeout_minutes` enforced; daily flow creates idempotent
   `backup_daily_<YYYYMMDD>` only after COMPLETED/COMPLETED_WITH_WARNINGS and
   updates the run manifest append-only on resume.
-* **Acceptance:** real AI 10 questions via live isolated server + real Claude Code
-  (40 tool calls, 10/10 with tools, median 28.82 s); 30 screenshots / 31 checks
-  at 390/1280/1440/1920; production 8787 NOT restarted (final deploy pending
-  coordinator after review/merge); production DB hashes/mtimes unchanged.
+* **Acceptance:** real AI 10 questions re-run on clean final deployment + real
+  Claude Code; 31 screenshots (incl. all Operations tabs checked at 390) / 32+
+  checks; clickable abnormal status reasons; production 8787 NOT restarted
+  (final deploy pending coordinator after review/merge); production DB hashes/
+  mtimes unchanged.
 
