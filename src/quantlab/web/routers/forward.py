@@ -26,6 +26,13 @@ def forward_summary(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
     return svc.summary(ctx)
 
 
+@router.get("/forward/tracks", response_model=Envelope)
+def forward_tracks(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
+    from quantlab.web.services import ops as ops_svc
+
+    return ops_svc.forward_tracks(ctx)
+
+
 @router.get("/forward/strategies", response_model=Envelope)
 def forward_strategies(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
     res = svc.summary(ctx)

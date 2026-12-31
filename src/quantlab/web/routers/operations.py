@@ -18,6 +18,7 @@ from quantlab.web.schemas.models import (
     SearchResponse,
 )
 from quantlab.web.services import operations as svc
+from quantlab.web.services import ops as ops_svc
 from quantlab.web.services import search as search_svc
 from quantlab.web.services.context import WorkspaceContext
 
@@ -99,6 +100,37 @@ def backups(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
 @router.get("/operations/parity", response_model=ParityResponse, include_in_schema=False)
 def parity(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
     return svc.parity(ctx)
+
+
+
+@router.get("/ops/overview", response_model=Envelope)
+def ops_overview(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
+    return ops_svc.ops_snapshot(ctx)
+
+
+@router.get("/ops/runtime", response_model=Envelope)
+def ops_runtime(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
+    return ops_svc.runtime_identity(ctx)
+
+
+@router.get("/ops/daily", response_model=Envelope)
+def ops_daily(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
+    return ops_svc.daily_operations(ctx)
+
+
+@router.get("/ops/integrity", response_model=Envelope)
+def ops_integrity(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
+    return ops_svc.data_integrity(ctx)
+
+
+@router.get("/ops/forward-tracks", response_model=Envelope)
+def ops_forward_tracks(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
+    return ops_svc.forward_tracks(ctx)
+
+
+@router.get("/ops/manifests", response_model=Envelope)
+def ops_manifests(ctx: WorkspaceContext = Depends(get_ctx)) -> dict[str, Any]:
+    return ops_svc.manifests(ctx)
 
 
 @router.get("/search", response_model=SearchResponse)

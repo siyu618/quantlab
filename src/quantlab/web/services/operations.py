@@ -106,9 +106,26 @@ def overview(ctx: Any) -> dict[str, Any]:
     health_sections = {}
     for k, v in (health.get("sections") or {}).items():
         health_sections[k] = v.get("state") if isinstance(v, dict) else v
+    ops_extra: dict[str, Any] = {}
+    try:
+        from quantlab.web.services import ops as ops_svc
+
+        snap = ops_svc.ops_snapshot(ctx)
+        ops_extra = {
+            "runtime": snap.get("runtime"),
+            "consistency_state": snap.get("consistency_state"),
+            "runtime_warnings": snap.get("runtime_warnings"),
+            "daily_operations": snap.get("daily_operations"),
+            "data_integrity": snap.get("data_integrity"),
+            "forward_tracks": (snap.get("forward_tracks") or {}).get("tracks"),
+            "manifests": snap.get("manifests"),
+        }
+    except Exception:  # noqa: BLE001
+        ops_extra = {}
     return envelope(ctx, {
         "available": True,
         "health": {"overall_state": health.get("overall_state"), "sections": health_sections, "run_state": health.get("run_state"), "code_version": health.get("code_version")},
+        **ops_extra,
         "daily_runs": {"recent": runs.get("items", []), "total": runs.get("total"), "latest": runs.get("latest")},
         "scheduler": {"installed": sched.get("installed"), "installed_state": sched.get("installed_state"), "heartbeat": sched.get("heartbeat"), "last_run": sched.get("last_run"), "next_plan": sched.get("next_plan"), "consecutive_failures": sched.get("consecutive_failures")},
         "backups": {"n_backups": backups.get("n_backups"), "latest": (backups.get("items") or [None])[0] if backups.get("items") else None},
@@ -575,6 +592,7 @@ def health_snapshot(ctx: Any, section: str = "all") -> dict[str, Any]:
             "run_state": run_state,
             "metrics": metrics,
             "code_version": sanitize_deep(h.get("code_version") or {}),
+            "runtime_identity": sanitize_deep(h.get("runtime_identity_public") or {}),
             "recent_errors": h.get("recent_errors"),
             "metrics_exporter_interface": h.get("metrics_exporter_interface"),
         }
@@ -605,9 +623,22 @@ def health(ctx: Any, section: str = "all") -> dict[str, Any]:
         forward_s = forward.summary(ctx).get("metrics") if ctx.mode != "HISTORICAL_REPLAY" else {k: v for k, v in forward.summary(ctx).get("metrics", {}).items() if k in ("true_predictions", "valid_evaluations", "pending", "waiting_for_data", "failed", "insufficient_data")}
     except Exception:  # noqa: BLE001
         forward_s = None
+    runtime_info = None
+    tracks_info = None
+    try:
+        from quantlab.web.services import ops as ops_svc
+
+        runtime_info = ops_svc.runtime_identity(ctx)
+        tracks_info = ops_svc.forward_tracks(ctx)
+    except Exception:  # noqa: BLE001
+        runtime_info = None
+        tracks_info = None
     return envelope(ctx, {
         "available": bool(base.get("available", True)),
         "overall_state": base.get("overall_state"),
+        "runtime_identity": runtime_info.get("runtime") if isinstance(runtime_info, dict) else None,
+        "runtime_consistency_state": runtime_info.get("consistency_state") if isinstance(runtime_info, dict) else "UNKNOWN",
+        "forward_tracks": tracks_info.get("tracks") if isinstance(tracks_info, dict) else None,
         "as_of_cst": base.get("as_of_cst"),
         "generated_at": base.get("generated_at"),
         "sections": base.get("sections", {}),

@@ -568,9 +568,54 @@ class JobManager:
         )
         self.add_log(job_id, "INFO", f"job succeeded in {resource['wall_seconds']}s; artifacts={len(artifacts)}")
         ev_mod.emit_event(self.store, "job_completed", job_id=job_id, session_id=job.get("session_id"), payload={"status": "SUCCEEDED", "summary": summary, "artifacts": artifacts, "resource_usage": resource})
+        self._record_job_manifest(job_id, "SUCCEEDED", result=result, artifacts=artifacts)
         done = self.get_job(job_id)
         if done:
             notify_job_state(self.store, done)
+
+    def _record_job_manifest(self, job_id: str, status: str, *, result: dict[str, Any] | None = None, error: str | None = None, artifacts: list[Any] | None = None) -> None:
+        """Write an immutable Run Manifest for a finished AI Assistant/Research job (best-effort)."""
+        try:
+            import contextlib
+            import json as _json
+            from types import SimpleNamespace
+
+            from quantlab.operations.run_manifest import record_run_manifest
+
+            job = self.get_job(job_id) or {}
+            payload: dict[str, Any] = {}
+            with contextlib.suppress(Exception):
+                payload = _json.loads(job.get("payload_json") or "{}")
+            summary = (result or {}).get("summary") if isinstance(result, dict) else None
+            data_version = None
+            if isinstance(summary, dict):
+                data_version = summary.get("data_version") or summary.get("dv")
+            if data_version is None:
+                data_version = payload.get("data_version")
+            out_artifacts = []
+            for a in artifacts or []:
+                if isinstance(a, dict):
+                    out_artifacts.append(a.get("name") or a.get("path") or a.get("kind"))
+                else:
+                    out_artifacts.append(str(a))
+            record_run_manifest(
+                SimpleNamespace(settings=self.settings),
+                run_id=str(job_id),
+                run_type="AI_ASSISTANT_JOB",
+                trigger=str(job.get("job_type") or payload.get("job_type") or "AI_ASSISTANT"),
+                status=status,
+                start_time=job.get("started_at") or job.get("created_at"),
+                end_time=job.get("completed_at") or now_iso(),
+                data_version=data_version,
+                config_hash=payload.get("config_hash"),
+                strategy_version=payload.get("strategy_version"),
+                input_snapshot={k: payload.get(k) for k in ("job_type", "topic", "mode", "factors", "start", "end", "top_n", "rebalance", "spec_id") if k in payload},
+                output_artifacts=out_artifacts,
+                warnings=([str(error)[:200]] if error and status != "FAILED" else []),
+                error_reason=(str(error)[:500] if status == "FAILED" else None),
+            )
+        except Exception:  # noqa: BLE001
+            pass
 
     def _finish_failed(self, job_id: str, code: str, message: str, *, result: dict[str, Any] | None = None) -> None:
         ts = now_iso()
@@ -578,6 +623,7 @@ class JobManager:
         self.store.execute("UPDATE jobs SET status='FAILED', completed_at=?, updated_at=?, error_code=?, error_message=?, current_step='failed' WHERE job_id=?", (ts, ts, code[:60], clean_msg, job_id))
         self.add_log(job_id, "ERROR", f"job failed: {code}: {clean_msg}")
         ev_mod.emit_event(self.store, "job_failed", job_id=job_id, session_id=(self.get_job(job_id) or {}).get("session_id"), payload={"status": "FAILED", "error_code": code, "error": clean_msg})
+        self._record_job_manifest(job_id, "FAILED", result=result, error=f"{code}: {clean_msg}")
         job = self.get_job(job_id)
         if job:
             notify_job_state(self.store, job)

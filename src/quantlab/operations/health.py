@@ -15,8 +15,6 @@ import os
 import resource
 import shutil
 import sqlite3
-import subprocess
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -61,26 +59,25 @@ def get_metrics_exporter(name: str = "null") -> MetricsExporter:
     return NullMetricsExporter()
 
 
-@lru_cache(maxsize=4)
-def _code_version_cached(repo: str) -> dict[str, Any]:
-    try:
-        import quantlab
-
-        version = quantlab.__version__
-    except Exception:  # noqa: BLE001
-        version = "unknown"
-    commit = None
-    try:
-        r = subprocess.run(["git", "-C", repo, "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5)
-        commit = r.stdout.strip() if r.returncode == 0 else None
-    except Exception:  # noqa: BLE001
-        commit = None
-    return {"package_version": version, "git_commit": commit, "code_version": f"{version}+{commit[:12]}" if commit else str(version)}
-
-
 def code_version() -> dict[str, Any]:
-    repo = str(Path(__file__).resolve().parents[3])
-    return dict(_code_version_cached(repo))
+    """Loaded code version (captured at process start; NEVER lazily re-read from git HEAD)."""
+    from quantlab.operations.runtime_identity import process_identity
+
+    p = process_identity()
+    commit = p.get("process_start_commit")
+    version = p.get("package_version") or "unknown"
+    return {
+        "package_version": version,
+        "git_commit": commit,
+        "git_branch": p.get("process_start_branch"),
+        "git_dirty": p.get("process_start_dirty"),
+        "build_id": p.get("build_id"),
+        "build_commit": p.get("build_commit"),
+        "process_start_time": p.get("process_start_time"),
+        "process_start_commit": commit,
+        "code_version": f"{version}+{commit[:12]}" if commit else str(version),
+        "version_source": "PROCESS_START_SNAPSHOT",
+    }
 
 
 def _git_commit_short() -> str | None:
@@ -456,6 +453,17 @@ def collect_health(store: Any, section: str = "all", *, paper_store: Any = None,
     states = [s.get("state", "UNKNOWN") for s in sections.values()]
     # data UNKNOWN shouldn't mask healthy others; combine by priority
     overall = _combine_state([s for s in states if s != "UNKNOWN"] or states)
+    from quantlab.operations.runtime_identity import (
+        compute_runtime_identity,
+        sanitize_runtime_identity,
+    )
+
+    try:
+        runtime_identity = compute_runtime_identity(store)
+        runtime_public = sanitize_runtime_identity(runtime_identity)
+    except Exception as exc:  # noqa: BLE001
+        runtime_identity = {"consistency_state": "UNKNOWN", "warnings": [f"runtime identity unavailable: {type(exc).__name__}"], "code_version": code_version()["code_version"]}
+        runtime_public = None
     result = {
         "schema": "quantlab.health.v1",
         "section": section,
@@ -467,6 +475,8 @@ def collect_health(store: Any, section: str = "all", *, paper_store: Any = None,
         "metrics": metrics,
         "metrics_exporter_interface": "quantlab.operations.health.MetricsExporter (reserved; no Prometheus/Grafana/ES)",
         "code_version": code_version(),
+        "runtime_identity": runtime_identity,
+        "runtime_identity_public": runtime_public,
         "recent_errors": len(read_logs(store, errors_only=True, limit=50)),
     }
     return result

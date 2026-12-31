@@ -187,9 +187,10 @@ def _days_to_run(
     return out
 
 
-def _post_run(pipe: DailyPipeline, res: dict[str, Any], *, trace_id: str | None) -> dict[str, Any]:
+def _post_run(pipe: DailyPipeline, res: dict[str, Any], *, trace_id: str | None, auto_backup: bool = True) -> dict[str, Any]:
     post: dict[str, Any] = {}
     run_id = res.get("run_id")
+    audit = None
     if trace_id:
         set_current_trace(trace_id)
     try:
@@ -204,6 +205,66 @@ def _post_run(pipe: DailyPipeline, res: dict[str, Any], *, trace_id: str | None)
     except Exception as exc:  # noqa: BLE001
         post["error"] = f"{type(exc).__name__}: {exc}"
         logger.error("post_run_failed", trace_id=trace_id, stage="report", run_id=run_id, error=post["error"])
+    # --- daily backup (idempotent per trading day; historical backups are never overwritten/deleted)
+    if auto_backup and pipe.mode == MODE_FORWARD and res.get("status") not in ("FAILED", "NO_TRADING_DAY", "WAITING_FOR_MARKET_CLOSE") and res.get("run_date"):
+        try:
+            from quantlab.operations.backup import create_backup
+
+            day_s = str(res.get("run_date"))[:10]
+            bid = f"backup_daily_{day_s.replace('-', '')}"
+            existing = Path(pipe.store.settings.artifacts_dir) / "backups" / bid
+            if existing.exists():
+                post["backup"] = {"status": "ALREADY_EXISTS", "backup_id": bid, "idempotent_skip": True}
+            else:
+                b = create_backup(pipe.store, label=f"daily_after_{day_s}", backup_id=bid)
+                post["backup"] = {k: b.get(k) for k in ("status", "backup_id", "n_files", "data_version", "created_at")} | {"verification_ok": bool((b.get("verification") or {}).get("ok"))}
+        except Exception as exc:  # noqa: BLE001
+            post["backup"] = {"status": "FAILED", "error": f"{type(exc).__name__}: {exc}"}
+            logger.error("post_run_backup_failed", trace_id=trace_id, stage="backup", run_id=run_id, error=post["backup"]["error"])
+    # --- unified run manifest (version provenance; never retroactively fabricated)
+    if run_id:
+        try:
+            from quantlab.operations.run_manifest import record_run_manifest
+
+            row = pipe.paper_store.fetchone("SELECT * FROM daily_runs WHERE run_id=?", (run_id,)) or {}
+            meta: dict[str, Any] = {}
+            try:
+                meta = json.loads(row.get("meta_json") or "{}")
+            except Exception:  # noqa: BLE001
+                meta = {}
+            hb = None
+            try:
+                from quantlab.paper.scheduler import read_heartbeat
+
+                hb = read_heartbeat(pipe.store)
+            except Exception:  # noqa: BLE001
+                hb = None
+            warnings: list[str] = []
+            if res.get("status") == "COMPLETED_WITH_WARNINGS":
+                warnings.append("run completed with warnings")
+            for issue in ((audit or {}).get("issues") or [])[:10]:
+                warnings.append(str(issue)[:200])
+            if (post.get("backup") or {}).get("status") == "FAILED":
+                warnings.append(f"backup failed: {(post.get('backup') or {}).get('error')}")
+            manifest = record_run_manifest(
+                pipe.store,
+                run_id=str(run_id),
+                run_type="DAILY_RUN",
+                trigger=str((hb or {}).get("detail", {}).get("trigger") or "daily_pipeline"),
+                status=str(res.get("status")),
+                start_time=row.get("started_at"),
+                end_time=row.get("finished_at"),
+                data_version=row.get("data_version") or res.get("data_version"),
+                strategy_version=meta.get("protocol"),
+                config_hash=row.get("config_hash"),
+                input_snapshot={"mode": pipe.mode, "run_date": res.get("run_date"), "data_version": row.get("data_version") or res.get("data_version"), "n_steps_completed": meta.get("n_steps_completed")},
+                output_artifacts=[p for p in ("dashboard.html", "automation_summary.json", "audit") if p],
+                warnings=warnings,
+                error_reason=row.get("error"),
+            )
+            post["manifest"] = {k: manifest.get(k) for k in ("run_id", "run_type", "status", "code_version", "data_version", "config_hash", "inferred", "created_at")}
+        except Exception as exc:  # noqa: BLE001
+            post["manifest"] = {"status": "FAILED", "error": f"{type(exc).__name__}: {exc}"}
     root = pipe.paper_store.path.parent / "runs"
     root.mkdir(parents=True, exist_ok=True)
     stamp = str(res.get("run_date") or "unknown")
@@ -252,6 +313,7 @@ def run_daily_automation(
     update_sleep_fn: Any = None,
     post_run: bool = True,
     max_catch_up_days: int = 10,
+    auto_backup: bool = False,
 ) -> dict[str, Any]:
     """Run the full daily automation loop (resume unfinished, catch up, post-run artifacts)."""
     pipe = build_pipeline(
@@ -287,7 +349,7 @@ def run_daily_automation(
             "max_catch_up_days": max_catch_up_days,
         }
         if post_run and pipe.mode == MODE_FORWARD:
-            out["post_run"] = _post_run(pipe, final, trace_id=trace)
+            out["post_run"] = _post_run(pipe, final, trace_id=trace, auto_backup=auto_backup)
         return out
     out = {
         "schema": "quantlab.paper_daily_catch_up.v1",
@@ -301,7 +363,7 @@ def run_daily_automation(
         "trace_id": trace,
     }
     if post_run and pipe.mode == MODE_FORWARD:
-        out["post_run"] = _post_run(pipe, final, trace_id=trace)
+        out["post_run"] = _post_run(pipe, final, trace_id=trace, auto_backup=auto_backup)
     return out
 
 

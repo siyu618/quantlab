@@ -1635,6 +1635,33 @@ def forward_report(store: Any, *, out_dir: Path | str | None = None) -> dict[str
     return {"json": str(out / "forward_report.json"), "markdown": str(out / "forward_report.md"), "html": str(out / "forward_report.html"), "n_observations": len(rows), "status": st}
 
 
+def _legacy_account_schedules(store: Any) -> dict[str, dict[str, Any]]:
+    """Read per-strategy rebalance cadence from paper accounts (read-only; never writes)."""
+    out: dict[str, dict[str, Any]] = {}
+    db = Path(store.settings.artifacts_dir) / "paper" / "paper.sqlite"
+    if not db.exists():
+        return out
+    try:
+        from quantlab.paper.db import read_only_uri
+
+        con = sqlite3.connect(read_only_uri(db), uri=True, timeout=5.0)
+        con.row_factory = sqlite3.Row
+        try:
+            rows = con.execute("SELECT strategy_id, rebalance_frequency, rebalance_every_n FROM accounts ORDER BY account_id").fetchall()
+        finally:
+            con.close()
+    except Exception:  # noqa: BLE001
+        return out
+    for r in rows:
+        sid = str(r["strategy_id"])
+        if sid in out:
+            continue
+        freq = str(r["rebalance_frequency"] or "weekly")
+        every = int(r["rebalance_every_n"] or (1 if freq == "daily" else 5))
+        out[sid] = {"frequency": freq, "every_n": every, "custom_dates": [], "source": "paper_accounts"}
+    return out
+
+
 def audit_forward(store: Any) -> dict[str, Any]:
     """Verify immutability hashes, timestamp rules, duplicates and missed scheduled targets."""
     init_forward(store)
@@ -1818,20 +1845,46 @@ def audit_forward(store: Any) -> dict[str, Any]:
     dup.close()
     for r in dup_rows:
         issues.append({"severity": "FAIL", "issue": f"duplicate observation key {tuple(r[:3])}"})
-    # missed scheduled targets: for each registered strategy, check historical target dates since first observation
-    # where no prediction was generated before target open (only report truthfully for dates with data available).
+    # Missed scheduled targets: judged per track by the *actual expected schedule*.
+    # The legacy continuous-paper-account forward ledger follows the paper accounts'
+    # frozen rebalance cadence (weekly every 5 trading days by default) — it is NOT a
+    # daily observation ledger (Track B daily.sqlite V3 owns the daily cadence).  Only
+    # genuinely expected target dates with no record are reported MISSED; nothing is
+    # deleted, suppressed or zeroed, and V3 records are never treated as legacy ones.
+    from quantlab.paper.signals import expected_target_dates
+
     missed = []
+    expected_recent_count = 0
+    schedule_evidence: dict[str, Any] = {}
     if obs:
         calendar = _calendar(store)
-        earliest = min(dt.date.fromisoformat(o["signal_date"]) for o in obs)
+        earliest = min(dt.date.fromisoformat(str(o["signal_date"])[:10]) for o in obs)
         latest_bar = _latest_bar_date(store)
         if latest_bar:
             days = [d for d in calendar if earliest < d <= latest_bar][-30:]
-            by_key = {(o["strategy_id"], o["strategy_version"], o["target_execution_date"]) for o in obs}
+            recent_window = set(days)
+            by_key = {(o["strategy_id"], o["strategy_version"], str(o["target_execution_date"])[:10]) for o in obs}
+            account_schedules = _legacy_account_schedules(store)
             for s in STRATEGIES:
-                for tgt in days:
-                    if (s["strategy_id"], s["strategy_version"], tgt.isoformat()) not in by_key:
-                        missed.append({"strategy_id": s["strategy_id"], "target_execution_date": tgt.isoformat(), "status": "MISSED"})
+                sid = s["strategy_id"]
+                ver = s["strategy_version"]
+                sched = account_schedules.get(sid) or {"frequency": "weekly", "every_n": 5, "custom_dates": []}
+                sid_signals = [dt.date.fromisoformat(str(o["signal_date"])[:10]) for o in obs if o["strategy_id"] == sid and o.get("signal_date")]
+                anchor = min(sid_signals) if sid_signals else earliest
+                targets = [
+                    t for t in expected_target_dates(
+                        calendar, anchor, latest_bar,
+                        frequency=str(sched.get("frequency") or "weekly"),
+                        every_n=int(sched.get("every_n") or 5),
+                        custom_dates=sched.get("custom_dates") or None,
+                    )
+                    if t in recent_window
+                ]
+                expected_recent_count += len(targets)
+                schedule_evidence[sid] = {"frequency": sched.get("frequency") or "weekly", "every_n": int(sched.get("every_n") or 5), "anchor_signal_date": anchor.isoformat(), "expected_recent_targets": [t.isoformat() for t in targets]}
+                for tgt in targets:
+                    if (sid, ver, tgt.isoformat()) not in by_key:
+                        missed.append({"strategy_id": sid, "strategy_version": ver, "target_execution_date": tgt.isoformat(), "status": "MISSED", "expected_schedule": f"{sched.get('frequency') or 'weekly'}:{int(sched.get('every_n') or 5)}", "track": "CONTINUOUS_PAPER_ACCOUNT_FORWARD"})
     # evaluation append-only files check + attempt lifecycle validation
     eval_dir = forward_root(store) / "evaluations"
     eval_files = sorted(eval_dir.glob("*.json")) if eval_dir.exists() else []
@@ -1882,6 +1935,12 @@ def audit_forward(store: Any) -> dict[str, Any]:
         "issues": issues,
         "n_missed_recent": len(missed),
         "missed_recent": missed,
+        "n_expected_recent_targets": expected_recent_count,
+        "missed_schedule_evidence": schedule_evidence,
+        "missed_schedule_note": (
+            "legacy forward ledger is judged by the paper accounts' frozen rebalance cadence (weekly/every_n); "
+            "the daily observation cadence belongs to the separate V3 daily.sqlite track and is never merged here"
+        ),
         "n_evaluation_files": len(eval_files),
         "audit_ok": not any(i["severity"] in ("FAIL", "INVALID") for i in issues),
         "note": "audit verifies immutable hashes, real timestamp/cutoff ordering, weights, duplicate keys and missed recent targets; it never alters records",

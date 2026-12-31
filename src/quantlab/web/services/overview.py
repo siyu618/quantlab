@@ -42,8 +42,16 @@ def _filter_dates(dates: list[str], range_: str) -> list[str]:
 def _build(ctx: Any, range_: str = "3M", account_ids: list[str] | None = None) -> dict[str, Any]:
     if ctx.mode == "DEMO":
         from quantlab.web.services import demo
+        from quantlab.web.services import ops as ops_svc
 
-        return demo.overview(ctx, range_=range_)
+        res = demo.overview(ctx, range_=range_)
+        try:
+            ft = ops_svc.forward_tracks(ctx)
+            ri = ops_svc.runtime_identity(ctx)
+            res = {**res, "forward_tracks": ft.get("tracks"), "runtime_identity": ri.get("runtime")}
+        except Exception:  # noqa: BLE001
+            pass
+        return res
     accounts_res = paper_svc.list_accounts(ctx, limit=200, sort="account_id")
     if not accounts_res.get("available"):
         return envelope(ctx, {
@@ -401,8 +409,21 @@ def _build(ctx: Any, range_: str = "3M", account_ids: list[str] | None = None) -
             risk_alerts.append({**al, "link": f"/paper?tab=risk&account={al.get('account_id')}"})
     except Exception:  # noqa: BLE001
         pass
+    forward_tracks = None
+    runtime_identity = None
+    try:
+        from quantlab.web.services import ops as ops_svc
+
+        ft = ops_svc.forward_tracks(ctx)
+        forward_tracks = ft.get("tracks") if isinstance(ft, dict) else None
+        ri = ops_svc.runtime_identity(ctx)
+        runtime_identity = ri.get("runtime") if isinstance(ri, dict) else None
+    except Exception:  # noqa: BLE001
+        forward_tracks = None
     return envelope(ctx, {
         "available": True,
+        "forward_tracks": forward_tracks,
+        "runtime_identity": runtime_identity,
         "range": (range_ or "3M").upper(),
         "dates": dates,
         "dates_available": {"start": dates_all[0] if dates_all else None, "end": dates_all[-1] if dates_all else None, "n_total": len(dates_all)},

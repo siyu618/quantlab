@@ -122,6 +122,13 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
     benchmarks: dict[str, Any] = {}
     accounts: dict[str, Any] = {}
     paper_rows: list[dict[str, Any]] = []
+    initial_cap_map: dict[str, float] = {}
+    try:
+        with ro_connection(db, snapshot=True) as con:
+            for row in con.execute("SELECT account_id, CAST(initial_capital AS REAL) ic FROM accounts").fetchall():
+                initial_cap_map[str(row["account_id"])] = float(row["ic"] or 0.0)
+    except Exception:  # noqa: BLE001
+        initial_cap_map = {}
     for r in check.get("accounts", []):
         aid = str(r["account_id"])
         bm = r.get("benchmark") or {}
@@ -129,6 +136,7 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
         auth_ready = auth_status == READY and r.get("authoritative_nav") is not None
         if r.get("account_type") == "PAPER":
             ex = r.get("excess") or {}
+            auth_bench_nav = r.get("authoritative_benchmark_nav") or r.get("authoritative_nav")
             if not auth_ready:
                 ex = {**ex, "status": "UNAVAILABLE", "reason": r.get("authoritative_reason") or "benchmark cumulative history unavailable", "benchmark_return": None, "arithmetic_excess_return": None, "geometric_relative_return": None}
             rec = {
@@ -145,6 +153,15 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
                 "arithmetic_excess_return": clean_number(ex.get("arithmetic_excess_return")) if auth_ready else None,
                 "geometric_relative_return": clean_number(ex.get("geometric_relative_return")) if auth_ready else None,
                 "excess_status": "READY" if auth_ready else "UNAVAILABLE", "excess_reason": None if auth_ready else (r.get("authoritative_reason") or "benchmark data unavailable"),
+                "original_stored_nav": clean_number(r.get("stored_benchmark_nav")),
+                "derived_nav": clean_number(auth_bench_nav),
+                "original_daily_return": clean_number(r.get("absolute_return")),
+                "derived_daily_return": clean_number(r.get("absolute_return")),
+                "cumulative_return": clean_number((float(r["total_equity_cny"]) / initial_cap_map[aid] - 1.0) if (aid in initial_cap_map and initial_cap_map[aid] and r.get("total_equity_cny") is not None) else None),
+                "benchmark_source": r.get("authoritative_source") or bm.get("source"),
+                "restatement_reason": None,
+                "calculation_version": "quantlab.paper_benchmark.v2",
+                "matched_interval": bm.get("interval"),
                 "stored_benchmark_nav": clean_number(r.get("stored_benchmark_nav")),
                 "stored_benchmark_nav_is_placeholder": bool(r.get("stored_benchmark_nav_is_placeholder")),
                 "authoritative_benchmark_nav": clean_number(r.get("authoritative_benchmark_nav")),
@@ -165,6 +182,14 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
         else:
             stored_nav = clean_number(r.get("stored_nav"))
             stored_placeholder = bool(r.get("stored_nav_is_placeholder") or (bm.get("is_first_day") and stored_nav is not None and abs(stored_nav - 1.0) < 1e-9))
+            auth_series = r.get("authoritative_series") or []
+            placeholder_dates = [str(x.get("trading_date"))[:10] for x in auth_series if x.get("stored_is_placeholder")]
+            placeholder_any = bool(stored_placeholder or placeholder_dates)
+            restatement_reason = None
+            if placeholder_any:
+                restatement_reason = "ORIGINAL_STORED_NAV_PLACEHOLDER: legacy first-day stored benchmark_nav=1.000000 preserved; derived v2 recomputes matched-interval path from local standardized data; original ledger immutable"
+            elif (stored_nav is not None and clean_number(r.get("authoritative_nav")) is not None and abs(stored_nav - float(r.get("authoritative_nav"))) > 1e-5) or (clean_number(r.get("stored_daily_return")) is not None and clean_number(r.get("authoritative_daily_return")) is not None and abs(float(r.get("stored_daily_return")) - float(r.get("authoritative_daily_return"))) > 1e-5):
+                restatement_reason = "DERIVED_V2_DIFFERS_FROM_STORED: derived value is authoritative for display/excess; stored row immutable"
             benchmarks[aid] = {
                 **bm,
                 "account_id": aid, "strategy_id": r.get("strategy_id"),
@@ -185,8 +210,19 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
                 "stored_nav": stored_nav,
                 "stored_daily_return": clean_number(r.get("stored_daily_return")),
                 "stored_nav_is_placeholder": stored_placeholder,
-                "stored_placeholder": stored_placeholder,
+                "stored_placeholder": placeholder_any,
+                "stored_placeholder_latest_only": stored_placeholder,
+                "placeholder_dates": placeholder_dates,
                 "stored_nav_matches_authoritative": bool(r.get("stored_nav_matches_authoritative")),
+                "original_stored_nav": stored_nav,
+                "derived_nav": clean_number(r.get("authoritative_nav")),
+                "original_daily_return": clean_number(r.get("stored_daily_return")),
+                "derived_daily_return": clean_number(r.get("authoritative_daily_return")),
+                "cumulative_return": clean_number((float(r["authoritative_nav"]) - 1.0) if r.get("authoritative_nav") is not None else None),
+                "benchmark_source": r.get("authoritative_source") or bm.get("source"),
+                "restatement_reason": restatement_reason,
+                "calculation_version": "quantlab.paper_benchmark.v2",
+                "matched_interval": bm.get("interval"),
                 "deprecated_stored_value": clean_number(r.get("stored_daily_return")),
             }
     # aggregate across tradable PAPER accounts on the date
@@ -205,7 +241,28 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
             initial_total = float(row["s"] or 0.0) if row else 0.0
     except Exception:  # noqa: BLE001
         initial_total = 0.0
-    agg_abs = (total_pnl / initial_total) if initial_total > 0 and paper_rows else None
+    # Capital-weighted portfolio daily return: total equity change vs previous trading day's
+    # paper aggregate equity (first day: PnL / initial capital).  This reconciles with
+    # benchmark_authority.aggregate.derived_daily_return.
+    prev_total_eq = None
+    prev_nav_date = None
+    try:
+        with ro_connection(db, snapshot=True) as con:
+            rprev = con.execute("SELECT MAX(trading_date) d FROM nav_history WHERE trading_date < ?", (str(day_s)[:10],)).fetchone()
+            prev_nav_date = str(rprev["d"])[:10] if rprev and rprev["d"] else None
+            if prev_nav_date and paper_rows:
+                ids = [a["account_id"] for a in paper_rows]
+                q = ",".join("?" for _ in ids)
+                r = con.execute(f"SELECT COALESCE(SUM(CAST(total_equity AS REAL)),0) s FROM nav_history WHERE trading_date=? AND account_id IN ({q})", (prev_nav_date, *ids)).fetchone()
+                prev_total_eq = float(r["s"]) if r and r["s"] else None
+    except Exception:  # noqa: BLE001
+        prev_total_eq = None
+    if prev_total_eq:
+        agg_abs = (total_eq / prev_total_eq - 1.0) if total_eq is not None else None
+        abs_basis = f"capital_weighted total_equity change vs previous nav date {prev_nav_date}"
+    else:
+        agg_abs = (total_pnl / initial_total) if initial_total > 0 and paper_rows else None
+        abs_basis = "daily_pnl / initial_capital (first day / previous nav unavailable)"
     csi = benchmarks.get("B002") or {}
     ew = benchmarks.get("B001") or {}
     bm_ret = csi.get("benchmark_return")
@@ -215,6 +272,11 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
     agg_ex = excess_return_metrics(agg_abs, bm_ret, benchmark_status=str(bm_status or "WAITING_FOR_DATA"), benchmark_reason=csi.get("reason"), interval=csi.get("interval"))
     aggregate = {
         "absolute_return": agg_abs,
+        "absolute_return_basis": abs_basis,
+        "capital_weighted_daily_return": agg_abs,
+        "previous_total_equity_cny": round(prev_total_eq, 2) if prev_total_eq else None,
+        "previous_nav_date": prev_nav_date,
+        "cumulative_return": clean_number((total_eq / initial_total - 1.0) if initial_total > 0 and paper_rows else None),
         "benchmark_return": clean_number(bm_ret),
         "benchmark_interval": csi.get("interval"),
         "benchmark_status": bm_status,

@@ -8213,7 +8213,7 @@ def daily_run_cmd(
             store, run_date=date, mode=mode, dry_run=dry_run, catch_up=catch_up,
             catch_up_from=catch_up_from, auto_catch_up=(str(date) == "auto"),
             auto_update=do_update, broker_model=broker_model, isolated_db=isolated_db,
-            compute_signals=not no_signals, post_run=True,
+            compute_signals=not no_signals, post_run=True, auto_backup=True,
         )
 
     try:
@@ -9760,6 +9760,297 @@ def paper_execution_migrate_cmd(
         raise
     except Exception as exc:  # noqa: BLE001
         _p35_error("paper execution-migrate", exc)
+
+
+
+# ----------------------------------------------------------------- Phase 8.3.2 runtime operations
+
+ops_app = typer.Typer(help="Phase 8.3.2 runtime identity, local deployment, scheduler, forward tracks & manifests.", no_args_is_help=True)
+app.add_typer(ops_app, name="ops")
+ops_sched_app = typer.Typer(help="Unified daily automation scheduler (launchd; dry-run by default; never installed without owner authorization).", no_args_is_help=True)
+ops_app.add_typer(ops_sched_app, name="scheduler")
+
+
+def _ro_store(ctx: typer.Context) -> Any:
+    """Read-only settings-bearing store object (does not initialise or write anything)."""
+    from types import SimpleNamespace
+
+    return SimpleNamespace(settings=_state(ctx).settings)
+
+
+@ops_app.command("version")
+def ops_version_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json"), record_build: bool = typer.Option(False, "--record-build"), frontend_dir: Path | None = typer.Option(None, "--frontend-dir")) -> None:
+    """Show unified runtime identity (loaded process vs Git HEAD vs frontend build) and consistency state."""
+    from quantlab.operations.runtime_identity import (
+        compute_runtime_identity,
+        render_version_text,
+        sanitize_runtime_identity,
+        write_build_metadata,
+    )
+
+    store = _ro_store(ctx)
+    if record_build:
+        res = write_build_metadata(store, frontend_dir=frontend_dir)
+        _print_json(res) if as_json else console.print(f"build metadata written: {res.get('build_id')} ({len(res.get('written') or [])} file(s))")
+        return
+    ident = compute_runtime_identity(store, frontend_dir=frontend_dir or os.environ.get("QUANTLAB_WEB_FRONTEND_DIR"))
+    public = sanitize_runtime_identity(ident)
+    _print_json(public) if as_json else console.print(render_version_text(ident))
+
+
+@ops_app.command("doctor")
+def ops_doctor_cmd(ctx: typer.Context, port: int | None = typer.Option(None, "--port"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Runtime/deployment diagnostics (read-only)."""
+    from quantlab.operations.deployment import doctor
+
+    store = _ro_store(ctx)
+    res = doctor(store, port=port)
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"ops doctor: ok={res['ok']} failed={res['n_failed']}/{res['n_checks']} consistency={res['runtime_identity'].get('consistency_state')}")
+        for c in res["checks"]:
+            console.print(f"  [{'OK' if c['ok'] else c['severity']}] {c['check']} {c['detail']}")
+    if not res["ok"]:
+        raise typer.Exit(code=1)
+
+
+@ops_app.command("status")
+def ops_status_cmd(ctx: typer.Context, port: int | None = typer.Option(None, "--port"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show deployment state, current/previous releases, service process and runtime consistency."""
+    from quantlab.operations.deployment import status
+
+    res = status(_ro_store(ctx), port=port)
+    if as_json:
+        _print_json(res)
+    else:
+        cur = res.get("current") or {}
+        print(f"ops status: port={res['port']} current_release={cur.get('release_id')} pid={cur.get('pid')} alive={res.get('current_pid_alive')} lock={res.get('lock')}")
+        print(f"  service: listening={res['service'].get('listening')} is_quantlab={res['service'].get('is_quantlab')} foreign={res['service'].get('foreign_process')}")
+        rt = res.get("runtime_local") or {}
+        print(f"  runtime: {rt.get('code_version')} consistency={rt.get('consistency_state')} source_head={rt.get('source_head_commit')} frontend={rt.get('frontend_build_commit')}")
+        print(f"  releases: {len(res.get('releases') or [])} previous={res.get('previous_release_id')}")
+
+
+@ops_app.command("deploy")
+def ops_deploy_cmd(
+    ctx: typer.Context,
+    dry_run: bool = typer.Option(True, "--dry-run/--apply", help="Dry-run by default; --apply performs the local deployment."),
+    port: int = typer.Option(8787, "--port", help="Target local port (127.0.0.1 only)."),
+    candidate_port: int | None = typer.Option(None, "--candidate-port"),
+    allow_dirty: bool = typer.Option(False, "--allow-dirty", help="Explicitly allow deploying a dirty working tree (metadata records dirty=true)."),
+    skip_frontend_build: bool = typer.Option(False, "--skip-frontend-build", help="Use existing web/dist without rebuilding."),
+    frontend_dist: Path | None = typer.Option(None, "--frontend-dist", help="Use a prebuilt frontend directory instead of building."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Local deployment: checks -> frontend build -> immutable release -> candidate smoke -> graceful switch -> verify -> rollback on failure."""
+    from quantlab.operations.deployment import deploy
+
+    res = deploy(
+        _ro_store(ctx), port=port, dry_run=dry_run, allow_dirty=allow_dirty,
+        skip_frontend_build=skip_frontend_build, frontend_dist=frontend_dist,
+        candidate_port=candidate_port,
+    )
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"ops deploy: status={res.get('status')} dry_run={res.get('dry_run')} port={res.get('port')} commit={str(res.get('commit'))[:12]}")
+        for i in res.get("hard_issues") or []:
+            console.print(f"  BLOCK: {i}")
+        for w in res.get("warnings") or []:
+            console.print(f"  WARN: {w}")
+        if res.get("release_id"):
+            console.print(f"  release: {res.get('release_id')} pid={res.get('service_pid')}")
+        if res.get("candidate"):
+            console.print(f"  candidate: healthy={res['candidate'].get('healthy')} port={res['candidate'].get('port')}")
+        if res.get("rollback"):
+            console.print(f"  rollback: {res['rollback'].get('status')}")
+    if res.get("status") not in ("DEPLOYED", "DRY_RUN_OK"):
+        raise typer.Exit(code=1)
+
+
+@ops_app.command("restart")
+def ops_restart_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True, "--dry-run/--apply"), port: int = typer.Option(8787, "--port"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Restart the currently deployed release (graceful SIGTERM + timeout; refuses active jobs)."""
+    from quantlab.operations.deployment import restart
+
+    res = restart(_ro_store(ctx), port=port, dry_run=dry_run)
+    _print_json(res) if as_json else console.print(f"ops restart: status={res.get('status')} port={res.get('port')}")
+    if res.get("status") not in ("RESTARTED", "DRY_RUN_OK"):
+        raise typer.Exit(code=1)
+
+
+@ops_app.command("rollback")
+def ops_rollback_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True, "--dry-run/--apply"), port: int = typer.Option(8787, "--port"), to_release: str | None = typer.Option(None, "--to-release"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Rollback to a preserved previous release (no git reset --hard)."""
+    from quantlab.operations.deployment import rollback
+
+    res = rollback(_ro_store(ctx), port=port, dry_run=dry_run, to_release=to_release)
+    _print_json(res) if as_json else console.print(f"ops rollback: status={res.get('status')} target={((res.get('target_release') or {}).get('release_id'))}")
+    if res.get("status") not in ("ROLLED_BACK", "DRY_RUN_OK"):
+        raise typer.Exit(code=1)
+
+
+@ops_app.command("verify")
+def ops_verify_cmd(ctx: typer.Context, port: int = typer.Option(8787, "--port"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Verify running service identity, frontend/backend consistency and key APIs."""
+    from quantlab.operations.deployment import verify
+
+    res = verify(_ro_store(ctx), port=port)
+    _print_json(res) if as_json else console.print(f"ops verify: ok={res.get('ok')} checks={res.get('checks')}")
+    if not res.get("ok"):
+        raise typer.Exit(code=1)
+
+
+@ops_app.command("forward-summary")
+def ops_forward_summary_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Two independent forward tracks (legacy forward.sqlite + V3 daily.sqlite), never merged."""
+    from quantlab.operations.forward_summary import forward_summary
+
+    res = forward_summary(_ro_store(ctx))
+    if as_json:
+        _print_json(res)
+    else:
+        for name in res["track_order"]:
+            t = res["tracks"][name]
+            console.print(f"{name}: frozen={t.get('frozen_count')} evaluated={t.get('evaluated_count')} partial={t.get('partially_evaluated_count')} pending={t.get('pending_count')} missed={t.get('missed_count')} valid_returns={t.get('valid_realized_return_count')} latest_signal={t.get('latest_signal_date')}")
+        console.print(res["separation"]["rule"])
+
+
+@ops_app.command("benchmark")
+def ops_benchmark_cmd(ctx: typer.Context, date: str | None = typer.Option(None, "--date"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Unified derived benchmark v2 authority view (reuses the canonical resolver; original ledger immutable)."""
+    from quantlab.operations.benchmark_authority import build_benchmark_authority
+    from quantlab.storage.store import DataStore
+
+    store = DataStore(_state(ctx).settings)
+    res = build_benchmark_authority(store, date=date)
+    if as_json:
+        _print_json(res)
+    else:
+        agg = res.get("aggregate") or {}
+        console.print(f"benchmark authority [{res.get('status') or res.get('benchmark_status')}] date={res.get('trading_date')} available={res.get('available')} version={res.get('calculation_version')}")
+        for bid, b in (res.get("benchmarks") or {}).items():
+            console.print(f"  {bid}: derived_nav={b.get('derived_nav')} original_stored_nav={b.get('original_stored_nav')} derived_daily={b.get('derived_daily_return')} placeholder={b.get('is_placeholder_original')} reason={'yes' if b.get('restatement_reason') else None}")
+        console.print(f"  aggregate: total_equity={agg.get('total_equity_cny')} initial={agg.get('initial_capital_cny')} cumulative={agg.get('cumulative_return')} csi500={agg.get('csi500_matched_return')} excess={agg.get('arithmetic_excess_return')}")
+
+
+@ops_app.command("manifest")
+def ops_manifest_cmd(ctx: typer.Context, run_id: str | None = typer.Option(None, "--run-id"), limit: int = typer.Option(20, "--limit"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """List run manifests (recorded + inferred historical with UNKNOWN/RECORDED evidence) or show one."""
+    from quantlab.operations.run_manifest import collect_run_manifests, read_run_manifest
+
+    store = _ro_store(ctx)
+    if run_id:
+        res = read_run_manifest(store, run_id)
+        if res is None:
+            _print_json({"found": False, "run_id": run_id}) if as_json else console.print(f"manifest not found: {run_id}")
+            raise typer.Exit(code=1)
+        _print_json(res) if as_json else console.print(json.dumps(res, ensure_ascii=False, indent=2, default=str))
+        return
+    res = collect_run_manifests(store, limit=limit)
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"manifests: recorded={res['recorded_count']} inferred={res['inferred_count']}")
+        for it in res["items"]:
+            console.print(f"  {it.get('run_id')} [{it.get('run_type')}] {it.get('status')} code={it.get('code_version')} data={it.get('data_version')} inferred={it.get('inferred')}")
+
+
+@ops_sched_app.command("status")
+def ops_sched_status_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
+    """Scheduler status: installed/enabled state (configuration never implies installation), heartbeat and next plan."""
+    from quantlab.paper.scheduler import scheduler_status
+
+    res = scheduler_status(_ro_store(ctx))
+    state = res.get("launchd_state") or ("INSTALLED" if res.get("launchd_plist_installed") else "NOT_INSTALLED")
+    out = {"installed_state": "NOT_INSTALLED" if state == "NOT_INSTALLED" else "INSTALLED", "launchd_state": state, "enabled": bool(res.get("launchd_enabled")), "status": res}
+    if as_json:
+        _print_json(out)
+    else:
+        hb = res.get("heartbeat") or {}
+        console.print(f"ops scheduler status: {state} installed={res.get('launchd_plist_installed')} enabled={res.get('launchd_enabled')} times={res.get('config', {}).get('times')}")
+        console.print(f"  heartbeat: {hb.get('status')} at {hb.get('time_cst') or hb.get('time_utc')} trigger={(hb.get('detail') or {}).get('trigger')}")
+        console.print(f"  lock: {res.get('lock')}")
+        console.print("  note: configuration never implies installation; install only with explicit owner authorization (--apply + QUANTLAB_ALLOW_TIMER_INSTALL=1)")
+
+
+@ops_sched_app.command("install")
+def ops_sched_install_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True, "--dry-run/--apply"), label: str | None = typer.Option(None, "--label"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Dry-run (default) or install the launchd plist (requires owner authorization)."""
+    from quantlab.paper.scheduler import install_scheduler
+
+    res = install_scheduler(_ro_store(ctx), dry_run=dry_run, apply=not dry_run, label=label)
+    if as_json:
+        _print_json(res)
+    else:
+        console.print(f"ops scheduler install: {res.get('status')} label={res.get('label')} system_modified={res.get('system_modified')}")
+        if res.get("plist_xml"):
+            console.print(res["plist_xml"])
+    if res.get("status") == "REFUSED_NOT_AUTHORIZED":
+        raise typer.Exit(code=1)
+
+
+@ops_sched_app.command("uninstall")
+def ops_sched_uninstall_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True, "--dry-run/--apply"), label: str | None = typer.Option(None, "--label"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Dry-run (default) or uninstall the launchd plist (requires owner authorization)."""
+    from quantlab.paper.scheduler import uninstall_scheduler
+
+    res = uninstall_scheduler(_ro_store(ctx), dry_run=dry_run, apply=not dry_run, label=label)
+    _print_json(res) if as_json else console.print(f"ops scheduler uninstall: {res.get('status')} system_modified={res.get('system_modified')}")
+    if res.get("status") == "REFUSED_NOT_AUTHORIZED":
+        raise typer.Exit(code=1)
+
+
+@ops_sched_app.command("enable")
+def ops_sched_enable_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True, "--dry-run/--apply"), label: str | None = typer.Option(None, "--label"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Dry-run (default) or load/enable the installed launchd timer (owner authorization required)."""
+    from quantlab.paper.scheduler import enable_scheduler
+
+    res = enable_scheduler(_ro_store(ctx), dry_run=dry_run, apply=not dry_run, label=label)
+    _print_json(res) if as_json else console.print(f"ops scheduler enable: {res.get('status')} system_modified={res.get('system_modified')} state={(res.get('state') or {}).get('state')}")
+    if res.get("status") in ("REFUSED_NOT_AUTHORIZED", "REFUSED_PLIST_MISSING", "ENABLE_FAILED"):
+        raise typer.Exit(code=1)
+
+
+@ops_sched_app.command("disable")
+def ops_sched_disable_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True, "--dry-run/--apply"), label: str | None = typer.Option(None, "--label"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Dry-run (default) or unload/disable the launchd timer (owner authorization required)."""
+    from quantlab.paper.scheduler import disable_scheduler
+
+    res = disable_scheduler(_ro_store(ctx), dry_run=dry_run, apply=not dry_run, label=label)
+    _print_json(res) if as_json else console.print(f"ops scheduler disable: {res.get('status')} system_modified={res.get('system_modified')}")
+    if res.get("status") == "REFUSED_NOT_AUTHORIZED":
+        raise typer.Exit(code=1)
+
+
+@ops_sched_app.command("logs")
+def ops_sched_logs_cmd(ctx: typer.Context, lines: int = typer.Option(100, "--lines"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Show scheduler log tail and resolved log paths."""
+    from quantlab.paper.scheduler import log_path, read_log_tail
+
+    store = _ro_store(ctx)
+    res = {"lines": read_log_tail(store, lines=lines), "log_path": str(log_path(store)), "rotation": "rotated when exceeding max log bytes (see config log_max_bytes)"}
+    _print_json(res) if as_json else console.print("\n".join(res["lines"]) or "(no scheduler log yet)")
+
+
+# thin aliases on the existing `quantlab scheduler` group (same implementation; no duplicate logic)
+@scheduler_app.command("enable")
+def scheduler_enable_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True, "--dry-run/--apply"), label: str | None = typer.Option(None, "--label"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Enable the installed launchd timer (dry-run default; owner authorization required)."""
+    from quantlab.paper.scheduler import enable_scheduler
+
+    res = enable_scheduler(_ro_store(ctx), dry_run=dry_run, apply=not dry_run, label=label)
+    _print_json(res) if as_json else console.print(f"scheduler enable: {res.get('status')} system_modified={res.get('system_modified')}")
+
+
+@scheduler_app.command("disable")
+def scheduler_disable_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True, "--dry-run/--apply"), label: str | None = typer.Option(None, "--label"), as_json: bool = typer.Option(False, "--json")) -> None:
+    """Disable the launchd timer (dry-run default; owner authorization required)."""
+    from quantlab.paper.scheduler import disable_scheduler
+
+    res = disable_scheduler(_ro_store(ctx), dry_run=dry_run, apply=not dry_run, label=label)
+    _print_json(res) if as_json else console.print(f"scheduler disable: {res.get('status')} system_modified={res.get('system_modified')}")
 
 
 

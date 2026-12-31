@@ -113,6 +113,46 @@ def is_rebalance_signal_date(
     return diff % max(1, step) == 0
 
 
+def expected_signal_dates(
+    calendar: list[dt.date],
+    first_signal_date: dt.date | None,
+    through: dt.date,
+    *,
+    frequency: str = "weekly",
+    every_n: int | None = None,
+    custom_dates: list[str] | None = None,
+) -> list[dt.date]:
+    """Expected *signal* dates on the frozen protocol cadence up to ``through`` (inclusive)."""
+    if first_signal_date is None or not calendar:
+        return []
+    cal = sorted(calendar)
+    return [
+        d for d in cal
+        if first_signal_date <= d <= through
+        and is_rebalance_signal_date(d, first_signal_date, cal, frequency=frequency, every_n=every_n, custom_dates=custom_dates)
+    ]
+
+
+def expected_target_dates(
+    calendar: list[dt.date],
+    first_signal_date: dt.date | None,
+    through: dt.date,
+    *,
+    frequency: str = "weekly",
+    every_n: int | None = None,
+    custom_dates: list[str] | None = None,
+) -> list[dt.date]:
+    """Expected *target execution* dates (next trading day after each expected signal) <= ``through``."""
+    cal = sorted(calendar)
+    idx = {d: i for i, d in enumerate(cal)}
+    out: list[dt.date] = []
+    for s in expected_signal_dates(cal, first_signal_date, through, frequency=frequency, every_n=every_n, custom_dates=custom_dates):
+        i = idx.get(s)
+        if i is not None and i + 1 < len(cal) and cal[i + 1] <= through:
+            out.append(cal[i + 1])
+    return out
+
+
 def attach_track_a_cross_section(
     paper_store: PaperStore,
     payload: dict[str, Any],

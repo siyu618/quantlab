@@ -376,7 +376,7 @@ def _read_forward_summary(forward_db: Path) -> dict[str, Any]:
     }
 
 
-def _read_account_summary(paper_db: Path, layer: str) -> dict[str, Any]:
+def _read_account_summary(paper_db: Path, layer: str, authority: dict[str, Any] | None = None) -> dict[str, Any]:
     con = _ro_connect(paper_db)
     if con is None:
         return {"available": False, "layer": layer, "accounts": [], "aggregate": {}, "n_paper_accounts": 0, "n_benchmark_accounts": 0, "status_counts": {}}
@@ -424,6 +424,64 @@ def _read_account_summary(paper_db: Path, layer: str) -> dict[str, Any]:
     status_counts: dict[str, int] = {}
     for a in acc_rows:
         status_counts[a["status"]] = status_counts.get(a["status"], 0) + 1
+    # --- Derived Benchmark v2 authority overlay (restated fields; original ledger immutable)
+    benchmark_authority_used = False
+    bm_by_acc = {}
+    if authority and authority.get("available"):
+        benchmark_authority_used = True
+        bm_by_acc = authority.get("accounts") or {}
+        for item in accounts:
+            aid = item["account_id"]
+            b = bm_by_acc.get(aid)
+            if not b:
+                continue
+            item["original_stored_nav"] = b.get("original_stored_nav")
+            item["derived_nav"] = b.get("derived_nav")
+            item["original_daily_return"] = b.get("original_daily_return")
+            item["derived_daily_return"] = b.get("derived_daily_return")
+            item["cumulative_return"] = b.get("cumulative_return") if b.get("cumulative_return") is not None else item.get("cumulative_return")
+            item["benchmark_status"] = b.get("benchmark_status")
+            item["benchmark_source"] = b.get("benchmark_source")
+            item["restatement_reason"] = b.get("restatement_reason")
+            item["calculation_version"] = b.get("calculation_version")
+            item["matched_interval"] = b.get("matched_interval")
+            item["is_placeholder_original"] = bool(b.get("is_placeholder_original") or b.get("stored_is_placeholder"))
+            if b.get("account_type") == "PAPER":
+                item["benchmark_matched_return"] = b.get("benchmark_matched_return")
+                item["arithmetic_excess_return"] = b.get("arithmetic_excess_return")
+                item["geometric_relative_return"] = b.get("geometric_relative_return")
+                if b.get("cumulative_return") is not None:
+                    item["cumulative_return"] = b.get("cumulative_return")
+    agg = {
+        "paper_mean_nav": round(sum(paper_navs) / len(paper_navs), 6) if paper_navs else None,
+        "paper_min_nav": round(min(paper_navs), 6) if paper_navs else None,
+        "paper_max_nav": round(max(paper_navs), 6) if paper_navs else None,
+        "paper_mean_cumulative_return": round(sum(paper_navs) / len(paper_navs) - 1.0, 6) if paper_navs else None,
+        "risk_alerts_total": int(alerts),
+        "latest_run": latest_run,
+    }
+    if benchmark_authority_used:
+        ba = authority.get("aggregate") or {}
+        agg.update({
+            "initial_capital_cny": ba.get("initial_capital_cny"),
+            "total_equity_cny": ba.get("total_equity_cny"),
+            "derived_daily_return": ba.get("derived_daily_return"),
+            "derived_cumulative_return": ba.get("derived_cumulative_return"),
+            "cumulative_return": ba.get("cumulative_return"),
+            "benchmark_status": ba.get("benchmark_status"),
+            "benchmark_source": ba.get("benchmark_source"),
+            "csi500_matched_return": ba.get("csi500_matched_return"),
+            "csi500_cumulative_return": ba.get("csi500_cumulative_return"),
+            "csi500_derived_nav": ba.get("csi500_derived_nav"),
+            "csi500_original_stored_nav": ba.get("csi500_original_stored_nav"),
+            "equal_weight_matched_return": ba.get("equal_weight_matched_return"),
+            "equal_weight_cumulative_return": ba.get("equal_weight_cumulative_return"),
+            "equal_weight_derived_nav": ba.get("equal_weight_derived_nav"),
+            "arithmetic_excess_return": ba.get("arithmetic_excess_return"),
+            "geometric_relative_return": ba.get("geometric_relative_return"),
+            "matched_interval": ba.get("matched_interval"),
+            "calculation_version": ba.get("calculation_version"),
+        })
     return {
         "available": True,
         "layer": layer,
@@ -433,15 +491,19 @@ def _read_account_summary(paper_db: Path, layer: str) -> dict[str, Any]:
         "n_paper_accounts": sum(1 for a in acc_rows if a["account_type"] == "PAPER"),
         "n_benchmark_accounts": sum(1 for a in acc_rows if a["account_type"] != "PAPER"),
         "status_counts": dict(sorted(status_counts.items())),
-        "aggregate": {
-            "paper_mean_nav": round(sum(paper_navs) / len(paper_navs), 6) if paper_navs else None,
-            "paper_min_nav": round(min(paper_navs), 6) if paper_navs else None,
-            "paper_max_nav": round(max(paper_navs), 6) if paper_navs else None,
-            "paper_mean_cumulative_return": round(sum(paper_navs) / len(paper_navs) - 1.0, 6) if paper_navs else None,
-            "risk_alerts_total": int(alerts),
-            "latest_run": latest_run,
-        },
-        "note": "normalized NAV/returns/ratios only; no individual holdings, symbols, quantities or target weights",
+        "aggregate": agg,
+        "derived_benchmark_v2": {
+            "used": benchmark_authority_used,
+            "view_label": (authority or {}).get("view_label") if benchmark_authority_used else None,
+            "calculation_version": (authority or {}).get("calculation_version") if benchmark_authority_used else None,
+            "trading_date": (authority or {}).get("trading_date") if benchmark_authority_used else None,
+            "original_paper_db_modified": False,
+            "placeholders": [
+                {"account_id": p.get("account_id"), "trading_date": p.get("trading_date"), "original_stored_nav": p.get("original_stored_nav"), "derived_nav": p.get("derived_nav"), "placeholder_dates": p.get("placeholder_dates") or []}
+                for p in ((authority or {}).get("placeholders") or [])
+            ] if benchmark_authority_used else [],
+        } if benchmark_authority_used else {"used": False},
+        "note": "normalized NAV/returns/ratios only; no individual holdings, symbols, quantities or target weights; derived benchmark v2 fields are restated from local standardized data while the original ledger stays immutable",
     }
 
 
@@ -471,6 +533,7 @@ def _sanitize_health(health: dict[str, Any]) -> dict[str, Any]:
         "metrics": strip(health.get("metrics", {})),
         "run_state": strip(health.get("run_state", {})),
         "code_version": health.get("code_version"),
+        "runtime_identity": strip(health.get("runtime_identity_public") or {}),
         "recent_errors": health.get("recent_errors"),
     }
 
@@ -545,6 +608,16 @@ def _render_dashboard_preview_png(summary: dict[str, Any], out_path: Path) -> No
     img.save(out_path, format="PNG", optimize=True)
 
 
+
+def _manifests_export(store: Any) -> dict[str, Any]:
+    try:
+        from quantlab.operations.run_manifest import manifests_headline
+
+        return manifests_headline(store, limit=8)
+    except Exception as exc:  # noqa: BLE001
+        return {"schema": "quantlab.run_manifest_headline.v1", "recorded_count": 0, "inferred_count": 0, "items": [], "error": type(exc).__name__}
+
+
 def export_runtime(
     store: Any,
     *,
@@ -578,7 +651,58 @@ def export_runtime(
     health_summary = _sanitize_health(health)
     forward_summary = _read_forward_summary(fdb_path)
     forward_summary.update({"schema": "quantlab.runtime_forward_summary.v1", "layer": resolved_layer, "generated_at": iso_ts(), "note": "historical replay / paper labels are never presented as true forward evidence"})
-    account_summary = _read_account_summary(pdb_path, resolved_layer)
+    # two independent forward tracks (never merged) + runtime identity + derived benchmark authority
+    try:
+        from types import SimpleNamespace
+
+        from quantlab.operations.forward_summary import forward_summary as build_two_track
+        from quantlab.operations.runtime_identity import (
+            compute_runtime_identity,
+            sanitize_runtime_identity,
+        )
+
+        two_track_raw = build_two_track(SimpleNamespace(settings=store.settings))
+        runtime_ident = sanitize_runtime_identity(compute_runtime_identity(store))
+    except Exception as exc:  # noqa: BLE001
+        two_track_raw = {"schema": "quantlab.forward_summary.v2", "available": False, "error": type(exc).__name__, "tracks": {}}
+        runtime_ident = {"consistency_state": "UNKNOWN", "warnings": [f"runtime identity unavailable: {type(exc).__name__}"]}
+    def _export_track(t: dict[str, Any], label: str) -> dict[str, Any]:
+        keep = (
+            "track", "available", "provenance", "proof_grade", "proof_grade_counts", "model", "cadence",
+            "frozen_count", "evaluated_count", "partially_evaluated_count", "pending_count", "missed_count",
+            "failed_count", "insufficient_data_count", "valid_realized_return_count", "evaluation_records",
+            "legacy_insufficient_data_evaluation_records", "duplicate_conflicts", "true_prospective_count",
+            "backfilled_count", "invalid_count", "signal_date", "target_execution_date", "data_cutoff",
+            "latest_signal_date", "latest_evaluation_date", "data_version", "by_provenance", "proof_grade_counts",
+            "missed_schedule", "per_day",
+        )
+        out_t = {k: t.get(k) for k in keep if k in t}
+        out_t["track"] = t.get("track")
+        out_t["source_label"] = label
+        pd = []
+        for d in out_t.get("per_day") or []:
+            row = {k: v for k, v in d.items() if k in ("signal_date", "target_execution_date", "data_cutoff", "data_version", "frozen", "evaluated", "partially_evaluated", "pending", "missed", "valid_realized_returns", "true_prospective", "backfilled", "provenance", "proof_grade", "n_symbols")}
+            pd.append(row)
+        out_t["per_day"] = pd
+        return out_t
+    tracks_raw = two_track_raw.get("tracks") or {}
+    export_tracks = {
+        "schema": two_track_raw.get("schema", "quantlab.forward_summary.v2"),
+        "available": bool(two_track_raw.get("available", True)) if two_track_raw.get("tracks") else False,
+        "tracks": {
+            "CONTINUOUS_PAPER_ACCOUNT_FORWARD": _export_track(tracks_raw.get("CONTINUOUS_PAPER_ACCOUNT_FORWARD") or {}, "legacy forward observation ledger"),
+            "DAILY_FACTOR_OBSERVATION_V3": _export_track(tracks_raw.get("DAILY_FACTOR_OBSERVATION_V3") or {}, "daily factor observation V3 ledger"),
+        },
+        "separation": {"independent_models": True, "merged_counts": False, "rule": "two independent forward tracks are never merged or summed; backfilled legacy records are not true prospective; daily observations are not paper orders"},
+        "headline": two_track_raw.get("headline") or {},
+    }
+    try:
+        from quantlab.operations.benchmark_authority import build_benchmark_authority
+
+        authority = build_benchmark_authority(store, paper_db=pdb_path, paper_store=ps_ro) if pdb_path.exists() else None
+    except Exception as exc:  # noqa: BLE001
+        authority = {"available": False, "reason": type(exc).__name__}
+    account_summary = _read_account_summary(pdb_path, resolved_layer, authority=authority)
     account_summary.update({"schema": "quantlab.runtime_account_summary.v1", "generated_at": iso_ts()})
     latest_run = health.get("run_state", {}) or {}
     metrics = health.get("metrics", {})
@@ -618,6 +742,25 @@ def export_runtime(
         "health_overall": {"value": health.get("overall_state")},
         "reconciliation_anomalies": {"value": metrics.get("reconciliation_anomalies")},
     }
+    v2_items: dict[str, Any] = {
+        "runtime_loaded_code_version": {"value": runtime_ident.get("code_version")},
+        "runtime_process_start_commit": {"value": runtime_ident.get("process_start_commit")},
+        "runtime_source_head_commit": {"value": runtime_ident.get("source_head_commit")},
+        "runtime_frontend_build_commit": {"value": runtime_ident.get("frontend_build_commit")},
+        "runtime_consistency_state": {"value": runtime_ident.get("consistency_state")},
+        "runtime_build_id": {"value": runtime_ident.get("build_id")},
+        "forward_daily_v3_frozen": {"value": ((export_tracks.get("tracks") or {}).get("DAILY_FACTOR_OBSERVATION_V3") or {}).get("frozen_count")},
+        "forward_daily_v3_evaluated": {"value": ((export_tracks.get("tracks") or {}).get("DAILY_FACTOR_OBSERVATION_V3") or {}).get("evaluated_count")},
+        "forward_daily_v3_pending": {"value": ((export_tracks.get("tracks") or {}).get("DAILY_FACTOR_OBSERVATION_V3") or {}).get("pending_count")},
+        "forward_legacy_frozen": {"value": ((export_tracks.get("tracks") or {}).get("CONTINUOUS_PAPER_ACCOUNT_FORWARD") or {}).get("frozen_count")},
+        "forward_legacy_true_prospective": {"value": ((export_tracks.get("tracks") or {}).get("CONTINUOUS_PAPER_ACCOUNT_FORWARD") or {}).get("true_prospective_count")},
+        "forward_legacy_backfilled": {"value": ((export_tracks.get("tracks") or {}).get("CONTINUOUS_PAPER_ACCOUNT_FORWARD") or {}).get("backfilled_count")},
+        "benchmark_calculation_version": {"value": (authority or {}).get("calculation_version") if isinstance(authority, dict) else None},
+        "benchmark_placeholders_present": {"value": bool((authority or {}).get("placeholders")) if isinstance(authority, dict) else None},
+        "benchmark_csi500_derived_nav": {"value": (((authority or {}).get("benchmarks") or {}).get("B002") or {}).get("derived_nav") if isinstance(authority, dict) else None},
+        "benchmark_equal_weight_derived_nav": {"value": (((authority or {}).get("benchmarks") or {}).get("B001") or {}).get("derived_nav") if isinstance(authority, dict) else None},
+        "paper_derived_cumulative_return": {"value": (agg or {}).get("derived_cumulative_return")},
+    }
     trading_day = metrics.get("latest_trading_day") or data_sec.get("expected_trading_date") or now_cst.date().isoformat()
     summary = {
         "schema": "quantlab.runtime_export.v1",
@@ -637,7 +780,35 @@ def export_runtime(
         "forward_headline": {k: forward_summary.get(k) for k in ("available", "n_observations", "by_provenance", "proof_grade_counts", "n_true_prospective", "n_backfilled", "n_invalid", "evaluation_records", "valid_realized_returns", "pending", "waiting_for_data", "failed", "insufficient_data", "missed", "legacy_insufficient_data_evaluations", "latest_signal_date", "prediction_latency_s")},
         "health_headline": {"overall_state": health.get("overall_state"), "states": health_summary["states"], "code_version": health.get("code_version")},
         "scheduler_headline": {"state": sched_sec.get("state"), "gate_action": (sched_sec.get("gate") or {}).get("action")},
+        "runtime_identity": runtime_ident,
+        "runtime_consistency_state": runtime_ident.get("consistency_state"),
+        "forward_tracks": export_tracks,
+        "derived_benchmark": {
+            "view_label": (authority or {}).get("view_label") if isinstance(authority, dict) else None,
+            "calculation_version": (authority or {}).get("calculation_version") if isinstance(authority, dict) else None,
+            "available": bool((authority or {}).get("available")) if isinstance(authority, dict) else False,
+            "trading_date": (authority or {}).get("trading_date") if isinstance(authority, dict) else None,
+            "placeholders_count": len((authority or {}).get("placeholders") or []) if isinstance(authority, dict) else 0,
+            "original_paper_db_modified": False,
+            "aggregate": ((authority or {}).get("aggregate") or {}) if isinstance(authority, dict) else None,
+        },
+        "run_manifests": _manifests_export(store),
         "note": "field-allowlist export; no holdings, prediction tickers, target weights, raw bars, secrets, env vars, absolute paths or local database files",
+    }
+    # versioned v2 runtime summary (new contract; v1 latest.json keeps its 26 items unchanged)
+    summary_v2 = {
+        "schema": "quantlab.runtime_export.v2",
+        "generated_at": summary["generated_at"],
+        "layer": resolved_layer,
+        "data_version": data_version,
+        "trading_day": trading_day,
+        "runtime_identity": runtime_ident,
+        "runtime_consistency_state": runtime_ident.get("consistency_state"),
+        "forward_tracks": export_tracks,
+        "derived_benchmark": summary["derived_benchmark"],
+        "run_manifests": summary["run_manifests"],
+        "items": v2_items,
+        "note": "versioned runtime summary v2: runtime identity/consistency + two-track forward summary + derived benchmark fields + run manifests; sanitized allowlist only",
     }
     # markdown
     md_lines = [
@@ -669,6 +840,7 @@ def export_runtime(
     forward_summary = json.loads(_redact_text(json.dumps(forward_summary, ensure_ascii=False, sort_keys=True, default=str)))
     account_summary = json.loads(_redact_text(json.dumps(account_summary, ensure_ascii=False, sort_keys=True, default=str)))
     health_summary = json.loads(_redact_text(json.dumps(health_summary, ensure_ascii=False, sort_keys=True, default=str)))
+    summary_v2 = json.loads(_redact_text(json.dumps(summary_v2, ensure_ascii=False, sort_keys=True, default=str)))
     # files
     latest_json = out / "latest.json"
     latest_md = out / "latest.md"
@@ -684,10 +856,11 @@ def export_runtime(
     atomic_write_text(out / "forward_summary.json", json.dumps(forward_summary, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     atomic_write_text(out / "account_summary.json", json.dumps(account_summary, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     atomic_write_text(out / "health_summary.json", json.dumps(health_summary, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
+    atomic_write_text(out / "summary_v2.json", json.dumps(summary_v2, ensure_ascii=False, indent=2, sort_keys=True) + "\n")
     preview_data = dict(summary)
     preview_data["_accounts_for_preview"] = account_summary.get("accounts", [])
     _render_dashboard_preview_png(preview_data, out / "dashboard_preview.png")
-    files = [latest_json, latest_md, daily_json, daily_md, out / "forward_summary.json", out / "account_summary.json", out / "health_summary.json", out / "dashboard_preview.png"]
+    files = [latest_json, latest_md, daily_json, daily_md, out / "forward_summary.json", out / "account_summary.json", out / "health_summary.json", out / "summary_v2.json", out / "dashboard_preview.png"]
     return {
         "schema": "quantlab.runtime_export_result.v1",
         "out_dir": str(out),
@@ -705,8 +878,9 @@ def verify_runtime_export(out_dir: Path | str = "docs/runtime") -> dict[str, Any
     issues: list[str] = []
     hits: list[dict[str, Any]] = []
     files: list[dict[str, Any]] = []
-    required_files = ["latest.json", "latest.md", "forward_summary.json", "account_summary.json", "health_summary.json", "dashboard_preview.png"]
-    allowed_top = {"schema", "generated_at", "layer", "layer_evidence", "layer_note", "data_version", "trading_day", "n_summary_items", "items", "account_aggregate", "forward_headline", "health_headline", "scheduler_headline", "note", "daily_date"}
+    required_files = ["latest.json", "latest.md", "forward_summary.json", "account_summary.json", "health_summary.json", "summary_v2.json", "dashboard_preview.png"]
+    allowed_top = {"schema", "generated_at", "layer", "layer_evidence", "layer_note", "data_version", "trading_day", "n_summary_items", "items", "account_aggregate", "forward_headline", "health_headline", "scheduler_headline", "note", "daily_date", "runtime_identity", "runtime_consistency_state", "forward_tracks", "derived_benchmark", "run_manifests"}
+    allowed_v2_top = {"schema", "generated_at", "layer", "data_version", "trading_day", "runtime_identity", "runtime_consistency_state", "forward_tracks", "derived_benchmark", "run_manifests", "items", "note"}
     allowed_names = set(required_files)
     for name in required_files:
         p = out / name
@@ -766,6 +940,16 @@ def verify_runtime_export(out_dir: Path | str = "docs/runtime") -> dict[str, Any
                 issues.append(f"unallowlisted top-level fields in latest.json: {extra}")
         except Exception as exc:  # noqa: BLE001
             issues.append(f"latest.json invalid JSON: {type(exc).__name__}: {exc}")
+    if (out / "summary_v2.json").exists():
+        try:
+            v2 = json.loads((out / "summary_v2.json").read_text(encoding="utf-8"))
+            if v2.get("schema") != "quantlab.runtime_export.v2":
+                issues.append("summary_v2.json schema invalid")
+            extra2 = sorted(set(v2) - allowed_v2_top)
+            if extra2:
+                issues.append(f"unallowlisted top-level fields in summary_v2.json: {extra2}")
+        except Exception as exc:  # noqa: BLE001
+            issues.append(f"summary_v2.json invalid JSON: {type(exc).__name__}: {exc}")
     daily_dir = out / "daily"
     if daily_dir.exists():
         for p in sorted(daily_dir.glob("*.json")):

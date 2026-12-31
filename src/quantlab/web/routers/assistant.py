@@ -545,7 +545,14 @@ def jobs_artifact(request: Request, job_id: str, artifact_id: str, _: LocalSessi
 def notifications_list(request: Request, unread_only: bool = Query(False), limit: int = Query(50, ge=1, le=200), _: LocalSession = Depends(get_session)) -> dict[str, Any]:
     svc = _svc(request)
     res = svc.notifications(unread_only=unread_only, limit=limit)
-    return {"ok": True, **res, **_base(svc, _mode_for(request))}
+    notices: list[dict[str, Any]] = []
+    try:
+        from quantlab.web.services import ops as ops_svc
+
+        notices = ops_svc.system_notices(svc.wctx(_mode_for(request)))
+    except Exception:  # noqa: BLE001
+        notices = []
+    return {"ok": True, **res, "system_notices": notices, **_base(svc, _mode_for(request))}
 
 
 @router.post("/notifications/{notification_id}/read")

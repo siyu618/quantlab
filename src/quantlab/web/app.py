@@ -152,7 +152,17 @@ def create_app(config: WebConfig | None = None) -> FastAPI:
 
     assistant_service = AssistantService(config)
     app.state.assistant = assistant_service
-    app.router.on_startup.append(assistant_service.start)
+    app.state.assistant_started = False
+
+    async def _start_assistant() -> None:
+        # Candidate smoke-test starts (deploy) skip assistant recovery/embedded worker so
+        # they never touch production assistant state; normal service starts it.
+        if os.environ.get("QUANTLAB_SKIP_ASSISTANT_START") == "1":
+            return
+        assistant_service.start()
+        app.state.assistant_started = True
+
+    app.router.on_startup.append(_start_assistant)
     app.router.on_shutdown.append(assistant_service.shutdown)
 
     if config.dev_origins:

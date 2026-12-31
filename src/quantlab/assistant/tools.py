@@ -383,6 +383,11 @@ class ToolRegistry:
             _obj({"account_ids": _arr("optional list of account ids; default all PAPER accounts"), "date": _s("optional YYYY-MM-DD")}),
             _obj(), "ANALYZE", required_context=["Overview", "Account"], handler=self._compare_accounts,
         ))
+        reg(ToolSpec(
+            "get_benchmark_check", "Derived benchmark v2 authority for a date: B001 equal-weight market and B002 CSI500 matched-interval returns/NAV, original stored placeholder vs derived values, restatement reasons, paper account excess returns and aggregate. Original ledger is immutable.",
+            _obj({"date": _s("optional YYYY-MM-DD; default latest")}),
+            _obj(), "ANALYZE", required_context=["Overview", "Account"], handler=self._get_benchmark_check,
+        ))
 
     # helpers for paper read-only aggregates
     def _paper_rows(self, wctx: Any, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
@@ -665,7 +670,7 @@ class ToolRegistry:
             "trading_date": bv.get("trading_date"), "previous_trading_day": bv.get("previous_trading_day"),
             "aggregate": bv.get("aggregate"),
             "accounts": bv.get("accounts") or {},
-            "benchmarks": {k: {kk: v.get(kk) for kk in ("account_id", "strategy_id", "benchmark_id", "status", "benchmark_status", "benchmark_reason", "interval", "is_first_day", "matched_interval_return", "benchmark_return", "standard_daily_return", "open_to_close_return", "close_to_close_return", "evaluable", "reason", "reference", "authoritative_nav", "authoritative_prev_nav", "authoritative_daily_return", "authoritative_status", "authoritative_reason", "authoritative_source", "stored_nav", "stored_nav_is_placeholder", "stored_placeholder") if kk in v} for k, v in (bv.get("benchmarks") or {}).items()},
+            "benchmarks": {k: {kk: v.get(kk) for kk in ("account_id", "strategy_id", "benchmark_id", "status", "benchmark_status", "benchmark_reason", "interval", "is_first_day", "matched_interval_return", "benchmark_return", "standard_daily_return", "open_to_close_return", "close_to_close_return", "evaluable", "reason", "reference", "authoritative_nav", "authoritative_prev_nav", "authoritative_daily_return", "authoritative_status", "authoritative_reason", "authoritative_source", "stored_nav", "stored_nav_is_placeholder", "stored_placeholder", "placeholder_dates", "original_stored_nav", "derived_nav", "original_daily_return", "derived_daily_return", "cumulative_return", "benchmark_source", "restatement_reason", "calculation_version", "matched_interval") if kk in v} for k, v in (bv.get("benchmarks") or {}).items()},
             "formulas": bv.get("formulas"),
             "restatement": bv.get("restatement"),
             "source": bv.get("source"),
@@ -1140,31 +1145,83 @@ class ToolRegistry:
             return [dict(r) for r in con.execute(sql, params).fetchall()]
 
     def _get_forward_summary(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
-        from quantlab.web.services import forward as svc_fwd
+        from quantlab.web.services import ops as ops_svc
 
-        res = svc_fwd.summary(wctx)
-        metrics = res.get("metrics") or {}
-        daily: dict[str, Any] = {"available": False}
-        if wctx.mode != "DEMO":
-            try:
-                from quantlab.paper.daily_observation import daily_observation_status
-
-                st = daily_observation_status(type("S", (), {"settings": wctx.settings})())
-                daily = {k: st.get(k) for k in ("available", "schedule", "n_observations", "n_evaluations", "latest_signal_date")}
-                daily["latest_day"] = (st.get("days") or [None])[0]
-            except Exception as exc:  # noqa: BLE001
-                daily = {"available": False, "error": type(exc).__name__}
-        keys = ["forward_predictions_total", "forward_true_prospective", "forward_backfilled", "forward_invalid", "forward_evaluation_records", "forward_valid_realized_returns", "forward_pending", "forward_waiting_for_data", "forward_failed"]
-        out_metrics = {k: metrics.get(k) for k in keys if k in metrics}
-        if not out_metrics:
-            out_metrics = {k: v for k, v in list(metrics.items())[:12] if isinstance(v, (int, float, str, bool))}
+        tracks_res = ops_svc.forward_tracks(wctx)
+        tracks = tracks_res.get("tracks") or {}
+        legacy = tracks.get("CONTINUOUS_PAPER_ACCOUNT_FORWARD") or {}
+        daily = tracks.get("DAILY_FACTOR_OBSERVATION_V3") or {}
+        keep_legacy = ("track", "source", "available", "provenance", "proof_grade", "proof_grade_counts", "frozen_count", "evaluated_count", "partially_evaluated_count", "pending_count", "missed_count", "failed_count", "valid_realized_return_count", "true_prospective_count", "backfilled_count", "invalid_count", "legacy_insufficient_data_evaluation_records", "evaluation_records", "latest_signal_date", "latest_evaluation_date", "signal_date", "target_execution_date", "data_cutoff", "data_version", "by_provenance", "per_day", "note", "synthetic_demo")
+        keep_daily = ("track", "source", "available", "provenance", "proof_grade", "proof_grade_counts", "frozen_count", "evaluated_count", "partially_evaluated_count", "pending_count", "missed_count", "failed_count", "valid_realized_return_count", "latest_signal_date", "latest_evaluation_date", "signal_date", "target_execution_date", "data_cutoff", "data_version", "by_provenance", "per_day", "note", "synthetic_demo")
+        legacy_out = {k: legacy.get(k) for k in keep_legacy if k in legacy}
+        daily_out = {k: daily.get(k) for k in keep_daily if k in daily}
         summary = (
-            f"前向台账：预测 {out_metrics.get('forward_predictions_total')}，真实前瞻 {out_metrics.get('forward_true_prospective')}，"
-            f"回填 {out_metrics.get('forward_backfilled')}，有效已实现收益 {out_metrics.get('forward_valid_realized_returns')}，"
-            f"待评估 {out_metrics.get('forward_pending')}。"
-            + (f" 每日因子观测：最新信号日 {daily.get('latest_signal_date')}，观测 {daily.get('n_observations')}。" if daily.get("available") else "")
+            f"两条独立前向轨道（永不合并计数）：(1) 连续纸面账户前向台账 forward.sqlite：冻结 {legacy_out.get('frozen_count')}（TRUE_PROSPECTIVE {legacy_out.get('true_prospective_count')} / BACKFILLED {legacy_out.get('backfilled_count')}），"
+            f"已评估 {legacy_out.get('evaluated_count')}，部分评估 {legacy_out.get('partially_evaluated_count')}，有效已实现收益 {legacy_out.get('valid_realized_return_count')}，最新信号日 {legacy_out.get('latest_signal_date')}。"
+            f"(2) 每日因子观察 V3 daily.sqlite：冻结 {daily_out.get('frozen_count')}，已评估 {daily_out.get('evaluated_count')}，待评估 {daily_out.get('pending_count')}，证明等级 {daily_out.get('proof_grade')}，最新信号日 {daily_out.get('latest_signal_date')}，下一目标日 {daily_out.get('target_execution_date')}。"
+            + (" 注意：当前为 DEMO 合成数据，非真实前向证据。" if wctx.mode == "DEMO" else "")
         )
-        return {"summary": summary, "data": {"available": res.get("available"), "metrics": out_metrics, "daily_observation": daily, "by_provenance": res.get("by_provenance")}, "citations": [{"type": "forward_summary", "source": "forward.sqlite + daily_observation (read-only)", "route": "/forward"}]}
+        return {"summary": summary, "data": {"available": tracks_res.get("available", bool(tracks)), "synthetic_demo": bool(tracks_res.get("synthetic_demo")), "mode": wctx.mode, "tracks": {"CONTINUOUS_PAPER_ACCOUNT_FORWARD": legacy_out, "DAILY_FACTOR_OBSERVATION_V3": daily_out}, "separation": tracks_res.get("separation"), "merged_counts": False}, "citations": [{"type": "forward_summary", "source": "forward.sqlite + daily_observation/daily.sqlite (read-only, separate tracks)", "route": "/forward"}]}
+
+    def _get_benchmark_check(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+        ctx_bm = self._benchmark_context(wctx, args.get("date"))
+        agg = ctx_bm.get("aggregate") or {}
+        bms = ctx_bm.get("benchmarks") or {}
+        b2 = bms.get("B002") or {}
+        b1 = bms.get("B001") or {}
+        summary = (
+            f"衍生基准 v2（原始账本不可变）日期 {ctx_bm.get('trading_date')}："
+            f"中证500 匹配区间 {ctx_bm.get('status')} 收益 {b2.get('derived_daily_return', b2.get('benchmark_return'))}，衍生净值 {b2.get('derived_nav')}（原始存储 {b2.get('original_stored_nav')}，占位标记 {b2.get('stored_placeholder')}）；"
+            f"等权市场 衍生净值 {b1.get('derived_nav')}（原始存储 {b1.get('original_stored_nav')}）。"
+            + f" 账户聚合：绝对收益 {agg.get('absolute_return')}，算术超额 {agg.get('arithmetic_excess_return')}，几何相对 {agg.get('geometric_relative_return')}。"
+        )
+        return {"summary": summary, "data": ctx_bm, "citations": [{"type": "benchmark_check", "source": "derived benchmark v2 from local standardized data (read-only)", "route": "/paper"}]}
+
+    def _get_runtime_identity(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+        from quantlab.web.services import ops as ops_svc
+
+        res = ops_svc.runtime_identity(wctx)
+        rt = res.get("runtime") or {}
+        lp = rt.get("loaded_process") or {}
+        summary = (
+            f"实际加载进程版本：{rt.get('code_version')}（commit {rt.get('process_start_commit')}，启动于 {rt.get('process_start_time')}）；"
+            f"源码 Git HEAD：{rt.get('source_head_commit')}；前端构建 commit：{rt.get('frontend_build_commit') or 'UNKNOWN'}；"
+            f"一致性状态：{res.get('consistency_state')}；构建 {rt.get('build_id')}；数据版本 {rt.get('data_version')}；执行模型 {rt.get('execution_model_version')}；"
+            f"最近每日运行版本证据：{rt.get('last_daily_run_commit') or 'UNKNOWN'}（{rt.get('last_daily_run_code_source')}）。"
+        )
+        return {"summary": summary, "data": {"runtime": rt, "consistency_state": res.get("consistency_state"), "warnings": res.get("warnings") or [], "loaded_process": lp, "local_paths_hidden": True}, "citations": [{"type": "runtime_identity", "source": "process-start snapshot + git HEAD + frontend build-info.json", "route": "/operations?tab=health"}]}
+
+    def _get_daily_operations(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+        from quantlab.web.services import ops as ops_svc
+
+        res = ops_svc.daily_operations(wctx)
+        summary = (
+            f"每日运维：调度器 inst={res.get('scheduler_installed')} enabled={res.get('scheduler_enabled')} 状态 {res.get('scheduler_state')}；"
+            f"最近运行 {(res.get('last_run_id'))} 状态 {res.get('last_run_status')} 于 {res.get('last_execution_time')}；"
+            f"最近成功交易日 {res.get('last_successful_trading_day')}；下一计划时间 {res.get('next_planned_time')}；"
+            f"数据就绪 {res.get('data_readiness')}；对账 {((res.get('reconciliation_result') or {}).get('status'))}；最近错误 {res.get('recent_error')}；"
+            f"备份 {((res.get('backup_status') or {}).get('latest_backup_id'))}。"
+        )
+        return {"summary": summary, "data": {k: v for k, v in res.items() if k not in ("query_time", "query_time_cst", "data_mode", "data_mode_label", "read_only", "market_timezone", "source", "as_of")}, "citations": [{"type": "daily_operations", "source": "scheduler status/heartbeat + daily_runs + readiness + reconciliation + backups (read-only)", "route": "/operations?tab=overview"}]}
+
+    def _get_data_integrity(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+        from quantlab.web.services import ops as ops_svc
+
+        res = ops_svc.data_integrity(wctx)
+        summary = (
+            f"数据完整性：数据版本 {res.get('data_version')}，最新市场日期 {res.get('latest_market_date')}；"
+            f"基准视图 {res.get('benchmark_derived_view_used')} 状态 {res.get('benchmark_status')}，历史占位行 {res.get('benchmark_placeholders_count')} 条（原始账本未改写={not res.get('original_paper_db_modified')}）；"
+            f"质量警告 {res.get('warnings_count')} 条。"
+        )
+        return {"summary": summary, "data": {k: v for k, v in res.items() if k not in ("query_time", "query_time_cst", "data_mode", "data_mode_label", "read_only", "market_timezone", "source", "as_of")}, "citations": [{"type": "data_integrity", "source": "derived benchmark v2 + warehouse meta + forward ledger (read-only)", "route": "/operations?tab=health"}]}
+
+    def _get_run_manifests(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+        from quantlab.web.services import ops as ops_svc
+
+        res = ops_svc.manifests(wctx)
+        items = res.get("items") or []
+        summary = f"运行清单：已记录 {res.get('recorded_count')} 条，历史推断 {res.get('inferred_count')} 条；最近 {len(items)} 条（未知/推断版本明确标注）。"
+        return {"summary": summary, "data": {k: v for k, v in res.items() if k not in ("query_time", "query_time_cst", "data_mode", "data_mode_label", "read_only", "market_timezone", "source", "as_of")}, "citations": [{"type": "run_manifests", "source": "artifacts/run_manifests + historical DB rows (read-only)", "route": "/operations?tab=pipeline"}]}
 
     def _get_forward_observations(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         from quantlab.web.services import forward as svc_fwd
@@ -1599,6 +1656,10 @@ class ToolRegistry:
         reg(ToolSpec("get_backup_status", "Backup inventory and latest verification status (hash-only).", _obj({}), _obj(), "READ", required_context=["Pipeline"], handler=self._get_backup_status))
         reg(ToolSpec("get_execution_parity", "Execution parity status (L1..L10) and honest caveats.", _obj({}), _obj(), "READ", required_context=["Pipeline"], handler=self._get_execution_parity))
         reg(ToolSpec("get_execution_replay", "Isolated V1/V2 frozen-order execution replay from validated historical state (multi-day supported). Returns per-day cash/equity/NAV/PnL/fees/turnover/anomalies/reconciliation, V1/V2 differences, prior-state provenance and explicit UNSUPPORTED status when historical state is missing. Read-only; no DB writes.", _obj({"start_date": _s("YYYY-MM-DD range start (default latest)"), "end_date": _s("YYYY-MM-DD range end (default start)"), "account_id": _s("optional account ID")}), _obj(), "READ", timeout_s=60.0, required_context=["Account", "Overview", "Pipeline"], handler=self._get_execution_replay))
+        reg(ToolSpec("get_runtime_identity", "Actual loaded service runtime identity: process-start commit (NOT lazy current git HEAD), source HEAD, frontend build commit, consistency state (CONSISTENT/SOURCE_AHEAD/RESTART_REQUIRED/FRONTEND_OUTDATED/MIXED_VERSION_RISK/UNKNOWN), build id, process start time, data_version, execution model version, last daily run code evidence.", _obj({}), _obj(), "READ", required_context=["Pipeline", "Overview"], handler=self._get_runtime_identity))
+        reg(ToolSpec("get_daily_operations", "Daily operations center state: scheduler installed/enabled state (configuration never implies installation), last run/success, next planned time, trigger source, data readiness, reconciliation result, recent error, backup status.", _obj({}), _obj(), "READ", required_context=["Pipeline"], handler=self._get_daily_operations))
+        reg(ToolSpec("get_data_integrity", "Data integrity: benchmark derived v2 view used, historical placeholder rows preserved, data version, latest market date, known gaps/readiness warnings, legacy forward insufficient/backfilled warnings.", _obj({}), _obj(), "ANALYZE", required_context=["Dataset", "Overview", "Pipeline"], handler=self._get_data_integrity))
+        reg(ToolSpec("get_run_manifests", "Run manifests / version provenance: recorded and inferred historical manifests with run_id, run_type, trigger, status, task execution code version vs data generation version, config hash, warnings, evidence.", _obj({"limit": _i("<=50")}), _obj(), "READ", required_context=["Pipeline"], handler=self._get_run_manifests))
 
     def _get_data_coverage(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         from quantlab.web.services import data_center as svc_d

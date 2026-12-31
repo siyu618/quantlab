@@ -570,6 +570,28 @@ def generate_daily_observations(
     }
     if counts["written"]:
         atomic_write_text(out_dir / "reports" / f"daily_{sig_date.isoformat()}.json", json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n")
+    if mode == "FORWARD_PAPER":
+        try:
+            import contextlib as _ctx
+
+            from quantlab.operations.run_manifest import record_run_manifest
+
+            with _ctx.suppress(Exception):
+                record_run_manifest(
+                    store,
+                    run_id=f"daily_observation_{sig_date.isoformat()}",
+                    run_type="FORWARD_EVALUATION",
+                    trigger="daily_observation_generate",
+                    status=str(result.get("status")),
+                    start_time=result.get("started_at"),
+                    end_time=iso_ts(),
+                    data_version=data_version,
+                    input_snapshot={"signal_date": sig_date.isoformat(), "target_execution_date": target_date.isoformat(), "n_eligible": len(eligible_syms), "schedule": "DAILY_INDEPENDENT_OF_REBALANCE"},
+                    output_artifacts=[f"daily_observation/reports/daily_{sig_date.isoformat()}.json"],
+                    warnings=([f"n_invalid={counts['invalid']}"] if counts["invalid"] else []),
+                )
+        except Exception:  # noqa: BLE001
+            pass
     return result
 
 
@@ -818,11 +840,34 @@ def evaluate_daily_observations(store: Any, as_of_date: dt.date, *, persist: boo
                 )
             con.close()
         results.append(result)
-    return {
+    out = {
         "status": "OK", "as_of_date": as_of_date.isoformat(),
         "evaluated": sum(1 for r in results if r["status"] == "EVALUATED"),
         "results": results,
     }
+    if persist and results:
+        try:
+            import contextlib as _ctx
+
+            from quantlab.operations.run_manifest import record_run_manifest
+
+            with _ctx.suppress(Exception):
+                record_run_manifest(
+                    store,
+                    run_id=f"daily_observation_eval_{as_of_date.isoformat()}",
+                    run_type="FORWARD_EVALUATION",
+                    trigger="daily_observation_evaluate",
+                    status="OK",
+                    start_time=None,
+                    end_time=iso_ts(),
+                    data_version=None,
+                    input_snapshot={"as_of_date": as_of_date.isoformat(), "n_candidates": len(rows)},
+                    output_artifacts=[],
+                    warnings=([f"pending={sum(1 for r in results if r.get('status') != 'EVALUATED')}"] if any(r.get("status") != "EVALUATED" for r in results) else []),
+                )
+        except Exception:  # noqa: BLE001
+            pass
+    return out
 
 
 def daily_observation_status(store: Any) -> dict[str, Any]:

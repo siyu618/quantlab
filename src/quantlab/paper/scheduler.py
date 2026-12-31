@@ -512,9 +512,93 @@ def uninstall_scheduler(store: Any, *, dry_run: bool = True, apply: bool = False
     return {"status": "NOT_INSTALLED", "target_path": str(target), "system_modified": False}
 
 
+def launchd_state(store: Any | None = None, label: str | None = None) -> dict[str, Any]:
+    """Read-only launchd state for the scheduler timer (never installs/enables anything).
+
+    States: NOT_INSTALLED / INSTALLED_ENABLED / INSTALLED_DISABLED / INSTALLED_NOT_LOADED / UNKNOWN.
+    """
+    cfg = load_scheduler_config(store)
+    lbl = label or cfg.get("label", DEFAULT_LABEL)
+    plist = plist_install_path(lbl)
+    if not plist.exists():
+        return {"state": "NOT_INSTALLED", "installed": False, "enabled": False, "loaded": False, "label": lbl, "plist_path": str(plist), "source": "launchd_plist_absent"}
+    uid = os.getuid()
+    loaded = False
+    disabled: bool | None = None
+    try:
+        r = subprocess.run(["launchctl", "print", f"gui/{uid}/{lbl}"], capture_output=True, text=True, timeout=3)
+        loaded = r.returncode == 0
+    except Exception:  # noqa: BLE001
+        loaded = False
+    try:
+        r2 = subprocess.run(["launchctl", "print-disabled", f"gui/{uid}"], capture_output=True, text=True, timeout=3)
+        if r2.returncode == 0:
+            for line in r2.stdout.splitlines():
+                if f'"{lbl}"' in line:
+                    disabled = "disabled" in line.lower() or "=> true" in line.lower()
+                    break
+    except Exception:  # noqa: BLE001
+        disabled = None
+    if disabled is True:
+        state = "INSTALLED_DISABLED"
+        enabled = False
+    elif loaded:
+        state = "INSTALLED_ENABLED"
+        enabled = True
+    elif disabled is False:
+        state = "INSTALLED_NOT_LOADED"
+        enabled = True
+    else:
+        state = "INSTALLED_NOT_LOADED"
+        enabled = False
+    return {"state": state, "installed": True, "enabled": enabled, "loaded": loaded, "label": lbl, "plist_path": str(plist), "source": "launchctl_read_only"}
+
+
+def enable_scheduler(store: Any, *, dry_run: bool = True, apply: bool = False, label: str | None = None) -> dict[str, Any]:
+    """Load/enable the installed launchd plist. Dry-run by default; requires explicit owner authorization."""
+    cfg = load_scheduler_config(store)
+    lbl = label or cfg.get("label", DEFAULT_LABEL)
+    plist = plist_install_path(lbl)
+    uid = os.getuid()
+    allowed = os.environ.get("QUANTLAB_ALLOW_TIMER_INSTALL") == "1"
+    cmds = [["launchctl", "enable", f"gui/{uid}/{lbl}"], ["launchctl", "bootstrap", f"gui/{uid}", str(plist)]]
+    if not apply or dry_run:
+        return {"status": "DRY_RUN_NOT_ENABLED", "label": lbl, "plist_exists": plist.exists(), "commands": [" ".join(c) for c in cmds], "system_modified": False, "instructions": ["Owner authorization required: re-run with --apply and QUANTLAB_ALLOW_TIMER_INSTALL=1 after `ops scheduler install --apply`"], "state": launchd_state(store, lbl)}
+    if not allowed:
+        return {"status": "REFUSED_NOT_AUTHORIZED", "reason": "set QUANTLAB_ALLOW_TIMER_INSTALL=1 only with explicit owner authorization", "system_modified": False}
+    if not plist.exists():
+        return {"status": "REFUSED_PLIST_MISSING", "reason": "install the plist first (ops scheduler install --apply)", "system_modified": False}
+    results = []
+    for c in cmds:
+        r = subprocess.run(c, capture_output=True, text=True, timeout=10)
+        results.append({"cmd": " ".join(c), "returncode": r.returncode, "stdout": r.stdout[-400:], "stderr": r.stderr[-400:]})
+    ok = any(x["returncode"] == 0 for x in results)
+    return {"status": "ENABLED" if ok else "ENABLE_FAILED", "label": lbl, "results": results, "system_modified": True, "state": launchd_state(store, lbl)}
+
+
+def disable_scheduler(store: Any, *, dry_run: bool = True, apply: bool = False, label: str | None = None) -> dict[str, Any]:
+    """Unload/disable the launchd timer without deleting the plist. Dry-run by default."""
+    cfg = load_scheduler_config(store)
+    lbl = label or cfg.get("label", DEFAULT_LABEL)
+    plist = plist_install_path(lbl)
+    uid = os.getuid()
+    allowed = os.environ.get("QUANTLAB_ALLOW_TIMER_INSTALL") == "1"
+    cmds = [["launchctl", "bootout", f"gui/{uid}/{lbl}"], ["launchctl", "disable", f"gui/{uid}/{lbl}"]]
+    if not apply or dry_run:
+        return {"status": "DRY_RUN_NOT_DISABLED", "label": lbl, "plist_exists": plist.exists(), "commands": [" ".join(c) for c in cmds], "system_modified": False, "state": launchd_state(store, lbl)}
+    if not allowed:
+        return {"status": "REFUSED_NOT_AUTHORIZED", "reason": "set QUANTLAB_ALLOW_TIMER_INSTALL=1 only with explicit owner authorization", "system_modified": False}
+    results = []
+    for c in cmds:
+        r = subprocess.run(c, capture_output=True, text=True, timeout=10)
+        results.append({"cmd": " ".join(c), "returncode": r.returncode, "stdout": r.stdout[-400:], "stderr": r.stderr[-400:]})
+    return {"status": "DISABLED", "label": lbl, "results": results, "system_modified": True, "state": launchd_state(store, lbl)}
+
+
 def scheduler_status(store: Any, paper_store: Any | None = None) -> dict[str, Any]:
     cfg = load_scheduler_config(store)
     plist = plist_install_path(cfg.get("label", DEFAULT_LABEL))
+    lstate = launchd_state(store, cfg.get("label", DEFAULT_LABEL))
     hb = read_heartbeat(store)
     runs = []
     if paper_store is not None:
@@ -538,6 +622,8 @@ def scheduler_status(store: Any, paper_store: Any | None = None) -> dict[str, An
         "heartbeat": hb,
         "launchd_plist_installed": plist.exists(),
         "launchd_plist_path": str(plist),
+        "launchd_state": lstate.get("state"),
+        "launchd_enabled": lstate.get("enabled"),
         "recent_runs": runs,
         "next_retry_times_cst": cfg.get("times", DEFAULT_TIMES),
         "note": "no timer is installed unless owner authorized; scheduler status never modifies system config",
@@ -650,6 +736,7 @@ def install_cron_example() -> str:
 __all__ = [
     "SingleInstanceLock", "lock_path", "heartbeat_path", "log_path", "write_heartbeat", "read_heartbeat",
     "append_log", "read_log_tail", "launchd_plist", "plist_xml", "install_scheduler", "uninstall_scheduler",
+    "launchd_state", "enable_scheduler", "disable_scheduler",
     "scheduler_status", "scheduler_doctor", "load_scheduler_config", "install_cron_example",
     "subprocess",
 ]

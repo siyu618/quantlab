@@ -179,7 +179,9 @@ def summary(ctx: Any) -> dict[str, Any]:
     if ctx.mode == "DEMO":
         from quantlab.web.services import demo
 
-        return demo.forward_summary(ctx)
+        res = demo.forward_summary(ctx)
+        res["tracks"] = _tracks(ctx)
+        return res
     con = _open(ctx)
     if con is None:
         return envelope(ctx, {"available": False, "reason": "forward ledger not found", "metrics": {}}, source=SOURCE)
@@ -277,6 +279,7 @@ def summary(ctx: Any) -> dict[str, Any]:
             "legacy_insufficient_data_excluded": True,
             "backfilled_excluded_from_forward_evidence": True,
         },
+        "tracks": _tracks(ctx),
     }, source=SOURCE, as_of=metrics["latest_signal_date"])
 
 
@@ -474,6 +477,18 @@ def performance(ctx: Any) -> dict[str, Any]:
         "n_valid_realized_returns": len(valid_rows),
         "note": "Pending/insufficient/backfilled records are never plotted as realized returns; cross-section IC charts are N/A until real matured evaluations exist.",
     }, source=SOURCE)
+
+
+
+def _tracks(ctx: Any) -> dict[str, Any] | None:
+    """Two independent tracks (legacy forward.sqlite + V3 daily.sqlite), never merged."""
+    try:
+        from quantlab.web.services import ops as ops_svc
+
+        res = ops_svc.forward_tracks(ctx)
+        return res.get("tracks") if isinstance(res, dict) else None
+    except Exception:  # noqa: BLE001
+        return None
 
 
 __all__ = ["SOURCE", "summary", "observations", "observation_detail", "performance"]
