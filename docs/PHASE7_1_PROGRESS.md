@@ -1,7 +1,7 @@
 # Phase 7.1 Progress Log
 
 Branch: `phase7-1-reliable-daily-operations` (base `9144163`). Worktree:
-`/Users/zhiyutian/orca/workspaces/quantlab/phase7-1-reliable-daily-operations`.
+`$HOME/orca/workspaces/quantlab/phase7-1-reliable-daily-operations`.
 Production `data/` and `artifacts/` were never modified; production was read only once for
 the sanitized export preview (`docs/runtime/`).
 

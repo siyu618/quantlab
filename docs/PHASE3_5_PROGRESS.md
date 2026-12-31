@@ -2,7 +2,7 @@
 
 **Branch**: `siyu618/phase3-5-multifactor`
 **Base commit**: `af6c9a4` (Phase 3.3 final)
-**Data version**: `dv_2718f96460ed` (warehouse `/Users/zhiyutian/quantlab/data`, never modified in place)
+**Data version**: `dv_2718f96460ed` (warehouse `$HOME/quantlab/data`, never modified in place)
 **Research stage**: **EXPLORATORY** — 2016–2025 has been viewed repeatedly in Phases 2/3/3.1/3.2/3.3 and 2026 bars are already loaded; no interval is a pristine holdout.
 **Started**: 2026-12-28
 

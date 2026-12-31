@@ -1,8 +1,11 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { describe, expect, it, vi } from 'vitest';
-import { Markdown } from './Markdown';
-import { PlanCard, ToolCallCard } from './AssistantChat';
+import { I18nProvider } from '../i18n';
+import { AppStateProvider } from '../state/AppState';
+import { Markdown, sanitizeAssistantMarkdown } from './Markdown';
+import { ErrorBubble, PlanCard, ToolCallCard, contextsEquivalent, quickPromptsFor } from './AssistantChat';
+import { localizeStrategyIds, strategyDisplayName } from '../lib/strategies';
 
 const t = (k: string) => k;
 
@@ -86,5 +89,63 @@ describe('Tool call card', () => {
     expect(screen.queryByText(/"include_fees": true/)).toBeNull();
     fireEvent.click(screen.getByRole('button'));
     expect(screen.getByText(/"include_fees": true/)).toBeInTheDocument();
+  });
+});
+
+
+describe('visual review regressions', () => {
+  it('context equivalence ignores default filter differences and warns only on type/entity change', () => {
+    const t = (k: string) => k;
+    expect(contextsEquivalent({ context_type: 'Overview', filters: { range: '3M' } }, { context_type: 'Overview', filter_snapshot: {} })).toBe(true);
+    expect(contextsEquivalent({ context_type: 'Forward', filters: { tab: 'overview' } }, { context_type: 'Forward', filter_snapshot: {} })).toBe(true);
+    expect(contextsEquivalent({ context_type: 'Account', entity_id: 'P001' }, { context_type: 'Account', entity_id: 'P001', filter_snapshot: {} })).toBe(true);
+    expect(contextsEquivalent({ context_type: 'Account', entity_id: 'P001' }, { context_type: 'Account', entity_id: 'P002' })).toBe(false);
+    expect(contextsEquivalent({ context_type: 'Overview' }, { context_type: 'Account', entity_id: 'P001' })).toBe(false);
+    expect(contextsEquivalent({ context_type: 'Pipeline' }, { context_type: 'Account', entity_id: 'D001' })).toBe(false);
+    expect(quickPromptsFor('/papers', t)[0]).toBe('assistant.qpPaper');
+    expect(quickPromptsFor('/papers/amihud_2002', t)[0]).toBe('assistant.qpPaper');
+    expect(quickPromptsFor('/papers', t)).not.toContain('assistant.qpAccount');
+    expect(quickPromptsFor('/paper', t)[0]).toBe('assistant.qpAccount');
+    expect(quickPromptsFor('/paper/accounts/P001', t)[0]).toBe('assistant.qpAccount');
+    expect(quickPromptsFor('/alpha-library/factors/x', t)[0]).toBe('assistant.qpFactorCompare');
+    expect(quickPromptsFor('/', t)[0]).toBe('assistant.qpPnl');
+  });
+
+  it('Chinese/English strategy business names and markdown localization', () => {
+    expect(strategyDisplayName('low_amount_top30', 'zh')).toBe('低成交额 Top30');
+    expect(strategyDisplayName('low_amount_top30', 'en')).toBe('Low Amount Top30');
+    expect(strategyDisplayName('unknown_custom', 'zh')).toBe('unknown_custom');
+    expect(localizeStrategyIds('| low_amount_top30 | -1.05% |', 'zh')).toBe('| 低成交额 Top30 | -1.05% |');
+    expect(localizeStrategyIds('min_float_market_cap_top30 and low_volatility_top30', 'en')).toBe('Min Float Cap Top30 and Low Volatility Top30');
+  });
+
+  it('DSML/XML pseudo-tool markup is stripped defensively and tc_ citations are clickable buttons', () => {
+    const raw = '<｜｜DSML｜｜ calls>\n<｜｜DSML｜｜ invoke name="get_research_details">\n<｜｜DSML｜｜ parameter name="study_id" string="true">study_001_low_amount_v2</｜｜DSML｜｜ parameter>\n</｜｜DSML｜｜ invoke>\n</｜｜DSML｜｜ calls>';
+    const san = sanitizeAssistantMarkdown(raw);
+    expect(san.hidden).toBe(true);
+    expect(san.text).not.toContain('DSML');
+    const { container } = render(<MemoryRouter><AppStateProvider><I18nProvider><Markdown content={raw} /></I18nProvider></AppStateProvider></MemoryRouter>);
+    expect(container.textContent).not.toContain('DSML');
+    expect(container.querySelector('[data-testid="unparsed-tool-hidden"]')).toBeTruthy();
+    // mixed answer + citation tc_
+    const { container: c2 } = render(<MemoryRouter><AppStateProvider><I18nProvider><Markdown content={'Answer text with tc_40a5f50d27eb46 citation.'} /></I18nProvider></AppStateProvider></MemoryRouter>);
+    const btn = c2.querySelector('button[title="tool_call_id: tc_40a5f50d27eb46"]');
+    expect(btn).toBeTruthy();
+    expect(btn?.textContent).toBe('tc_40a5f50d27eb46');
+  });
+
+  it('ErrorBubble shows a concise localized summary and hides raw detail behind disclosure', () => {
+    const t = (k: string) => k;
+    render(<ErrorBubble content={'EMPTY_RESULT raw stderr {"model":"deepseek"} /secret'} meta={{ error_code: 'EMPTY_RESULT', error_detail: 'raw stderr detail' }} t={t} onRetry={vi.fn()} canRetry />);
+    expect(screen.getByTestId('assistant-error-message')).toBeInTheDocument();
+    expect(screen.getByText('assistant.errEmptyResult')).toBeInTheDocument();
+    expect(screen.getByText('assistant.errorDetails')).toBeInTheDocument();
+    expect(screen.queryByText(/raw stderr detail/)).not.toBeVisible();
+  });
+
+  it('markdown tables use a horizontally scrollable nowrap wrapper class', () => {
+    const { container } = render(<MemoryRouter><AppStateProvider><I18nProvider><Markdown content={'| Account | Strategy | PnL |\n|---|---|---:|\n| P002 | min_float_market_cap_top30 | -16,159.46 |'} /></I18nProvider></AppStateProvider></MemoryRouter>);
+    expect(container.querySelector('.md-table-wrap table.md-table')).toBeTruthy();
+    expect(container.textContent).toContain('最小流通市值 Top30');
   });
 });

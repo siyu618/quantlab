@@ -1,9 +1,9 @@
 # Phase 6 Round 2 — Independent Autonomous Discovery (Exploratory)
 
-- **Agent context**: fresh independent-context autonomous research agent (did not build the platform); all work from worktree `/Users/zhiyutian/orca/workspaces/quantlab/phase6-autonomous-alpha-research`.
+- **Agent context**: fresh independent-context autonomous research agent (did not build the platform); all work from worktree `$HOME/orca/workspaces/quantlab/phase6-autonomous-alpha-research`.
 - **Stage**: **EXPLORATORY ONLY**. 2016–2025 (and loaded 2026) history was already viewed in earlier phases; nothing here is pristine out-of-sample, prospective, or investment advice. True prospective records remain **0**.
 - **Platform commit**: `bc0a85601aef8b90b1d5e335b4a7938c87bbbf1a`.
-- **Data version**: `dv_c2545e79e4dc` (warehouse `/Users/zhiyutian/quantlab/data`, latest stock bar 2026-12-28).
+- **Data version**: `dv_c2545e79e4dc` (warehouse `$HOME/quantlab/data`, latest stock bar 2026-12-28).
 - **Source hash before** (`uv run python scripts/phase5_source_hash.py --json`):
 ```json
 {

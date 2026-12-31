@@ -1,7 +1,7 @@
 # Phase 4.1 Architecture Audit — Generic Research Engine
 
 **Branch**: `phase4-1-generic-research-engine` (base `main` @ `4f23f46`)
-**Data version**: `dv_2718f96460ed` · **Artifacts**: `/Users/zhiyutian/quantlab/artifacts`
+**Data version**: `dv_2718f96460ed` · **Artifacts**: `$HOME/quantlab/artifacts`
 **Date**: 2026-12-28
 **Scope**: audit of `src/quantlab/agent/`, `research/`, `factors/`, `alpha/`, `backtest/`,
 `portfolio/`, `risk/`, `optimization/`, `experiments/`, `analytics/`, Phase 3.5/4 scripts and

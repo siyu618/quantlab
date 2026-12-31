@@ -5,8 +5,8 @@ exp12 rerun (fixed batch matched_random target-factor bug; 3 shards running unde
 fingerprint `b81f68cc15d4d97a`, ~78 min ETA) and exp12 summary; report regeneration +
 independent review + final push pending.
 **Branch:** `siyu618/phase3-3-float-cap` (base `44857db`, commits through `e67e340`).
-**Data:** `/Users/zhiyutian/quantlab/data`, `dv_2718f96460ed`; artifacts
-`/Users/zhiyutian/quantlab/artifacts`.
+**Data:** `$HOME/quantlab/data`, `dv_2718f96460ed`; artifacts
+`$HOME/quantlab/artifacts`.
 
 ## Milestones
 

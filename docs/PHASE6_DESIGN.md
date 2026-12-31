@@ -1,8 +1,8 @@
 # Phase 6 Design — Autonomous Alpha Research
 
 - **Branch**: `phase6-autonomous-alpha-research` (base `main` @ `3e4cb56`)
-- **Warehouse**: `/Users/zhiyutian/quantlab/data` (read-only unless an explicit incremental sync creates a new immutable version), data version at start `dv_2718f96460ed`
-- **Artifacts**: `/Users/zhiyutian/quantlab/artifacts`; Phase 6 ledger/artifacts under `artifacts/research/phase6/` and `artifacts/forward/`
+- **Warehouse**: `$HOME/quantlab/data` (read-only unless an explicit incremental sync creates a new immutable version), data version at start `dv_2718f96460ed`
+- **Artifacts**: `$HOME/quantlab/artifacts`; Phase 6 ledger/artifacts under `artifacts/research/phase6/` and `artifacts/forward/`
 - **Status semantics used everywhere**: implementation complete / automated tests pass / historical study valid (EXPLORATORY only for viewed 2016–2025 history) / statistically significant / true forward validated are **separate** claims. This phase never relabels viewed history as a pristine holdout.
 
 ## 1. Project review (Step 1)

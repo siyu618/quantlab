@@ -133,10 +133,10 @@ uv run quantlab scheduler simulate --json   # all_ok=true, 13/13, SYNTHETIC_TEST
 uv run python scripts/browser_check_dashboard.py --mode production \
   --screenshot docs/runtime/screenshots/dashboard_overview_1440.png
 # -> dom_ok=true (10 headings), layer=FORWARD_PAPER, screenshot_ok=true, 253,265 bytes
-uv run quantlab --data-dir /Users/zhiyutian/quantlab/data \
-  --artifacts-dir /Users/zhiyutian/quantlab/artifacts runtime export --out-dir docs/runtime --json
-uv run quantlab --data-dir /Users/zhiyutian/quantlab/data \
-  --artifacts-dir /Users/zhiyutian/quantlab/artifacts runtime verify --dir docs/runtime --json
+uv run quantlab --data-dir $HOME/quantlab/data \
+  --artifacts-dir $HOME/quantlab/artifacts runtime export --out-dir docs/runtime --json
+uv run quantlab --data-dir $HOME/quantlab/data \
+  --artifacts-dir $HOME/quantlab/artifacts runtime verify --dir docs/runtime --json
 ```
 
 ## Round-2 independent review fixes (P1-5 + P2-R1..R12)

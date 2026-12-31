@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import threading
 import time
@@ -25,9 +26,15 @@ from quantlab.assistant.notifications import (
     list_notifications,
     mark_all_read,
     mark_read,
+    resolve_notifications,
 )
 from quantlab.assistant.runtime import RuntimeEvent, RuntimeManager, TurnRequest
-from quantlab.assistant.security import SecurityManager, scrub_secrets
+from quantlab.assistant.security import (
+    SecurityManager,
+    sanitize_assistant_content,
+    scrub_secrets,
+    strip_tool_markup,
+)
 from quantlab.assistant.store import AssistantStore, new_id, now_iso
 from quantlab.assistant.tools import ToolRegistry
 from quantlab.web.cache import TTLCache
@@ -38,7 +45,7 @@ from quantlab.web.sqlite_ro import ro_connection
 
 MAX_CONCURRENT_AGENTS = 2
 MAX_TOOL_ROUNDS = 20
-MAX_TOOL_RESULT_CHARS = 6000
+MAX_TOOL_RESULT_CHARS = 12000
 
 SYSTEM_PROMPT = """You are the QuantLab AI Research Assistant embedded in a local, read-only quantitative research workspace.
 
@@ -246,6 +253,8 @@ class AssistantService:
         if mode not in ("FORWARD_PAPER", "HISTORICAL_REPLAY", "DEMO"):
             raise ValueError(f"invalid data mode {mode!r}")
         runtime_id = agent_runtime or self.runtimes.default_runtime(mode)
+        self.runtimes.get(runtime_id)  # validates runtime id
+        _validate_runtime_for_mode(runtime_id, mode)
         info = self.runtimes.get(runtime_id).discover()
         sid = new_id("ses")
         ts = now_iso()
@@ -291,8 +300,10 @@ class AssistantService:
                 meta = json.loads(row["meta_json"])
             except Exception:  # noqa: BLE001
                 meta = {}
+        latest_ev = self.store.one("SELECT MAX(sequence) AS s FROM events WHERE session_id=?", (row["session_id"],)) or {}
         out: dict[str, Any] = {
             "session_id": row["session_id"], "title": row["title"], "agent_runtime": row["agent_runtime"],
+            "events_latest_sequence": int(latest_ev.get("s") or 0),
             "mode": row["mode"], "data_version": row.get("data_version"), "status": row["status"],
             "runtime_session_id": row.get("runtime_session_id"), "resume_count": row.get("resume_count") or 0,
             "context": ctx, "active_turn_id": row.get("active_turn_id"),
@@ -305,6 +316,12 @@ class AssistantService:
             out["messages"] = self.list_messages(row["session_id"])
             out["pending_plans"] = self.list_plans(session_id=row["session_id"], status="WAITING_FOR_USER")
             out["plans"] = self.list_plans(session_id=row["session_id"], limit=30)
+            if row.get("active_turn_id"):
+                first_ev = self.store.one(
+                    "SELECT MIN(sequence) AS s FROM events WHERE session_id=? AND json_extract(payload_json,'$.turn_id')=?",
+                    (row["session_id"], row["active_turn_id"]),
+                ) or {}
+                out["active_turn_first_sequence"] = int(first_ev.get("s") or 0)
             out["tool_calls"] = self.store.query(
                 "SELECT tool_call_id, tool_name, summary, permission_level, status, error_code, started_at, completed_at, duration_ms FROM tool_invocations WHERE session_id=? ORDER BY started_at DESC LIMIT 100",
                 (row["session_id"],),
@@ -321,7 +338,10 @@ class AssistantService:
         for r in rows:
             s = self._session_out(r)
             last = self.store.one("SELECT content, role, created_at FROM messages WHERE session_id=? ORDER BY sequence DESC LIMIT 1", (r["session_id"],))
-            s["last_message_preview"] = sanitize_text((last or {}).get("content"), max_len=120) if last else None
+            preview_raw = (last or {}).get("content") or ""
+            if (last or {}).get("role") == "assistant":
+                preview_raw, _ = strip_tool_markup(preview_raw)
+            s["last_message_preview"] = sanitize_text(preview_raw, max_len=120) if last else None
             out.append(s)
         return out
 
@@ -337,6 +357,7 @@ class AssistantService:
         if "agent_runtime" in patch and patch["agent_runtime"]:
             rid = str(patch["agent_runtime"])
             self.runtimes.get(rid)  # validates
+            _validate_runtime_for_mode(rid, str(row["mode"]))
             fields.append("agent_runtime=?")
             params.append(rid)
             fields.append("runtime_session_id=NULL")
@@ -374,7 +395,8 @@ class AssistantService:
         for r in rows:
             out.append({
                 "message_id": r["message_id"], "session_id": r["session_id"], "sequence": r["sequence"], "role": r["role"],
-                "content": r["content"], "status": r["status"], "turn_id": r["turn_id"], "created_at": r["created_at"],
+                "content": sanitize_assistant_content(r["content"]) if r["role"] == "assistant" else r["content"],
+                "status": r["status"], "turn_id": r["turn_id"], "created_at": r["created_at"],
                 "meta": json.loads(r["meta_json"]) if r.get("meta_json") else {},
             })
         return out
@@ -402,15 +424,26 @@ class AssistantService:
             raise ValueError("message too long (max 12000 chars)")
         if not text:
             raise ValueError("message content is required")
+        idem_key = scrub_secrets(str(idempotency_key))[:120] if idempotency_key else None
+        if idem_key:
+            existing = self.store.one(
+                "SELECT message_id, turn_id FROM messages WHERE session_id=? AND role='user' AND json_extract(meta_json, '$.idempotency_key')=? ORDER BY sequence LIMIT 1",
+                (session_id, idem_key),
+            )
+            if existing:
+                amsg = self.store.one("SELECT message_id FROM messages WHERE session_id=? AND turn_id=? AND role='assistant' ORDER BY sequence LIMIT 1", (session_id, existing.get("turn_id")))
+                return {
+                    "turn_id": existing.get("turn_id"), "idempotent_replay": True, "session_id": session_id,
+                    "message_id": existing["message_id"], "user_message_id": existing["message_id"],
+                    "assistant_message_id": (amsg or {}).get("message_id"),
+                }
         if agent_runtime:
             self.runtimes.get(agent_runtime)
+            _validate_runtime_for_mode(agent_runtime, str(row["mode"]))
             if agent_runtime != row["agent_runtime"]:
                 self.store.execute("UPDATE sessions SET agent_runtime=?, runtime_session_id=NULL, resume_count=0, updated_at=? WHERE session_id=?", (agent_runtime, now_iso(), session_id))
                 row = self.store.one("SELECT * FROM sessions WHERE session_id=?", (session_id,)) or row
-        if idempotency_key:
-            existing = self.store.one("SELECT * FROM messages WHERE session_id=? AND turn_id LIKE ? AND role='user' LIMIT 1", (session_id, f"{idempotency_key}%"))
-            if existing:
-                return {"turn_id": existing.get("turn_id"), "idempotent_replay": True, "session_id": session_id, "message_id": existing["message_id"]}
+        _validate_runtime_for_mode(str(row["agent_runtime"]), str(row["mode"]))
         if self._active_turns.get(session_id) and not self._active_turns[session_id]["done"].is_set():
             raise ValueError("a turn is already running for this session; wait or stop it first")
         if not self._agent_slots.acquire(blocking=False):
@@ -451,7 +484,7 @@ class AssistantService:
             with self.store.transaction() as con:
                 con.execute(
                     "INSERT INTO messages (message_id, session_id, sequence, role, content, status, turn_id, created_at, meta_json) VALUES (?,?,?,?,?,?,?,?,?)",
-                    (user_msg_id, session_id, seq + 1, "user", text, "FINAL", turn_id, now, json.dumps({"context": built_ctx, "context_warnings": ctx_warnings, "model": model, "regenerate": regenerate}, ensure_ascii=False, default=str)),
+                    (user_msg_id, session_id, seq + 1, "user", text, "FINAL", turn_id, now, json.dumps({"context": built_ctx, "context_warnings": ctx_warnings, "model": model, "regenerate": regenerate, "idempotency_key": idem_key}, ensure_ascii=False, default=str)),
                 )
                 con.execute(
                     "INSERT INTO messages (message_id, session_id, sequence, role, content, status, turn_id, created_at, meta_json) VALUES (?,?,?,?,?,?,?,?,?)",
@@ -462,7 +495,7 @@ class AssistantService:
             if row["title"] in ("新对话", "New chat", "") and seq == 0:
                 title_update = scrub_secrets(text)[:60]
                 self.store.execute("UPDATE sessions SET title=? WHERE session_id=?", (title_update, session_id))
-            ev_mod.emit_event(self.store, "agent_message_started", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "user_message_id": user_msg_id, "assistant_message_id": assistant_msg_id, "runtime": row["agent_runtime"], "context_type": (built_ctx or {}).get("context_type"), "context_warnings": ctx_warnings, "title": title_update})
+            started_ev = ev_mod.emit_event(self.store, "agent_message_started", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "user_message_id": user_msg_id, "assistant_message_id": assistant_msg_id, "runtime": row["agent_runtime"], "context_type": (built_ctx or {}).get("context_type"), "context_warnings": ctx_warnings, "title": title_update})
             cancel_event = threading.Event()
             done_event = threading.Event()
             entry = {"turn_id": turn_id, "cancel_event": cancel_event, "done": done_event, "runtime_session_id": row.get("runtime_session_id"), "run_id": None}
@@ -476,6 +509,7 @@ class AssistantService:
             "session_id": session_id, "turn_id": turn_id, "user_message_id": user_msg_id,
             "assistant_message_id": assistant_msg_id, "status": "RUNNING", "runtime": row["agent_runtime"],
             "context": built_ctx, "context_warnings": ctx_warnings,
+            "event_sequence_before_turn": max(0, int(started_ev.get("sequence") or 1) - 1),
         }
 
     def stop_turn(self, session_id: str, *, reason: str = "stopped by user") -> dict[str, Any]:
@@ -551,6 +585,7 @@ class AssistantService:
             base_prompt_prefix = ""
             # ---------------- tool loop
             rounds = 0
+            partial_parts: list[str] = []
             next_prompt = (
                 f"USER MESSAGE:\n{user_text}\n\n"
                 f"ATTACHED PAGE CONTEXT (trusted backend snapshot; context_type={ (context or {}).get('context_type') }, data_mode={row['mode']}, as_of={(context or {}).get('as_of') or '—'}):\n{ctx_block}\n\n"
@@ -575,17 +610,13 @@ class AssistantService:
                     runtime_session_id=runtime_session_id, model=model, timeout_s=180.0 if row["agent_runtime"] != "mock" else 30.0,
                     cancel_event=cancel_event, run_id=run_id,
                 )
-                probe_buf = ""
-                streamed = 0
-                tool_like = False
-                delta_chunks: list[str] = []
-                last_flush = time.time()
                 round_text_parts: list[str] = []
                 round_first_ms: int | None = None
                 nonlocal_session = [runtime_session_id]
+                st: dict[str, Any] = {"probe": "", "buf": [], "pending_len": 0, "last": time.time(), "tool_like": False, "partial_parts": partial_parts}
 
-                def on_event(ev: RuntimeEvent, _ns=nonlocal_session, _rounds=rounds, _rtp=round_text_parts, _dc=delta_chunks) -> None:
-                    nonlocal first_event_ms, first_visible_ms, first_tool_ms, probe_buf, streamed, tool_like, round_first_ms, last_flush
+                def on_event(ev: RuntimeEvent, _st=st, _ns=nonlocal_session, _rounds=rounds, _rtp=round_text_parts) -> None:
+                    nonlocal first_event_ms, first_visible_ms, first_tool_ms, round_first_ms
                     if ev.type == "session_started":
                         if first_event_ms is None:
                             first_event_ms = int((time.time() - started) * 1000)
@@ -595,36 +626,45 @@ class AssistantService:
                         if round_first_ms is None:
                             round_first_ms = int((time.time() - started) * 1000)
                         _rtp.append(ev.text)
-                        if tool_like:
+                        if _st["tool_like"]:
                             return
-                        probe_buf += ev.text
-                        stripped = probe_buf.lstrip()
-                        if "quantlab_tool_request" in probe_buf:
-                            tool_like = True
+                        _st["probe"] += ev.text
+                        stripped = _st["probe"].lstrip()
+                        if "quantlab_tool_request" in _st["probe"]:
+                            _st["tool_like"] = True
+                            _st["probe"] = ""
+                            _st["buf"].clear()
+                            _st["pending_len"] = 0
                             return
-                        if (stripped.startswith("{") or stripped.startswith("```")) and len(probe_buf) < 160:
+                        if (stripped.startswith("{") or stripped.startswith("```")) and len(_st["probe"]) < 160:
                             return  # buffer to see if it is a tool request
-                        if stripped.startswith("{") and "quantlab_tool_request" not in probe_buf and len(probe_buf) < 160 and "\n" not in probe_buf:
-                            # likely JSON answer/tool? wait until newline or 160 chars
+                        if stripped.startswith("{") and "quantlab_tool_request" not in _st["probe"] and len(_st["probe"]) < 160 and "\n" not in _st["probe"]:
                             return
-                        # emit buffered text
                         if first_visible_ms is None:
                             first_visible_ms = int((time.time() - started) * 1000)
-                        _dc.append(probe_buf)
-                        probe_buf = ""
-                        ev_mod.emit_event(self.store, "agent_delta", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "message_id": assistant_msg_id, "delta": "".join(_dc)[-2000:]}, dedupe_key=None)
-                        _dc.clear()
-                        streamed += len(ev.text)
-                        last_flush = time.time()
+                        _st["buf"].append(_st["probe"])
+                        _st["pending_len"] += len(_st["probe"])
+                        _st["probe"] = ""
+                        # Coalesce visible deltas: flush every ~400 chars or ~80 ms, not per token.
+                        if _st["pending_len"] >= 400 or time.time() - _st["last"] >= 0.08:
+                            _flush_delta(self.store, _st, session_id=session_id, trace_id=turn_id, turn_id=turn_id, assistant_msg_id=assistant_msg_id)
+                            _st["pending_len"] = 0
                     elif ev.type == "text_final" or ev.type == "error":
                         pass
 
                 res = adapter.send_message(req, on_event)
+                # Flush any remaining probe/buffered visible text for this round.
+                if st["probe"] and not st["tool_like"]:
+                    st["buf"].append(st["probe"])
+                    st["probe"] = ""
+                if not st["tool_like"]:
+                    _flush_delta(self.store, st, session_id=session_id, trace_id=turn_id, turn_id=turn_id, assistant_msg_id=assistant_msg_id)
+                    st["pending_len"] = 0
                 runtime_session_id = res.runtime_session_id or runtime_session_id
                 nonlocal_session[0] = runtime_session_id
                 if res.first_event_ms is not None and first_event_ms is None:
                     first_event_ms = res.first_event_ms
-                if res.first_token_ms is not None and first_visible_ms is None and not tool_like:
+                if res.first_token_ms is not None and first_visible_ms is None and not st["tool_like"]:
                     first_visible_ms = res.first_token_ms
                 u = res.usage or {}
                 usage_total["input_tokens"] += int(u.get("input_tokens") or 0)
@@ -645,8 +685,12 @@ class AssistantService:
                     error_msg = res.error
                     break
                 if tool_req is None:
-                    # final answer
-                    final_text = round_text.strip()
+                    # final answer (defensive: never persist raw DSML/XML tool-call markup)
+                    raw_final = round_text.strip()
+                    if "DSML" in raw_final or "<invoke" in raw_final.lower():
+                        final_text, _had = strip_tool_markup(raw_final)
+                    else:
+                        final_text = raw_final
                     visible_text = final_text
                     # full text may include streamed prefix; flush any remaining
                     self._update_message(assistant_msg_id, final_text, "FINAL", {"runtime": runtime_name, "runtime_session_id": runtime_session_id, "usage": usage_total, "timings": timings, "tool_calls": len(tool_calls)})
@@ -699,9 +743,7 @@ class AssistantService:
                     "summary": result.get("summary"), "data_mode": result.get("data_mode"), "data_version": result.get("data_version"),
                     "as_of": result.get("as_of"), "citations": result.get("citations"), "data": result.get("data"),
                 }
-                res_text = json.dumps(_bounded_result_for_model(res_for_model), ensure_ascii=False, default=str)
-                if len(res_text) > MAX_TOOL_RESULT_CHARS:
-                    res_text = res_text[: MAX_TOOL_RESULT_CHARS - 1] + "…"
+                res_text = _compact_result_for_model(res_for_model)
                 next_prompt = (
                     f"TOOL_RESULT {res_text}\n\n"
                     "Continue. If you need more data, output ONLY a single JSON object {\"quantlab_tool_request\": {\"tool\": \"...\", \"arguments\": {...}}}.\n"
@@ -718,9 +760,10 @@ class AssistantService:
                 ev_mod.emit_event(self.store, "agent_error", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "error_code": error_code, "error": error_msg})
                 ev_mod.emit_event(self.store, "agent_message_final", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "message_id": assistant_msg_id, "content": final_text, "status": "ERROR"})
             if cancelled:
-                partial = ""
-                msg = self.store.one("SELECT content FROM messages WHERE message_id=?", (assistant_msg_id,))
-                partial = (msg or {}).get("content") or ""
+                partial = "".join(partial_parts).strip()
+                if not partial:
+                    msg = self.store.one("SELECT content FROM messages WHERE message_id=?", (assistant_msg_id,))
+                    partial = (msg or {}).get("content") or ""
                 final_text = (partial + ("\n\n" if partial else "") + "_已停止（用户取消）。_").strip()
                 visible_text = final_text
                 self._update_message(assistant_msg_id, final_text, "CANCELLED", {"runtime": runtime_name, "cancelled": True, "tool_calls": len(tool_calls)})
@@ -873,6 +916,23 @@ class AssistantService:
         pid = plan_id
         if self.store.one("SELECT plan_id FROM research_plans WHERE plan_id=?", (pid,)):
             return pid
+        if job_type in ("BACKTEST", "RESEARCH"):
+            from quantlab.assistant.research_spec import (
+                parse_spec_input,
+                validate_research_job_spec,
+            )
+
+            try:
+                raw = parse_spec_input(spec_yaml)
+            except Exception as exc:  # noqa: BLE001
+                raise ValueError(f"invalid_plan: invalid spec_yaml: {exc}") from exc
+            v = validate_research_job_spec(raw, budget_acknowledged=True)
+            if not v.get("valid") or v.get("hard_errors"):
+                raise ValueError("invalid_plan: " + "; ".join(str(x) for x in ((v.get("errors") or []) + (v.get("hard_errors") or []))[:5]))
+            # server-side estimate always overrides/fills missing client card estimates
+            budget = {**v.get("estimate", {}), **{k: budget.get(k) for k in ("within_budget",) if isinstance(budget, dict) and k in budget}}
+            if not v.get("within_budget"):
+                budget["within_budget"] = False
         ts = now_iso()
         params_full = dict(params or {})
         params_full.update({"spec_yaml": spec_yaml, "mode": mode, "replay_window": replay_window, "plan_id": pid, "job_type": job_type})
@@ -934,6 +994,7 @@ class AssistantService:
         if dec == "CANCEL":
             self.store.execute("UPDATE research_plans SET status='CANCELLED', decided_at=?, decision='CANCEL' WHERE plan_id=?", (ts, plan_id))
             self.store.execute("UPDATE pending_plans SET status='CANCELLED', decided_at=?, decision='CANCEL' WHERE plan_id=?", (ts, plan_id))
+            resolve_notifications(self.store, dedupe_prefix=f"plan:{plan_id}:waiting", decision="CANCELLED", ts=ts)
             if row.get("session_id"):
                 self.store.execute("UPDATE sessions SET status='READY', updated_at=? WHERE session_id=?", (ts, row["session_id"]))
                 msg_id = new_id("msg")
@@ -944,6 +1005,7 @@ class AssistantService:
         if dec == "MODIFY":
             self.store.execute("UPDATE research_plans SET status='MODIFIED', decided_at=?, decision='MODIFY' WHERE plan_id=?", (ts, plan_id))
             self.store.execute("UPDATE pending_plans SET status='MODIFIED', decided_at=?, decision='MODIFY' WHERE plan_id=?", (ts, plan_id))
+            resolve_notifications(self.store, dedupe_prefix=f"plan:{plan_id}:waiting", decision="MODIFIED", ts=ts)
             if row.get("session_id"):
                 self.store.execute("UPDATE sessions SET status='READY', updated_at=? WHERE session_id=?", (ts, row["session_id"]))
                 ev_mod.emit_event(self.store, "research_plan_decided", session_id=row["session_id"], payload={"plan_id": plan_id, "decision": "MODIFY", "status": "MODIFIED", "modifications": sanitize_deep(modifications or {})})
@@ -951,27 +1013,60 @@ class AssistantService:
             if modifications:
                 out["modifications_received"] = modifications
             return out
-        # EXECUTE
+        # EXECUTE — server-side validation, hard budget caps, soft budget acknowledgement,
+        # then atomic claim of the plan (never execute a WAITING_FOR_USER plan).
+        from quantlab.assistant.research_spec import parse_spec_input, validate_research_job_spec
+
         pend = self.store.one("SELECT * FROM pending_plans WHERE plan_id=?", (plan_id,))
         pdata = _loads((pend or {}).get("plan_json"), {}) or {}
         params = dict(pdata.get("params") or {})
         budget = _loads(row.get("budget_json"), {}) or pdata.get("budget") or {}
-        if not budget.get("within_budget", True) and not budget_acknowledged:
-            raise ValueError("budget_exceeded_requires_explicit_acknowledgement: pass budget_acknowledged=true to execute over-budget plan")
-        # re-validate budget limits before executing
-        n_configs = int(budget.get("n_backtest_configs") or 1)
-        est_min = float(budget.get("estimated_runtime_minutes") or 0.0)
-        if (n_configs > 30 or est_min > 60) and not budget_acknowledged:
-            raise ValueError("budget_exceeded_requires_explicit_acknowledgement")
+        spec_yaml = str(row.get("spec_yaml") or params.get("spec_yaml") or "")
+        if not spec_yaml.strip():
+            raise ValueError("invalid_plan_decision: plan has no frozen spec_yaml to execute")
+        try:
+            raw = parse_spec_input(spec_yaml)
+        except Exception as exc:  # noqa: BLE001
+            raise ValueError(f"invalid_plan_decision: invalid spec_yaml: {exc}") from exc
+        validation = validate_research_job_spec(raw, max_runtime_s=params.get("max_runtime_s"), budget_acknowledged=budget_acknowledged)
+        if not validation.get("valid"):
+            raise ValueError("invalid_plan_decision: " + "; ".join(str(x) for x in (validation.get("errors") or [])[:5]))
+        if validation.get("hard_errors"):
+            raise ValueError("budget_cap_exceeded: " + "; ".join(str(x) for x in validation.get("hard_errors")))
+        stored_over_budget = budget.get("within_budget") is False
+        if (validation.get("budget_ack_required") or (stored_over_budget and not budget_acknowledged)):
+            raise ValueError("budget_exceeded_requires_explicit_acknowledgement: pass budget_acknowledged=true after explicit user approval to execute over-budget plan")
         job_type = str(params.get("job_type") or pdata.get("job_type") or "RESEARCH")
-        job = self.jobs.submit_job(
-            job_type, str(pdata.get("title") or row.get("plan_id")), params=params,
-            plan={k: v for k, v in pdata.items() if k != "spec_yaml"}, session_id=row.get("session_id"),
-            agent_runtime=(self.store.one("SELECT agent_runtime FROM sessions WHERE session_id=?", (row["session_id"],)) or {}).get("agent_runtime") if row.get("session_id") else None,
-            research_id=None, idempotency_key=f"plan:{plan_id}", mode=params.get("mode"), replay_window=params.get("replay_window"),
-        )
+        params["spec_yaml"] = spec_yaml
+        params["plan_id"] = plan_id
+        params["budget_acknowledged"] = bool(budget_acknowledged or validation.get("within_budget"))
+        params["budget_estimate"] = validation.get("estimate")
+        if validation.get("max_runtime_s") is not None:
+            params["max_runtime_s"] = validation.get("max_runtime_s")
+        # Atomic claim: only one approval can move WAITING_FOR_USER -> APPROVING.
+        claimed = self.store.execute("UPDATE research_plans SET status='APPROVING', decided_at=?, decision='EXECUTE' WHERE plan_id=? AND status='WAITING_FOR_USER'", (ts, plan_id))
+        if claimed == 0:
+            raise ValueError(f"plan {plan_id} already decided or not waiting")
+        plan_for_job = {k: v for k, v in pdata.items() if k != "spec_yaml"}
+        plan_for_job.update({
+            "validation": {"valid": True, "plan_hash": validation.get("plan_hash"), "n_configs": validation.get("n_configs")},
+            "estimate": validation.get("estimate"), "budget_acknowledged": params["budget_acknowledged"],
+            "hard_caps": validation.get("estimate", {}).get("hard_caps"), "source": "approved_plan",
+        })
+        try:
+            job = self.jobs.submit_job(
+                job_type, str(pdata.get("title") or row.get("plan_id")), params=params,
+                plan=plan_for_job, session_id=row.get("session_id"),
+                agent_runtime=(self.store.one("SELECT agent_runtime FROM sessions WHERE session_id=?", (row["session_id"],)) or {}).get("agent_runtime") if row.get("session_id") else None,
+                research_id=None, idempotency_key=f"plan:{plan_id}", mode=params.get("mode"), replay_window=params.get("replay_window"),
+            )
+        except Exception:
+            self.store.execute("UPDATE research_plans SET status='WAITING_FOR_USER', decided_at=NULL, decision=NULL WHERE plan_id=? AND status='APPROVING'", (plan_id,))
+            raise
         self.store.execute("UPDATE research_plans SET status='EXECUTED', decided_at=?, decision='EXECUTE', job_id=? WHERE plan_id=?", (ts, job["job_id"], plan_id))
         self.store.execute("UPDATE pending_plans SET status='EXECUTED', decided_at=?, decision='EXECUTE', job_id=? WHERE plan_id=?", (ts, job["job_id"], plan_id))
+        # resolve the pending-plan action notification (kept as muted history, excluded from unread/action counts)
+        resolve_notifications(self.store, dedupe_prefix=f"plan:{plan_id}:waiting", decision="EXECUTED", ts=ts)
         if row.get("session_id"):
             self.store.execute("UPDATE sessions SET status='READY', updated_at=? WHERE session_id=?", (ts, row["session_id"]))
             seq = int((self.store.one("SELECT COALESCE(MAX(sequence),0) AS m FROM messages WHERE session_id=?", (row["session_id"],)) or {}).get("m") or 0) + 1
@@ -980,8 +1075,6 @@ class AssistantService:
             self.store.execute("INSERT INTO messages (message_id, session_id, sequence, role, content, status, turn_id, created_at, meta_json) VALUES (?,?,?,?,?,?,?,?,?)", (msg_id, row["session_id"], seq, "assistant", txt, "FINAL", None, ts, json.dumps({"plan_id": plan_id, "decision": "EXECUTE", "job_id": job["job_id"]})))
             ev_mod.emit_event(self.store, "research_plan_decided", session_id=row["session_id"], payload={"plan_id": plan_id, "decision": "EXECUTE", "status": "EXECUTED", "job_id": job["job_id"]})
             ev_mod.emit_event(self.store, "agent_message_final", session_id=row["session_id"], payload={"turn_id": None, "message_id": msg_id, "content": txt, "status": "FINAL", "plan_id": plan_id, "job_id": job["job_id"]})
-            # update notification body read? keep action notification but mark earlier plan notification read
-            self.store.execute("UPDATE notifications SET read_at=? WHERE dedupe_key=?", (ts, f"plan:{plan_id}:waiting"))
         return {"ok": True, "plan_id": plan_id, "decision": "EXECUTE", "status": "EXECUTED", "job": job}
 
     # ------------------------------------------------------------- notifications
@@ -1056,6 +1149,107 @@ class AssistantService:
         }
 
 
+def _mock_allowed(mode: str) -> bool:
+    return str(mode).upper() == "DEMO" or os.environ.get("QUANTLAB_ALLOW_MOCK_RUNTIME") == "1"
+
+
+def _validate_runtime_for_mode(runtime_id: str, mode: str) -> None:
+    if runtime_id == "mock" and not _mock_allowed(mode):
+        raise ValueError("mock runtime is restricted to DEMO/tests (set QUANTLAB_ALLOW_MOCK_RUNTIME=1 for explicit test-only use)")
+
+
+def _flush_delta(store: Any, st: dict[str, Any], *, session_id: str, trace_id: str, turn_id: str, assistant_msg_id: str) -> None:
+    """Coalesce buffered streamed text into one agent_delta event (no per-token writes)."""
+    if not st.get("buf"):
+        return
+    chunk = "".join(st["buf"])
+    st["buf"].clear()
+    st["last"] = time.time()
+    if not chunk or st.get("tool_like"):
+        return
+    st["partial_parts"].append(chunk)
+    ev_mod.emit_event(
+        store, "agent_delta", session_id=session_id, trace_id=trace_id,
+        payload={"turn_id": turn_id, "message_id": assistant_msg_id, "delta": chunk[-4000:]},
+    )
+
+
+def _shrink_lists(obj: Any, limit: int, *, depth: int = 0) -> tuple[Any, bool]:
+    changed = False
+    if depth > 12:
+        return "…", False
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            nv, ch = _shrink_lists(v, limit, depth=depth + 1)
+            out[k] = nv
+            changed = changed or ch
+        return out, changed
+    if isinstance(obj, list):
+        if len(obj) > limit:
+            changed = True
+            items = obj[:limit]
+        else:
+            items = obj
+        out_list = []
+        for v in items:
+            nv, ch = _shrink_lists(v, limit, depth=depth + 1)
+            out_list.append(nv)
+            changed = changed or ch
+        return out_list, changed
+    return obj, changed
+
+
+def _shrink_strings(obj: Any, limit: int, *, depth: int = 0) -> tuple[Any, bool]:
+    changed = False
+    if depth > 12:
+        return "…", False
+    if isinstance(obj, dict):
+        out = {}
+        for k, v in obj.items():
+            nv, ch = _shrink_strings(v, limit, depth=depth + 1)
+            out[k] = nv
+            changed = changed or ch
+        return out, changed
+    if isinstance(obj, list):
+        out_list = []
+        for v in obj:
+            nv, ch = _shrink_strings(v, limit, depth=depth + 1)
+            out_list.append(nv)
+            changed = changed or ch
+        return out_list, changed
+    if isinstance(obj, str) and len(obj) > limit:
+        return obj[:limit] + "…", True
+    return obj, changed
+
+
+def _compact_result_for_model(res_for_model: dict[str, Any]) -> str:
+    """Serialize a tool result for the model within a bounded context budget.
+
+    Preserves numeric aggregates/dicts (totals, fee_summary, reconciliation,
+    execution_audit, market_reference, citations) intact; only long lists/strings
+    are shortened if the serialized result would exceed MAX_TOOL_RESULT_CHARS.
+    """
+    text = json.dumps(_bounded_result_for_model(res_for_model), ensure_ascii=False, default=str)
+    if len(text) <= MAX_TOOL_RESULT_CHARS:
+        return text
+    out = json.loads(text)
+    for limit in (10, 5, 3, 1):
+        shrunk, changed = _shrink_lists(out, limit)
+        out = shrunk
+        if changed and isinstance(out, dict):
+            out["_lists_truncated_to"] = limit
+        text = json.dumps(out, ensure_ascii=False, default=str)
+        if len(text) <= MAX_TOOL_RESULT_CHARS:
+            return text
+    shrunk, changed = _shrink_strings(out, 600)
+    out = shrunk
+    text = json.dumps(out, ensure_ascii=False, default=str)
+    if len(text) <= MAX_TOOL_RESULT_CHARS:
+        return text
+    return text[: MAX_TOOL_RESULT_CHARS - 80] + "… [truncated to context budget]"
+
+
 def _loads(text: Any, default: Any) -> Any:
     if text is None:
         return default
@@ -1080,14 +1274,14 @@ def _short_args(args: dict[str, Any]) -> dict[str, Any]:
 
 
 def _bounded_result_for_model(obj: Any, depth: int = 0) -> Any:
-    if depth > 4:
+    if depth > 12:
         return "…"
     if isinstance(obj, str):
-        return obj[:3000]
+        return obj[:4000]
     if isinstance(obj, dict):
-        return {str(k)[:60]: _bounded_result_for_model(v, depth + 1) for k, v in list(obj.items())[:40]}
+        return {str(k)[:100]: _bounded_result_for_model(v, depth + 1) for k, v in list(obj.items())[:100]}
     if isinstance(obj, (list, tuple)):
-        return [_bounded_result_for_model(v, depth + 1) for v in list(obj)[:20]]
+        return [_bounded_result_for_model(v, depth + 1) for v in list(obj)[:40]]
     return obj
 
 

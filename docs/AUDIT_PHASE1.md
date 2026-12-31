@@ -3,7 +3,7 @@
 Audit performed on 2026-12-24 against the Phase 1 code base (base commit
 `c40364c`) using the offline test suite (initially **68 passed, 1 skipped**,
 ruff clean) plus live AKShare 1.20.94 data in the main warehouse
-(`/Users/zhiyutian/quantlab/data`). Every defect below was fixed with a
+(`$HOME/quantlab/data`). Every defect below was fixed with a
 regression test; synthetic test data is labelled `synthetic_test:*` and is never
 presented as market data.
 

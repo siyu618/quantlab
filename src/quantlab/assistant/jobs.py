@@ -248,9 +248,54 @@ class JobManager:
                 out = self._job_out(existing)
                 out["idempotent_replay"] = True
                 return out
+        p = dict(params or {})
+        # Defense-in-depth: a plan_id may only execute after explicit user approval atomically
+        # claimed by the approval endpoint (status APPROVING/EXECUTED + decision EXECUTE).
+        if p.get("plan_id"):
+            pr = self.store.one("SELECT * FROM research_plans WHERE plan_id=?", (str(p["plan_id"]),))
+            if pr is None:
+                raise LookupError(f"research plan {p['plan_id']} not found")
+            if str(pr.get("status")) not in ("APPROVING", "EXECUTED") or str(pr.get("decision") or "") != "EXECUTE":
+                raise PermissionError(f"plan {p['plan_id']} is not approved for execution (status={pr.get('status')}); use POST /assistant/research/plans/{p['plan_id']}/approve")
+            if not p.get("spec_yaml"):
+                p["spec_yaml"] = pr.get("spec_yaml")
+        # Server-side runtime cap on every job path (client value can never exceed 3600s).
+        if p.get("max_runtime_s") is not None:
+            try:
+                mrt = float(p["max_runtime_s"])
+            except (TypeError, ValueError) as exc:
+                raise ValueError("runtime cap: max_runtime_s must be numeric") from exc
+            if mrt <= 0 or mrt > DEFAULT_MAX_RUNTIME_S:
+                raise ValueError(f"runtime cap exceeded: max_runtime_s must be within (0, {int(DEFAULT_MAX_RUNTIME_S)}]")
+            p["max_runtime_s"] = mrt
+        # Every BACKTEST/RESEARCH job is validated and budget-checked server-side (even internal callers).
+        if jt in ("BACKTEST", "RESEARCH"):
+            from quantlab.assistant.research_spec import (
+                parse_spec_input,
+                validate_research_job_spec,
+            )
+
+            if not p.get("spec_yaml"):
+                raise ValueError("spec_required: BACKTEST/RESEARCH jobs require a validated spec_yaml")
+            raw = parse_spec_input(str(p.get("spec_yaml")))
+            validation = validate_research_job_spec(raw, max_runtime_s=p.get("max_runtime_s"), budget_acknowledged=bool(p.get("budget_acknowledged")))
+            if not validation.get("valid"):
+                raise ValueError("invalid_spec: " + "; ".join(str(x) for x in (validation.get("errors") or [])[:5]))
+            if validation.get("hard_errors"):
+                raise ValueError("budget_cap_exceeded: " + "; ".join(str(x) for x in validation.get("hard_errors")))
+            if validation.get("budget_ack_required"):
+                raise ValueError("budget_acknowledged_required: estimated resource use exceeds default budget; explicit approval is required")
+            p.setdefault("budget_estimate", validation.get("estimate"))
+            p["budget_acknowledged"] = bool(p.get("budget_acknowledged") or validation.get("within_budget"))
+            if plan is None:
+                plan = {
+                    "validation": {"valid": True, "plan_hash": validation.get("plan_hash"), "n_configs": validation.get("n_configs")},
+                    "estimate": validation.get("estimate"),
+                    "budget_acknowledged": p["budget_acknowledged"],
+                    "hard_caps": validation.get("estimate", {}).get("hard_caps"),
+                }
         job_id = f"job_{dt.datetime.now(dt.UTC).strftime('%Y%m%d%H%M%S')}_{uuid.uuid4().hex[:8]}"
         ts = now_iso()
-        p = dict(params or {})
         p["mode"] = mode or p.get("mode") or self.mode
         p["replay_window"] = replay_window or p.get("replay_window") or self.replay_window
         title_clean = scrub_secrets(str(title or job_type))[:200]
@@ -312,9 +357,9 @@ class JobManager:
         if rc >= int(row.get("max_retries") or 2):
             return {"ok": False, "error": f"retry budget exhausted ({rc}/{row.get('max_retries')})"}
         ts = now_iso()
-        if row.get("session_id"):
-            self.store.execute("DELETE FROM job_artifacts WHERE job_id=?", (job_id,))
-            self.store.execute("DELETE FROM job_logs WHERE job_id=?", (job_id,))
+        # Retry is a fresh attempt for every job (with or without a chat session): clear old logs/artifacts rows.
+        self.store.execute("DELETE FROM job_artifacts WHERE job_id=?", (job_id,))
+        self.store.execute("DELETE FROM job_logs WHERE job_id=?", (job_id,))
         self.store.execute(
             """UPDATE jobs SET status='QUEUED', retry_count=?, cancel_requested=0, progress=0, current_step='requeued',
                started_at=NULL, completed_at=NULL, error_code=NULL, error_message=NULL, result_artifacts_json=NULL, updated_at=? WHERE job_id=?""",
@@ -354,9 +399,12 @@ class JobManager:
         params = _loads(job.get("params_json"), {}) or {}
         mode = params.get("mode") or self.mode
         spec_yaml = params.get("spec_yaml")
-        if not spec_yaml and params.get("plan_id"):
+        if params.get("plan_id"):
             pr = self.store.one("SELECT * FROM research_plans WHERE plan_id=?", (str(params["plan_id"]),))
-            if pr:
+            if pr is None or str(pr.get("status")) not in ("APPROVING", "EXECUTED") or str(pr.get("decision") or "") != "EXECUTE":
+                self._finish_failed(job_id, "PLAN_NOT_APPROVED", f"research plan {params.get('plan_id')} was not explicitly approved (status={pr.get('status') if pr else 'missing'})")
+                return
+            if not spec_yaml:
                 spec_yaml = pr.get("spec_yaml")
         # write spec artifact
         if spec_yaml:
@@ -377,7 +425,11 @@ class JobManager:
         proc: subprocess.Popen[Any] | None = None
         cancelled = False
         timed_out = False
-        max_runtime = float(params.get("max_runtime_s") or DEFAULT_MAX_RUNTIME_S)
+        try:
+            max_runtime = float(params.get("max_runtime_s") or DEFAULT_MAX_RUNTIME_S)
+        except (TypeError, ValueError):
+            max_runtime = DEFAULT_MAX_RUNTIME_S
+        max_runtime = min(max(max_runtime, 1.0), DEFAULT_MAX_RUNTIME_S)
         started = time.time()
         last_progress: tuple[float, str] | None = None
         last_log_ts = 0.0

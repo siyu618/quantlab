@@ -40,7 +40,7 @@ States: `QUEUED`, `STARTING`, `RUNNING`, `WAITING_FOR_USER`, `WAITING_FOR_DATA`,
    uses `LineageStore(root=out_dir/lineage)` (isolated), executes the real Phase 4.1
    research engine (`execute_plan`), and writes `plan.json`, `run_summary.json`,
    `report/report.html|md|json`, `experiments.json`, `spec.yaml`. Verified real run:
-   2 experiments (vol_20 + max_lottery_21), 2024-01-01..2024-03-31, ~10.6 s wall,
+   2 experiments (vol_20 + max_lottery_21), 2024-01-01..2024-03-31, recorded job wall 9.22 s (submit→complete 9.26 s, engine 8.55 s),
    `plan_hash=c4470f49aabb70ca`, artifacts ~117 KB HTML / 36 KB MD.
 4. `REPORT_GENERATION` / `AI_ANALYSIS`: deterministic tool-derived report job reading
    read-only services (no LLM), writes `report.md` + `run_summary.json`.
@@ -84,15 +84,27 @@ States: `QUEUED`, `STARTING`, `RUNNING`, `WAITING_FOR_USER`, `WAITING_FOR_DATA`,
   success**; `CANCELLING` → `CANCELLED`; `WAITING_FOR_USER` preserved. Unit-tested and
   exercised by server restarts during real acceptance.
 * **Graceful shutdown** kills active child groups and leaves rows for startup recovery.
+* **Retry cleanup**: retrying a job clears its prior logs and artifacts for every job
+  regardless of whether it has a session, so stale outputs are never mixed with the new
+  attempt.
 
 ## UI and API
 
 * API: `GET /jobs` (filters status/job_type/q, pagination, counts, `waiting_for_user`),
-  `POST /jobs` (direct controlled submission; BACKTEST/RESEARCH require validated
-  `spec_yaml` or approved `plan_id`), `GET /jobs/{id}` (logs, artifacts, events,
+  `POST /jobs` (direct controlled submission of `spec_yaml` ONLY; server-side
+  `validate_spec_v2` + `compile_spec_v2` + budget estimate are mandatory; hard caps
+  ≤30 planned configs / declared max≤30 / memory≤20480 MB / `max_runtime_s`≤3600 are
+  rejected with 400 `budget_cap_exceeded`/`runtime_cap_exceeded`; soft over-budget requires
+  `budget_acknowledged=true` recorded on the job; `plan_id` is rejected with 409
+  `plan_approval_required` and execution must go through the atomic approval endpoint), `GET /jobs/{id}` (logs, artifacts, events,
   tool_calls, DAG, report_link, chat_link), `POST /jobs/{id}/cancel|retry`,
   `GET /jobs/{id}/logs|events|artifacts/{aid}`.
-* UI (`/jobs`, `/jobs/:id`): status count cards (clickable filters), waiting-for-user banner,
-  job table, detail with progress, resources, artifacts/report link, timeline, logs, tool
-  calls, DAG/plan, config, cancel/retry, back-to-chat, 1 s polling while active, survives
-  reload. CLI: `uv run quantlab jobs list|status [job_id] [--json]`.
+* UI (`/jobs`, `/jobs/:id`): status count cards (auto-fit clickable filters), waiting-for-user
+  banner (wraps on 390 px), localized job table with mobile horizontal-scroll hint, detail
+  with progress, resources, artifacts/report link, timeline, logs, tool calls, DAG/plan,
+  config, cancel/retry, back-to-chat (returns to the originating session), 1 s polling while
+  active, survives reload. The DAG panel renders the real plan schema: `nodes` with
+  category pills and dependencies, `order`/topological order, category counts, `n_nodes`
+  fallback and data version. Step and event names are localized; running jobs show
+  elapsed/wall time and a progress bar; waiting/blocked states use warning styling.
+  CLI: `uv run quantlab jobs list|status [job_id] [--json]`.

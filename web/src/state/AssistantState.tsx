@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useLocation } from 'react-router-dom';
 import { assistantFetch, bootstrapAuth, openSessionEvents, resetAssistantAuth, type AuthInfo, type SSEHandle } from '../api/assistant';
 import { useAppState } from './AppState';
 
@@ -22,6 +23,10 @@ export interface AssistantContextValue {
   togglePanel: () => void;
   panelWidth: number;
   setPanelWidth: (w: number) => void;
+  panelCollapsed: boolean;
+  setPanelCollapsed: (v: boolean) => void;
+  focusedPlanId: string | null;
+  setFocusedPlanId: (id: string | null) => void;
   sessions: any[];
   currentSessionId: string | null;
   currentSession: any | null;
@@ -69,6 +74,7 @@ function lsSet(key: string, value: string | null) {
 
 export function AssistantProvider({ children }: { children: ReactNode }) {
   const { mode, replayWindow } = useAppState();
+  const location = useLocation();
   const [auth, setAuth] = useState<AuthInfo | null>(null);
   const [authError, setAuthError] = useState<string | null>(null);
   const [agents, setAgents] = useState<any[]>([]);
@@ -78,6 +84,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     const v = Number(lsGet('ql_assistant_width') || 440);
     return Number.isFinite(v) ? Math.max(380, Math.min(720, v)) : 440;
   });
+  const [panelCollapsed, setPanelCollapsedState] = useState<boolean>(() => lsGet('ql_assistant_collapsed') === '1');
+  const [focusedPlanId, setFocusedPlanId] = useState<string | null>(() => new URLSearchParams(window.location.search).get('plan_id'));
   const [sessions, setSessions] = useState<any[]>([]);
   const [currentSessionId, setCurrentSessionId] = useState<string | null>(() => lsGet('ql_assistant_session'));
   const [currentSession, setCurrentSession] = useState<any | null>(null);
@@ -97,6 +105,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const sseRef = useRef<SSEHandle | null>(null);
   const liveTextRef = useRef('');
   const activeTurnRef = useRef<string | null>(null);
+  const sseStateRef = useRef<{ sessionId: string | null; turnId: string | null; lastSeq: number; seen: Set<number> }>({ sessionId: null, turnId: null, lastSeq: 0, seen: new Set() });
 
   useEffect(() => { liveTextRef.current = liveText; }, [liveText]);
 
@@ -144,7 +153,8 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         setAgents(info.agents || []);
         setToolsCount(info.tools_count || 0);
         await Promise.all([refreshSessions(), refreshNotifications(), refreshJobsBadge()]);
-        const sid = lsGet('ql_assistant_session');
+        const urlSid0 = new URLSearchParams(window.location.search).get('session_id');
+        const sid = urlSid0 || lsGet('ql_assistant_session');
         if (sid) {
           try {
             const res = await assistantFetch(`/assistant/sessions/${encodeURIComponent(sid)}`);
@@ -163,6 +173,38 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     })();
     return () => { cancelled = true; };
   }, [refreshSessions, refreshNotifications, refreshJobsBadge]);
+
+  // Deep link support: /assistant?session_id=...&plan_id=... (notifications / job "back to chat").
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const urlSid = params.get('session_id');
+    const urlPlan = params.get('plan_id');
+    if (urlPlan) setFocusedPlanId(urlPlan);
+    if (!urlSid) return;
+    if (urlSid === currentSessionId && currentSession) {
+      return;
+    }
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await assistantFetch(`/assistant/sessions/${encodeURIComponent(urlSid)}`);
+        if (cancelled) return;
+        const sess = res.session;
+        setCurrentSession(sess);
+        setCurrentSessionId(sess.session_id);
+        lsSet('ql_assistant_session', sess.session_id);
+        setContext(sess.context || null);
+        setLiveText('');
+        setLiveTools([]);
+        setBusy(ACTIVE_STATUSES.includes(sess.status));
+        setError(null);
+      } catch {
+        if (!cancelled) setError(`无法打开目标会话 ${urlSid}`);
+      }
+    })();
+    return () => { cancelled = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [location.search]);
 
   useEffect(() => {
     const t = window.setInterval(() => { refreshNotifications(); refreshJobsBadge(); }, 15000);
@@ -193,17 +235,30 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     }
   }, [currentSessionId]);
 
-  // SSE subscription for active turns
+  // SSE subscription for active turns: keep one stream per (session, active turn), resume from the
+  // last sequence and dedupe by sequence/event_id; status-poll refreshes do not restart the stream.
   useEffect(() => {
     if (sseRef.current) { sseRef.current.close(); sseRef.current = null; }
     if (!currentSessionId || !currentSession || !ACTIVE_STATUSES.includes(currentSession.status)) return;
     const sid = currentSessionId;
     const activeTurn = currentSession.active_turn_id;
+    if (!activeTurn) return;
     activeTurnRef.current = activeTurn;
+    let st = sseStateRef.current;
+    if (st.sessionId !== sid || st.turnId !== activeTurn) {
+      const first = Number(currentSession.active_turn_first_sequence || 0);
+      st = { sessionId: sid, turnId: activeTurn, lastSeq: first > 0 ? first - 1 : 0, seen: new Set<number>() };
+      sseStateRef.current = st;
+      setLiveText('');
+      setLiveTools([]);
+    }
     const handleEvent = (evt: any) => {
       if (!evt || evt.session_id !== sid) return;
       const p = evt.payload || {};
       if (activeTurn && p.turn_id && p.turn_id !== activeTurn) return;
+      const evSeq = Number(evt.sequence || 0);
+      if (evSeq > 0 && st.seen.has(evSeq)) return;
+      if (evSeq > 0) { st.seen.add(evSeq); if (evSeq > st.lastSeq) st.lastSeq = evSeq; }
       if (evt.event_type === 'agent_delta') {
         setLiveText((prev) => prev + String(p.delta || ''));
         setBusy(true);
@@ -233,9 +288,9 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
         setError(String(p.error || p.error_code || 'agent error'));
       }
     };
-    sseRef.current = openSessionEvents(sid, 0, handleEvent, () => undefined);
+    sseRef.current = openSessionEvents(sid, st.lastSeq, handleEvent, () => undefined);
     return () => { sseRef.current?.close(); sseRef.current = null; };
-  }, [currentSessionId, currentSession?.status, currentSession?.active_turn_id, refreshSession, refreshNotifications, refreshJobsBadge, refreshSessions]);
+  }, [currentSessionId, currentSession?.active_turn_id, refreshSession, refreshNotifications, refreshJobsBadge, refreshSessions]);
 
   // polling fallback while busy (covers SSE reconnect)
   useEffect(() => {
@@ -362,6 +417,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
       setLiveProgress('agent_message_started');
       setBusy(true);
       const res = await assistantFetch(`/assistant/sessions/${encodeURIComponent(sid!)}/messages`, { method: 'POST', body, mode });
+      sseStateRef.current = { sessionId: sid!, turnId: res.turn_id || null, lastSeq: Number(res.event_sequence_before_turn ?? 0), seen: new Set<number>() };
       if (res.session) setCurrentSession(res.session);
       setSending(false);
       await refreshSession(sid!);
@@ -394,6 +450,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     setBusy(true);
     try {
       const res = await assistantFetch(`/assistant/sessions/${encodeURIComponent(currentSessionId)}/regenerate`, { method: 'POST', body: {} });
+      sseStateRef.current = { sessionId: currentSessionId, turnId: res.turn_id || null, lastSeq: Number(res.event_sequence_before_turn ?? 0), seen: new Set<number>() };
       if (res.session) setCurrentSession(res.session);
       setSending(false);
       await refreshSession(currentSessionId);
@@ -433,13 +490,17 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
     } catch { /* ignore */ }
   }, [refreshNotifications]);
 
-  const openPanel = useCallback(() => { setPanelOpen(true); lsSet('ql_assistant_open', '1'); }, []);
+  const openPanel = useCallback(() => { setPanelOpen(true); setPanelCollapsedState(false); lsSet('ql_assistant_open', '1'); lsSet('ql_assistant_collapsed', '0'); }, []);
   const closePanel = useCallback(() => { setPanelOpen(false); lsSet('ql_assistant_open', '0'); }, []);
   const togglePanel = useCallback(() => { setPanelOpen((v) => { const n = !v; lsSet('ql_assistant_open', n ? '1' : '0'); return n; }); }, []);
   const setPanelWidth = useCallback((w: number) => {
     const clamped = Math.max(380, Math.min(720, Math.round(w)));
     setPanelWidthState(clamped);
     lsSet('ql_assistant_width', String(clamped));
+  }, []);
+  const setPanelCollapsed = useCallback((v: boolean) => {
+    setPanelCollapsedState(v);
+    lsSet('ql_assistant_collapsed', v ? '1' : '0');
   }, []);
 
   const currentMessages = useMemo(() => currentSession?.messages || [], [currentSession]);
@@ -448,6 +509,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const value: AssistantContextValue = {
     auth, authError, agents, toolsCount, refreshAgents,
     panelOpen, openPanel, closePanel, togglePanel, panelWidth, setPanelWidth,
+    panelCollapsed, setPanelCollapsed, focusedPlanId, setFocusedPlanId,
     sessions, currentSessionId, currentSession, currentMessages, liveText, liveTools, liveProgress, busy, sending, error, setError,
     refreshSessions, refreshSession, newSession, selectSession, renameSession, setSessionAgent,
     sendMessage, stopTurn, regenerate, context, contextLoading, setContextFromSpec, approvePlan,

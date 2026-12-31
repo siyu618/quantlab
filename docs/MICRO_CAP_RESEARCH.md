@@ -261,8 +261,8 @@ sort and neutralised IC (Exp 2/3).
 ## 8. Reproduce
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab phase32 run --groups exp1,exp2,exp6
 uv run quantlab phase32 run --groups exp10 --shards 4 --shard 0   # ×4 shards
 uv run quantlab phase32 summarize --group exp10

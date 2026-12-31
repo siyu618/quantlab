@@ -20,8 +20,8 @@ Deterministic Python (`src/quantlab/validation/bias_audit.py`) computes all chec
 
 ## Commands
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab audit universe --json
 uv run quantlab audit factor reversal_20 --json
 uv run quantlab audit strategy low_liquidity --json

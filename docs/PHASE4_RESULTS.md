@@ -1,7 +1,7 @@
 # Phase 4 Results — AI Quant Research Agent
 
 **Branch**: `phase4-ai-research-agent` (base `main` @ `b7e93e8`)
-**Data version**: `dv_2718f96460ed` (warehouse never modified) · **Artifacts**: `/Users/zhiyutian/quantlab/artifacts`
+**Data version**: `dv_2718f96460ed` (warehouse never modified) · **Artifacts**: `$HOME/quantlab/artifacts`
 **Research stage**: all 2016–2025 / 2019-07..2025-12 studies are **EXPLORATORY** (history viewed in Phases 2–3.5). **True prospective shadow records = 0** as of 2026-12-28 (latest warehouse bar 2026-12-23; target 2026-12-24 open already passed).
 
 ## 1. Functions built (`src/quantlab/agent/`)

@@ -74,8 +74,10 @@ are routed to the selected agent. A small `latency_ms` value is returned.
   memory estimate, limitations (EXPLORATORY, isolated dir, theoretical execution, budget)
   and the validated/compiled Spec YAML.
 * Choose **执行 / 修改 / 取消**. Execute submits a persistent Job; over-budget plans
-  require explicit acknowledgement. Jobs never modify paper accounts, frozen predictions
-  or production reports.
+  require explicit acknowledgement, and hard caps (30 configs / 20480 MB / 3600 s runtime)
+  are always enforced server-side (plans cannot be executed by direct `/jobs` POST). Mock
+  runtime is only selectable in DEMO or with the explicit test-only env flag. Jobs never
+  modify paper accounts, frozen predictions or production reports.
 * Open **任务中心 / Job Center** (`/jobs`) from the sidebar or the message’s 查看任务
   button: running/waiting/failed counts, **等待你的操作** banner, detail with progress,
   artifacts/report link, timeline, logs, tool calls, DAG/plan, config, cancel and retry.
@@ -83,7 +85,14 @@ are routed to the selected agent. A small `latency_ms` value is returned.
   requeued and others are marked `INTERRUPTED` (never success).
 * **Notifications** (bell in topbar): in-app only; unread/action counts, all/unread,
   mark read/all, click to navigate; ordinary success is not noisy. Action-needed items
-  (e.g., plan confirmation, job failure/waiting) are highlighted.
+  (e.g., plan confirmation, job failure/waiting) are highlighted; they become resolved
+  after a plan decision or terminal job state. The popover fits mobile widths.
+* **Navigation & layout**: the assistant panel can collapse to a 48 px rail and restore;
+  `/assistant?session_id=...&plan_id=...` deep links open the target session and focus the
+  plan; Job Detail “返回对话” returns to the session. On narrow screens the workspace
+  shows chat first with the composer reachable. Strategy names are shown as localized
+  business names with canonical IDs secondary; tables scroll horizontally; `tc_` citations
+  jump to their tool card; unparsed DSML/XML tool output is hidden with a notice.
 
 ## Data honesty & limits
 

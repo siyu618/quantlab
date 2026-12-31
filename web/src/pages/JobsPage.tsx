@@ -19,16 +19,31 @@ function typeLabel(type: string, t: (k: string) => string): string {
   return label === key ? type : label;
 }
 
-function JobProgress({ job }: { job: any }) {
+function stepLabel(step: string | null | undefined, t: (k: string) => string): string {
+  const key = String(step || '');
+  if (!key) return '—';
+  const k = `jobs.stepNames.${key}`;
+  const v = t(k);
+  return v === k ? key : v;
+}
+
+function eventLabel(type: string | null | undefined, t: (k: string) => string): string {
+  const key = String(type || '');
+  const k = `jobs.eventNames.${key}`;
+  const v = t(k);
+  return v === k ? key : v;
+}
+
+function JobProgress({ job, t }: { job: any; t: (k: string) => string }) {
   const pct = Math.round((job.progress || 0) * 100);
   return (
     <div className="space-y-1">
       <div className="flex items-center justify-between text-[11.5px]">
-        <span className="text-muted">{job.current_step || '—'}</span>
+        <span className="text-muted">{stepLabel(job.current_step, t)}</span>
         <span className="mono">{pct}%</span>
       </div>
       <div className="h-1.5 rounded bg-surface2 overflow-hidden">
-        <div className={`h-full transition-all ${job.status === 'FAILED' ? 'bg-danger' : job.status === 'SUCCEEDED' ? 'bg-ok' : job.status === 'WAITING_FOR_USER' ? 'bg-warn' : 'bg-brand'}`} style={{ width: `${Math.max(2, pct)}%` }} />
+        <div className={`h-full transition-all ${job.status === 'FAILED' ? 'bg-danger' : job.status === 'SUCCEEDED' ? 'bg-ok' : job.status === 'WAITING_FOR_USER' ? 'bg-warn' : 'bg-brand'}`} style={{ width: pct > 0 ? `${Math.max(3, pct)}%` : '0%' }} />
       </div>
     </div>
   );
@@ -107,7 +122,7 @@ export default function JobsPage() {
     { key: 'job_id', header: t('jobs.jobId'), accessor: (r) => <Link to={`/jobs/${r.job_id}`} className="mono link text-[11.5px]">{r.job_id}</Link> },
     { key: 'title', header: t('jobs.titleCol'), accessor: (r) => <div className="min-w-[140px]"><div className="font-medium truncate max-w-[260px]">{r.title}</div><div className="text-[10.5px] text-muted">{typeLabel(r.job_type, t)}</div></div> },
     { key: 'status', header: t('jobs.status'), accessor: (r) => <StatusBadge status={r.status} /> },
-    { key: 'progress', header: t('jobs.progress'), accessor: (r) => <div className="w-[120px]"><JobProgress job={r} /></div> },
+    { key: 'progress', header: t('jobs.progress'), accessor: (r) => <div className="w-[120px]"><JobProgress job={r} t={t} /></div> },
     { key: 'elapsed', header: t('jobs.elapsed'), align: 'right', accessor: (r) => <span className="mono text-[11.5px]">{r.elapsed_s != null ? fmtSeconds(r.elapsed_s) : '—'}</span> },
     { key: 'submitted', header: t('jobs.submitted'), accessor: (r) => <span className="mono text-[11px]">{fmtDateTime(r.submitted_at).slice(5, 16)}</span> },
     { key: 'actions', header: t('jobs.actions'), accessor: (r) => (
@@ -158,15 +173,17 @@ export default function JobsPage() {
                     {job.error_code && <Badge variant="danger">{job.error_code}</Badge>}
                     {job.session_id && <Link className="link text-[11.5px]" to={`/assistant?session_id=${job.session_id}`}>{t('jobs.backToChat')}</Link>}
                   </div>
-                  <JobProgress job={job} />
-                  {job.error_message && <div className="text-[12px] text-danger rounded border border-danger/30 bg-danger/5 px-2 py-1.5">{job.error_message}</div>}
+                  <JobProgress job={job} t={t} />
+                  {job.error_message && (job.status === 'WAITING_FOR_USER'
+                    ? <div className="text-[12px] text-warn rounded border border-warn/40 bg-warn/10 px-2 py-1.5">{job.error_message}</div>
+                    : job.status === 'CANCELLED' ? null : <div className="text-[12px] text-danger rounded border border-danger/30 bg-danger/5 px-2 py-1.5">{job.error_message}</div>)}
                   <div className="grid grid-cols-2 md:grid-cols-3 gap-2 text-[11.5px]">
                     <div><div className="text-muted">{t('jobs.submitted')}</div><div className="mono">{fmtDateTime(job.submitted_at)}</div></div>
                     <div><div className="text-muted">{t('jobs.elapsed')}</div><div className="mono">{job.elapsed_s != null ? fmtSeconds(job.elapsed_s) : '—'}</div></div>
-                    <div><div className="text-muted">{t('jobs.currentStep')}</div><div className="mono">{job.current_step || '—'}</div></div>
+                    <div><div className="text-muted">{t('jobs.currentStep')}</div><div className="mono">{stepLabel(job.current_step, t)}</div></div>
                     <div><div className="text-muted">data_version</div><div className="mono">{job.data_version || '—'}</div></div>
                     <div><div className="text-muted">retry_count</div><div className="mono">{job.retry_count}/{job.max_retries}</div></div>
-                    <div className="min-w-0"><div className="text-muted">{t('jobs.resources')}</div><div className="mono break-all text-[10.5px]">{(job.resource_usage && Object.keys(job.resource_usage).length) ? Object.entries(job.resource_usage).map(([k, v]) => `${k}=${v}`).join(' · ') : '—'}</div></div>
+                    <div className="min-w-0"><div className="text-muted">{t('jobs.resources')}</div><div className="mono text-[10.5px] leading-4">{(job.resource_usage && Object.keys(job.resource_usage).length) ? Object.entries(job.resource_usage).map(([k, v]) => <span key={k} className="inline-block mr-2 whitespace-nowrap">{k}: {String(v)}</span>) : '—'}</div></div>
                   </div>
                   {job.report_link && <div><a className="btn btn-primary btn-sm" href={job.report_link} target="_blank" rel="noopener noreferrer"><FileText size={12} /> {t('jobs.openReport')}</a></div>}
                   <div className="text-[10.5px] text-muted">{t('jobs.modelNote')}</div>
@@ -195,8 +212,8 @@ export default function JobsPage() {
                     <div key={ev.sequence} className="flex gap-2">
                       <span className="mono text-muted shrink-0">{String(ev.sequence).padStart(3, '0')}</span>
                       <span className="mono text-muted shrink-0">{fmtDateTime(ev.timestamp).slice(11, 19)}</span>
-                      <Badge variant="neutral">{ev.event_type}</Badge>
-                      <span className="text-muted truncate">{ev.payload?.current_step || ev.payload?.status || ev.payload?.warning || ev.payload?.error || ''}</span>
+                      <Badge variant="neutral" title={ev.event_type}>{eventLabel(ev.event_type, t)}</Badge>
+                      <span className="text-muted truncate">{ev.payload?.current_step ? stepLabel(ev.payload.current_step, t) : (ev.payload?.status || ev.payload?.warning || ev.payload?.error || '')}</span>
                     </div>
                   ))}
                 </div>
@@ -228,16 +245,36 @@ export default function JobsPage() {
               </Panel>
               <Panel title={<><ListChecks size={14} /> {t('jobs.dag')}</>}>
                 <div className="p-3 max-h-64 overflow-y-auto text-[11.5px]">
-                  {!job.dag && <div className="text-muted">{t('jobs.noDag')}</div>}
-                  {job.dag && (
-                    <div className="space-y-1">
-                      <div className="text-[11px] text-muted">plan_hash: <span className="mono">{job.dag.plan_hash}</span> · nodes: {job.dag.n_nodes}</div>
-                      <div className="flex flex-wrap gap-1">
-                        {(job.dag.node_ids || []).map((n: string) => <Badge key={n} variant="neutral" className="font-mono">{n}</Badge>)}
+                  {(() => {
+                    const dag = job.dag;
+                    if (!dag) return <div className="text-muted">{t('jobs.noDag')}</div>;
+                    const nodeList: any[] = Array.isArray(dag.nodes) ? dag.nodes : [];
+                    const order: string[] = Array.isArray(dag.order) ? dag.order : (Array.isArray(dag.node_ids) ? dag.node_ids : nodeList.map((n: any) => (typeof n === 'string' ? n : n?.node_id)).filter(Boolean));
+                    const nodeCount = Number(dag.n_nodes ?? order.length ?? nodeList.length);
+                    if (!nodeCount && !order.length && !nodeList.length) return <div className="text-muted">{t('jobs.noDag')}</div>;
+                    const catCounts: Record<string, number> = {};
+                    for (const n of nodeList) {
+                      const cat = String(n?.category || n?.stages || 'node');
+                      catCounts[cat] = (catCounts[cat] || 0) + 1;
+                    }
+                    const stageList = dag.stages ? (Array.isArray(dag.stages) ? dag.stages : Object.entries(dag.stages).map(([k, v]) => `${k}:${v}`)) : [];
+                    return (
+                      <div className="space-y-1.5">
+                        <div className="text-[11px] text-muted break-all">plan_hash: <span className="mono">{dag.plan_hash || '—'}</span> · {t('jobs.nodesCount').replace('{n}', String(nodeCount))}{dag.data_version ? <> · data_version: <span className="mono">{dag.data_version}</span></> : null}</div>
+                        {Object.keys(catCounts).length > 0 && (
+                          <div className="flex flex-wrap gap-1 items-center">
+                            <span className="text-[10.5px] text-muted">{t('jobs.stagesLabel')}:</span>
+                            {Object.entries(catCounts).map(([k, v]) => <Badge key={k} variant="blue" className="font-mono">{k} × {v}</Badge>)}
+                          </div>
+                        )}
+                        {stageList.length > 0 && <div className="text-[10.5px] text-muted break-all">{stageList.slice(0, 8).join(' · ')}</div>}
+                        <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto">
+                          {order.slice(0, 40).map((n: any) => <Badge key={String(n)} variant="neutral" className="font-mono !text-[10px]">{typeof n === 'string' ? n : (n?.node_id || JSON.stringify(n))}</Badge>)}
+                        </div>
+                        {dag.experiment_plan?.stats && <pre className="md-code text-[10.5px] mt-1 max-h-28 overflow-auto">{JSON.stringify(dag.experiment_plan.stats, null, 2)}</pre>}
                       </div>
-                      {job.dag.experiment_plan?.stats && <pre className="md-code text-[10.5px] mt-1 max-h-32 overflow-auto">{JSON.stringify(job.dag.experiment_plan.stats, null, 2)}</pre>}
-                    </div>
-                  )}
+                    );
+                  })()}
                   <details className="mt-2">
                     <summary className="cursor-pointer text-[11px] text-muted">{t('jobs.config')}</summary>
                     <pre className="md-code text-[10.5px] mt-1 max-h-40 overflow-auto">{JSON.stringify({ plan: job.plan, params: { ...job.params, spec_yaml: job.params?.spec_yaml ? '<spec.yaml artifact>' : undefined } }, null, 2).slice(0, 4000)}</pre>
@@ -262,11 +299,11 @@ export default function JobsPage() {
       />
       {waiting.length > 0 && (
         <div className="rounded-md border border-warn/50 bg-warn/10 px-3 py-2 mb-3 flex items-center gap-2 flex-wrap" data-testid="jobs-waiting-banner">
-          <AlertTriangle size={16} className="text-warn" />
+          <AlertTriangle size={16} className="text-warn shrink-0" />
           <span className="text-[12.5px] font-medium text-warn">{t('jobs.waitingBanner').replace('{n}', String(waiting.length))}</span>
-          <div className="flex gap-1.5 flex-wrap">
+          <div className="flex gap-1.5 flex-wrap min-w-0 max-w-full">
             {waiting.slice(0, 5).map((j: any) => (
-              <Link key={j.job_id} to={`/jobs/${j.job_id}`} className="btn btn-sm !h-6 text-[11px] border-warn/40"><Play size={11} /> {j.title} · {j.job_id}</Link>
+              <Link key={j.job_id} to={`/jobs/${j.job_id}`} className="btn btn-sm !h-auto min-h-6 max-w-full min-w-0 whitespace-normal break-all !justify-start py-0.5 text-left text-[11px] border-warn/40"><Play size={11} className="shrink-0" /> <span className="min-w-0 break-all">{j.title} · {j.job_id}</span></Link>
             ))}
           </div>
         </div>
@@ -275,7 +312,7 @@ export default function JobsPage() {
       {!list && !error && <LoadingPanel rows={4} />}
       {list && (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 md:grid-cols-4 xl:grid-cols-8 gap-2">
+          <div className="grid grid-cols-[repeat(auto-fit,minmax(108px,1fr))] gap-2">
             {['QUEUED', 'STARTING', 'RUNNING', 'WAITING_FOR_USER', 'WAITING_FOR_DATA', 'BLOCKED', 'SUCCEEDED', 'FAILED', 'CANCELLED', 'INTERRUPTED'].map((st) => (
               <button key={st} type="button" onClick={() => setStatusFilter(statusFilter === st ? '' : st)} className={`panel px-2.5 py-2 text-left hover:border-brand/40 ${statusFilter === st ? 'border-brand bg-brandweak/40' : ''}`} data-testid={`job-count-${st}`}>
                 <div className="text-[10.5px] text-muted truncate">{t(`status.${st}`) === `status.${st}` ? st : t(`status.${st}`)}</div>
@@ -284,8 +321,8 @@ export default function JobsPage() {
             ))}
           </div>
           <Panel
-            title={<><ListChecks size={14} /> {t('jobs.title')}</>}
-            subtitle={`${list.total} · ${t('common.mode')}: DEMO/real per job`}
+            title={<><ListChecks size={14} /> {t('jobs.listTitle')}</>}
+            subtitle={`${t('jobs.listSubtitle')} · ${list.total}`}
             actions={(
               <div className="flex items-center gap-1.5 flex-wrap">
                 <input className="input !h-7 !text-[11.5px] w-[160px]" placeholder={t('common.search')} value={q} onChange={(e) => setQ(e.target.value)} aria-label={t('common.search')} />
@@ -300,8 +337,11 @@ export default function JobsPage() {
             {list.items.length === 0 ? (
               <EmptyState title={t('jobs.none')} hint={t('jobs.subtitle')} icon={<CheckCircle2 size={22} />} />
             ) : (
-              <div className="overflow-x-auto">
-                <DataTable columns={columns} rows={list.items} rowKey={(r: any) => r.job_id} onRowClick={(r: any) => navigate(`/jobs/${r.job_id}`)} empty={t('jobs.none')} />
+              <div>
+                <div className="px-3 pt-1.5 text-[10px] text-muted md:hidden">{t('jobs.scrollHint')}</div>
+                <div className="overflow-x-auto">
+                  <DataTable columns={columns} rows={list.items} rowKey={(r: any) => r.job_id} onRowClick={(r: any) => navigate(`/jobs/${r.job_id}`)} empty={t('jobs.none')} />
+                </div>
               </div>
             )}
           </Panel>

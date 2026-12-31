@@ -1,5 +1,93 @@
 {
   "base": "http://127.0.0.1:8792",
-  "shots": 21,
-  "issues": []
+  "shots": 26,
+  "uniqueShots": 26,
+  "issues": [],
+  "checks": [
+    {
+      "label": "briefing facts not truncated at 1440",
+      "ok": true
+    },
+    {
+      "label": "no false context-change banner on same Overview page",
+      "ok": true
+    },
+    {
+      "label": "streaming block captured while running",
+      "ok": true
+    },
+    {
+      "label": "no raw progress code in streaming block",
+      "ok": true
+    },
+    {
+      "label": "tool card expanded shows parameters",
+      "ok": true
+    },
+    {
+      "label": "PnL answer (summary + table) visible",
+      "ok": true
+    },
+    {
+      "label": "plan card summary visible",
+      "ok": true
+    },
+    {
+      "label": "plan Execute button visible",
+      "ok": true
+    },
+    {
+      "label": "plan Modify button visible",
+      "ok": true
+    },
+    {
+      "label": "plan Cancel button visible",
+      "ok": true
+    },
+    {
+      "label": "seeded rich DEMO job listed",
+      "ok": true
+    },
+    {
+      "label": "DEMO running job listed",
+      "ok": true
+    },
+    {
+      "label": "DAG node pills rendered from real plan.json shape",
+      "ok": true
+    },
+    {
+      "label": "DAG node count rendered",
+      "ok": true
+    },
+    {
+      "label": "timeline panel screenshot differs from job detail",
+      "ok": true
+    },
+    {
+      "label": "waiting-for-user banner visible",
+      "ok": true
+    },
+    {
+      "label": "no banner after attaching matching account context",
+      "ok": true
+    },
+    {
+      "label": "English Mock response in English",
+      "ok": true
+    },
+    {
+      "label": "panel closed for 1920 job center screenshot",
+      "ok": true
+    },
+    {
+      "label": "notification popover fits 390px viewport",
+      "ok": true
+    },
+    {
+      "label": "mobile workspace input visible near viewport",
+      "ok": true
+    }
+  ],
+  "failedChecks": []
 }

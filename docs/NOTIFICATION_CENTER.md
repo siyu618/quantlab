@@ -24,14 +24,23 @@ highlighted (left warning bar + badge + amber unread badge).
 * **No noisy ordinary success**: `notify_job_state` only notifies on `FAILED`
   (`TASK_FAILED`), `WAITING_FOR_USER`/`BLOCKED` (`USER_INPUT_REQUIRED`) and completed
   research/backtest/autonomous jobs (`RESEARCH_COMPLETED`). Ordinary report-generation
-  success is silent. Plan creation emits `USER_INPUT_REQUIRED`; plan execution marks the
-  waiting notification read and sets a job-completion notification on success.
+  success is silent. Plan creation emits `USER_INPUT_REQUIRED`; deciding a plan
+  (EXECUTE/MODIFY/CANCEL) resolves its waiting notification (`resolved_at` set, unread and
+  action counts exclude resolved items), and terminal job states
+  (`SUCCEEDED`/`CANCELLED`/`INTERRUPTED`/`FAILED`) resolve matching waiting/blocked
+  notifications before any terminal notification is created. Plan execution also sets a
+  job-completion notification on success. The UI shows a resolved state instead of a stale
+  pending action highlight.
 * **API**: `GET /notifications?unread_only=&limit=` → `{items, unread_count, total,
   unread_action_count, in_app_only: true, channels: ["in_app"]}`;
   `POST /notifications/{id}/read`; `POST /notifications/read-all`.
 * **UI**: bell with unread count (amber when action items exist), all/unread filter, mark
-  read/all read, click navigates to `action_url` (job detail, assistant session/plan,
-  report) and marks read; Escape/outside closes; in-app-only footer. Polling refreshes
+  read/all read, click navigates to `action_url` (job detail, workspace session/plan with
+  focus highlight, report) and marks read; Escape/outside closes; in-app-only footer. The
+  popover fits a 390 px viewport (mobile fixed positioning) and shows resolved items
+  without an action highlight. `?session_id=&plan_id=` deep links open the workspace
+  target directly. Polling refreshes
   unread count every 15 s and after turn/job events; refresh button in dropdown.
-* Tests: backend plan-flow + dedupe + read/read-all; E2E research plan flow checks
-  `研究完成` notification and mark-all-read clears badge; notifications screenshot captured.
+* Tests: backend plan-flow + dedupe + read/read-all + resolution on EXECUTE/MODIFY/CANCEL
+  and terminal job states; E2E checks plan-flow notification, deep-link action navigation,
+  resolved decision, mark-all-read, and mobile popover bounds; screenshots 14 and 28.

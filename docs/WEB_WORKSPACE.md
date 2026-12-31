@@ -52,3 +52,31 @@ uv run quantlab web doctor
 | `PHASE8_RESULTS.md` | Results, tests, real-data verification, 22 acceptance answers |
 | `PHASE8_REVIEW.md` | Self-review findings, fixes and residual limitations |
 | `PHASE8_PROGRESS.md` | Build progress log |
+
+## Phase 8.3 addendum — AI Research Assistant & Job Center
+
+Phase 8.3 extends the workspace with a local AI research assistant and persistent job
+center while preserving the existing read-only GET API and production data guarantees:
+
+* **UI:** right-side non-modal resizable AI panel (`⌘/Ctrl+J`, collapses to a 48 px rail,
+  overlay drawer on narrow screens), fullscreen `/assistant` workspace, `/jobs` and
+  `/jobs/:id` Job Center (queue, detail, timeline, logs, tool calls, DAG), in-app
+  notification bell, and an Overview AI Research Briefing. zh/en, light/dark/system.
+* **Execution layer:** a separate authenticated layer (`/api/v1/auth/bootstrap`,
+  `/api/v1/assistant/*`, `/api/v1/jobs/*`, `/api/v1/notifications/*`) with loopback
+  Host/Origin allow-list, session cookie + CSRF, 256 KiB streaming body limit, hidden
+  from the read-only OpenAPI. Existing GET endpoints remain strictly read-only (non-safe
+  methods → 405); the web server on 8787 is not restarted by capture/test tooling.
+* **Runtime data:** `<artifacts>/web_agent/` (assistant SQLite, sandbox, isolated job
+  directories); daily factor observations under `<artifacts>/paper/daily_observation/`.
+  No broker/live orders, no timers installed.
+* **Real runtimes:** Claude Code CLI (restricted tool-free structured mode) and Codex CLI
+  (`read-only` sandbox); Mock is restricted server-side to DEMO or explicit test env.
+  Models never receive shell/SQL/file tools; 47 whitelisted local tools are validated and
+  audited server-side.
+* **Docs:** `PHASE8_3_DESIGN.md`, `PHASE8_3_RESULTS.md`, `PHASE8_3_REVIEW.md`,
+  `PHASE8_3_GALLERY.md`, `AGENT_GATEWAY.md`, `AGENT_ADAPTERS.md`, `AGENT_TOOLS.md`,
+  `AGENT_PERMISSIONS.md`, `JOB_CENTER.md`, `NOTIFICATION_CENTER.md`,
+  `AI_ASSISTANT_USER_GUIDE.md`; skill `skills/quant-ai-assistant/`.
+* **Verification (current):** backend 594 passed/2 skipped, ruff clean; Vitest 49;
+  Playwright 27/27; visual capture 26 unique DEMO screenshots with 0 overflow/errors.

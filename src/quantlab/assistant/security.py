@@ -168,5 +168,39 @@ class SecurityManager:
 
 __all__ = [
     "SecurityManager", "LocalSession", "SESSION_COOKIE", "MAX_BODY_BYTES",
-    "ALLOWED_HOSTNAMES", "scrub_secrets",
+    "ALLOWED_HOSTNAMES", "scrub_secrets", "strip_tool_markup", "sanitize_assistant_content",
 ]
+
+
+_DSML_BLOCK_RE = re.compile(r"<[^>]*DSML[^>]*>.*?</[^>]*DSML[^>]*>", re.S | re.I)
+_XML_INVOKE_RE = re.compile(r"<invoke\s+name=[\"'][^\"']+[\"'][^>]*>.*?</invoke>", re.S | re.I)
+_UNPARSED_TOOL_NOTICE = "⚠ 无法解析的工具请求输出已隐藏 / unparsed tool-request output hidden"
+
+
+def strip_tool_markup(text: str) -> tuple[str, bool]:
+    """Remove raw DSML/XML pseudo-tool-call markup from assistant-visible text.
+
+    Returns (clean_text, had_markup). If the message consisted only of markup, a
+    compact human-readable notice is returned instead of protocol leakage.
+    """
+    raw = str(text or "")
+    had = False
+    out = _DSML_BLOCK_RE.sub("\n", raw)
+    if out != raw:
+        had = True
+    out2 = _XML_INVOKE_RE.sub("\n", out)
+    if out2 != out:
+        had = True
+        out = out2
+    if not had:
+        return raw, False
+    cleaned = re.sub(r"[ \t]+\n", "\n", out)
+    cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+    if not cleaned:
+        return _UNPARSED_TOOL_NOTICE, True
+    return f"{cleaned}\n\n_{_UNPARSED_TOOL_NOTICE}_", True
+
+
+def sanitize_assistant_content(text: str) -> str:
+    clean, had = strip_tool_markup(text)
+    return scrub_secrets(clean) if had else clean

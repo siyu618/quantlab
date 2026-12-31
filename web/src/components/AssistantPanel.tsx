@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useRef } from 'react';
+import { Sparkles } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
+import { useI18n } from '../i18n';
 import { useAssistant } from '../state/AssistantState';
 import { ChatCore } from './AssistantChat';
 
 export function AssistantPanel() {
   const a = useAssistant();
+  const t = useI18n().t;
   const navigate = useNavigate();
   const loc = useLocation();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -33,15 +36,25 @@ export function AssistantPanel() {
   useEffect(() => {
     const root = document.documentElement;
     if (a.panelOpen && loc.pathname !== '/assistant') {
-      root.style.setProperty('--assistant-width', `${a.panelWidth}px`);
+      root.style.setProperty('--assistant-width', a.panelCollapsed ? '48px' : `${a.panelWidth}px`);
       root.classList.add('assistant-open');
     } else {
       root.classList.remove('assistant-open');
     }
     return () => { root.classList.remove('assistant-open'); };
-  }, [a.panelOpen, a.panelWidth, loc.pathname]);
+  }, [a.panelOpen, a.panelWidth, a.panelCollapsed, loc.pathname]);
 
   if (!a.panelOpen || loc.pathname === '/assistant') return null;
+
+  if (a.panelCollapsed) {
+    return (
+      <aside className="assistant-panel assistant-collapse" aria-label="AI Assistant" data-testid="assistant-panel-collapsed">
+        <button type="button" className="btn btn-ghost btn-sm" title={t('assistant.expand')} aria-label={t('assistant.expand')} onClick={() => a.setPanelCollapsed(false)} data-testid="assistant-expand">
+          <Sparkles size={16} className="text-brand" />
+        </button>
+      </aside>
+    );
+  }
 
   const startResize = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -57,6 +70,7 @@ export function AssistantPanel() {
         <ChatCore
           variant="panel"
           onClose={a.closePanel}
+          onCollapse={() => a.setPanelCollapsed(true)}
           fullscreenActive={false}
           onToggleFullscreen={() => { a.closePanel(); navigate('/assistant'); }}
         />

@@ -1,8 +1,8 @@
 # Phase 4.1 Results — Declarative Generic Quant Research Engine
 
 **Branch**: `siyu618/phase4-1-generic-research-engine` (base `main` @ `4f23f46`)
-**Data version**: `dv_2718f96460ed` (warehouse `/Users/zhiyutian/quantlab/data`, never modified)
-**Artifacts**: `/Users/zhiyutian/quantlab/artifacts` (legacy `research/phase4/` preserved; generic runs under `research/phase4_1/`)
+**Data version**: `dv_2718f96460ed` (warehouse `$HOME/quantlab/data`, never modified)
+**Artifacts**: `$HOME/quantlab/artifacts` (legacy `research/phase4/` preserved; generic runs under `research/phase4_1/`)
 **Research stage**: ALL 2016–2025 / 2019-07..2025-12 studies are **EXPLORATORY** (history was already viewed in Phases 2–3.5). True prospective shadow records = 0 as of 2026-12-28 (latest legal warehouse bar 2026-12-23; target 2026-12-24 open passed). Nothing here is investment advice.
 **Freeze**: #1 `747c5e4` hash `a8b085c4a06cb3f79072834cb06b44f058c6421c18245951353a79aace6f6c9c` (round-1 blind test passed, superseded after review fixes); #2 `4b29528` hash `18bc9e775373ca135e4b8b35a85ecddb8b53e988c207a63484b411ac0beaac60` (round-2 brand-new blind test verified unchanged before/after). See `docs/PHASE4_1_FREEZE.md`.
 

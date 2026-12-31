@@ -1,6 +1,6 @@
 # Query performance validation (Phase 1.5)
 
-Measured on the real full-market warehouse at `/Users/zhiyutian/quantlab/data`
+Measured on the real full-market warehouse at `$HOME/quantlab/data`
 on 2026-12-24 (final data version `dv_aa0f5ec7e4e8`; 12,037,296 stock bar rows in
 5,842 per-symbol Parquet files, 18,491 ETF bar rows, 14,550 index bar rows).
 Environment: macOS 14.2.1 arm64, Python 3.11.5, Polars 2.2.0, DuckDB 2.0.1.
@@ -11,8 +11,8 @@ first (as `quantlab data query` does) and reports refresh time separately from
 query time. Disk usage is measured for the data directory.
 
 ```bash
-QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data \
-QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts \
+QUANTLAB_DATA_DIR=$HOME/quantlab/data \
+QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts \
   uv run python scripts/benchmark_queries.py
 ```
 
@@ -67,7 +67,7 @@ re-evaluate.
 ## Phase 2 — portfolio backtest engine performance
 
 Environment: Apple M3 Max, 36 GB RAM, macOS, Python 3.11.5, Polars 2.2.0,
-NumPy 2.4.6, DuckDB 2.0.1; warehouse `/Users/zhiyutian/quantlab/data`
+NumPy 2.4.6, DuckDB 2.0.1; warehouse `$HOME/quantlab/data`
 (`dv_aa0f5ec7e4e8`, ~12.0M stock bar rows, 5,925 reference symbols). Measured
 with `/usr/bin/time -l uv run quantlab backtest run ...` on committed code
 (`f546007`), one run at a time (`--no-report` unless noted; the headline run

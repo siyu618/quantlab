@@ -3,7 +3,7 @@
 Data version `dv_aa0f5ec7e4e8`; 2016-01-01 .. 2025-12-31; SH+SZ; initial 100万;
 strategy Extreme Reversal (reversal_20 Top30, weekly; trading_days);
 reference full run `p31_extreme_reversal_trading_days`; artifacts under
-`/Users/zhiyutian/quantlab/artifacts/experiments/phase3_1/` (`gap_analysis.json`,
+`$HOME/quantlab/artifacts/experiments/phase3_1/` (`gap_analysis.json`,
 `gap_daily_nav.parquet`, `gap_research_weekly*.parquet`) and
 `artifacts/backtests/p31_extreme_reversal_trading_days/`. Research stage:
 **exploratory**. All numbers are real; not investment advice.

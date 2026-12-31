@@ -1,9 +1,9 @@
 # Phase 3.3 Results — Float Market Cap Strategy Validation
 
-**Data version**: `dv_2718f96460ed` (warehouse `/Users/zhiyutian/quantlab/data`,
+**Data version**: `dv_2718f96460ed` (warehouse `$HOME/quantlab/data`,
 unchanged by Phase 3.3)
-**Artifacts**: `/Users/zhiyutian/quantlab/artifacts/experiments/phase3_3/` and
-`/Users/zhiyutian/quantlab/artifacts/research/phase3_3/`
+**Artifacts**: `$HOME/quantlab/artifacts/experiments/phase3_3/` and
+`$HOME/quantlab/artifacts/research/phase3_3/`
 **Research stage**: **EXPLORATORY**. 2016–2025 has been viewed across Phase
 2/3/3.1/3.2 and 2026 bars are already loaded; no interval is a pristine holdout.
 **Base commit**: `44857dbf` (Phase 3.2 final); all Phase 3.3 commits preserve
@@ -17,8 +17,8 @@ Sharpe. All cells, including losses, are retained. Nothing here is investment ad
 ## 0. Commands & reproducibility
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab phase33 status [--json]
 uv run quantlab phase33 run --config configs/experiments/phase3_3.yaml
 uv run quantlab phase33 run --groups exp0,audit

@@ -18,6 +18,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
 
 from quantlab.assistant.events import format_sse, list_events, serialize_event
+from quantlab.assistant.research_spec import parse_spec_input, validate_research_job_spec
 from quantlab.assistant.security import SESSION_COOKIE, LocalSession
 from quantlab.assistant.service import AssistantService
 from quantlab.web.config import query_time_payload
@@ -376,7 +377,9 @@ async def assistant_plan_approve(request: Request, plan_id: str, _: LocalSession
         raise _err(404, "plan_not_found", str(exc)) from exc
     except ValueError as exc:
         msg = str(exc)
-        code = "budget_ack_required" if "budget_exceeded" in msg else "invalid_plan_decision"
+        if "budget_cap" in msg or "hard cap" in msg:
+            raise _err(400, "budget_cap_exceeded", msg) from exc
+        code = "budget_ack_required" if "budget_exceeded" in msg or "budget_ack" in msg else "invalid_plan_decision"
         raise _err(409 if code == "budget_ack_required" else 400, code, msg) from exc
     return {"ok": True, **res, **_base(svc, _mode_for(request))}
 
@@ -399,22 +402,68 @@ async def jobs_submit(request: Request, _: LocalSession = Depends(get_session)) 
     mode = str(body.get("mode") or _mode_for(request)).upper()
     if mode not in ("FORWARD_PAPER", "HISTORICAL_REPLAY", "DEMO"):
         raise _err(400, "invalid_mode", "invalid mode")
-    params = body.get("params") if isinstance(body.get("params"), dict) else {}
+    params = dict(body.get("params") if isinstance(body.get("params"), dict) else {})
     if len(json.dumps(params, default=str)) > 120_000:
         raise _err(413, "params_too_large", "job params too large")
-    # budget guard for direct API submissions
-    if jt in ("BACKTEST", "RESEARCH") and not (params.get("spec_yaml") or params.get("plan_id")):
-        raise _err(400, "spec_required", "BACKTEST/RESEARCH jobs require a validated spec_yaml or approved plan_id")
+    # Plan execution is ONLY allowed through the explicit approval endpoint; never via direct POST /jobs.
+    if params.get("plan_id"):
+        raise _err(409, "plan_approval_required", "plan_id execution requires POST /api/v1/assistant/research/plans/{plan_id}/approve with explicit user approval")
+    for internal_key in ("_approved_plan", "_plan_approval", "_approved_by"):
+        params.pop(internal_key, None)
+    budget_ack = bool(body.get("budget_acknowledged")) or bool(params.get("budget_acknowledged"))
+    # Never allow a client max_runtime_s above the server-side 3600s cap.
+    if params.get("max_runtime_s") is not None:
+        try:
+            mrt = float(params["max_runtime_s"])
+        except (TypeError, ValueError) as exc:
+            raise _err(400, "invalid_runtime", "max_runtime_s must be numeric") from exc
+        if mrt <= 0 or mrt > 3600:
+            raise _err(400, "runtime_cap_exceeded", "max_runtime_s must be within (0, 3600] seconds")
+        params["max_runtime_s"] = mrt
+    plan_payload: dict[str, Any] | None = None
+    if jt in ("BACKTEST", "RESEARCH"):
+        spec_yaml = params.get("spec_yaml")
+        if not isinstance(spec_yaml, str) or not spec_yaml.strip():
+            raise _err(400, "spec_required", "BACKTEST/RESEARCH jobs require a validated spec_yaml (or use the research plan approval endpoint)")
+        if len(spec_yaml) > 120_000:
+            raise _err(413, "spec_too_large", "spec_yaml too large")
+        try:
+            raw = parse_spec_input(spec_yaml)
+        except Exception as exc:  # noqa: BLE001
+            raise _err(400, "invalid_spec", f"invalid spec_yaml: {type(exc).__name__}: {exc}") from exc
+        validation = validate_research_job_spec(raw, max_runtime_s=params.get("max_runtime_s"), budget_acknowledged=budget_ack)
+        if not validation.get("valid"):
+            raise _err(400, "invalid_spec", "Research Spec V2 validation failed", detail={"errors": validation.get("errors")})
+        if validation.get("hard_errors"):
+            raise _err(400, "budget_cap_exceeded", "spec exceeds server-side hard budget caps", detail={"errors": validation.get("hard_errors"), "hard_caps": validation.get("estimate", {}).get("hard_caps")})
+        if validation.get("budget_ack_required"):
+            raise _err(409, "budget_ack_required", "estimated resource use exceeds default budget (30 configs / 60 min / 20 GB); pass budget_acknowledged=true after explicit user approval", detail={"estimate": validation.get("estimate")})
+        params["budget_acknowledged"] = bool(budget_ack)
+        params["budget_estimate"] = validation.get("estimate")
+        plan_payload = {
+            "validation": {"valid": True, "plan_hash": validation.get("plan_hash"), "n_configs": validation.get("n_configs"), "errors": []},
+            "estimate": validation.get("estimate"),
+            "budget_acknowledged": bool(budget_ack),
+            "hard_caps": validation.get("estimate", {}).get("hard_caps"),
+            "source": "direct_spec_yaml",
+        }
     w = svc.wctx(mode, None)
     try:
         job = svc.jobs.submit_job(
-            jt, str(body.get("title") or jt)[:160], params=params, session_id=body.get("session_id"),
+            jt, str(body.get("title") or jt)[:160], params=params, plan=plan_payload, session_id=body.get("session_id"),
             agent_runtime=body.get("agent_runtime"), research_id=body.get("research_id"),
             idempotency_key=str(body["idempotency_key"])[:120] if body.get("idempotency_key") else None,
             data_version=w.data_version(), mode=mode, replay_window=body.get("replay_window") if body.get("replay_window") in ("60d", "250d") else None,
         )
+    except PermissionError as exc:
+        raise _err(409, "plan_approval_required", str(exc)) from exc
     except ValueError as exc:
-        raise _err(400, "invalid_job", str(exc)) from exc
+        msg = str(exc)
+        if "budget_ack" in msg:
+            raise _err(409, "budget_ack_required", msg) from exc
+        if "budget_cap" in msg or "hard cap" in msg or "runtime cap" in msg:
+            raise _err(400, "budget_cap_exceeded", msg) from exc
+        raise _err(400, "invalid_job", msg) from exc
     return {"ok": True, "job": job, **_base(svc, mode)}
 
 
@@ -517,9 +566,25 @@ def notifications_read_all(request: Request, _: LocalSession = Depends(get_sessi
 
 async def _json_body(request: Request, *, allow_empty: bool = False) -> dict[str, Any]:
     ctype = request.headers.get("content-type", "")
-    raw = await request.body()
-    if len(raw) > 256 * 1024:
-        raise _err(413, "request_too_large", "request body exceeds 256 KiB limit")
+    # Enforce the body limit BEFORE/WHILE reading; never read an unbounded body into memory.
+    max_bytes = 256 * 1024
+    cl = request.headers.get("content-length")
+    if cl is not None:
+        try:
+            if int(cl) > max_bytes:
+                raise _err(413, "request_too_large", "request body exceeds 256 KiB limit")
+        except ValueError as exc:
+            raise _err(400, "invalid_content_length", "invalid Content-Length") from exc
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        if not chunk:
+            continue
+        total += len(chunk)
+        if total > max_bytes:
+            raise _err(413, "request_too_large", "request body exceeds 256 KiB limit")
+        chunks.append(chunk)
+    raw = b"".join(chunks)
     if not raw:
         if allow_empty:
             return {}

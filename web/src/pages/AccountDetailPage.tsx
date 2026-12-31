@@ -7,6 +7,7 @@ import { DataTable, type DataColumn } from '../components/DataTable';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Badge, Button, EmptyState, ErrorState, InfoNote, KeyValue, Kpi, LoadingPanel, Panel, Segmented, StatusBadge, Tabs, ToneValue } from '../components/ui';
 import { useI18n } from '../i18n';
+import { strategyDisplayName, strategyLabel } from '../lib/strategies';
 import { useUrlParams } from '../hooks/useUrlState';
 import { baseAxis, baseTooltip, useChartTheme } from '../lib/chartTheme';
 import { DASH, fmtDate, fmtDateTime, fmtMoney, fmtNav, fmtPct, fmtPctAbs, fmtSignedMoney, fmtWeight, fmtX, isNum, toneClass } from '../lib/format';
@@ -116,14 +117,14 @@ export default function AccountDetailPage() {
   return (
     <PageBody>
       <PageHeader
-        title={<span className="flex items-center gap-2 flex-wrap"><span className="mono">{acc.account_id}</span><span>{acc.strategy_id}</span><StatusBadge status={acc.status} /><Badge variant="neutral" className="mono">{acc.account_type}</Badge><Badge variant="blue" className="mono">{acc.layer}</Badge></span>}
+        title={<span className="flex items-center gap-2 flex-wrap"><span className="mono">{acc.account_id}</span><span title={acc.strategy_id}>{strategyDisplayName(acc.strategy_id, lang)}</span><span className="mono text-[11px] text-muted font-normal">{acc.strategy_id}</span><StatusBadge status={acc.status} /><Badge variant="neutral" className="mono">{acc.account_type}</Badge><Badge variant="blue" className="mono">{acc.layer}</Badge></span>}
         subtitle={acc.name || acc.strategy_id}
-        meta={<><span>{t('common.strategy')}: <span className="mono text-ink">{acc.strategy_id} v{acc.strategy_version}</span></span><span>·</span><span>{t('common.dataVersion')}: <span className="mono text-ink">{accQ.data?.data_version || DASH}</span></span><span>·</span><span>{t('common.asOf')}: <span className="mono text-ink">{acc.last_nav_date || DASH}</span></span></>}
+        meta={<><span>{t('common.strategy')}: <span className="text-ink" title={acc.strategy_id}>{strategyDisplayName(acc.strategy_id, lang)}</span> <span className="mono text-muted">{acc.strategy_id} v{acc.strategy_version}</span></span><span>·</span><span>{t('common.dataVersion')}: <span className="mono text-ink">{accQ.data?.data_version || DASH}</span></span><span>·</span><span>{t('common.asOf')}: <span className="mono text-ink">{acc.last_nav_date || DASH}</span></span></>}
         actions={<Button onClick={() => navigate('/paper?tab=accounts')}><ArrowLeft size={13} /> {t('paper.accounts')}</Button>}
       />
       <div className="space-y-3.5">
         {acc.status === 'PENDING_START' && <InfoNote tone="muted">{t('paper.pendingStartHint')}</InfoNote>}
-        <section className="panel grid grid-cols-2 md:grid-cols-4 min-[1321px]:grid-cols-8 divide-x divide-y min-[1321px]:divide-y-0 divide-border">
+        <section className="panel kpi-auto-grid divide-x divide-y divide-border">
           <Kpi label={t('common.nav')} value={<span className="text-left">{fmtNav(acc.nav)}</span>} />
           <Kpi label={t('paper.totalEquity')} value={<span className="text-left">{fmtMoney(acc.total_equity_cny)}</span>} sub={`${t('overview.initialCapital')}: ${fmtMoney(acc.initial_capital_cny)}`} />
           <Kpi label={t('paper.dailyReturn')} value={<span className={toneClass(acc.daily_return)}>{isNum(acc.daily_return) ? `${acc.daily_return > 0 ? '▲' : acc.daily_return < 0 ? '▼' : ''}${fmtPct(acc.daily_return)}` : DASH}</span>} sub={isNum(acc.daily_pnl_cny) ? fmtSignedMoney(acc.daily_pnl_cny) : t('overview.todayPnlNotGenerated')} />
@@ -281,7 +282,7 @@ export default function AccountDetailPage() {
           <Panel title={t('experiments.config')}>
             <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
               <KeyValue label={t('common.account')} mono>{acc.account_id}</KeyValue>
-              <KeyValue label={t('common.strategy')} mono>{acc.strategy_id}</KeyValue>
+              <KeyValue label={t('common.strategy')} mono>{strategyLabel(acc.strategy_id, lang)}</KeyValue>
               <KeyValue label={t('research.version')} mono>{acc.strategy_version}</KeyValue>
               <KeyValue label={t('paper.metaStrategyHash')} mono>{acc.strategy_content_hash}</KeyValue>
               <KeyValue label={t('paper.metaBenchmark')}>{acc.benchmark_id}</KeyValue>

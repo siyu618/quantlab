@@ -3,7 +3,7 @@
 - **Role**: independent adversarial reviewer (fresh context; did not implement Phase 6 or Round 2).
 - **Date**: 2026-12-29.
 - **Branch / commit**: `phase6-autonomous-alpha-research` @ `bc0a85601aef8b90b1d5e335b4a7938c87bbbf1a` (working tree also has round-2 docs/configs, see below).
-- **Data version**: `dv_c2545e79e4dc` (warehouse `/Users/zhiyutian/quantlab/data`, latest closed bar 2026-12-28).
+- **Data version**: `dv_c2545e79e4dc` (warehouse `$HOME/quantlab/data`, latest closed bar 2026-12-28).
 - **Source hash before review** (`uv run python scripts/phase5_source_hash.py --json`):
   `c4224396410f9d792cffeb1aa831493e176c0d00ea156abcedd9804fcc404db2` (294 files over `src/quantlab`, `scripts`, `skills`).
 - **Source hash after review**: `c4224396410f9d792cffeb1aa831493e176c0d00ea156abcedd9804fcc404db2` (identical; 294 files).
@@ -11,10 +11,10 @@
 
 ## Method and commands
 
-Read the Phase 6 docs (`PHASE6_DESIGN.md`, `PHASE6_PROGRESS.md`, `PHASE6_RESULTS.md`, `PHASE5_CORRECTIONS.md`, `AUTONOMOUS_RESEARCH.md`, `RESEARCH_GAP_MINING.md`, `HYPOTHESIS_PROTOCOL.md`, `FACTOR_FACTORY.md`, `FACTOR_DEDUPLICATION.md`, `RESEARCH_SCHEDULER.md`, `RESEARCH_CRITIC.md`, `RESEARCH_TRIAL_LEDGER.md`, `ALPHA_LIBRARY.md`, `FORWARD_OBSERVATION.md`, `docs/research/phase6_*.md`), source modules (`src/quantlab/forward/`, `src/quantlab/phase6/`, `validation/{delisting_audit,independent_recompute}.py`, Phase 6 CLI/tests/configs), and artifacts under `/Users/zhiyutian/quantlab/artifacts`. Ran only fast read-only checks:
+Read the Phase 6 docs (`PHASE6_DESIGN.md`, `PHASE6_PROGRESS.md`, `PHASE6_RESULTS.md`, `PHASE5_CORRECTIONS.md`, `AUTONOMOUS_RESEARCH.md`, `RESEARCH_GAP_MINING.md`, `HYPOTHESIS_PROTOCOL.md`, `FACTOR_FACTORY.md`, `FACTOR_DEDUPLICATION.md`, `RESEARCH_SCHEDULER.md`, `RESEARCH_CRITIC.md`, `RESEARCH_TRIAL_LEDGER.md`, `ALPHA_LIBRARY.md`, `FORWARD_OBSERVATION.md`, `docs/research/phase6_*.md`), source modules (`src/quantlab/forward/`, `src/quantlab/phase6/`, `validation/{delisting_audit,independent_recompute}.py`, Phase 6 CLI/tests/configs), and artifacts under `$HOME/quantlab/artifacts`. Ran only fast read-only checks:
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run python scripts/phase5_source_hash.py --json
 git log --oneline -8; git status --short; git diff --stat
 uv run quantlab data status --json

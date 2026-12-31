@@ -31,14 +31,18 @@ Code: `src/quantlab/assistant/service.py`, `store.py`, `runtime.py`; router
    background daemon thread.
 2. Context is rebuilt server-side from trusted read-only sources under the session `mode`
    (never trusting frontend numbers). Mode mismatch is rebuilt with a warning.
-3. Each runtime round streams events; visible text deltas are coalesced and emitted as
-   `agent_delta`; tool requests emit `tool_started` → local execution → `tool_completed`/
-   `tool_failed`. Tool results are bounded to 6,000 chars sanitized JSON for the model.
+3. Each runtime round streams events; visible text deltas are buffered and emitted as one
+   coalesced `agent_delta` per ~400 chars / ~80 ms (and at round end), never one event per
+   token; tool requests emit `tool_started` → local execution → `tool_completed`/
+   `tool_failed`. Tool results are serialized with nested dicts preserved (depth ≤12) and
+   smart-compacted to ≤12,000 chars keeping totals/fees/reconciliation/audit/market
+   reference/citations intact.
 4. Final answer sets the message `FINAL`, emits `agent_message_final` and `turn_completed`.
    Errors emit `agent_error`; stop emits `agent_cancelled`; plan creation emits
    `waiting_for_user` and ends `WAITING_FOR_USER`.
 5. `stop` sets a cancel event, marks `CANCELLING`, kills the active CLI process group,
-   and records `CANCELLED` with partial text.
+   flushes buffered deltas, and persists the partial assistant text + “_已停止（用户取消）。_”
+   in the assistant message (`status=CANCELLED`).
 
 ## Metrics recorded per turn
 

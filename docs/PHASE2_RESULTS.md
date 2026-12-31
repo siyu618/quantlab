@@ -1,11 +1,11 @@
 # Phase 2 Results — First full-market cross-sectional backtest (`reversal_20`)
 
 All real-data numbers below were produced on the local warehouse
-`/Users/zhiyutian/quantlab/data`, data version **`dv_aa0f5ec7e4e8`**
+`$HOME/quantlab/data`, data version **`dv_aa0f5ec7e4e8`**
 (AKShare 1.20.94, 12,037,296 stock bar rows, 5,925 reference symbols,
 2015-01-05..2026-12-23), with the committed code at `f546007` (see §11 for the
 commit list). Artifacts are under
-`/Users/zhiyutian/quantlab/artifacts/backtests/<run_id>/`. No number here is
+`$HOME/quantlab/artifacts/backtests/<run_id>/`. No number here is
 synthetic; synthetic fixtures in tests are labelled `synthetic_test:*`.
 
 **This is a research validation, not investment advice.** The formal
@@ -168,7 +168,7 @@ Config `configs/strategies/reversal_20.yaml` (frozen before the final runs):
 - samples: in-sample 2016-01-01..2022-12-31; out-of-sample 2023-01-01..2025-12-31
 
 Run: `uv run quantlab backtest run --config configs/strategies/reversal_20.yaml --run-id pf_rev20_10y`
-(artifacts: `/Users/zhiyutian/quantlab/artifacts/backtests/pf_rev20_10y/`).
+(artifacts: `$HOME/quantlab/artifacts/backtests/pf_rev20_10y/`).
 
 ### 4.1 Full-period results (2016-01-04 .. 2025-12-31, 2,430 trading days, 511 weekly rebalances)
 
@@ -351,7 +351,7 @@ Headline run `pf_rev20_10y` (`metadata.json` / `config.json`):
 
 ## 9. HTML report and artifacts
 
-- Headline report: `/Users/zhiyutian/quantlab/artifacts/backtests/pf_rev20_10y/report.html`
+- Headline report: `$HOME/quantlab/artifacts/backtests/pf_rev20_10y/report.html`
 - Artifacts: `config.yaml`, `config.json`, `metadata.json`, `metrics.json`,
   `nav.parquet` (`daily.parquet` alias), `positions.parquet`,
   `orders.parquet`, `trades.parquet`, `signals.parquet`,
@@ -361,7 +361,7 @@ Headline run `pf_rev20_10y` (`metadata.json` / `config.json`):
   `pf_rev_cost0`, `pf_rev_cost2`, `pf_rev_delist_hc50`,
   `pf_rev_delist_hc100`, `pf_rev_stale60_hc50`, `pf_rev_strict_10y`;
   factor diagnostics `fa_reversal20_weekly`, `fa_rev_2018`, `fa_rev_2019`,
-  `fa_rev_2020` under `/Users/zhiyutian/quantlab/artifacts/factors/`.
+  `fa_rev_2020` under `$HOME/quantlab/artifacts/factors/`.
 
 ## 10. Known data gaps and their impact on these results
 

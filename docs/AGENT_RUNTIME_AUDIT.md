@@ -9,8 +9,8 @@ or printed.
 
 | Runtime | Binary | Version (observed) | Status |
 |---|---|---|---|
-| Claude Code CLI | `/Users/zhiyutian/.local/bin/claude` | `2.1.358 (Claude Code)` | AVAILABLE |
-| Codex CLI | `/Users/zhiyutian/.local/bin/codex` | `codex-cli 0.180.0` | AVAILABLE |
+| Claude Code CLI | `$HOME/.local/bin/claude` | `2.1.358 (Claude Code)` | AVAILABLE |
+| Codex CLI | `$HOME/.local/bin/codex` | `codex-cli 0.180.0` | AVAILABLE |
 | OpenCode | — | — | UNAVAILABLE (not installed; adapter reserved) |
 | Mock | in-process | `mock-1.0` | AVAILABLE for DEMO/tests only (never a silent fallback) |
 

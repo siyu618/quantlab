@@ -5,11 +5,11 @@
 | Field | Value |
 |---|---|
 | Role | Independent adversarial reviewer (fresh context, not involved in implementation) |
-| Repository / worktree | `/Users/zhiyutian/orca/workspaces/quantlab/phase5-paper-research-replication` |
+| Repository / worktree | `$HOME/orca/workspaces/quantlab/phase5-paper-research-replication` |
 | Branch / commit | `siyu618/phase5-paper-research-replication`; HEAD `025adbc`; base `0f9aa4b`; Phase 5.0/5.1 work present in working tree (uncommitted changes reviewed as-is) |
 | Review date | 2026-12-28 |
-| Data version | `dv_2718f96460ed` (warehouse read-only: `/Users/zhiyutian/quantlab/data`) |
-| Artifacts reviewed read-only | `/Users/zhiyutian/quantlab/artifacts` (notably `artifacts/papers/**`, `artifacts/research/phase4_1/paper_*`) |
+| Data version | `dv_2718f96460ed` (warehouse read-only: `$HOME/quantlab/data`) |
+| Artifacts reviewed read-only | `$HOME/quantlab/artifacts` (notably `artifacts/papers/**`, `artifacts/research/phase4_1/paper_*`) |
 | Constraints observed | Only write is this file `docs/PHASE5_REVIEW.md`. No files under `src/`, `scripts/`, `skills/`, `configs/`, `tests/` modified. No artifact/warehouse mutations; no live network calls. Temporary page-image renders for verifying the scanned 1990 paper were written under `/tmp` and deleted before completion. |
 | Source hash before review | `7bd0dfaa87fdda5557609a873554cb3ed967de8fe4b423f182fb54984487fd86` (263 files; dirs `src/quantlab`, `scripts`, `skills`) |
 | Source hash after writing this review | `7bd0dfaa87fdda5557609a873554cb3ed967de8fe4b423f182fb54984487fd86` (identical to before; 263 files) |

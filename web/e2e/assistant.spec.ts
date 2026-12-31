@@ -148,7 +148,7 @@ test('research plan card waits for user, executes, and Job Center shows result w
   await expect(page.getByText('run_summary.json').first()).toBeVisible();
   await expect(page.getByText('spec.yaml').first()).toBeVisible();
   await expect(page.getByText('job submitted').first()).toBeVisible();
-  await expect(page.getByText('job_started').first()).toBeVisible();
+  await expect(page.getByText(/任务启动|job_started/).first()).toBeVisible();
   // back to jobs list and see row
   await page.getByRole('button', { name: /返回任务列表/ }).click();
   await expect(page.locator('h1')).toHaveText('任务中心');
@@ -226,6 +226,14 @@ test('dark mode, English language and narrow overlay drawer', async ({ page }) =
   await page.locator('.assistant-backdrop').waitFor({ state: 'attached' });
   await panel.getByRole('button', { name: 'Close' }).click();
   await expect(panel).toBeHidden();
+  // notification popover must fit within the 390px viewport
+  await page.getByTestId('notifications-bell').click();
+  const npanel = page.getByTestId('notifications-panel');
+  await expect(npanel).toBeVisible();
+  const nb = await npanel.boundingBox();
+  expect(nb && nb.x).toBeGreaterThanOrEqual(0);
+  expect(nb && nb.x + nb.width).toBeLessThanOrEqual(390);
+  await page.keyboard.press('Escape');
 });
 
 test('mode switch shows isolation warning and new sends create a fresh session', async ({ page }) => {
@@ -238,4 +246,71 @@ test('mode switch shows isolation warning and new sends create a fresh session',
   await page.locator('select[aria-label="数据模式"]').selectOption('FORWARD_PAPER');
   await expect(page.getByTestId('mode-mismatch')).toBeVisible();
   await expect(page.getByTestId('mode-mismatch')).toContainText('FORWARD_PAPER');
+});
+
+
+test('notification deep link opens target workspace session/plan and executes; job back-to-chat returns to session', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?mode=DEMO');
+  await openPanel(page);
+  await sendMessage(page, '请创建低波动+MAX历史回测');
+  await waitIdle(page);
+  await page.getByTestId('research-plan-card').last().waitFor({ state: 'visible', timeout: 15000 });
+  // open notification center and click the pending-plan action notification
+  await page.getByTestId('notifications-bell').click();
+  const npanel = page.getByTestId('notifications-panel');
+  await expect(npanel).toBeVisible();
+  const actionItem = npanel.locator('[data-testid="notification-item"]', { hasText: '需要确认研究计划' }).first();
+  await expect(actionItem).toBeVisible();
+  await actionItem.click();
+  await expect(page).toHaveURL(/\/assistant\?session_id=/);
+  await expect(page.locator('h1')).toHaveText('AI 助手工作区');
+  await expect(page.getByTestId('research-plan-card').last()).toBeVisible({ timeout: 15000 });
+  await expect(page.getByTestId('plan-execute').last()).toBeVisible();
+  await page.getByTestId('plan-execute').last().click();
+  await expect(page.getByRole('button', { name: /查看任务/ }).last()).toBeVisible({ timeout: 15000 });
+  await page.getByRole('button', { name: /查看任务/ }).last().click();
+  await expect(page).toHaveURL(/\/jobs\/job_/);
+  await page.getByRole('link', { name: /返回对话/ }).first().click();
+  await expect(page).toHaveURL(/\/assistant\?session_id=/);
+  await expect(page.getByTestId('message-user').last()).toContainText('请创建低波动+MAX历史回测', { timeout: 15000 });
+});
+
+test('decided plan resolves its action notification (no stale pending highlight)', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/?mode=DEMO');
+  await openPanel(page);
+  await sendMessage(page, '请创建低波动+MAX历史回测');
+  await waitIdle(page);
+  await page.getByTestId('research-plan-card').last().waitFor({ state: 'visible', timeout: 15000 });
+  await page.getByTestId('plan-cancel').last().click();
+  await expect(page.getByTestId('research-plan-card').last()).toContainText('已取消');
+  await page.getByTestId('notifications-bell').click();
+  const npanel = page.getByTestId('notifications-panel');
+  await expect(npanel).toBeVisible();
+  // the newest plan notification is now resolved history (已处理), not an unread action
+  const resolved = npanel.locator('[data-testid="notification-item"]', { hasText: '已处理' }).first();
+  await expect(resolved).toBeVisible({ timeout: 10000 });
+  await expect(resolved).toContainText('CANCELLED');
+  await expect(resolved.getByText('需处理')).toHaveCount(0);
+});
+
+test('Papers pages show paper quick prompts; strategy business names and panel collapse work', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto('/papers?mode=DEMO');
+  await openPanel(page);
+  await expect(page.getByRole('button', { name: '总结这篇论文的核心方法与结论。' })).toBeVisible();
+  await expect(page.getByRole('button', { name: /汇总当前账户的最新持仓/ })).toHaveCount(0);
+  await page.goto('/papers/demo_paper_momentum?mode=DEMO');
+  if (!(await page.getByTestId('assistant-panel').isVisible().catch(() => false))) await openPanel(page);
+  await expect(page.getByRole('button', { name: '总结这篇论文的核心方法与结论。' })).toBeVisible();
+  await page.goto('/?mode=DEMO');
+  await expect(page.getByText('动量 Top10（演示）').first()).toBeVisible();
+  if (!(await page.getByTestId('assistant-panel').isVisible().catch(() => false))) await openPanel(page);
+  // dedicated collapse control -> rail -> expand
+  await page.getByTestId('assistant-collapse').click();
+  await expect(page.getByTestId('assistant-panel-collapsed')).toBeVisible();
+  await expect(page.getByTestId('assistant-panel')).toHaveCount(0);
+  await page.getByTestId('assistant-expand').click();
+  await expect(page.getByTestId('assistant-panel')).toBeVisible();
 });

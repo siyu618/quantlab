@@ -253,3 +253,26 @@ All screenshots in `docs/screenshots/phase8/` are either:
   counts only; market K-line screenshot uses DEMO synthetic bars).
 
 See `docs/PHASE8_GALLERY.md` for the embedded gallery with provenance per image.
+
+## Phase 8.3 addendum — assistant & Job Center visual QA (2026-12-31)
+
+Independent visual/UX review of the Phase 8.3 UI at `d5f59f0` returned FIX REQUIRED
+(0 P0, 11 P1, 11 P2). Fixes were verified in real Chrome on an isolated DEMO server:
+
+* **Fixed P1s:** notification/deep-link navigation to target workspace session/plan and
+  back-to-chat; resolved notification state after plan decisions; untruncated AI Briefing
+  facts; nowrap scrollable PnL/Markdown tables; no false context-change banner; Papers
+  quick prompts; localized strategy business names; DSML/XML stripping with hidden-output
+  notice; real DAG rendering; accurate non-duplicate screenshots; mobile notification
+  popover within 390 px.
+* **Fixed actionable P2s:** compact toolbar; mobile workspace chat-first with composer
+  reachable; KPI auto-fit grid; single localized streaming status row; localized job
+  steps/events/states; running-state detail; panel collapse rail; localized error
+  details; clickable `tc_` citations; narrow topbar select; English Mock answer/table.
+* **Capture:** `web/e2e/capture_phase83.mjs` + `scripts/seed_phase83_capture_demo.py`
+  (synthetic DEMO fixtures only) captured **26 screenshots (26 unique SHA-256),
+  issues=0, failedChecks=0, 21/21 assertions**, across 1440×900 zh light/dark/en,
+  1920×1080, 1280×800 and 390×844; every page shot `overflowX=0`. Gallery:
+  `docs/PHASE8_3_GALLERY.md`; raw report `docs/screenshots/phase8_3/_capture_report.json`.
+* **Tests:** Vitest 49 passed (11 files), Playwright 27 passed (14 existing + 13
+  assistant flows), frontend typecheck pass, lint 0 errors / 84 warnings, build pass.

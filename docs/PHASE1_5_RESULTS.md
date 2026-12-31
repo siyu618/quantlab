@@ -1,7 +1,7 @@
 # Phase 1.5 — full-market data build and validation results
 
 All numbers below are observed from real AKShare 1.20.94 responses and the real
-warehouse at `/Users/zhiyutian/quantlab/data` on 2026-12-24 (UTC). Commands and
+warehouse at `$HOME/quantlab/data` on 2026-12-24 (UTC). Commands and
 data version are recorded with each result. See
 [`AUDIT_PHASE1.md`](AUDIT_PHASE1.md) for audit defects/fixes,
 [`AKSHARE_PROBE.md`](AKSHARE_PROBE.md) for live endpoint evidence,
@@ -10,8 +10,8 @@ data version are recorded with each result. See
 
 Environment: macOS 14.2.1 arm64 (local proxy at 127.0.0.1:1087), Python 3.11.5,
 uv 0.10.7, AKShare 1.20.94, Polars 2.2.0, DuckDB 2.0.1. Data/artifact
-directories were set via `QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data` and
-`QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts`.
+directories were set via `QUANTLAB_DATA_DIR=$HOME/quantlab/data` and
+`QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts`.
 
 ## 1. Reference warehouse (clean start)
 

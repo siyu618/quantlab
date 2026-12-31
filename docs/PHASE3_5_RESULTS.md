@@ -12,8 +12,8 @@
 ## 0. Commands & reproducibility
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run python scripts/phase35_fetch_tencent.py --group delisted --workers 8
 uv run python scripts/phase35_fetch_tencent.py --group validation --workers 8
 uv run python scripts/phase35_fetch_tail_validation.py

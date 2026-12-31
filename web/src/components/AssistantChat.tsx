@@ -1,6 +1,6 @@
 import {
   ArrowUp, Bot, Check, ChevronDown, ChevronRight, CircleStop, Copy, Download, Expand, FileText, History,
-  Loader2, Maximize2, Minimize2, Pencil, Play, Plus, RefreshCw, Send, Sparkles, Trash2, X, XCircle,
+  Loader2, Maximize2, Minimize2, PanelRightClose, Pencil, Play, Plus, RefreshCw, Send, Sparkles, Trash2, X, XCircle,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
@@ -10,6 +10,7 @@ import { fmtDateTime } from '../lib/format';
 import { useAppState } from '../state/AppState';
 import { useAssistant, type ContextSpec } from '../state/AssistantState';
 import { Markdown } from './Markdown';
+import { contextDisplayName, strategyLabel, strategyDisplayName } from '../lib/strategies';
 import { Badge, Button, Spinner, StatusBadge } from './ui';
 
 export function usePageContextSpec(): ContextSpec | null {
@@ -47,18 +48,55 @@ export function usePageContextSpec(): ContextSpec | null {
 
 function specKey(spec: ContextSpec | null | undefined): string {
   if (!spec) return '';
-  return `${spec.context_type}:${spec.entity_id || ''}:${JSON.stringify(spec.filters || {})}`;
+  return `${spec.context_type}:${spec.entity_id || ''}`;
 }
 
-function quickPromptsFor(loc: string, t: (k: string) => string): string[] {
-  if (loc.startsWith('/paper')) return [t('assistant.qpAccount'), t('assistant.qpCompareAccounts'), t('assistant.qpRisk')];
-  if (loc.startsWith('/forward')) return [t('assistant.qpForward'), t('assistant.qpForwardQuality'), t('assistant.qpHealth')];
-  if (loc.startsWith('/alpha-library')) return [t('assistant.qpFactorCompare'), t('assistant.qpReversal'), t('assistant.qpVolMax')];
-  if (loc.startsWith('/research')) return [t('assistant.qpHypotheses'), t('assistant.qpGaps'), t('assistant.qpMemory')];
-  if (loc.startsWith('/papers')) return [t('assistant.qpPaper'), t('assistant.qpFeasibility'), t('assistant.qpNewHypotheses')];
-  if (loc.startsWith('/experiments')) return [t('assistant.qpExperiments'), t('assistant.qpBacktest'), t('assistant.qpHealth')];
-  if (loc.startsWith('/operations') || loc.startsWith('/jobs')) return [t('assistant.qpHealth'), t('assistant.qpPipeline'), t('assistant.qpDataQuality')];
+/** Same page context when context type + entity match; default filter differences (e.g. range 3M vs {}) are not a conflict. */
+export function contextsEquivalent(pageSpec: ContextSpec | null | undefined, ctx: any): boolean {
+  if (!pageSpec || !ctx) return false;
+  const pt = String(pageSpec.context_type || '').toLowerCase();
+  const ct = String(ctx.context_type || '').toLowerCase();
+  if (!pt || pt !== ct) return false;
+  const pe = pageSpec.entity_id ? String(pageSpec.entity_id) : null;
+  const ce = ctx.entity_id ? String(ctx.entity_id) : null;
+  return pe === ce;
+}
+
+export function quickPromptsFor(loc: string, t: (k: string) => string): string[] {
+  const seg = loc.split('/').filter(Boolean)[0] || '';
+  if (seg === 'paper') return [t('assistant.qpAccount'), t('assistant.qpCompareAccounts'), t('assistant.qpRisk')];
+  if (seg === 'forward') return [t('assistant.qpForward'), t('assistant.qpForwardQuality'), t('assistant.qpHealth')];
+  if (seg === 'alpha-library') return [t('assistant.qpFactorCompare'), t('assistant.qpReversal'), t('assistant.qpVolMax')];
+  if (seg === 'research') return [t('assistant.qpHypotheses'), t('assistant.qpGaps'), t('assistant.qpMemory')];
+  if (seg === 'papers') return [t('assistant.qpPaper'), t('assistant.qpFeasibility'), t('assistant.qpNewHypotheses')];
+  if (seg === 'experiments') return [t('assistant.qpExperiments'), t('assistant.qpBacktest'), t('assistant.qpHealth')];
+  if (seg === 'operations' || seg === 'jobs' || seg === 'health') return [t('assistant.qpHealth'), t('assistant.qpPipeline'), t('assistant.qpDataQuality')];
   return [t('assistant.qpPnl'), t('assistant.qpAbnormal'), t('assistant.qpForward'), t('assistant.qpDataQuality')];
+}
+
+function ErrorBubble({ content, meta, t, onRetry, canRetry }: { content: string; meta: any; t: (k: string) => string; onRetry: () => void; canRetry: boolean }) {
+  const code = String(meta?.error_code || '');
+  const map: Record<string, string> = {
+    EMPTY_RESULT: t('assistant.errEmptyResult'),
+    TIMEOUT: t('assistant.errTimeout'),
+    MAX_TOOL_ROUNDS: t('assistant.errMaxRounds'),
+    RUNTIME_UNAVAILABLE: t('assistant.errRuntimeUnavailable'),
+    CANCELLED: t('assistant.stopped'),
+    INTERRUPTED_ON_RESTART: t('assistant.errInterrupted'),
+  };
+  const summary = map[code] || t('assistant.errGeneric');
+  const detail = String(meta?.error_detail || content || '');
+  return (
+    <div className="rounded-md border border-danger/40 bg-danger/5 px-3 py-2 text-[12px] space-y-1.5" data-testid="assistant-error-message">
+      <div className="flex items-center gap-1.5 text-danger font-medium"><XCircle size={13} /> {summary}</div>
+      {code && <div className="text-[10.5px] text-muted mono">{code}</div>}
+      <details className="text-[11px] text-muted">
+        <summary className="cursor-pointer">{t('assistant.errorDetails')}</summary>
+        <pre className="md-code text-[10px] mt-1 max-h-40 overflow-auto whitespace-pre-wrap">{detail}</pre>
+      </details>
+      {canRetry && <button type="button" className="btn btn-sm !h-6" onClick={onRetry}><RefreshCw size={11} /> {t('assistant.regenerate')}</button>}
+    </div>
+  );
 }
 
 interface ToolCall {
@@ -72,7 +110,7 @@ interface ToolCall {
   duration_ms?: number;
 }
 
-function PlanCard({ plan, status, decided, onApprove, t }: { plan: any; status: string; decided?: string | null; onApprove: (decision: 'EXECUTE' | 'MODIFY' | 'CANCEL', ack: boolean) => Promise<void>; t: (k: string) => string }) {
+function PlanCard({ plan, planId, status, decided, highlighted, onApprove, t }: { plan: any; planId?: string | null; status: string; decided?: string | null; highlighted?: boolean; onApprove: (decision: 'EXECUTE' | 'MODIFY' | 'CANCEL', ack: boolean) => Promise<void>; t: (k: string) => string }) {
   const [ack, setAck] = useState(false);
   const [working, setWorking] = useState(false);
   const [showSpec, setShowSpec] = useState(false);
@@ -84,7 +122,7 @@ function PlanCard({ plan, status, decided, onApprove, t }: { plan: any; status: 
     try { await onApprove(decision, useAck); } finally { setWorking(false); }
   };
   return (
-    <div className="panel mt-2 border-brand/30 bg-brandweak/30" data-testid="research-plan-card">
+    <div className={`panel mt-2 border-brand/30 bg-brandweak/30 ${highlighted ? 'ring-2 ring-brand/70' : ''}`} data-testid="research-plan-card" data-plan-id={planId || undefined}>
       <div className="panel-header !py-2">
         <div className="panel-title text-[12.5px]"><FileText size={14} /> {plan.title || t('assistant.plan')}</div>
         <Badge variant={pending ? 'warn' : decided === 'EXECUTE' ? 'ok' : 'neutral'}>{pending ? t('assistant.planPending') : decided === 'EXECUTE' ? t('assistant.planExecuted') : decided === 'CANCEL' ? t('assistant.planCancelled') : decided === 'MODIFY' ? t('assistant.planModified') : status}</Badge>
@@ -143,7 +181,7 @@ function ToolCallCard({ call, t }: { call: ToolCall; t: (k: string) => string })
   const [open, setOpen] = useState(false);
   const ok = call.status === 'OK';
   return (
-    <div className="rounded border border-border bg-surface2/60 text-[11.5px]" data-testid="tool-call-card">
+    <div className="rounded border border-border bg-surface2/60 text-[11.5px]" data-testid="tool-call-card" data-tool-call-id={call.tool_call_id}>
       <button type="button" className="w-full flex items-center gap-1.5 px-2 py-1 text-left hover:bg-surface2" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
         {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
         {call.status === 'RUNNING' ? <Loader2 size={12} className="animate-spin text-brand" /> : ok ? <Check size={12} className="text-ok" /> : <XCircle size={12} className="text-danger" />}
@@ -165,12 +203,13 @@ function ToolCallCard({ call, t }: { call: ToolCall; t: (k: string) => string })
 interface ChatCoreProps {
   variant: 'panel' | 'page';
   onClose?: () => void;
+  onCollapse?: () => void;
   onToggleFullscreen?: () => void;
   fullscreenActive?: boolean;
 }
 
-export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActive }: ChatCoreProps) {
-  const t = useI18n().t;
+export function ChatCore({ variant, onClose, onCollapse, onToggleFullscreen, fullscreenActive }: ChatCoreProps) {
+  const { t, lang } = useI18n();
   const a = useAssistant();
   const loc = useLocation();
   const navigate = useNavigate();
@@ -225,16 +264,23 @@ export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActiv
     if (listRef.current) listRef.current.scrollTop = listRef.current.scrollHeight;
   }, [a.currentMessages.length, a.liveText, a.liveTools.length, a.currentSession?.updated_at]);
 
-  const pageChanged = Boolean(
-    a.context && pageSpec && specKey({ context_type: pageSpec.context_type, entity_id: pageSpec.entity_id || null, filters: pageSpec.filters || {} }) !== specKey({ context_type: a.context.context_type, entity_id: a.context.entity_id || null, filters: a.context.filter_snapshot || {} }) && ctxDismissed !== specKey(pageSpec),
-  );
+  const pageChanged = Boolean(a.context && pageSpec && !contextsEquivalent(pageSpec, a.context) && ctxDismissed !== specKey(pageSpec));
+
+  useEffect(() => {
+    if (!a.focusedPlanId) return;
+    const timer = window.setTimeout(() => {
+      const el = document.querySelector(`[data-plan-id="${a.focusedPlanId}"]`);
+      if (el) el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [a.focusedPlanId, a.currentSessionId, a.currentMessages.length]);
 
   const send = async (text?: string) => {
     const content = (text ?? input).trim();
     if (!content || a.busy || a.sending) return;
     setInput('');
     setCtxDismissed('');
-    const spec = pageSpec && (!a.context || specKey(pageSpec) === specKey({ context_type: a.context.context_type, entity_id: a.context.entity_id || null, filters: a.context.filter_snapshot || {} })) ? pageSpec : undefined;
+    const spec = pageSpec && (!a.context || contextsEquivalent(pageSpec, a.context)) ? pageSpec : undefined;
     await a.sendMessage(content, spec);
   };
 
@@ -263,7 +309,10 @@ export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActiv
       <div className="flex items-center gap-1.5 px-3 h-11 border-b border-border shrink-0">
         <Sparkles size={15} className="text-brand shrink-0" />
         <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-semibold leading-4 truncate">{t('assistant.title')}</div>
+          <div className="text-[13px] font-semibold leading-4 truncate flex items-center gap-1.5">
+            {t('assistant.title')}
+            {a.currentSession?.status && <StatusBadge status={a.currentSession.status} className="!py-0 !text-[9.5px]" />}
+          </div>
           <div className="text-[10.5px] text-muted truncate flex items-center gap-1">
             {a.currentSession?.title || t('assistant.subtitle')}
             {a.currentSession?.mode && <Badge variant={a.currentSession.mode === 'DEMO' ? 'warn' : 'neutral'} className="!py-0 !text-[9.5px]">{a.currentSession.mode}</Badge>}
@@ -278,6 +327,11 @@ export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActiv
         {onToggleFullscreen && (
           <button type="button" className="btn btn-ghost btn-sm !px-1.5" title={fullscreenActive ? t('assistant.exitFullscreen') : t('assistant.fullscreen')} aria-label={fullscreenActive ? t('assistant.exitFullscreen') : t('assistant.fullscreen')} onClick={onToggleFullscreen}>
             {fullscreenActive ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+          </button>
+        )}
+        {variant === 'panel' && onCollapse && (
+          <button type="button" className="btn btn-ghost btn-sm !px-1.5" title={t('assistant.collapse')} aria-label={t('assistant.collapse')} onClick={onCollapse} data-testid="assistant-collapse">
+            <PanelRightClose size={15} />
           </button>
         )}
         {variant === 'panel' && onClose && (
@@ -327,7 +381,7 @@ export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActiv
             <div className="min-w-0 flex-1">
               <div className="flex items-center gap-1.5 flex-wrap">
                 <Badge variant="blue">{a.context.context_type}</Badge>
-                <span className="font-medium truncate">{a.context.display_name}</span>
+                <span className="font-medium truncate" title={a.context.display_name}>{contextDisplayName(a.context, lang)}</span>
                 <Badge variant={a.context.data_mode === 'DEMO' ? 'warn' : 'neutral'}>{a.context.data_mode}</Badge>
               </div>
               <div className="text-[10.5px] text-muted mt-0.5 flex flex-wrap gap-x-2">
@@ -376,6 +430,7 @@ export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActiv
           </div>
         )}
         {a.currentMessages.map((m: any) => {
+          if (a.busy && m.role === 'assistant' && m.status === 'STREAMING') return null;
           const isUser = m.role === 'user';
           const isLastAssistant = m.message_id === lastAssistantId;
           const plan = m.meta?.plan;
@@ -400,8 +455,10 @@ export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActiv
                       {turnTools.map((c) => <ToolCallCard key={c.tool_call_id} call={c} t={t} />)}
                     </div>
                   )}
-                  {content ? <div className="rounded-md border border-border bg-surface px-3 py-2 min-w-0 overflow-hidden"><Markdown content={content} /></div> : (m.status === 'STREAMING' && !a.liveText && <div className="text-[11.5px] text-muted flex items-center gap-1"><Spinner className="!w-3 !h-3" /> {t('assistant.thinking')}</div>)}
-                  {plan && <PlanCard plan={plan} status={planStillPending ? 'WAITING_FOR_USER' : (decided || 'DECIDED')} decided={planStillPending ? null : decided} t={t} onApprove={async (decision, ack) => { await a.approvePlan(m.meta.plan_id, decision, ack); }} />}
+                  {m.status === 'ERROR' ? (
+                    <ErrorBubble content={content} meta={m.meta} t={t} canRetry={isLastAssistant && !a.busy} onRetry={() => a.regenerate()} />
+                  ) : content ? <div className="rounded-md border border-border bg-surface px-3 py-2 min-w-0 overflow-hidden"><Markdown content={content} /></div> : (m.status === 'STREAMING' && !a.liveText && <div className="text-[11.5px] text-muted flex items-center gap-1"><Spinner className="!w-3 !h-3" /> {t('assistant.thinking')}</div>)}
+                  {plan && <PlanCard plan={plan} planId={m.meta?.plan_id} highlighted={Boolean(a.focusedPlanId && a.focusedPlanId === m.meta?.plan_id)} status={planStillPending ? 'WAITING_FOR_USER' : (decided || 'DECIDED')} decided={planStillPending ? null : decided} t={t} onApprove={async (decision, ack) => { await a.approvePlan(m.meta.plan_id, decision, ack); }} />}
                   {!plan && m.meta?.plan_id && planStillPending && (
                     <div className="text-[11.5px] text-warn">{t('assistant.waitingYou')} — <button type="button" className="link" onClick={() => { a.refreshSession(); }}>{t('common.refresh')}</button></div>
                   )}
@@ -422,36 +479,39 @@ export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActiv
         {a.busy && (
           <div className="space-y-1.5" data-testid="assistant-streaming">
             <div className="flex items-center gap-1.5 text-[10.5px] text-muted">
-              <Bot size={12} /> {t('assistant.thinking')}
-              {a.liveProgress && <span className="mono">{a.liveProgress}</span>}
+              <Bot size={12} /> <Spinner className="!w-3 !h-3" />
+              <span>{(() => {
+                const running = (a.liveTools || []).find((c: any) => c.status === 'RUNNING');
+                return running ? t('assistant.callingTool').replace('{name}', running.tool_name) : t('assistant.thinking');
+              })()}</span>
             </div>
             {a.liveTools.length > 0 && (
               <div className="space-y-1">
                 {a.liveTools.map((c: any) => <ToolCallCard key={c.tool_call_id} call={c} t={t} />)}
               </div>
             )}
-            {a.liveText ? <div className="rounded-md border border-border bg-surface px-3 py-2 min-w-0 overflow-hidden"><Markdown content={a.liveText} /></div> : <div className="text-[11.5px] text-muted flex items-center gap-1"><Spinner className="!w-3 !h-3" /> {t('assistant.thinking')}</div>}
+            {a.liveText && <div className="rounded-md border border-border bg-surface px-3 py-2 min-w-0 overflow-hidden"><Markdown content={a.liveText} /></div>}
           </div>
         )}
         {a.error && <div className="rounded border border-danger/40 bg-danger/5 px-2.5 py-1.5 text-[11.5px] text-danger flex items-center gap-2" role="alert"><XCircle size={13} /> <span className="flex-1">{a.error}</span><button type="button" className="btn btn-ghost btn-sm !h-6 !px-1" onClick={() => a.setError(null)}><X size={12} /></button></div>}
       </div>
 
       {/* composer */}
-      <div className="border-t border-border p-2.5 shrink-0 space-y-2 bg-surface">
-        <div className="flex items-center gap-1.5 flex-wrap">
+      <div className="border-t border-border p-2.5 shrink-0 space-y-2 bg-surface chat-composer-sticky">
+        <div className="quick-prompts-row">
           {promptList.slice(0, 4).map((p) => (
-            <button key={p} type="button" className="rounded-full border border-border bg-surface2 px-2 py-0.5 text-[10.5px] text-muted hover:text-ink hover:border-brand/40 max-w-full truncate" title={p} onClick={() => send(p)} disabled={a.busy || a.sending}>
+            <button key={p} type="button" className="shrink-0 rounded-full border border-border bg-surface2 px-2 py-0.5 text-[10.5px] text-muted hover:text-ink hover:border-brand/40 max-w-[240px] truncate" title={p} onClick={() => send(p)} disabled={a.busy || a.sending}>
               {p}
             </button>
           ))}
         </div>
-        <div className="flex items-center gap-1.5 flex-wrap text-[11px]">
-          <label className="flex items-center gap-1 text-muted">
+        <div className="flex items-center gap-1.5 flex-nowrap overflow-x-auto text-[11px]">
+          <label className="flex items-center gap-1 text-muted shrink-0">
             {t('assistant.agent')}:
             <select className="select !h-6 !text-[11px] !pl-1.5 max-w-[130px]" value={selectedAgent} onChange={(e) => { if (a.currentSessionId) a.setSessionAgent(e.target.value); else a.newSession({ mode, agent_runtime: e.target.value }); }} aria-label={t('assistant.agent')} disabled={a.busy}>
               {agents.map((ag: any) => (
-                <option key={ag.runtime_id} value={ag.runtime_id} disabled={!ag.available}>
-                  {ag.label || ag.runtime_id}{ag.synthetic_demo_only ? ` (${t('assistant.mockHint')})` : ''}{!ag.available ? ' — UNAVAILABLE' : ''}
+                <option key={ag.runtime_id} value={ag.runtime_id} disabled={!ag.available || (ag.runtime_id === 'mock' && mode !== 'DEMO')}>
+                  {ag.runtime_id === 'mock' ? t('assistant.mockHint') + (mode !== 'DEMO' ? ' — DEMO only' : '') : (ag.label || ag.runtime_id)}{!ag.available ? ' — UNAVAILABLE' : ''}
                 </option>
               ))}
             </select>
@@ -493,4 +553,4 @@ export function ChatCore({ variant, onClose, onToggleFullscreen, fullscreenActiv
   );
 }
 
-export { PlanCard, ToolCallCard };
+export { PlanCard, ToolCallCard, ErrorBubble };

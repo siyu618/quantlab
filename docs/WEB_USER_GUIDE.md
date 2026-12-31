@@ -197,3 +197,31 @@ filters, theme or mode only affects the browser view.
 | Operations overview takes ~3 s on first open | Cold `collect_health` scan; cached thereafter (~20 s TTL). Warm requests are ~10 ms. |
 | Data Center first open ~1–2 s | Cold metadata + storage size walk (cached 300 s); warm ~5 ms. |
 | Data appears stale / waiting | 2026-12-30 bars are published by the provider later in the day; the indicator shows “等待数据发布” and readiness `WAITING_FOR_PROVIDER`. This is honest state, not an error. |
+
+## 8. AI assistant & Job Center (Phase 8.3)
+
+* **Open the assistant:** button in the topbar or `⌘J` / `Ctrl+J`; the panel shrinks the
+  main content on wide screens, overlays (drawer) on narrow screens, and can collapse to a
+  rail. `/assistant` is the fullscreen workspace with history, chat and context/plan rail.
+* **Ask / act:** quick prompts are page-aware (Overview, Papers, etc.); page context can
+  be attached, updated or removed. Answers use safe Markdown (tables scroll horizontally,
+  KaTeX, code blocks, clickable `tc_` citations that jump to the tool card). Failed turns
+  show an error with details and a retry action.
+* **Research plans:** plans wait for explicit user action (Execute / Modify / Cancel) and
+  show validation, cost estimate and limits. Approval is enforced server-side; plan cards
+  are reachable from notifications and `?session_id=&plan_id=` deep links. Running jobs
+  are isolated and report status/artifacts; cancellation kills the subprocess group.
+* **Job Center:** `/jobs` lists jobs with status counts, search/type/status filters and a
+  horizontally scrollable table on mobile; `/jobs/:id` shows status, resources, artifacts,
+  timeline, logs, tool calls, DAG (real `nodes`/`order` schema) and back-to-chat. States
+  `QUEUED/STARTING/RUNNING/WAITING_FOR_USER/WAITING_FOR_DATA/BLOCKED/SUCCEEDED/FAILED/
+  CANCELLING/CANCELLED/INTERRUPTED` are localized with glyphs; waiting/blocked jobs show a
+  banner and notification.
+* **Notifications:** bell shows unread/action counts; all/unread tabs, mark read/all,
+  resolved state after a plan decision or terminal job state; click navigates to the
+  target session/plan/job. The popover fits mobile viewports.
+* **Agent selection:** Claude Code / Codex CLI are real local CLIs; Mock is available only
+  in DEMO or explicit test mode (never a silent fallback). No broker, real money or
+  timers are involved. Historical research results remain EXPLORATORY.
+* **Mode isolation:** switching data mode warns and starts a fresh session; contexts from
+  another mode are not reused. DEMO is synthetic only.

@@ -747,6 +747,10 @@ class MockAdapter(BaseAdapter):
     runtime_id = "mock"
     label = "Mock (DEMO/tests only)"
 
+    def __init__(self, registry: ProcessRegistry, sandbox_root: Path):
+        super().__init__(registry, sandbox_root)
+        self._lang_by_session: dict[str, bool] = {}
+
     def discover(self) -> dict[str, Any]:
         return {
             "runtime_id": self.runtime_id, "available": True, "version": "mock-1.0",
@@ -786,31 +790,39 @@ class MockAdapter(BaseAdapter):
             user_part = text_in.split("ATTACHED PAGE CONTEXT")[0]
             if "USER MESSAGE:" in user_part:
                 user_part = user_part.split("USER MESSAGE:", 1)[1]
+            user_part = user_part.split("AVAILABLE TOOLS")[0]
+            latin = sum(1 for c in user_part if c.isascii() and c.isalpha())
+            cjk = sum(1 for c in user_part if "\u4e00" <= c <= "\u9fff")
+            en = latin > max(12, cjk * 2)
+            self._lang_by_session[sid] = en
+            low_part = user_part.lower()
             tool = None
             args: dict[str, Any] = {}
-            if any(k in user_part for k in ("回测", "backtest", "回测计划")) or ("backtest" in user_part.lower()):
+            if any(k in user_part for k in ("回测", "backtest")) or ("backtest" in low_part):
                 tool, args = "submit_backtest_job", {"topic": user_part.strip()[:200], "top_n": 30}
-            elif any(k in user_part for k in ("亏", "盈亏", "PnL", "pnl", "收益", "账户")):
+            elif any(k in user_part for k in ("亏", "盈亏", "PnL", "pnl", "收益", "账户")) or any(k in low_part for k in ("lose", "loss", "pnl", "portfolio", "account", "every strategy", "trading cost")):
                 tool, args = "get_account_summary", {"include_fees": True}
-            elif any(k in user_part for k in ("预测", "前向", "forward")):
+            elif any(k in user_part for k in ("预测", "前向")) or "forward" in low_part:
                 tool, args = "get_forward_summary", {}
-            elif any(k in user_part for k in ("因子", "factor")):
+            elif any(k in user_part for k in ("因子",)) or "factor" in low_part:
                 tool, args = "list_factors", {"limit": 10}
-            elif any(k in user_part for k in ("论文", "paper")) or "paper" in user_part.lower():
+            elif any(k in user_part for k in ("论文",)) or "paper" in low_part:
                 tool, args = "search_papers", {"limit": 5}
-            elif any(k in user_part for k in ("研究任务", "任务", "job")):
+            elif any(k in user_part for k in ("研究任务", "任务")) or " job" in low_part or low_part.strip().startswith("job"):
                 tool, args = "get_job_status", {}
-            elif any(k in user_part for k in ("数据质量", "数据", "coverage", "缺口")):
+            elif any(k in user_part for k in ("数据质量", "数据", "缺口")) or any(k in low_part for k in ("data quality", "data gap", "coverage")):
                 tool, args = "get_data_quality", {}
             if tool is not None:
-                emit_chunk("正在通过 QuantLab 本地工具查询真实数据…\n\n")
+                lead = "Querying local QuantLab tools (synthetic DEMO mock)…\n\n" if en else "正在通过 QuantLab 本地工具查询真实数据…\n\n"
+                emit_chunk(lead)
                 payload = json.dumps({"quantlab_tool_request": {"tool": tool, "arguments": args}}, ensure_ascii=False)
                 emit_chunk(payload)
-                txt = "正在通过 QuantLab 本地工具查询真实数据…\n\n" + payload
+                txt = lead + payload
                 if on_event:
                     on_event(RuntimeEvent("text_final", text=txt, session_id=sid))
                 return TurnResult(self.runtime_id, sid, txt, usage={"input_tokens": 0, "output_tokens": 0, "synthetic_demo_only": True}, duration_ms=int((time.time() - started) * 1000), first_event_ms=first_token_ms, first_token_ms=first_token_ms, resumed=bool(req.runtime_session_id))
-            reply = "（Mock 运行时 / 合成演示）我收到了你的问题。真实分析请切换到 Claude Code 或 Codex 运行时；Mock 仅用于 DEMO 与测试，不调用任何真实模型。"
+            reply = ("(Mock runtime / synthetic DEMO) I received your question. Switch to Claude Code or Codex for real analysis; Mock is DEMO/tests only and does not call any real model."
+                     if en else "（Mock 运行时 / 合成演示）我收到了你的问题。真实分析请切换到 Claude Code 或 Codex 运行时；Mock 仅用于 DEMO 与测试，不调用任何真实模型。")
             emit_chunk(reply)
             if on_event:
                 on_event(RuntimeEvent("text_final", text=reply, session_id=sid))
@@ -819,6 +831,7 @@ class MockAdapter(BaseAdapter):
         tool_name = "tool"
         summary = "工具返回结果"
         data_preview = ""
+        table_rows: list[tuple[str, str]] = []
         idx = text_in.find("TOOL_RESULT")
         if idx >= 0:
             brace = text_in.find("{", idx)
@@ -829,15 +842,27 @@ class MockAdapter(BaseAdapter):
                     summary = str(obj.get("summary") or summary)
                     data = obj.get("data")
                     data_preview = json.dumps(data, ensure_ascii=False)[:1200] if data is not None else ""
+                    if isinstance(data, dict):
+                        for section in ("totals", "fee_summary", "reconciliation"):
+                            sec = data.get(section)
+                            if isinstance(sec, dict):
+                                for k, v in sec.items():
+                                    if len(table_rows) >= 10:
+                                        break
+                                    if isinstance(v, (int, float)) and not isinstance(v, bool):
+                                        table_rows.append((f"{section}.{k}", f"{v:,.2f}" if isinstance(v, float) else str(v)))
                 except Exception:  # noqa: BLE001
                     summary = "工具结果解析失败"
-        reply = (
-            f"**（Mock 运行时 / 合成演示）已调用本地工具 `{tool_name}`**\n\n"
-            f"- 摘要：{summary}\n"
-            f"- 数据模式：{os.environ.get('QUANTLAB_WEB_MODE', 'DEMO')}（Mock 运行时仅用于 DEMO/测试）\n\n"
-            + (f"```json\n{data_preview}\n```\n" if data_preview else "")
-            + "\n以上数值来自本地工具返回，未由模型编造；完整分析请使用真实 Agent 运行时。"
-        )
+        en = bool(self._lang_by_session.get(sid, False))
+        if en:
+            head = f"**Mock runtime / synthetic DEMO — called local tool `{tool_name}`**\n\n- Summary: {summary}\n- Data mode: {os.environ.get('QUANTLAB_WEB_MODE', 'DEMO')} (Mock is DEMO/tests only)\n\n"
+            table = ("| Metric | Value |\n|---|---:|\n" + "\n".join(f"| {k} | {v} |" for k, v in table_rows) + "\n\n") if table_rows else ""
+            tail = "\nValues come from the local tool result (synthetic DEMO fixture); use a real Agent runtime for complete analysis."
+        else:
+            head = f"**（Mock 运行时 / 合成演示）已调用本地工具 `{tool_name}`**\n\n- 摘要：{summary}\n- 数据模式：{os.environ.get('QUANTLAB_WEB_MODE', 'DEMO')}（Mock 运行时仅用于 DEMO/测试）\n\n"
+            table = ("| 指标 | 数值 |\n|---|---:|\n" + "\n".join(f"| {k} | {v} |" for k, v in table_rows) + "\n\n") if table_rows else ""
+            tail = "\n以上数值来自本地工具返回，未由模型编造；完整分析请使用真实 Agent 运行时。"
+        reply = head + table + (f"```json\n{data_preview}\n```\n" if data_preview else "") + tail
         for i in range(0, len(reply), 60):
             if req.cancel_event is not None and req.cancel_event.is_set():
                 return TurnResult(self.runtime_id, sid, reply[:i], error="cancelled", error_code="CANCELLED", cancelled=True, duration_ms=int((time.time() - started) * 1000))

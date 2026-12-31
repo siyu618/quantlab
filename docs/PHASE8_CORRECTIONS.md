@@ -390,3 +390,41 @@ establish real-market fillability. Limitations:
   (sha256 `0f96312770901ad00ebb42e237bd8a17d1677bd10ac8e1779a5724842bb5a700`),
   `$HOME/quantlab/artifacts/paper/daily_observation/daily.sqlite` and
   `$HOME/quantlab/data/meta.sqlite`, all opened with `?mode=ro`.
+
+
+---
+
+## P1-2 follow-up (independent review): daily observation csi500 / constant-score caveats
+
+Independent review of the 2026-12-30 daily observations found two content caveats (timing, v3
+persistence proof, data cutoff, hashes, immutability and MISSED_SIGNAL behaviour were verified
+genuine; legacy forward/paper ledgers were untouched):
+
+1. **`csi500_index` observation was contentless and unevaluable.** The frozen 2026-12-30
+   payload has `target_symbols=[]`, `target_weights={}` and no `index_symbol`/`index_level`; its
+   cross-section scores were 5,565 x `1.0`. The original `evaluate_daily_observations` only
+   evaluated stock `target_symbols` and had no index branch, so this observation could never
+   leave `PENDING`. **Immutable 2026-12-30 payloads/cross-sections are NOT rewritten.**
+   `evaluate_daily_observations` now has an index branch using local standardized `index_bars`
+   (signal close, target open, next-day exit open, forward 1/5/10/20d index closes) for both
+   existing legacy-shaped payloads (documented limitation: no frozen index level; derived from
+   index bars) and future payloads. Future daily observations freeze
+   `index_symbol`, `index_level`, `index_level_date`, `index_level_source`,
+   `target_kind="index"` and `cross_section_semantics="INDEX_LEVEL_OBSERVATION_NOT_APPLICABLE"`
+   with empty stock cross-section.
+2. **3/9 cross-sections were constant `1.0` vectors (undisclosed).** `theoretical_ew_market`
+   (uniform all-eligible equal weight) and `random_top30_seed20260101` inherited the legacy
+   `_factor_matrix` ones placeholder; `csi500_index` likewise. Future daily observations now:
+   * `random_top30_seed20260101`: freeze the deterministic seeded permutation position
+     (`0..N-1`, lower = first pick) over the full eligible universe, using the same
+     `SeedSequence(seed, signal_date)` permutation as target selection; selected members are
+     unchanged and `target_scores` use the same position definition. Rank IC becomes evaluable.
+   * `theoretical_ew_market`: explicit `THEORETICAL_EW_ALL_ELIGIBLE_UNIFORM` semantics,
+     `rank_ic_evaluable=false`; evaluation still computes the next-open/forward returns but
+     never fabricates a Rank IC (explicit note `constant_scores_uniform_theoretical_ew_rank_ic_not_applicable`).
+   * `csi500_index`: evaluated via `index_bars` as above; Rank IC not applicable.
+   * Legacy existing payloads with constant scores are evaluated for returns where possible and
+     explicitly flagged (`scores_constant=true`, `rank_ic_evaluable=false`,
+     `constant_scores_legacy_random_placeholder_rank_ic_not_evaluable` etc.) without rewriting them.
+   * For factor strategies, future cross-section scores now include only eligible symbols (the
+     existing 2026-12-30 cross-sections contain all panel symbols as frozen and remain immutable).

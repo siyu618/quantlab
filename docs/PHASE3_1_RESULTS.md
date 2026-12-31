@@ -2,8 +2,8 @@
 
 **Data version:** `dv_aa0f5ec7e4e8` (AKShare 1.20.94; 12,037,296 stock daily bars,
 5,842 bar symbols, 5,925 reference symbols incl. delistings, 2015-01-05..2026-12-23).
-**Warehouse:** `/Users/zhiyutian/quantlab/data` (read-only).
-**Artifacts:** `/Users/zhiyutian/quantlab/artifacts/experiments/phase3_1/`.
+**Warehouse:** `$HOME/quantlab/data` (read-only).
+**Artifacts:** `$HOME/quantlab/artifacts/experiments/phase3_1/`.
 **Experiment config:** `configs/experiments/phase3_1.yaml`, config hash
 `d4cb38f1abbc831b`.
 **Research stage:** **exploratory** — 2016–2025 (including 2023–2025) was
@@ -41,8 +41,8 @@ Companions: `docs/PHASE3_1_DESIGN.md`, `docs/PHASE3_1_REVIEW.md`,
   artifact (`frozen_replication.json all_match=true`).
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab experiment run --config configs/experiments/phase3_1.yaml --groups strategies,attribution,gap_analysis
 uv run quantlab experiment run --config configs/experiments/phase3_1.yaml --groups rank_research,rank_engine,filters,capital,regimes
 uv run quantlab experiment monte-carlo --runs 1000 --shards 4 --shard 0   # shards 0..3

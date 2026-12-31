@@ -1,10 +1,10 @@
 # Phase 5 Results — AI Paper Research & Replication
 
 - **Branch**: `siyu618/phase5-paper-research-replication` (base `main` @ `0f9aa4b`)
-- **Data version**: `dv_2718f96460ed` (warehouse `/Users/zhiyutian/quantlab/data`, read-only; artifacts `/Users/zhiyutian/quantlab/artifacts`)
+- **Data version**: `dv_2718f96460ed` (warehouse `$HOME/quantlab/data`, read-only; artifacts `$HOME/quantlab/artifacts`)
 - **Frozen platform source hash**: see `docs/papers/BLIND_REPLICATION.md` (hash covers `src/quantlab`, `scripts`, `skills`; unchanged before/after blind test)
 - **Claim types used everywhere**: `original_paper` (evidence-linked paper claim) · `quantlab_local` (this repository's A-share computation) · `agent_inference` · `unverified_hypothesis`.
-- **Commands below assume** `export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts` and working directory = repository root.
+- **Commands below assume** `export QUANTLAB_DATA_DIR=$HOME/quantlab/data QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts` and working directory = repository root.
 
 ## Status separation (read this first)
 

@@ -70,8 +70,8 @@ viewed in Phase 2/3/3.1/3.2; 2026 bars loaded; no pristine holdout). Read
 ## Workflow
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab phase33 status [--json]
 uv run quantlab phase33 run --groups exp0,audit
 uv run quantlab phase33 run --groups exp12 --shards 3 --shard 0 [--background]

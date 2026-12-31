@@ -42,8 +42,8 @@ already viewed in Phase 2). Read `AGENTS.md`, `docs/RESEARCH_DISCIPLINE.md`,
 ## Commands
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 
 # status / resume (all long jobs are checkpointed; use --background for detached)
 uv run quantlab experiment status --json

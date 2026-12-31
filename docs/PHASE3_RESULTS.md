@@ -2,8 +2,8 @@
 
 **Data version:** `dv_aa0f5ec7e4e8` (AKShare 1.20.94; 12,037,296 stock daily bars,
 5,842 bar symbols, 5,925 reference symbols incl. delistings, 2015-01-05..2026-12-23).
-**Warehouse:** `/Users/zhiyutian/quantlab/data` (read-only).
-**Artifacts:** `/Users/zhiyutian/quantlab/artifacts`.
+**Warehouse:** `$HOME/quantlab/data` (read-only).
+**Artifacts:** `$HOME/quantlab/artifacts`.
 **Research disclaimer:** all results are historical research observations, not
 investment advice. 2016–2025 (including 2023–2025) was already viewed in Phase
 2; all Phase 3 experiments are labelled `exploratory` and no parameters were

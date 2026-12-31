@@ -4,16 +4,16 @@
 - **Research ID**: `blind_test_r2_overnight_intraday` (brand-new Research Spec V2, generic engine; no Python module, no source edit).
 - **Spec path**: `configs/research/v2/blind_test_r2_overnight_intraday.yaml` (new file; the only repository source/config addition besides this report).
 - **Stage**: **EXPLORATORY** — 2016–2025 and 2019-07..2025-12 history was already viewed in earlier phases; no pristine holdout, no true OOS/prospective claim; true prospective shadow records = 0. Not investment advice.
-- **Data version**: `dv_2718f96460ed` (confirmed via `uv run quantlab data status --json`; warehouse `/Users/zhiyutian/quantlab/data`, read-only).
+- **Data version**: `dv_2718f96460ed` (confirmed via `uv run quantlab data status --json`; warehouse `$HOME/quantlab/data`, read-only).
 - **Spec hash**: `f2ddd7cfca79f882` · **Plan hash**: `467c4118db71a194`
 - **Run ID**: `run_blind_test_r2_overnight_intraday_20261228T083040Z_a25504` · **Status**: `COMPLETED`
 - **Experiments**: 20 (10 variants × 2 periods), 68 plan nodes, 118 parameter bindings; budget 20/24 experiments, 20/60 backtests, 0 duplicates, 0 unrun.
 - **Elapsed / peak memory**: engine elapsed 182.266 s; wall 185.17 s (`/usr/bin/time -l`); engine peak memory 14,620.06 MB; process max RSS 15,330,246,656 bytes (14,620.3 MiB). Domain timings (s): analytics 47.162, benchmarks 50.040, experiments 48.955, data/panel 12.385, validation 3.252, features 2.893, universe 0.730, transforms 0.392.
 - **Reports**:
-  - `/Users/zhiyutian/quantlab/artifacts/research/phase4_1/blind_test_r2_overnight_intraday/report/report.html`
-  - `/Users/zhiyutian/quantlab/artifacts/research/phase4_1/blind_test_r2_overnight_intraday/report/report.md`
-  - `/Users/zhiyutian/quantlab/artifacts/research/phase4_1/blind_test_r2_overnight_intraday/report/report.json`
-- **Study artifacts**: `/Users/zhiyutian/quantlab/artifacts/research/phase4_1/blind_test_r2_overnight_intraday/{plan.json,experiments.json,run_summary.json}`; raw node payloads under `/Users/zhiyutian/quantlab/artifacts/research/phase4_1/artifacts/{analytics,validation,...}` (artifact IDs in `run_summary.json`).
+  - `$HOME/quantlab/artifacts/research/phase4_1/blind_test_r2_overnight_intraday/report/report.html`
+  - `$HOME/quantlab/artifacts/research/phase4_1/blind_test_r2_overnight_intraday/report/report.md`
+  - `$HOME/quantlab/artifacts/research/phase4_1/blind_test_r2_overnight_intraday/report/report.json`
+- **Study artifacts**: `$HOME/quantlab/artifacts/research/phase4_1/blind_test_r2_overnight_intraday/{plan.json,experiments.json,run_summary.json}`; raw node payloads under `$HOME/quantlab/artifacts/research/phase4_1/artifacts/{analytics,validation,...}` (artifact IDs in `run_summary.json`).
 
 ## 1. Question, hypothesis, null, rationale (pre-registered in the spec before run)
 
@@ -37,8 +37,8 @@
 
 All commands were run from the worktree with:
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 ```
 ```bash
 uv run python scripts/phase41_source_hash.py --json            # BEFORE: 18bc9e775373ca135e4b8b35a85ecddb8b53e988c207a63484b411ac0beaac60
@@ -238,7 +238,7 @@ Pre-registered structured criteria and engine evaluation (`acceptance` in artifa
 | Before run (`phase41_source_hash.py --json`) | `18bc9e775373ca135e4b8b35a85ecddb8b53e988c207a63484b411ac0beaac60` | 241 files (`src/quantlab`, `scripts`, `skills`) | **YES** (equals frozen `18bc9e...aac60`) |
 | After run, report and all CLI commands | `18bc9e775373ca135e4b8b35a85ecddb8b53e988c207a63484b411ac0beaac60` | 241 files (`src/quantlab`, `scripts`, `skills`) | **YES — unchanged** |
 
-Frozen platform commit `4b29528` (recorded by HEAD `ece810f`). `git status --short` shows only the new `configs/research/v2/blind_test_r2_overnight_intraday.yaml` and this new `docs/research/blind_test_report.md`; no edits to `src/quantlab/**`, `scripts/**`, `skills/**`, `tests/**` or existing configs; no `git commit`; artifacts written only under `/Users/zhiyutian/quantlab/artifacts/research/phase4_1/` (study + shared artifact store). Only the standard CLI was used; no new Python/execution script was added.
+Frozen platform commit `4b29528` (recorded by HEAD `ece810f`). `git status --short` shows only the new `configs/research/v2/blind_test_r2_overnight_intraday.yaml` and this new `docs/research/blind_test_report.md`; no edits to `src/quantlab/**`, `scripts/**`, `skills/**`, `tests/**` or existing configs; no `git commit`; artifacts written only under `$HOME/quantlab/artifacts/research/phase4_1/` (study + shared artifact store). Only the standard CLI was used; no new Python/execution script was added.
 
 ## 12. Explicit exploratory statement
 

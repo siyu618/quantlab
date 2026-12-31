@@ -96,8 +96,8 @@ Legacy A3 and A4 both **FAIL** on `cash_ratio`, `abnormal_low_volatility`, `targ
 ## 4. Commands
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab benchmark audit --scope phase35 --json     # rerun/resume correction artifacts
 uv run quantlab benchmark audit --run-id p3_rev20_baseline --json
 ```

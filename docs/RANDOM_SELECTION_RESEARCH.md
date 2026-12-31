@@ -1,8 +1,8 @@
 # Random Selection Research — Monte Carlo Distribution, Percentiles & Costs
 
 Data version `dv_aa0f5ec7e4e8`; window 2016-01-01 .. 2025-12-31; data
-`/Users/zhiyutian/quantlab/data`; artifacts
-`/Users/zhiyutian/quantlab/artifacts/experiments/phase3_1/`. Research stage:
+`$HOME/quantlab/data`; artifacts
+`$HOME/quantlab/artifacts/experiments/phase3_1/`. Research stage:
 **exploratory** (2016–2025 was already viewed in Phase 2). All numbers below are
 real warehouse results from the full Phase 2 portfolio engine; no number is
 synthetic. **Not investment advice.**
@@ -43,8 +43,8 @@ ranks from worst (1 = worst).
 ## 2. Commands
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab experiment monte-carlo --runs 1000 --shards 4 --shard 0   # shards 0..3
 uv run quantlab experiment monte-carlo --runs 1000 --summary-only --save-representatives
 uv run quantlab experiment status --json

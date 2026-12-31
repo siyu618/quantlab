@@ -98,12 +98,14 @@ export interface SSEHandle {
 
 export function openSessionEvents(sessionId: string, afterSequence: number, onEvent: (evt: any) => void, onError?: (err: any) => void, terminalStatuses?: string[]): SSEHandle {
   let closed = false;
-  let lastSeq = afterSequence;
+  let lastSeq = Math.max(0, Number(afterSequence) || 0);
+  const seenEventIds = new Set<string>();
   let source: EventSource | null = null;
   let retryTimer: number | null = null;
 
   const connect = () => {
     if (closed) return;
+    // Query param + EventSource's own Last-Event-ID both support replay from the last seen sequence.
     const url = `/api/v1/assistant/sessions/${encodeURIComponent(sessionId)}/events?last_event_id=${lastSeq}&max_seconds=120&close_on_terminal=${terminalStatuses ? 'false' : 'true'}`;
     source = new EventSource(url, { withCredentials: true });
     const eventTypes = [
@@ -115,11 +117,16 @@ export function openSessionEvents(sessionId: string, afterSequence: number, onEv
       if (closed) return;
       try {
         const data = JSON.parse(e.data || '{}');
-        if (data.sequence && data.sequence > lastSeq) lastSeq = data.sequence;
+        const etype = data.event_type || (e as any)?.type;
+        if (etype === 'stream_end') return;
+        const seq = Number(data.sequence || 0);
+        const eid = String(data.event_id || '');
+        // Idempotent dedupe: skip events already delivered before a reconnect/resubscribe.
+        if (seq > 0 && seq <= lastSeq) return;
+        if (eid && seenEventIds.has(eid)) return;
+        if (seq > lastSeq) lastSeq = seq;
+        if (eid) seenEventIds.add(eid);
         onEvent(data);
-        if (data.event_type === 'turn_completed' && terminalStatuses && terminalStatuses.length === 0) {
-          // keep open for potential job events; frontend closes when idle
-        }
       } catch { /* ignore malformed */ }
     };
     eventTypes.forEach((t) => source?.addEventListener(t, handler as any));

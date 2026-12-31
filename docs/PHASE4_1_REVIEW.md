@@ -1,9 +1,9 @@
 # Phase 4.1 Independent Review — Declarative Generic Research Engine
 
 - **Reviewer role**: independent adversarial code + research reviewer; fresh context, not involved in the Phase 4.1 implementation.
-- **Repository**: `/Users/zhiyutian/orca/workspaces/quantlab/phase4-1-generic-research-engine` (branch `siyu618/phase4-1-generic-research-engine`, HEAD `1d77e67`).
-- **Warehouse (read-only)**: `/Users/zhiyutian/quantlab/data` (data version `dv_2718f96460ed`).
-- **Artifacts (read-only)**: `/Users/zhiyutian/quantlab/artifacts` (legacy `research/phase4/` preserved; generic `research/phase4_1/`).
+- **Repository**: `$HOME/orca/workspaces/quantlab/phase4-1-generic-research-engine` (branch `siyu618/phase4-1-generic-research-engine`, HEAD `1d77e67`).
+- **Warehouse (read-only)**: `$HOME/quantlab/data` (data version `dv_2718f96460ed`).
+- **Artifacts (read-only)**: `$HOME/quantlab/artifacts` (legacy `research/phase4/` preserved; generic `research/phase4_1/`).
 - **Review date**: 2026-12-28.
 - **Constraints honoured**: no edits to `src/quantlab/`, `scripts/`, `skills/`, `tests/`, `configs/` or artifacts; only this review document was written; no commit/push. The reviewer did not re-run any CLI command that mutates artifacts (e.g. `reproduce --mode full`); such claims are marked INCONCLUSIVE where only artifacts could be inspected.
 

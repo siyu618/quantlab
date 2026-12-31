@@ -75,7 +75,7 @@ Correlation matrix (key pairs; full matrix in JSON):
 
 ## 6. Reproduce
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run python scripts/run_phase5_cross_paper.py
 uv run quantlab paper cross-compare --configs "configs/papers/001_jegadeesh_titman_1993.yaml,configs/papers/002_amihud_revisit.yaml,configs/papers/003_ang_volatility.yaml,configs/papers/004_jegadeesh_1990.yaml" --json
 uv run quantlab paper dashboard --config-dir configs/papers --json

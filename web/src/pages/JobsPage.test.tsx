@@ -67,7 +67,7 @@ describe('JobsPage (Job Center)', () => {
     await waitFor(() => expect(screen.getByText(/job started/)).toBeInTheDocument());
     expect(screen.getByText('plan.json')).toBeInTheDocument();
     expect(screen.getByText('validate_research_spec')).toBeInTheDocument();
-    expect(screen.getAllByText(/job_started/).length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/任务启动|job_started/).length).toBeGreaterThan(0);
     expect(screen.getByRole('link', { name: /打开报告链接/ })).toHaveAttribute('href', '/api/v1/jobs/job_1/artifacts/art_1');
     expect(screen.getByRole('button', { name: /取消/ })).toBeInTheDocument();
   });
@@ -80,5 +80,36 @@ describe('JobsPage (Job Center)', () => {
     const { getByRole } = { getByRole: () => screen.getAllByRole('button').find((b) => b.textContent?.includes('重试'))! };
     getByRole().click();
     await waitFor(() => expect(screen.getByText('暂无任务')).toBeInTheDocument());
+  });
+});
+
+
+describe('Job Detail DAG contract (real plan.json shape)', () => {
+  beforeEach(() => { mockFetch.mockReset(); });
+
+  it('renders nodes/order from real plan json shape instead of n_nodes/node_ids', async () => {
+    const detail = {
+      ...JOB,
+      status: 'SUCCEEDED', progress: 1, current_step: 'completed', error_message: null,
+      tool_calls: [{ tool_call_id: 'tc_job_1', tool_name: 'validate_research_spec', status: 'OK', summary: 'valid', duration_ms: 4 }],
+      dag: {
+        plan_hash: 'c4470f49aabb70ca', data_version: 'dv_test',
+        order: ['data.load_market_data', 'feature.vol_20', 'signal.primary', 'report'],
+        nodes: [
+          { node_id: 'data.load_market_data', category: 'data' },
+          { node_id: 'feature.vol_20', category: 'feature' },
+          { node_id: 'signal.primary', category: 'signal' },
+          { node_id: 'report', category: 'report' },
+        ],
+        experiment_plan: { stats: { n_unique: 2 } },
+      },
+    };
+    mockFetch.mockResolvedValue({ ok: true, job: detail });
+    wrap('/jobs/job_1');
+    await waitFor(() => expect(screen.getByText(/feature\.vol_20/)).toBeInTheDocument());
+    expect(screen.getByText(/c4470f49aabb70ca/)).toBeInTheDocument();
+    expect(screen.getByText(/4 个节点/)).toBeInTheDocument();
+    expect(screen.getByText(/data × 1/)).toBeInTheDocument();
+    expect(screen.getByText('validate_research_spec')).toBeInTheDocument();
   });
 });

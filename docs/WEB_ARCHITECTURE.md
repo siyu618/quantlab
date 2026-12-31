@@ -235,3 +235,18 @@ work as for all other commands; production mode serves `web/dist` from the repos
 `httpx>=0.27` (TestClient). Frontend packages pinned in `web/package.json` +
 `web/package-lock.json` (all open-source compatible: React, TanStack, ECharts,
 Lucide, KaTeX, Tailwind, Vite, Vitest, Playwright).
+
+## Phase 8.3 architecture addendum
+
+The Phase 8.3 execution layer is mounted as a separate authenticated router group while
+the existing read-only routers and SQLite read-only helpers are unchanged. `assistant/
+service.py` orchestrates sessions/turns, local tool execution (47 whitelisted tools),
+events/SSE, notifications and research plans; `assistant/jobs.py` + `job_exec.py` run a
+single SQLite queue with an embedded worker (heavy concurrency 1, isolated subprocess per
+job, process-group cancel, restart recovery). Agent adapters (`runtime.py`) wrap Claude
+Code and Codex CLI in restricted structured mode; Mock is allowed only in DEMO or explicit
+test env. Runtime state lives under `<artifacts>/web_agent/`; no production DB is written,
+no broker/live orders, no timers installed. Frontend state (`state/AssistantState.tsx`)
+handles panel persistence, deep links, SSE resume/dedupe (Last-Event-ID) and mode
+isolation. See `docs/AGENT_GATEWAY.md`, `docs/AGENT_ADAPTERS.md`, `docs/JOB_CENTER.md`
+and `docs/PHASE8_3_RESULTS.md`.

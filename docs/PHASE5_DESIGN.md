@@ -1,8 +1,8 @@
 # Phase 5 Design — AI Paper Research & Replication
 
 **Branch**: `phase5-paper-research-replication` (base `main` @ `0f9aa4b`)
-**Data version**: `dv_2718f96460ed` (warehouse `/Users/zhiyutian/quantlab/data`, read-only)
-**Artifacts**: `/Users/zhiyutian/quantlab/artifacts` (paper library under `artifacts/papers/`, Phase 4.1 studies under `artifacts/research/phase4_1/`)
+**Data version**: `dv_2718f96460ed` (warehouse `$HOME/quantlab/data`, read-only)
+**Artifacts**: `$HOME/quantlab/artifacts` (paper library under `artifacts/papers/`, Phase 4.1 studies under `artifacts/research/phase4_1/`)
 **Stage**: all historical 2016–2025 / 2019-07..2025-12 results remain **EXPLORATORY**; true prospective records = 0. The agent runtime is Claude Code / Codex / Orca; QuantLab provides deterministic CLI tools, protocol, operators, data, engine and knowledge store (no custom LLM agent framework).
 
 ## 1. Two outcomes

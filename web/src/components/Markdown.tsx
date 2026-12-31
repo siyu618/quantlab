@@ -1,11 +1,24 @@
 import katex from 'katex';
 import { Fragment, useMemo, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
+import { useI18n } from '../i18n';
+import { localizeStrategyIds } from '../lib/strategies';
 
 /** Safe Markdown renderer: raw HTML is never injected; KaTeX trust=false; untrusted text escaped. */
 
 function escapeHtml(s: string): string {
   return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+const DSML_BLOCK_RE = /<[^>]*DSML[^>]*>[\s\S]*?<\/[^>]*DSML[^>]*>/gi;
+const XML_INVOKE_RE = /<invoke\s+name=["'][^"']+["'][^>]*>[\s\S]*?<\/invoke>/gi;
+
+export function sanitizeAssistantMarkdown(text: string): { text: string; hidden: boolean } {
+  let hidden = false;
+  let out = String(text || '').replace(DSML_BLOCK_RE, () => { hidden = true; return ''; });
+  out = out.replace(XML_INVOKE_RE, () => { hidden = true; return ''; });
+  out = out.replace(/\n{3,}/g, '\n\n').trim();
+  return { text: out, hidden };
 }
 
 function renderKatex(tex: string, displayMode: boolean): ReactNode {
@@ -42,7 +55,8 @@ function renderLink(label: ReactNode, url: string, key: number): ReactNode {
   );
 }
 
-function inline(text: string, keyPrefix: string): ReactNode[] {
+function inline(rawText: string, keyPrefix: string, lang: 'zh' | 'en' = 'zh'): ReactNode[] {
+  const text = localizeStrategyIds(rawText, lang);
   const nodes: ReactNode[] = [];
   let i = 0;
   let key = 0;
@@ -81,7 +95,7 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
     if (text[i] === '[') {
       const m = /^\[([^\]]+)\]\(([^)\s]+)\)/.exec(text.slice(i));
       if (m) {
-        nodes.push(renderLink(inline(m[1], `${keyPrefix}-l${key}`), m[2], key++));
+        nodes.push(renderLink(inline(m[1], `${keyPrefix}-l${key}`, lang), m[2], key++));
         i += m[0].length;
         continue;
       }
@@ -90,7 +104,7 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
     if (text.startsWith('**', i)) {
       const end = text.indexOf('**', i + 2);
       if (end > i + 2) {
-        nodes.push(<strong key={`${keyPrefix}-b${key++}`}>{inline(text.slice(i + 2, end), `${keyPrefix}-b${key}`)}</strong>);
+        nodes.push(<strong key={`${keyPrefix}-b${key++}`}>{inline(text.slice(i + 2, end), `${keyPrefix}-b${key}`, lang)}</strong>);
         i = end + 2;
         continue;
       }
@@ -99,8 +113,35 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
     if (text[i] === '*' && text[i + 1] !== '*' && text[i + 1] !== ' ') {
       const end = text.indexOf('*', i + 1);
       if (end > i + 1 && text[end - 1] !== ' ') {
-        nodes.push(<em key={`${keyPrefix}-i${key++}`}>{inline(text.slice(i + 1, end), `${keyPrefix}-i${key}`)}</em>);
+        nodes.push(<em key={`${keyPrefix}-i${key++}`}>{inline(text.slice(i + 1, end), `${keyPrefix}-i${key}`, lang)}</em>);
         i = end + 1;
+        continue;
+      }
+    }
+    // tool-call citation token tc_xxx -> scrolls to / highlights the matching tool card
+    if (text.startsWith('tc_', i)) {
+      const m = /^tc_[a-zA-Z0-9]{4,40}/.exec(text.slice(i));
+      if (m) {
+        const cid = m[0];
+        nodes.push(
+          <button
+            key={`${keyPrefix}-tc${key++}`}
+            type="button"
+            className="link mono text-[10.5px] align-baseline"
+            title={`tool_call_id: ${cid}`}
+            onClick={() => {
+              const el = document.querySelector(`[data-tool-call-id="${cid}"]`);
+              if (el) {
+                el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+                el.classList.add('ring-2', 'ring-brand/60');
+                window.setTimeout(() => el.classList.remove('ring-2', 'ring-brand/60'), 1600);
+              }
+            }}
+          >
+            {cid}
+          </button>,
+        );
+        i += cid.length;
         continue;
       }
     }
@@ -115,7 +156,7 @@ function inline(text: string, keyPrefix: string): ReactNode[] {
     }
     // accumulate plain text until next special char
     let j = i + 1;
-    while (j < text.length && !'`$[*!/'.includes(text[j])) j++;
+    while (j < text.length && !'`$[*!/'.includes(text[j]) && !(text[j] === 't' && text.startsWith('tc_', j))) j++;
     pushText(text.slice(i, j));
     i = j;
   }
@@ -211,13 +252,16 @@ function parseBlocks(src: string): Block[] {
 }
 
 export function Markdown({ content, className }: { content: string; className?: string }) {
-  const blocks = useMemo(() => parseBlocks(content || ''), [content]);
+  const { lang } = useI18n();
+  const safe = useMemo(() => sanitizeAssistantMarkdown(content || ''), [content]);
+  const blocks = useMemo(() => parseBlocks(safe.text), [safe.text]);
   return (
     <div className={`md-body ${className || ''}`}>
+      {safe.hidden && <div className="text-[10.5px] text-muted border border-dashed border-border rounded px-2 py-1 mb-1.5" data-testid="unparsed-tool-hidden">{lang === 'zh' ? '⚠ 无法解析的工具请求输出已隐藏 / unparsed tool-request output hidden' : '⚠ Unparsed tool-request output hidden'}</div>}
       {blocks.map((b, idx) => {
         if (b.type === 'h') {
           const Tag = (`h${Math.min(4, Math.max(1, b.level || 1))}` as unknown) as 'h1';
-          return <Tag key={idx} className={`md-h md-h${b.level}`}>{inline(b.content || '', `h${idx}`)}</Tag>;
+          return <Tag key={idx} className={`md-h md-h${b.level}`}>{inline(b.content || '', `h${idx}`, lang)}</Tag>;
         }
         if (b.type === 'p') {
           const parts = (b.content || '').split('\n');
@@ -225,7 +269,7 @@ export function Markdown({ content, className }: { content: string; className?: 
             <p key={idx} className="md-p">
               {parts.map((p, j) => (
                 <Fragment key={j}>
-                  {inline(p, `p${idx}-${j}`)}
+                  {inline(p, `p${idx}-${j}`, lang)}
                   {j < parts.length - 1 && <br />}
                 </Fragment>
               ))}
@@ -245,21 +289,21 @@ export function Markdown({ content, className }: { content: string; className?: 
         }
         if (b.type === 'math') return <div key={idx}>{renderKatex(b.content || '', true)}</div>;
         if (b.type === 'ul') {
-          return <ul key={idx} className="md-ul">{b.items?.map((it, j) => <li key={j}>{inline(it, `ul${idx}-${j}`)}</li>)}</ul>;
+          return <ul key={idx} className="md-ul">{b.items?.map((it, j) => <li key={j}>{inline(it, `ul${idx}-${j}`, lang)}</li>)}</ul>;
         }
         if (b.type === 'ol') {
-          return <ol key={idx} className="md-ol">{b.items?.map((it, j) => <li key={j}>{inline(it, `ol${idx}-${j}`)}</li>)}</ol>;
+          return <ol key={idx} className="md-ol">{b.items?.map((it, j) => <li key={j}>{inline(it, `ol${idx}-${j}`, lang)}</li>)}</ol>;
         }
-        if (b.type === 'quote') return <blockquote key={idx} className="md-quote">{inline(b.content || '', `q${idx}`)}</blockquote>;
+        if (b.type === 'quote') return <blockquote key={idx} className="md-quote">{inline(b.content || '', `q${idx}`, lang)}</blockquote>;
         if (b.type === 'hr') return <hr key={idx} className="md-hr" />;
         if (b.type === 'table') {
           return (
             <div key={idx} className="md-table-wrap">
               <table className="table-dense md-table">
-                <thead><tr>{b.header?.map((h, j) => <th key={j}>{inline(h, `th${idx}-${j}`)}</th>)}</tr></thead>
+                <thead><tr>{b.header?.map((h, j) => <th key={j}>{inline(h, `th${idx}-${j}`, lang)}</th>)}</tr></thead>
                 <tbody>
                   {b.rows?.map((r, ri) => (
-                    <tr key={ri}>{r.map((c, ci) => <td key={ci}>{inline(c, `td${idx}-${ri}-${ci}`)}</td>)}</tr>
+                    <tr key={ri}>{r.map((c, ci) => <td key={ci}>{inline(c, `td${idx}-${ri}-${ci}`, lang)}</td>)}</tr>
                   ))}
                 </tbody>
               </table>

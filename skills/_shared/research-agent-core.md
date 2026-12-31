@@ -31,8 +31,8 @@ Quality Gate → Independent Review → Report → Memory`
 
 Use the standardized CLI/workflow, not one-off scripts:
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab tools list --json
 uv run quantlab memory search --query "<question / factor>" --json
 uv run quantlab research validate --config configs/research/<id>.yaml --json

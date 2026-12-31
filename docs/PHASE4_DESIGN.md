@@ -1,8 +1,8 @@
 # Phase 4 Design — AI Quant Research Agent
 
 **Branch**: `phase4-ai-research-agent` (base `main` @ `b7e93e8`)
-**Data version**: `dv_2718f96460ed` (warehouse `/Users/zhiyutian/quantlab/data`, never modified)
-**Artifacts**: `/Users/zhiyutian/quantlab/artifacts`
+**Data version**: `dv_2718f96460ed` (warehouse `$HOME/quantlab/data`, never modified)
+**Artifacts**: `$HOME/quantlab/artifacts`
 **Research stage**: all 2016–2025 results are **EXPLORATORY** (already viewed in Phases 2–3.5); true prospective shadow count = 0 unless a post-cutoff record is generated before its target open. Nothing here is investment advice.
 
 ## 1. Positioning

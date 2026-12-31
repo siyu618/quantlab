@@ -1,6 +1,6 @@
 # Phase 7 Results & Final Acceptance (25 Questions)
 
-Date: 2026-12-29 (Asia/Shanghai). Branch `phase7-paper-trading`. Existing production artifacts: `/Users/zhiyutian/quantlab/data` (`data_version` now `dv_78cf1f31192d`) and `/Users/zhiyutian/quantlab/artifacts`. Historical replays are isolated under `artifacts/paper/replay/` (git-ignored) and labelled `HISTORICAL_REPLAY` / DEMO.
+Date: 2026-12-29 (Asia/Shanghai). Branch `phase7-paper-trading`. Existing production artifacts: `$HOME/quantlab/data` (`data_version` now `dv_78cf1f31192d`) and `$HOME/quantlab/artifacts`. Historical replays are isolated under `artifacts/paper/replay/` (git-ignored) and labelled `HISTORICAL_REPLAY` / DEMO.
 
 ## Status separation (do not conflate)
 | layer | state | evidence |
@@ -16,7 +16,7 @@ Date: 2026-12-29 (Asia/Shanghai). Branch `phase7-paper-trading`. Existing produc
 
 ### 1. Are the hashes of the original 9 TRUE_PROSPECTIVE predictions unchanged?
 **YES.** Pre-change backup audit (SQLite online backup API + byte copies + SHA-256) saved before any development:
-`/Users/zhiyutian/quantlab/artifacts/forward/backups/pre_phase7_20261229T105923Z/audit_report.json` (18 observations; 9 TRUE_PROSPECTIVE; 42 files hashed; backup row counts/hashes verified).
+`$HOME/quantlab/artifacts/forward/backups/pre_phase7_20261229T105923Z/audit_report.json` (18 observations; 9 TRUE_PROSPECTIVE; 42 files hashed; backup row counts/hashes verified).
 Re-checked at end of work: all 18 observation immutable hashes match backup; all 42 payload files byte-identical; forward ledger sqlite 18 obs / 9 evals / 9 strategies unchanged (new evaluation attempts on production = 0). Original 9 hashes:
 - low_volatility_top30 `4a38f522f92760f4` `10fdc035613c839b7cf313c6a425f4e25cd62d9977ae0ccf9ae30229ec256d03`
 - ivol_proxy_top30 `4f4a7a6b70249e84` `e4a32246222512ddb7b82deef6174fb7c5cf60a2c0e653ec972281b1ea994bfe`
@@ -86,7 +86,7 @@ No original prediction, hash, generation/commit time, frozen target holding, or 
 **YES (templates + doctor pass; nothing installed).** `configs/paper/scheduler.yaml` retry times 16:30/17:00/17:30/18:00/19:00/20:00 CST, single-instance flock, heartbeat, log rotation, doctor checks (timezone CST, dirs writable, lock free, data fresh, DB readable, disk, python); `scheduler install --dry-run` prints launchd plist with 6 StartCalendarInterval entries and returns `system_modified=false`; `scheduler doctor`: ok=true, 2 INFO-only non-fail items (no heartbeat yet, no plist installed). Evidence: `artifacts/paper/reports/scheduler_{doctor,status,install_dryrun}.json`. Installing requires explicit owner authorization (`--apply` + `QUANTLAB_ALLOW_TIMER_INSTALL=1`).
 
 ### 19. Was any system config modified?
-**NO.** No launchd plist written (`~/Library/LaunchAgents/com.quantlab.paper.daily.plist` absent), no crontab entry, no login items, no system timers, no broker/credentials; only repo files + git-ignored artifacts under `/Users/zhiyutian/quantlab/artifacts` (backup/forward untouched; paper/replay/audit outputs) were written. Only owner-authorized data update was the real `index_bars` incremental sync (2026-12-24..2026-12-29) creating data version `dv_78cf1f31192d` while preserving prior version.
+**NO.** No launchd plist written (`~/Library/LaunchAgents/com.quantlab.paper.daily.plist` absent), no crontab entry, no login items, no system timers, no broker/credentials; only repo files + git-ignored artifacts under `$HOME/quantlab/artifacts` (backup/forward untouched; paper/replay/audit outputs) were written. Only owner-authorized data update was the real `index_bars` incremental sync (2026-12-24..2026-12-29) creating data version `dv_78cf1f31192d` while preserving prior version.
 
 ### 20. Phase 6 residual issues resolved?
 **YES in code/tests + audited real artifacts; one formal-conclusion block remains by design.**
@@ -122,9 +122,9 @@ No original prediction, hash, generation/commit time, frozen target holding, or 
 
 ### 25. Tomorrow's (and next-day) user commands?
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
-cd /Users/zhiyutian/orca/workspaces/quantlab/phase7-paper-trading
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
+cd $HOME/orca/workspaces/quantlab/phase7-paper-trading
 # 1) After 2026-12-30 close / data publication: update bars (stock + index) preserving versions
 uv run quantlab data sync --datasets stock_bars,index_bars --index-symbols 000300,000905,000852,932000 --start 2026-12-30 --end 2026-12-30
 # (or standard incremental update: uv run quantlab data update)

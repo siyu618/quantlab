@@ -1,6 +1,6 @@
 # Phase 7 Architecture Audit
 
-Date: 2026-12-29. Scope: existing `forward/`, `backtest/`, `accounting/`, `execution/`, `portfolio/`, `risk/`, `engine/`, `phase6/`, `data/`, `storage/` plus production artifacts (`/Users/zhiyutian/quantlab/data`, `/Users/zhiyutian/quantlab/artifacts`).
+Date: 2026-12-29. Scope: existing `forward/`, `backtest/`, `accounting/`, `execution/`, `portfolio/`, `risk/`, `engine/`, `phase6/`, `data/`, `storage/` plus production artifacts (`$HOME/quantlab/data`, `$HOME/quantlab/artifacts`).
 
 ## 1. Production forward ledger (read-only observation)
 - SQLite `artifacts/forward/forward.sqlite` (tables `strategies` 9, `observations` 18, `evaluations` 9, `events` 27) plus immutable JSON payloads under `predictions/` (9 v2 true-prospective + 9 legacy backfilled), `evaluations/` (9 legacy `INSUFFICIENT_DATA` files), `strategies/` (9 frozen definitions), `reports/`, `manifest.json`.

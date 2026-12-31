@@ -88,8 +88,8 @@ Theoretical frictionless cache-fwd-h5 universe EW cumulative **+147.89%** (ann 1
 
 ## 5. Reproduce
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab research validate --config configs/research/002_single_vs_multifactor.yaml --json
 uv run quantlab research register --config configs/research/002_single_vs_multifactor.yaml --json
 uv run quantlab research run --study-id study_002_single_vs_multifactor --json

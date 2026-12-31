@@ -5,7 +5,7 @@ viewed in Phase 2/3/3.1 and 2026 bars are already loaded in the warehouse; no
 historical interval is claimed as an independent holdout. Nothing here is
 investment advice.
 
-**Data:** warehouse `/Users/zhiyutian/quantlab/data`, data version
+**Data:** warehouse `$HOME/quantlab/data`, data version
 `dv_2718f96460ed` (extends base `dv_aa0f5ec7e4e8`, 17,408 legacy partitions
 unchanged); experiments 2016-01-01..2025-12-31, SH+SZ research universe,
 1,000,000 CNY initial capital, weekly rebalance, close signal → next-open
@@ -476,8 +476,8 @@ contrast partly measures the extreme-tail dose-response.
 ## 15. Reproduce
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab phase32 status --json
 uv run quantlab phase32 run --config configs/experiments/phase3_2.yaml --force
 uv run quantlab phase32 run --groups exp10 --shards 4 --shard 0 --force   # shards 0..3

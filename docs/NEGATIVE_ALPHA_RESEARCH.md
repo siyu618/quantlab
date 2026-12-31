@@ -1,8 +1,8 @@
 # Negative Alpha Research — Extreme Ranks, Moderate Reversal, Low Volatility, Liquidity & Risk Filters
 
 Data version `dv_aa0f5ec7e4e8`; window 2016-01-01 .. 2025-12-31; real warehouse
-`/Users/zhiyutian/quantlab/data`; artifacts
-`/Users/zhiyutian/quantlab/artifacts/experiments/phase3_1/`. Research stage:
+`$HOME/quantlab/data`; artifacts
+`$HOME/quantlab/artifacts/experiments/phase3_1/`. Research stage:
 **exploratory** (2016–2025 already viewed in Phase 2). All numbers are real
 engine/research outputs; no synthetic values. **Not investment advice.**
 

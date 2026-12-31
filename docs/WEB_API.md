@@ -233,3 +233,23 @@ default; metadata/health 20–60 s; storage walk 300 s). Cache stats at
   for the dataset's total coverage.
 * Added stricter metadata containment: paper document/comparison/formula files and
   backtest run artifact directories must resolve inside their configured roots.
+
+## Phase 8.3 — separate execution API layer
+
+The Phase 8.3 assistant/job/notification endpoints live under `/api/v1/auth`,
+`/api/v1/assistant`, `/api/v1/jobs`, `/api/v1/notifications` and are **hidden from the
+read-only OpenAPI** (`/api/docs` remains the read-only API reference). They never change
+the read-only GET endpoints or production data DBs.
+
+* `GET /api/v1/auth/bootstrap` issues a local HMAC session cookie and CSRF token.
+* All writes require `X-QuantLab-CSRF`, pass Host/Origin loopback allow-list, and are
+  limited to 256 KiB (enforced while streaming request chunks). Read-only routes still
+  return 405 `read_only_violation` for non-safe methods.
+* Notifications and job/plan/event bytes carry `data_mode` / `query_time`; DEMO adds
+  `synthetic_demo: true`. Artifacts are addressed only by job/artifact IDs with resolved
+  path containment; HTML is served as an attachment with sandbox CSP.
+* Direct `POST /api/v1/jobs` with `plan_id` is rejected (`409 plan_approval_required`);
+  only explicit plan approval submits plan jobs. BACKTEST/RESEARCH specs are validated
+  and budget-capped server-side (30 configs / 20,480 MB / 3,600 s).
+* Route details: `docs/AGENT_GATEWAY.md`, `docs/JOB_CENTER.md`,
+  `docs/NOTIFICATION_CENTER.md`, `docs/PHASE8_3_RESULTS.md`.

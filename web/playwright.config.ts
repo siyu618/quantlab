@@ -1,6 +1,9 @@
 import { defineConfig } from '@playwright/test';
 
-const PORT = Number(process.env.QL_E2E_PORT || 8790);
+// Dedicated isolated E2E port/dirs; never reuse a running production-data server.
+const PORT = Number(process.env.QL_E2E_PORT || 8796);
+const DATA_DIR = process.env.QL_E2E_DATA_DIR || `/tmp/ql_e2e_${PORT}_data`;
+const ARTIFACTS_DIR = process.env.QL_E2E_ARTIFACTS_DIR || `/tmp/ql_e2e_${PORT}_artifacts`;
 
 export default defineConfig({
   testDir: './e2e',
@@ -20,9 +23,9 @@ export default defineConfig({
   webServer: process.env.QL_E2E_BASE_URL
     ? undefined
     : {
-        command: `cd .. && QUANTLAB_DATA_DIR=/tmp/ql_e2e_nodata QUANTLAB_ARTIFACTS_DIR=/tmp/ql_e2e_noartifacts uv run quantlab web --demo --port ${PORT}`,
+        command: `rm -rf ${DATA_DIR} ${ARTIFACTS_DIR} && cd .. && QUANTLAB_DATA_DIR=${DATA_DIR} QUANTLAB_ARTIFACTS_DIR=${ARTIFACTS_DIR} uv run quantlab web --demo --port ${PORT}`,
         url: `http://127.0.0.1:${PORT}/healthz`,
-        reuseExistingServer: true,
+        reuseExistingServer: false,
         timeout: 60000,
       },
 });

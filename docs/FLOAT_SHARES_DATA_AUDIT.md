@@ -1,14 +1,14 @@
 # 历史流通股本数据审计（Phase 3.3 P0）
 
-**数据版本**：`dv_2718f96460ed`；**仓库**：`/Users/zhiyutian/quantlab/data`；
+**数据版本**：`dv_2718f96460ed`；**仓库**：`$HOME/quantlab/data`；
 **审计产物**：`artifacts/research/phase3_3/audit/float_shares_audit.json`、
 `artifacts/experiments/phase3_3/audit.json`、`artifacts/experiments/phase3_3/audit_pit_delay.parquet`。
 **研究阶段**：探索性（2016—2025 已被反复查看；本审计不构成投资建议）。
 **复现命令**：
 
 ```bash
-QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data \
-QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts \
+QUANTLAB_DATA_DIR=$HOME/quantlab/data \
+QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts \
 uv run quantlab phase33 run --groups audit
 uv run python scripts/run_phase3_3_audit.py run
 ```

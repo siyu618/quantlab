@@ -7,8 +7,8 @@
   `scripts/**`, `skills/**` — 241 files; docs, `configs/research/v2/*` research specs and artifacts
   are intentionally excluded so an independent reviewer can add a new Research Spec V2 and docs
   without touching platform source)
-- **Data version**: `dv_2718f96460ed` (warehouse `/Users/zhiyutian/quantlab/data` read-only)
-- **Artifacts**: `/Users/zhiyutian/quantlab/artifacts` (legacy `research/phase4/` untouched; new
+- **Data version**: `dv_2718f96460ed` (warehouse `$HOME/quantlab/data` read-only)
+- **Artifacts**: `$HOME/quantlab/artifacts` (legacy `research/phase4/` untouched; new
   generic runs under `research/phase4_1/`)
 - **Freeze scope**: engine package, CLI/agent tools, scripts, skills, operator registry, compiled
   schemas/compiler/executor/lineage/report/registry, tests.

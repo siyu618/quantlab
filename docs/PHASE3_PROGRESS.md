@@ -1,8 +1,8 @@
 # Phase 3 Progress — Factor Research Platform
 
 **Branch:** `siyu618/phase3-factor-research` (base `main` @ `1dfc923`)
-**Warehouse:** `/Users/zhiyutian/quantlab/data`, data version `dv_aa0f5ec7e4e8`
-**Artifacts:** `/Users/zhiyutian/quantlab/artifacts`
+**Warehouse:** `$HOME/quantlab/data`, data version `dv_aa0f5ec7e4e8`
+**Artifacts:** `$HOME/quantlab/artifacts`
 
 ## Done
 

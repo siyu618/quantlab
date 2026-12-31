@@ -74,9 +74,9 @@ Setup (copies only; production artifacts/data opened read-only; no production wr
 
 ```bash
 mkdir -p /tmp/p71_parity
-cp /Users/zhiyutian/quantlab/artifacts/paper/replay/phase7_60d/paper.sqlite /tmp/p71_parity/phase7_60d.sqlite
-cp /Users/zhiyutian/quantlab/artifacts/paper/replay/phase7_250d/paper.sqlite /tmp/p71_parity/phase7_250d.sqlite
-# market data read read-only from /Users/zhiyutian/quantlab/data via DataStore without init();
+cp $HOME/quantlab/artifacts/paper/replay/phase7_60d/paper.sqlite /tmp/p71_parity/phase7_60d.sqlite
+cp $HOME/quantlab/artifacts/paper/replay/phase7_250d/paper.sqlite /tmp/p71_parity/phase7_250d.sqlite
+# market data read read-only from $HOME/quantlab/data via DataStore without init();
 # experiments run via quantlab.operations.parity.experiment_a / experiment_c with one
 # MarketData.prepare_range(...) per window and one IndependentSignalBuilder panel per DB.
 ```

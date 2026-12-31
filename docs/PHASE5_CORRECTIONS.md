@@ -1,6 +1,6 @@
 # Phase 5 Corrections (Phase 6.1)
 
-Branch `phase6-autonomous-alpha-research`; starting data version `dv_2718f96460ed`; artifacts `/Users/zhiyutian/quantlab/artifacts`. All evidence below comes from real warehouse artifacts and executed tests; no threshold was relaxed to turn a FAIL into PASS.
+Branch `phase6-autonomous-alpha-research`; starting data version `dv_2718f96460ed`; artifacts `$HOME/quantlab/artifacts`. All evidence below comes from real warehouse artifacts and executed tests; no threshold was relaxed to turn a FAIL into PASS.
 
 ## 1. P0 — Delisting data-quality alignment FAIL (0.6443)
 

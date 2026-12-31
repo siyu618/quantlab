@@ -1,8 +1,8 @@
 # Phase 3.1 Progress — Selection Strategy Benchmark & Negative Alpha Research
 
 Branch: `siyu618/phase3-1-selection-benchmark` (base `main` @ `ca76749`).
-Real warehouse: `/Users/zhiyutian/quantlab/data` (`dv_aa0f5ec7e4e8`).
-Artifacts: `/Users/zhiyutian/quantlab/artifacts`.
+Real warehouse: `$HOME/quantlab/data` (`dv_aa0f5ec7e4e8`).
+Artifacts: `$HOME/quantlab/artifacts`.
 Research stage: **exploratory** (2016–2025 including 2023–2025 already viewed in Phase 2).
 
 ## Final status — COMPLETE

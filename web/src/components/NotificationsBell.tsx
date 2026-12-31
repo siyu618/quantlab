@@ -50,7 +50,7 @@ export function NotificationsBell() {
         )}
       </button>
       {open && (
-        <div className="absolute right-0 mt-1 w-[340px] max-w-[calc(100vw-16px)] rounded-md border border-border bg-surface shadow-lg z-50" data-testid="notifications-panel">
+        <div className="notif-panel-mobile absolute right-0 mt-1 w-[340px] max-w-[calc(100vw-16px)] rounded-md border border-border bg-surface shadow-lg z-50" data-testid="notifications-panel">
           <div className="flex items-center gap-2 px-3 py-2 border-b border-border">
             <span className="text-[12.5px] font-semibold flex-1">{t('notif.title')}</span>
             <div className="flex rounded border border-border overflow-hidden text-[11px]">
@@ -62,18 +62,19 @@ export function NotificationsBell() {
           <div className="max-h-[360px] overflow-y-auto">
             {items.length === 0 && <div className="p-5 text-center text-[12px] text-muted">{t('notif.empty')}</div>}
             {items.map((n: any) => (
-              <div key={n.notification_id} className={`px-3 py-2 border-b border-border/60 hover:bg-surface2 cursor-pointer ${n.requires_action && !n.read ? 'border-l-2 border-l-warn bg-warn/5' : ''}`} onClick={() => clickItem(n)} data-testid="notification-item">
+              <div key={n.notification_id} className={`px-3 py-2 border-b border-border/60 hover:bg-surface2 cursor-pointer ${n.requires_action && !n.read && !n.resolved ? 'border-l-2 border-l-warn bg-warn/5' : ''}`} onClick={() => clickItem(n)} data-testid="notification-item">
                 <div className="flex items-center gap-1.5">
                   <Badge variant={n.type.includes('FAILED') || n.type === 'TASK_FAILED' ? 'danger' : n.type === 'USER_INPUT_REQUIRED' ? 'warn' : n.type === 'RESEARCH_COMPLETED' ? 'ok' : 'blue'}>{typeLabel(n.type)}</Badge>
-                  {n.requires_action && !n.read && <Badge variant="warn">{t('notif.action')}</Badge>}
-                  {!n.read && <span className="w-1.5 h-1.5 rounded-full bg-brand" aria-label="unread" />}
+                  {n.resolved && <Badge variant="neutral">{t('notif.resolved')}</Badge>}
+                  {n.requires_action && !n.read && !n.resolved && <Badge variant="warn">{t('notif.action')}</Badge>}
+                  {!n.read && !n.resolved && <span className="w-1.5 h-1.5 rounded-full bg-brand" aria-label="unread" />}
                   <div className="flex-1" />
                   <span className="text-[10px] text-muted mono">{fmtDateTime(n.created_at).slice(5, 16)}</span>
                 </div>
-                <div className={`text-[12px] mt-1 ${n.read ? 'text-muted' : 'font-medium'}`}>{n.title}</div>
+                <div className={`text-[12px] mt-1 ${(n.read || n.resolved) ? 'text-muted' : 'font-medium'}`}>{n.title}</div>
                 {n.body && <div className="text-[11px] text-muted mt-0.5 line-clamp-2">{n.body}</div>}
                 <div className="flex justify-end gap-1 mt-1">
-                  {!n.read && <button type="button" className="btn btn-ghost btn-sm !h-5 !px-1 text-[10.5px]" onClick={(e) => { e.stopPropagation(); a.markNotificationRead(n.notification_id); }}><Check size={10} /> {t('notif.markRead')}</button>}
+                  {!n.read && !n.resolved && <button type="button" className="btn btn-ghost btn-sm !h-5 !px-1 text-[10.5px]" onClick={(e) => { e.stopPropagation(); a.markNotificationRead(n.notification_id); }}><Check size={10} /> {t('notif.markRead')}</button>}
                 </div>
               </div>
             ))}

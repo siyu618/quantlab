@@ -84,8 +84,8 @@ Frozen base config: 1,000,000 CNY, Top30 equal weight, weekly rebalance, max_wei
 
 ## 8. Reproduce
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab research validate --config configs/research/001_low_amount.yaml --json
 uv run quantlab research register --config configs/research/001_low_amount.yaml --json
 uv run quantlab research run --study-id study_001_low_amount --json

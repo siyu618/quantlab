@@ -254,7 +254,7 @@ Reconciliation: `accounts` sum daily PnL = **-38,234.21**; `nav_history` 2026-12
 
 - **首日一次性建仓 + 几乎满仓**：210 笔全为 BUY、0 SELL，每户目标权重 3.333%、实际权重多在 3.0%–3.3%（P002 抽查：0.0299–0.0329），且各户留存现金差异很大（P001 仅 9,989.24，P006 有 53,662.81）→ **存在现金拖累（cash drag）与建仓价选择误差**；由于没有 `cash_drag_cny` 字段（归因 `non_additive.cash_drag_cny=null`），这部分也读不出来。
 - **单日、单样本**：`cumulative_pnl = daily_pnl`，P001 的 `get_account_performance` 显示 `n_points=1`、`metrics={}`、`drawdown=0`（tc_17923c2eb4644d）。**1 个交易日无法区分噪声与信号**，也解释了为什么 `drawdown=0`（未实现最大回撤）。
-- **工具结果内部的一处显示不一致**：`get_account_positions(P002)` 的 summary 写"市值合计 0.00"，但明细 `market_value_cny` 与 `get_account_summary` 的 P002 `market_value=950,064.16` 一致（tc_934813c6c05740 vs tc_40a5f50d27eb46）。**这是 summary 聚合字段的缺陷**，不影响本次数值，但提示：**依赖 summary 文本做判断有风险，应始终看 data 明细并做对账**。
+- **工具结果内部的一处显示不一致**：`get_account_positions(P002)` 的 summary 写"市值合计 0.00"，但明细 `market_value_cny` 与 `get_account_summary` 的 P002 `market_value=950,064.16` 一致（tc_934813c6c05740 vs tc_40a5f50d27eb46）。**这是 summary 聚合字段的缺陷**（该缺陷已在后续提交修复，`get_account_positions` summary 现按 `market_value_cny` 汇总；已存储的 2026-12-30 验收工具记录保持不变），不影响本次数值，但提示：**依赖 summary 文本做判断有风险，应始终看 data 明细并做对账**。
 
 ---
 

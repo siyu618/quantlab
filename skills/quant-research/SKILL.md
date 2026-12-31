@@ -59,8 +59,8 @@ Natural-language question, hypotheses; registered YAML spec (`configs/research/*
 
 ## CLI examples
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab research validate --config configs/research/001_low_amount.yaml --json
 uv run quantlab research register --config configs/research/001_low_amount.yaml --json
 uv run quantlab research run --study-id study_001_low_amount --background --json
@@ -141,8 +141,8 @@ generation alone use `quant-report`; for focused diagnostics use
 ```bash
 uv run quantlab data status                    # data version, row counts, gaps
 uv run quantlab data validate                  # last validation status
-# warehouse env: QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-#                QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+# warehouse env: QUANTLAB_DATA_DIR=$HOME/quantlab/data
+#                QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 ```
 
 - Confirm data version (`dv_...`), symbol/date coverage, known gaps:

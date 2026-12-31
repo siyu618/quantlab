@@ -104,7 +104,11 @@ research/experiment/paper artifacts (never written by the assistant layer)
   it legitimately generated 9 `TRUE_PROSPECTIVE` `PERSISTENCE_CONFIRMED_V3` observations
   for signal 2026-12-30 (target 2026-12-31 09:30 CST, confirmed 01:14:24–25Z). Frozen
   paper trading schedule remains weekly (steps 13/14 `SKIPPED_NOT_REBALANCE_DAY`); the 9
-  legacy predictions untouched.
+  legacy predictions untouched. Independent review caveats (disclosed, not rewritten):
+  existing 2026-12-30 csi500 payload has no index level and old EW/random cross-sections are
+  constant 1.0 vectors; evaluation now supports index_bars for csi500 and future payloads
+  freeze index level, random permutation scores and explicit EW/index non-evaluable Rank IC
+  semantics (see `PHASE8_CORRECTIONS.md` P1-2 follow-up).
 * **P1 adj_factor** + **P1 210-order audit**: see `docs/PHASE8_CORRECTIONS.md` (read-only
   investigation; no production data modified; 7-account PnL reconciles exactly to
   -38,234.21 CNY; caveats on theoretical-open fills and 23 fills above day high).

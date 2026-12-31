@@ -56,7 +56,7 @@ the default runtime is `mock` and the UI labels it as synthetic.
   `result` → final text, session id, input/output/cache tokens, `total_cost_usd`.
 * Codex: `thread.started` → session/thread id; `item.completed` (`agent_message`) →
   `text_delta`; `turn.completed` → usage; `error`/`turn.failed` → error.
-* Text deltas are coalesced by the service before event-store writes (no per-token SQLite writes).
+* Text deltas are coalesced by the service before event-store writes: visible text is buffered and flushed as one `agent_delta` per ~400 chars / ~80 ms (and at round end), not per token; earlier acceptance-run event rows predate this batching and remain in the historical DB.
 
 ## Structured tool-request protocol
 

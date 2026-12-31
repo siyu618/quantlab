@@ -20,9 +20,11 @@ execution layer is separate.
   `testserver`) → otherwise 403 `host_not_allowed`. If an `Origin` header is present it must
   be same-origin/local loopback → otherwise 403 `origin_not_allowed`. No wildcard CORS;
   development CORS remains loopback-only and GET/HEAD/OPTIONS only.
-* Request body size limit: 256 KiB (middleware checks `Content-Length` → 413
-  `request_too_large`; JSON body reader re-checks actual length). JSON content-type required
-  for bodies (415 otherwise). Simple per-session rate limiter helper is available.
+* Request body size limit: 256 KiB, enforced before/while reading: middleware rejects a
+  declared `Content-Length` >256 KiB with 413 `request_too_large`, and `_json_body` streams
+  chunks and aborts as soon as the accumulated size exceeds 256 KiB (never reads an
+  unbounded body into memory; tested with a chunked fake request). JSON content-type
+  required for bodies (415 otherwise). Simple per-session rate limiter helper is available.
 * Existing workspace API still returns 405 `read_only_violation` for non-safe methods on
   non-execution paths. Execution routes are hidden from the read-only OpenAPI doc.
 
@@ -33,8 +35,14 @@ Only `READ`/`ANALYZE`/`RESEARCH_WRITE` tools are registered for the Web Agent; n
 `SYSTEM_ADMIN` tool is exposed. No tool can execute SQL, shell, Python, file reads/writes or
 arbitrary paths; unknown tool names (e.g. `bash`) return `UNKNOWN_TOOL` and are audited.
 `submit_*_job` only creates a pending plan; execution requires explicit user approval
-(`POST /assistant/research/plans/{id}/approve`) and budget acknowledgement when over budget.
-`cancel_research_job` only cancels jobs by id. Every tool invocation is validated against its
+(`POST /assistant/research/plans/{id}/approve`), which atomically claims the plan and
+records budget acknowledgement when over budget. Direct `POST /jobs` rejects `plan_id`
+(409 `plan_approval_required`); direct `spec_yaml` submissions are validated + compiled +
+budget-estimated server-side with hard caps (≤30 planned/declared configs, memory
+≤20480 MB, `max_runtime_s` ≤3600; `JobManager` re-validates as defense-in-depth and rejects
+unapproved plans as `PLAN_NOT_APPROVED`). Mock runtime is restricted to `DEMO` or explicit
+`QUANTLAB_ALLOW_MOCK_RUNTIME=1` test-only mode (server-side validation in create/update/
+turn paths; UI disables Mock outside DEMO). `cancel_research_job` only cancels jobs by id. Every tool invocation is validated against its
 JSON schema (unknown args rejected), executed locally on read-only sources, audited in
 `tool_invocations` + `audit_log`, and results are bounded/sanitized.
 

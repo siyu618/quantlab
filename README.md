@@ -120,7 +120,7 @@ Details: [`docs/PHASE1_5_RESULTS.md`](docs/PHASE1_5_RESULTS.md),
 [`docs/DATA_COVERAGE.md`](docs/DATA_COVERAGE.md),
 [`docs/PERFORMANCE.md`](docs/PERFORMANCE.md), [`docs/AUDIT_PHASE1.md`](docs/AUDIT_PHASE1.md).
 
-* Real warehouse at `/Users/zhiyutian/quantlab/data`, final data version
+* Real warehouse at `$HOME/quantlab/data`, final data version
   **`dv_aa0f5ec7e4e8`**; validation **passed_with_warnings: 0 errors, 80
   warnings**; 14 recorded gap rows (12 static + 2 dynamic partition-scoped).
 * Coverage: **5,925** universe symbols = 5,584 current stocks (SH main 1,700,
@@ -163,8 +163,8 @@ Phase 1 research validation only, not investment advice.
 
 ```bash
 # assumes the full warehouse at QUANTLAB_DATA_DIR (data version dv_aa0f5ec7e4e8)
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 
 # frozen formal strategy (reversal_20, 2016-2025, CSI 500 benchmark, in/out-of-sample)
 uv run quantlab backtest run --config configs/strategies/reversal_20.yaml --run-id pf_rev20_10y
@@ -501,8 +501,8 @@ cost attribution, yearly/market-regime analysis, and research-layer vs
 portfolio-engine execution-gap reconciliation.
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab experiment status --json
 uv run quantlab experiment run --config configs/experiments/phase3_1.yaml --groups strategies
 uv run quantlab experiment run --config configs/experiments/phase3_1.yaml --groups attribution,gap_analysis
@@ -549,8 +549,8 @@ cache invalidation and shard-mixing guard, and a 25-section Chinese
 interactive HTML report + independent summary.
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab phase32 status [--json]
 uv run quantlab phase32 run --config configs/experiments/phase3_2.yaml
 uv run quantlab phase32 run --groups exp10 --shards 4 --shard 0 [--background]   # 4 shards
@@ -607,8 +607,8 @@ balanced total-cap/industry/liquidity/age variants while float-cap-matched
 variants fail raw-level SMD balance; true prospective predictions = 0.
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab phase33 status [--json]
 uv run quantlab phase33 run --config configs/experiments/phase3_3.yaml
 uv run quantlab phase33 run --groups exp12 --shards 3 --shard 0 [--background]
@@ -699,8 +699,8 @@ New research within existing capability is expressed as a **Research Spec V2** Y
 compiler/executor — no per-study Python module, no `research_id` dispatch:
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab capabilities --json                      # usable/unavailable operators, fields, benchmarks, data gaps
 uv run quantlab operator list --json                     # unified registry (109 ops; unavailable ones have reasons)
 uv run quantlab research examples --json                 # executable example specs

@@ -159,6 +159,7 @@ CREATE TABLE IF NOT EXISTS notifications (
     dedupe_key TEXT UNIQUE,
     created_at TEXT NOT NULL,
     read_at TEXT,
+    resolved_at TEXT,
     requires_action INTEGER NOT NULL DEFAULT 0
 );
 
@@ -208,7 +209,7 @@ class AssistantStore:
         try:
             con.executescript(SCHEMA)
             # lightweight additive migrations for existing local DBs
-            for table, col, typ in (("research_plans", "decision", "TEXT"),):
+            for table, col, typ in (("research_plans", "decision", "TEXT"), ("notifications", "resolved_at", "TEXT")):
                 cols = {r[1] for r in con.execute(f"PRAGMA table_info({table})").fetchall()}
                 if col not in cols:
                     con.execute(f"ALTER TABLE {table} ADD COLUMN {col} {typ}")

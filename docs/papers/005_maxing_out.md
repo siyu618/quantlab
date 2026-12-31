@@ -163,8 +163,8 @@ Summary: **10 SUPPORTS / 3 CONTRADICTS**. The core cross-sectional MAX anomaly (
 ## 7. Reproduce and artifact paths
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab paper show --paper-id bali_cakici_whitelaw_2011 --json
 uv run quantlab paper validate --config configs/papers/005_maxing_out.yaml --json
 uv run quantlab paper analyze --paper-id bali_cakici_whitelaw_2011 --config configs/papers/005_maxing_out.yaml --validate-on-panel --json

@@ -27,8 +27,8 @@ factor merits inclusion in a multi-factor portfolio (Phase 3.5).
 
 ## 2. Frozen inputs and reproducibility
 
-- Warehouse: `/Users/zhiyutian/quantlab/data`, data version `dv_2718f96460ed`.
-- Artifacts: `/Users/zhiyutian/quantlab/artifacts` (git-ignored).
+- Warehouse: `$HOME/quantlab/data`, data version `dv_2718f96460ed`.
+- Artifacts: `$HOME/quantlab/artifacts` (git-ignored).
 - Base commit at freeze: `44857dbc6e2aa61f2dd50152ccd30a863f00215d`
   (branch `siyu618/phase3-3-float-cap`).
 - Base strategy config: identical to `configs/experiments/phase3_2.yaml`

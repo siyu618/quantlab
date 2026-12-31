@@ -1,7 +1,7 @@
 # Phase 4.1 Design — Declarative Generic Quant Research Engine
 
 **Branch**: `phase4-1-generic-research-engine` (base `main` @ `4f23f46`)
-**Data version**: `dv_2718f96460ed` · **Artifacts**: `/Users/zhiyutian/quantlab/artifacts`
+**Data version**: `dv_2718f96460ed` · **Artifacts**: `$HOME/quantlab/artifacts`
 **Research stage**: all 2016–2025 / 2019-07..2025-12 studies are **EXPLORATORY**.
 
 ## 1. Goal

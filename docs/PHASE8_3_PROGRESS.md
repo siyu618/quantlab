@@ -21,9 +21,12 @@ Branch: `siyu618/phase8-3-ai-research-assistant` (base `main` e2c70e7). Updated 
 - [x] Frontend: AssistantProvider, Markdown+KaTeX safe renderer, Assistant Panel (resizable,
   non-modal, shrinks main content, overlay drawer on narrow, Cmd/Ctrl+J), fullscreen `/assistant`
   workspace, `/jobs` + `/jobs/:id` Job Center, Notification bell/dropdown, Overview AI Briefing,
-  zh/en i18n, dark mode. 21 screenshots + 0 overflow after fixes.
-- [x] Tests: backend Phase 8.3 unit tests (17); frontend Vitest 42 total; Playwright 24 total
-  (14 existing + 10 new assistant flows); existing Phase 8 read-only tests preserved.
+  zh/en i18n, dark mode. Visual fixes included deep-link plan focus, notification resolution,
+  DAG schema rendering, safe DSML stripping/citation links, strategy business names, panel
+  collapse and responsive layout. 26 unique screenshots + 0 overflow after fixes.
+- [x] Tests: backend Phase 8.3 unit tests (30 across assistant + review-fix suites); frontend
+  Vitest 49 total; Playwright 27 total (14 existing + 13 assistant flows); existing Phase 8
+  read-only tests preserved.
 - [x] Real acceptance: first-day PnL through real Claude Code (3 turns, 20 real tool calls,
   exact reconciliation, CSI500 market reference) → `docs/acceptance/first_day_pnl_analysis.md`;
   real Claude-created research plan → approved → real Phase 4.1 engine job succeeded (~10.6 s,
@@ -32,7 +35,9 @@ Branch: `siyu618/phase8-3-ai-research-assistant` (base `main` e2c70e7). Updated 
 - [x] Performance: `scripts/benchmark_phase83.py`, `docs/AGENT_PERFORMANCE.md`.
 - [x] Natural-language scenarios 1–15 executed with real Claude Code + local tools; write-up `docs/acceptance/natural_language_scenarios.md` (honest gaps recorded).
 - [x] Docs finalization: `PHASE8_3_RESULTS.md` (28 answers), `PHASE8_3_REVIEW.md`, `PHASE8_3_GALLERY.md`, `PHASE8_3_DESIGN.md`, gateway/adapter/context/tools/permissions/job/notification/performance/guide docs, README/AGENTS/CLAUDE, skill `quant-ai-assistant`.
-- [x] Final test sweep: pytest 580 passed/2 skipped, ruff clean, frontend typecheck/lint 0 errors/42 tests/build, Playwright 24/24; production 8 DB hashes unchanged; pushed branch.
+- [x] Final test sweep (post-review, current): pytest 594 passed/2 skipped, ruff clean, frontend
+  typecheck/lint 0 errors/49 tests/build, Playwright 27/27, visual capture 26 unique/0 issues;
+  production data DBs unchanged; pushed branch.
 
 ## Engineering notes / issues found & fixed
 
@@ -53,3 +58,42 @@ Branch: `siyu618/phase8-3-ai-research-assistant` (base `main` e2c70e7). Updated 
 - Missing `index_bars` access in tools discovered during real follow-up → added deterministic
   `market_reference` (CSI500/CSI300/CSI2000 open→close & prev-close→close from local index_bars)
   to account/performance/compare tools and re-asked real agent (turn 3) for CSI500 comparison.
+
+
+## Post-review fixes (independent review at d5f59f0)
+
+- [x] P1-1: direct `/jobs` plan approval & budget bypass closed; atomic plan approval, server-side
+  spec validation/compile/estimate, hard caps (30 configs / 20480 MB / 3600 s) and recorded
+  over-budget acknowledgement; regression tests.
+- [x] P1-2: csi500 index evaluation via `index_bars`; future index payloads include index level;
+  random full-eligible permutation scores; EW/index constant-score Rank IC explicitly N/A;
+  legacy 2026-12-30 payloads immutable and flagged; caveats documented in PHASE8_CORRECTIONS.
+- [x] P2: tool result compaction preserves key numerics; isolated Playwright config (8796,
+  fresh temp, no reuse) + production assistant DB DEMO cleanup + real session title restored;
+  message idempotency enforced; frontend SSE seq dedupe/Last-Event-ID reconnect + test;
+  distinct timeline screenshot; doc counts/timings/retry disclosures corrected; absolute paths
+  sanitized; Mock restricted to DEMO/explicit test env; cancel persists partial text; retry
+  cleanup unconditional; streaming body size guard; positions summary defect disclosed.
+- [x] Full test sweep rerun after fixes: backend 594 passed/2 skipped, ruff clean, frontend
+  typecheck/lint 0 errors, Vitest 49, build; Playwright 27/27; visual capture 26 unique,
+  issues=0, failedChecks=0 (counts in PHASE8_3_RESULTS §8–§9).
+
+## Post-review visual/UX fixes (independent visual review at d5f59f0)
+
+- [x] Deep links (`?session_id=&plan_id=`) open the target workspace/session and focus+highlight
+  the plan; job "返回对话" returns to the session; E2E covered.
+- [x] Notification lifecycle: decision (EXECUTE/MODIFY/CANCEL) and terminal job states resolve
+  pending action notifications (`resolved_at`); counts exclude resolved; UI shows resolved state.
+- [x] AI Briefing facts use responsive grid, no truncation; PnL/Markdown tables nowrap inside
+  horizontally scrollable wrappers; KPI grids auto-fit without truncating values.
+- [x] Context banner only appears on real type/entity change; localized context display names;
+  Papers quick prompts fixed; strategy business names localized with canonical ID secondary.
+- [x] DSML/XML pseudo tool output stripped with an explicit hidden-output notice; `tc_` citation
+  tokens link to and highlight the corresponding tool card; safe table/code rendering.
+- [x] Job Center renders real DAG schema (`nodes`, `order`, category counts, `n_nodes` fallback);
+  localized step/event names; running state captured; waiting banner wraps at 390 px; mobile
+  scroll hint; count grid auto-fit.
+- [x] Assistant panel collapse rail; mobile workspace chat first with composer reachable;
+  notification popover fits 390 px; localized streaming status row without raw progress codes.
+- [x] Capture script rewritten with seeded synthetic DEMO fixtures, assertions, unique-hash
+  check and 26 distinct shots at 1440/1920/1280/390, light/dark, zh/en; `issues=0`.

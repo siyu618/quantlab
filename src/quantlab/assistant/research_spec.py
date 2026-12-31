@@ -21,6 +21,9 @@ BUDGET_DEFAULTS = {
     "heavy_concurrency": 1,
     "max_memory_gb": 20,
 }
+MAX_BACKTEST_CONFIGS = int(BUDGET_DEFAULTS["max_backtest_configs"])
+MAX_RUNTIME_SECONDS = int(BUDGET_DEFAULTS["max_runtime_minutes"] * 60)
+MAX_MEMORY_MB = int(BUDGET_DEFAULTS["max_memory_gb"] * 1024)
 
 FACTOR_ALIASES: dict[str, dict[str, str]] = {
     "low_vol": {"expr": 'existing_factor(factor="volatility_20")', "feature": "vol_20", "direction": "ascending", "label": "20日低波动"},
@@ -282,7 +285,7 @@ def compile_spec_entry(raw: dict[str, Any], *, store: Any = None) -> dict[str, A
         return {"valid": True, "compiled": False, "errors": [f"{type(exc).__name__}: {exc}"][:10]}
 
 
-def estimate_cost(raw: dict[str, Any] | None, *, params: dict[str, Any] | None = None) -> dict[str, Any]:
+def estimate_cost(raw: dict[str, Any] | None, *, params: dict[str, Any] | None = None, n_configs_override: int | None = None) -> dict[str, Any]:
     """Deterministic, transparent cost/resource estimate (model-based, not measured)."""
     n_configs = 1
     start = "2024-01-01"
@@ -299,6 +302,8 @@ def estimate_cost(raw: dict[str, Any] | None, *, params: dict[str, Any] | None =
         n_configs = max(1, int(params.get("n_configs") or 1))
         start = str(params.get("start") or start)
         end = str(params.get("end") or end)
+    if n_configs_override is not None:
+        n_configs = max(1, int(n_configs_override))
     try:
         days = max(1, (dt.date.fromisoformat(end[:10]) - dt.date.fromisoformat(start[:10])).days)
     except Exception:  # noqa: BLE001
@@ -339,7 +344,117 @@ def estimate_cost(raw: dict[str, Any] | None, *, params: dict[str, Any] | None =
     }
 
 
+def planned_config_count(raw: dict[str, Any]) -> tuple[int, dict[str, Any]]:
+    """Compile the spec and return the server-side planned backtest config count."""
+    from quantlab.engine.compiler import compile_spec_v2
+
+    plan = compile_spec_v2(raw, allow_data_mismatch=True)
+    ep = plan.get("experiment_plan") or {}
+    stats = ep.get("stats") or {}
+    exps = ep.get("experiments") or []
+    n = len(exps) if isinstance(exps, list) and exps else int(stats.get("n_planned_raw") or stats.get("n_unique") or 0)
+    if n <= 0:
+        sp = raw.get("spec") or raw
+        ex = sp.get("experiments") or {}
+        n = max(1, 1 + len(ex.get("variations") or []))
+    info = {
+        "plan_hash": plan.get("plan_hash"),
+        "n_planned_configs": int(n),
+        "experiment_stats": {k: stats.get(k) for k in ("n_planned_raw", "n_unique", "n_unrun", "n_scheduled", "n_cache_miss", "n_cache_reusable") if k in stats},
+        "periods": ep.get("periods"),
+    }
+    return int(n), info
+
+
+def validate_research_job_spec(
+    raw: dict[str, Any],
+    *,
+    max_runtime_s: float | int | None = None,
+    budget_acknowledged: bool = False,
+) -> dict[str, Any]:
+    """Server-side validation + budget enforcement for every BACKTEST/RESEARCH job path.
+
+    Hard caps (always rejected, never bypassable): planned configs <= 30,
+    declared resources.max_experiments/max_total_backtests <= 30,
+    resources.memory_budget_mb <= 20480, requested max_runtime_s <= 3600.
+    Soft budget (estimated runtime > 60 min or estimate > 20GB) requires explicit
+    acknowledgement recorded by the caller/approval flow.
+    """
+    errors: list[str] = []
+    hard_errors: list[str] = []
+    val = validate_spec_entry(raw)
+    if not val.get("valid"):
+        return {
+            "valid": False, "compiled": False, "errors": list(val.get("errors") or [])[:20],
+            "hard_errors": ["invalid_spec"], "budget_ack_required": False, "within_budget": False,
+        }
+    try:
+        n_configs, info = planned_config_count(raw)
+    except Exception as exc:  # noqa: BLE001
+        return {
+            "valid": True, "compiled": False, "errors": [f"compile failed: {type(exc).__name__}: {exc}"],
+            "hard_errors": ["compile_failed"], "budget_ack_required": False, "within_budget": False,
+        }
+    sp = raw.get("spec") or {}
+    res = sp.get("resources") or {}
+    declared_max_exp = int(res.get("max_experiments") or 0)
+    declared_max_backtests = int(res.get("max_total_backtests") or 0)
+    declared_mem_mb = int(res.get("memory_budget_mb") or 0)
+    if n_configs > MAX_BACKTEST_CONFIGS:
+        hard_errors.append(f"planned configs {n_configs} exceeds hard cap {MAX_BACKTEST_CONFIGS}")
+    if declared_max_exp > MAX_BACKTEST_CONFIGS:
+        hard_errors.append(f"resources.max_experiments {declared_max_exp} exceeds hard cap {MAX_BACKTEST_CONFIGS}")
+    if declared_max_backtests > MAX_BACKTEST_CONFIGS:
+        hard_errors.append(f"resources.max_total_backtests {declared_max_backtests} exceeds hard cap {MAX_BACKTEST_CONFIGS}")
+    if declared_mem_mb > MAX_MEMORY_MB:
+        hard_errors.append(f"resources.memory_budget_mb {declared_mem_mb} exceeds hard cap {MAX_MEMORY_MB} MB")
+    req_runtime: float | None = None
+    if max_runtime_s is not None:
+        try:
+            req_runtime = float(max_runtime_s)
+        except (TypeError, ValueError):
+            hard_errors.append("max_runtime_s must be numeric")
+        else:
+            if req_runtime <= 0 or req_runtime > MAX_RUNTIME_SECONDS:
+                hard_errors.append(f"requested max_runtime_s {req_runtime:g} outside allowed range (0, {MAX_RUNTIME_SECONDS}]")
+    est = estimate_cost(raw, n_configs_override=n_configs)
+    declared_mem_gb = (declared_mem_mb / 1024.0) if declared_mem_mb else 0.0
+    est_mem_gb = max(float(est.get("estimated_memory_gb") or 0.0), declared_mem_gb)
+    est["estimated_memory_gb"] = round(est_mem_gb, 2)
+    within_budget = (
+        n_configs <= MAX_BACKTEST_CONFIGS
+        and float(est["estimated_runtime_minutes"]) <= float(BUDGET_DEFAULTS["max_runtime_minutes"])
+        and est_mem_gb <= float(BUDGET_DEFAULTS["max_memory_gb"])
+    )
+    est["within_budget"] = within_budget
+    est["budget_decision"] = "WITHIN_BUDGET" if within_budget else "EXCEEDS_BUDGET_REQUIRES_USER_DECISION"
+    est["hard_caps"] = {
+        "max_backtest_configs": MAX_BACKTEST_CONFIGS, "max_runtime_seconds": MAX_RUNTIME_SECONDS,
+        "max_memory_mb": MAX_MEMORY_MB, "heavy_concurrency": 1,
+    }
+    if hard_errors:
+        errors.extend(hard_errors)
+    ok = not hard_errors and (within_budget or bool(budget_acknowledged))
+    return {
+        "valid": True,
+        "compiled": not hard_errors,
+        "errors": errors,
+        "hard_errors": hard_errors,
+        "n_configs": n_configs,
+        "plan_hash": info.get("plan_hash"),
+        "plan_info": info,
+        "estimate": est,
+        "within_budget": within_budget,
+        "budget_acknowledged": bool(budget_acknowledged),
+        "budget_ack_required": (not within_budget) and not bool(budget_acknowledged),
+        "ok": ok,
+        "max_runtime_s": req_runtime,
+    }
+
+
 __all__ = [
-    "BUDGET_DEFAULTS", "FACTOR_ALIASES", "resolve_factor", "build_research_spec", "spec_to_yaml",
+    "BUDGET_DEFAULTS", "MAX_BACKTEST_CONFIGS", "MAX_RUNTIME_SECONDS", "MAX_MEMORY_MB",
+    "FACTOR_ALIASES", "resolve_factor", "build_research_spec", "spec_to_yaml",
     "parse_spec_input", "validate_spec_entry", "compile_spec_entry", "estimate_cost",
+    "planned_config_count", "validate_research_job_spec",
 ]

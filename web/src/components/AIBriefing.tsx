@@ -35,11 +35,11 @@ export function AIBriefing({ data }: { data: any }) {
             <div className="text-[11px] text-muted max-w-md">{t('overview.aiBriefingSubtitle')}</div>
           </div>
         </div>
-        <div className="flex-1 min-w-[240px] grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-1.5">
+        <div className="flex-1 min-w-[260px] ai-facts-grid">
           {facts.map((f) => (
-            <div key={f.label} className="rounded border border-border bg-surface px-2 py-1">
-              <div className="text-[10px] text-muted truncate">{f.label}</div>
-              <div className="mono text-[12px] font-semibold truncate">{f.value}</div>
+            <div key={f.label} className="rounded border border-border bg-surface px-2 py-1 min-w-0" title={`${f.label}: ${f.value}`}>
+              <div className="ai-fact-label break-words">{f.label}</div>
+              <div className="ai-fact-value">{f.value}</div>
             </div>
           ))}
         </div>

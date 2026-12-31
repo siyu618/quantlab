@@ -1,6 +1,6 @@
 # Daily Operations Runbook (Phase 7)
 
-All commands from repo root with `QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data` and `QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts` (defaults are `data/` and `artifacts/` relative to cwd).
+All commands from repo root with `QUANTLAB_DATA_DIR=$HOME/quantlab/data` and `QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts` (defaults are `data/` and `artifacts/` relative to cwd).
 
 ## After each trading day close (data may publish after 17:00 CST)
 ```bash

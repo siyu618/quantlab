@@ -31,9 +31,9 @@ export default function AssistantWorkspacePage() {
           </div>
         )}
       />
-      <div className="grid grid-cols-1 xl:grid-cols-[280px_minmax(0,1fr)_280px] gap-3 min-h-[calc(100vh-190px)]">
-        <Panel className="min-h-[320px] xl:min-h-0" title={<><History size={14} /> {t('assistant.history')}</>} noPadding>
-          <div className="h-full max-h-[calc(100vh-250px)] overflow-y-auto" data-testid="workspace-history">
+      <div className="grid grid-cols-1 2xl:grid-cols-[260px_minmax(0,1fr)_260px] gap-3 min-h-[calc(100vh-190px)]">
+        <Panel className="order-2 2xl:order-1 min-h-0 max-h-[220px] 2xl:max-h-none 2xl:min-h-[320px]" title={<><History size={14} /> {t('assistant.history')}</>} noPadding>
+          <div className="h-full max-h-[180px] 2xl:max-h-[calc(100vh-250px)] overflow-y-auto" data-testid="workspace-history">
             {a.sessions.length === 0 && <div className="p-4 text-[12px] text-muted">{t('assistant.noSessions')}</div>}
             {a.sessions.map((s: any) => (
               <div key={s.session_id} className={`px-3 py-2 border-b border-border/70 cursor-pointer hover:bg-surface2 ${s.session_id === a.currentSessionId ? 'bg-brandweak/60' : ''}`} onClick={() => { if (renaming !== s.session_id) a.selectSession(s.session_id); }}>
@@ -52,13 +52,13 @@ export default function AssistantWorkspacePage() {
           </div>
         </Panel>
 
-        <Panel className="min-h-[520px] xl:min-h-0 !p-0 overflow-hidden min-w-0" noPadding>
-          <div className="h-[calc(100vh-250px)] min-h-[500px]">
+        <Panel className="order-1 2xl:order-2 min-h-[460px] 2xl:min-h-0 !p-0 overflow-hidden min-w-0" noPadding>
+          <div className="h-[calc(100dvh-210px)] min-h-[460px] 2xl:h-[calc(100vh-250px)]">
             <ChatCore variant="page" />
           </div>
         </Panel>
 
-        <div className="space-y-3 min-w-0">
+        <div className="order-3 hidden 2xl:block space-y-3 min-w-0">
           <Panel title={<><Sparkles size={14} /> {t('assistant.agentStatus')}</>}>
             <div className="space-y-2 p-3">
               {(a.agents || []).map((ag: any) => (

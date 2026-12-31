@@ -45,8 +45,8 @@ holdout claim). Read `AGENTS.md`, `CLAUDE.md`, `docs/PHASE3_2_DESIGN.md`,
 ## Commands
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 
 uv run quantlab phase32 status [--json]
 uv run quantlab phase32 run --config configs/experiments/phase3_2.yaml [--groups exp0,...,report] [--force] [--background]

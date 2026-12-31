@@ -2,8 +2,8 @@
 
 **Date**: 2026-12-29 (Asia/Shanghai)
 **Agent context**: fresh independent blind-test agent (new context; no prior Phase 5 implementation conversation; Claude Code / deepseek-reasoner). Instructions: choose and fully execute a 5th UNSEEN real paper through standard CLI / Skills / Spec V2 only, no platform source edits, no fabrication.
-**Worktree / commit**: `/Users/zhiyutian/orca/workspaces/quantlab/phase5-paper-research-replication`, branch `siyu618/phase5-paper-research-replication`, commit `66d8dae`.
-**Data / artifacts**: `QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data` (data version `dv_2718f96460ed`), `QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts`.
+**Worktree / commit**: `$HOME/orca/workspaces/quantlab/phase5-paper-research-replication`, branch `siyu618/phase5-paper-research-replication`, commit `66d8dae`.
+**Data / artifacts**: `QUANTLAB_DATA_DIR=$HOME/quantlab/data` (data version `dv_2718f96460ed`), `QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts`.
 
 ## 1. Source hash freeze (before == after, identical = YES)
 
@@ -48,7 +48,7 @@ After (recorded after study run, reproduce, KB rebuild, dashboard; exact JSON):
 
 ## 3. Commands executed (exact) and observed outcomes/timings
 
-All from the worktree with `export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts`.
+All from the worktree with `export QUANTLAB_DATA_DIR=$HOME/quantlab/data QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts`.
 
 | # | command | observed outcome / timing |
 |---|---|---|
@@ -136,6 +136,6 @@ Added files by this session (not committed):
 - `configs/research/phase5/005_maxing_out/005_maxing_out__{original_method,cross_market,tradable,robustness}.yaml`
 - `docs/papers/005_maxing_out.md`
 - `docs/papers/BLIND_REPLICATION.md`
-- artifacts under `/Users/zhiyutian/quantlab/artifacts` (registry, extracted text, evidence, formulas, plans, variants, studies, comparisons, reports, provenance, KB, dashboard, reproduce JSON; see §5)
+- artifacts under `$HOME/quantlab/artifacts` (registry, extracted text, evidence, formulas, plans, variants, studies, comparisons, reports, provenance, KB, dashboard, reproduce JSON; see §5)
 
 Worktree note: at final check `git status --short` also shows `M docs/PHASE5_RESULTS.md` and `M docs/PHASE5_REVIEW.md` (mtime 08:51:01, during this session). These edits are **not** from this blind-test session (their diff concerns the four pre-blind studies' reproduce addendum and was made concurrently in the shared worktree); this session did not touch them and left them untouched.

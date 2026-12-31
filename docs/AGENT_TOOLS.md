@@ -36,12 +36,17 @@ JSON + concise `summary` + `citations` + `data_mode`/`data_version`/`as_of`.
 
 * `submit_*_job` creates a deterministic Research Plan (spec generator → `validate_spec_v2`
   → `compile_spec_v2` → `estimate_cost`) and stops the turn in `WAITING_FOR_USER`. No job is
-  created until the user clicks Execute (`POST /assistant/research/plans/{id}/approve`).
+  created until the user clicks Execute (`POST /assistant/research/plans/{id}/approve`);
+  the approve endpoint atomically claims the plan, re-validates the frozen spec and
+  enforces hard/soft budget rules. Direct `POST /jobs` cannot execute a plan_id and
+  validates every direct `spec_yaml` through the same server-side validators/caps.
 * Default budget: **max 30 backtest configs / run, max 60 min runtime, heavy concurrency 1,
-  max memory 20 GB**. Spec generation clips variations to ≤30 configs; over-budget plans
-  return `within_budget=false` and Execute requires `budget_acknowledged=true` (HTTP 409
-  `budget_ack_required` otherwise). Estimates are labelled deterministic heuristics, not
-  measured promises.
+  max memory 20 GB**. Hard caps (always rejected): ≤30 planned/declared configs, memory
+  ≤20480 MB, `max_runtime_s` ≤3600 s. Soft over-budget (heuristic >60 min / >20 GB) requires
+  recorded explicit `budget_acknowledged=true` on the approve endpoint or direct API
+  (HTTP 409 `budget_ack_required` otherwise). The job stores the server-side estimate and
+  acknowledgement in `params_json`/`plan_json`. Estimates are deterministic heuristics,
+  not measured promises.
 * Research jobs run in isolated subprocesses with isolated output dirs and isolated lineage;
   the memory-write node is removed so production research memory is never modified. Paper
   accounts, frozen predictions and production reports are never touched.

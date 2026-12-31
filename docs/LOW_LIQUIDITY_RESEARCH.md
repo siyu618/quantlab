@@ -5,7 +5,7 @@ been viewed in Phase 2/3/3.1, and 2026 bars are loaded in the warehouse; no
 year is claimed as an independent holdout. Nothing in this document is
 investment advice.
 
-**Data:** warehouse `/Users/zhiyutian/quantlab/data`, data version
+**Data:** warehouse `$HOME/quantlab/data`, data version
 `dv_2718f96460ed` (extends base `dv_aa0f5ec7e4e8`; 17,408 legacy partitions
 unchanged). Experiment artifacts: `artifacts/experiments/phase3_2/`.
 All experiments share the same universe (SH+SZ research universe), cost model,

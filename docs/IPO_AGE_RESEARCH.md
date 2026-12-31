@@ -5,8 +5,8 @@
 **复现命令**：
 
 ```bash
-QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data \
-QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts \
+QUANTLAB_DATA_DIR=$HOME/quantlab/data \
+QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts \
 uv run quantlab phase33 run --groups exp3
 ```
 

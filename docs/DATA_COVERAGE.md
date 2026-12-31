@@ -1,7 +1,7 @@
 # Data coverage and gaps (Phase 1.5 full market)
 
 This document records what was **actually fetched and stored** in the real
-warehouse at `/Users/zhiyutian/quantlab/data` on **2026-12-24 (UTC)** with
+warehouse at `$HOME/quantlab/data` on **2026-12-24 (UTC)** with
 **AKShare 1.20.94**, Python 3.11.5, Polars 2.2.0, DuckDB 2.0.1. Results come
 from the generated audit report (`artifacts/data_reports/data_audit_latest.md`
 / `.html` / `.json`, produced by `quantlab data audit`) and validation report
@@ -265,8 +265,8 @@ Unresolved / next-phase relevant:
 ## Reproducing / operating the full-market warehouse
 
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 
 uv run quantlab data init
 uv run quantlab data sync-all --start 2015-01-01 --concurrency 8 --background

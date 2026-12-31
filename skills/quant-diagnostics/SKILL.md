@@ -36,7 +36,7 @@ uv run quantlab research show --id <research_id> --json
 python - <<'PY'
 # required artifact check
 from pathlib import Path
-rd = Path("/Users/zhiyutian/quantlab/artifacts/research/<research_id>")
+rd = Path("$HOME/quantlab/artifacts/research/<research_id>")
 for n in ["factor_summary.json","ic.parquet","rank_ic.parquet","quantile_returns.parquet",
           "factor_decay.parquet","extreme_groups.parquet","turnover.parquet",
           "stability.parquet","data_quality.json","report.html"]:

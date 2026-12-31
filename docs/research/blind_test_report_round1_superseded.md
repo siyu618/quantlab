@@ -6,16 +6,16 @@
 - **Research ID**: `blind_test_vol_asymmetry` (Research Spec V2, generic engine; no Python module, no source edit).
 - **Spec path**: `configs/research/v2/blind_test_vol_asymmetry.yaml` (new file, the only repository source/config addition besides this report).
 - **Stage**: **EXPLORATORY** — 2016–2025 and 2019-07..2025-12 history was already viewed in earlier phases; no pristine holdout, no true OOS/prospective claim; true prospective shadow records = 0. Not investment advice.
-- **Data version**: `dv_2718f96460ed` (confirmed via `uv run quantlab data status --json`; warehouse `/Users/zhiyutian/quantlab/data`, read-only).
+- **Data version**: `dv_2718f96460ed` (confirmed via `uv run quantlab data status --json`; warehouse `$HOME/quantlab/data`, read-only).
 - **Spec hash**: `92ca78c677992d50` · **Plan hash**: `95d6c2991df91833`
 - **Run ID**: `run_blind_test_vol_asymmetry_20261228T075316Z_c4b91d` · **Status**: `COMPLETED`
 - **Experiments**: 18 (9 variants × 2 periods), 64 plan nodes, 121 parameter bindings; budget within limits (18/40 experiments, 18/80 backtests, 0 duplicates, 0 unrun).
 - **Elapsed / peak memory**: 180.307 s (engine-reported; 183.05 s wall with `/usr/bin/time`), engine peak memory 12,024.62 MB (process max RSS 12,608,733,184 bytes ≈ 12,024.6 MiB). Node counts: 143 cached, 58 computed. Domain timings (s): experiments 49.076, analytics 48.277, benchmarks 46.011, features 6.184, panel_load 6.367, data 6.371, validation 4.634, universe 0.742, transforms 0.370.
 - **Reports**:
-  - `/Users/zhiyutian/quantlab/artifacts/research/phase4_1/blind_test_vol_asymmetry/report/report.html`
-  - `/Users/zhiyutian/quantlab/artifacts/research/phase4_1/blind_test_vol_asymmetry/report/report.md`
-  - `/Users/zhiyutian/quantlab/artifacts/research/phase4_1/blind_test_vol_asymmetry/report/report.json`
-- **Study artifacts**: `/Users/zhiyutian/quantlab/artifacts/research/phase4_1/blind_test_vol_asymmetry/{plan.json,experiments.json,run_summary.json}`; benchmark/analytics/validation payloads under `/Users/zhiyutian/quantlab/artifacts/research/phase4_1/artifacts/analytics/*.json` (artifact IDs recorded in `run_summary.json`).
+  - `$HOME/quantlab/artifacts/research/phase4_1/blind_test_vol_asymmetry/report/report.html`
+  - `$HOME/quantlab/artifacts/research/phase4_1/blind_test_vol_asymmetry/report/report.md`
+  - `$HOME/quantlab/artifacts/research/phase4_1/blind_test_vol_asymmetry/report/report.json`
+- **Study artifacts**: `$HOME/quantlab/artifacts/research/phase4_1/blind_test_vol_asymmetry/{plan.json,experiments.json,run_summary.json}`; benchmark/analytics/validation payloads under `$HOME/quantlab/artifacts/research/phase4_1/artifacts/analytics/*.json` (artifact IDs recorded in `run_summary.json`).
 
 ## 1. Question, hypothesis, null, rationale (pre-registered in the spec before run)
 
@@ -39,8 +39,8 @@
 
 All commands were run from the worktree with:
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data
-export QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data
+export QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 ```
 ```bash
 uv run python scripts/phase41_source_hash.py --json            # BEFORE: a8b085c4a06cb3f79072834cb06b44f058c6421c18245951353a79aace6f6c9c
@@ -194,7 +194,7 @@ Pre-registered structured criteria and engine evaluation (`acceptance` in artifa
 | Before run (`phase41_source_hash.py --json`) | `a8b085c4a06cb3f79072834cb06b44f058c6421c18245951353a79aace6f6c9c` | 241 files (`src/quantlab`, `scripts`, `skills`) | **YES** (equals frozen `a8b085...6c9c`) |
 | After run and report (`phase41_source_hash.py --json`) | `a8b085c4a06cb3f79072834cb06b44f058c6421c18245951353a79aace6f6c9c` | 241 files (`src/quantlab`, `scripts`, `skills`) | **YES — unchanged** |
 
-Frozen platform commit record at HEAD `1d77e679ec95a0843fa8f9f57b1a384eeed3a687` (records frozen commit `747c5e4`). `git status --short` shows only the new `configs/research/v2/blind_test_vol_asymmetry.yaml` (plus this new report); no edits to `src/quantlab/**`, `scripts/**`, `skills/**`, `tests/**` or existing configs; no `git commit`; artifacts written only under `/Users/zhiyutian/quantlab/artifacts/research/phase4_1/blind_test_vol_asymmetry/` (and shared artifact store). Only the standard CLI was used; no Python/execution script was added and no question prompts were used.
+Frozen platform commit record at HEAD `1d77e679ec95a0843fa8f9f57b1a384eeed3a687` (records frozen commit `747c5e4`). `git status --short` shows only the new `configs/research/v2/blind_test_vol_asymmetry.yaml` (plus this new report); no edits to `src/quantlab/**`, `scripts/**`, `skills/**`, `tests/**` or existing configs; no `git commit`; artifacts written only under `$HOME/quantlab/artifacts/research/phase4_1/blind_test_vol_asymmetry/` (and shared artifact store). Only the standard CLI was used; no Python/execution script was added and no question prompts were used.
 
 ## 12. Explicit exploratory statement
 

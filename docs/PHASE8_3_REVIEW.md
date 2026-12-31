@@ -109,7 +109,7 @@ detail, 13 waiting job, 14 notifications, 17 dark, 18 English, 22 narrow):
   scrolls card to top); English mock demo answer text is Chinese because Mock is a synthetic
   fixture (clearly labelled); long job titles truncate with tooltip/subtitle.
 
-## 6. Test & verification evidence
+## 6. Test & verification evidence (acceptance snapshot at d5f59f0)
 
 * Backend: `uv run pytest` → **580 passed, 2 skipped** (live tests skipped as configured);
   `uv run ruff check .` clean.
@@ -119,3 +119,65 @@ detail, 13 waiting job, 14 notifications, 17 dark, 18 English, 22 narrow):
 * Real acceptance: first-day PnL 3 turns / 20 tool calls / exact -38,234.21; real engine job
   10.6 s succeeded with artifacts; real cancel; scenarios 1–15; 8 production DB hashes
   unchanged; 09:14 CST daily observation 9 TRUE_PROSPECTIVE V3.
+
+
+## 7. Independent technical/security/acceptance review response (post-d5f59f0)
+
+An independent review at `d5f59f0` returned **FIX REQUIRED** (0 P0, 2 P1, 12 P2) with an independent review report (not
+committed). All P1s and concrete P2s were addressed; see
+`docs/PHASE8_3_RESULTS.md` §8 for the detailed fix list and regression tests.
+
+* **P1-1** direct `/jobs` plan/budget bypass fixed: `plan_id` rejected on direct POST
+  (409 `plan_approval_required`), atomic plan approval (`WAITING_FOR_USER → APPROVING →
+  EXECUTED`), `JobManager` defense-in-depth (`PLAN_NOT_APPROVED` if enqueued unapproved),
+  server-side spec validation/compile/estimate on all BACKTEST/RESEARCH paths, hard caps
+  (30 configs, 20480 MB memory, 3600 s runtime) and recorded soft-budget acknowledgement.
+  Tests: `tests/unit/test_phase8_3_review_fixes.py` (unapproved plan, pre-inserted unapproved
+  job, >30 configs, memory, runtime, ack flow, direct spec).
+* **P1-2** daily observation: index `index_bars` evaluation branch; future payloads include
+  index level/symbol and semantics; random full-universe permutation scores; EW/index
+  constant-score Rank IC explicitly non-evaluable; legacy constant payloads flagged and
+  immutable payload bytes verified unchanged. Tests included.
+* **P2**: tool result depth/truncation compaction preserving key numerics (tested);
+  isolated Playwright config (port 8796, fresh temp dirs, no server reuse) and cleanup of
+  DEMO test rows from production `assistant.sqlite` (backup kept outside the repository,
+  not committed; real session title restored; real acceptance
+  sessions/jobs/plans/notifications intact); message idempotency; frontend SSE seq dedupe +
+  Last-Event-ID reconnect (Vitest test); distinct 11-job-timeline screenshot; doc counts
+  (16 assistant tests, 10 assistant component tests, 9.22 s job wall) and retry disclosure;
+  absolute paths sanitized; Mock restricted to DEMO/explicit test env; cancel persists
+  partial text; retry clears logs/artifacts for all jobs; streaming request-size limit;
+  positions summary defect disclosed (stored evidence not rewritten).
+
+Residual disclosed limitations remain those in §2/§4 plus the immutable historical
+2026-12-30 daily observation caveats (csi500 payload empty/unevaluable until index_bars
+evaluation runs when matured; old EW/random constant scores) and Codex sandbox/protocol
+caveats.
+
+
+## 8. Independent visual/UX review response (post-d5f59f0)
+
+An independent visual/UX review at `d5f59f0` returned **FIX REQUIRED** (0 P0, 11 P1,
+11 P2). All P1s and actionable P2s were addressed; `docs/PHASE8_3_RESULTS.md` §9 lists
+the implementation details.
+
+| # | Visual review finding | Resolution / evidence |
+|---|---|---|
+| V1 (P1) | Notification/deep links did not open the target workspace session/plan; job back-to-chat lost the session | `?session_id=&plan_id=` deep links load session and focus+highlight plan; notification links navigate to workspace; job back link returns to session; E2E 25 |
+| V2 (P1) | Action notifications stayed pending after plan decision | plan/job resolution updates `resolved_at`; counts exclude resolved; UI shows resolved; unit test + E2E 26 |
+| V3 (P1) | AI Briefing facts truncated (`2026-1…`, `¥6,961,…`) | responsive `.ai-facts-grid`, values nowrap/labels wrap, no truncation; capture check at 1440 |
+| V4 (P1) | PnL/analysis tables wrapped into unreadable columns | `nowrap` + horizontally scrollable `.md-table-wrap`; Markdown test + capture 05 |
+| V5 (P1) | False context-change banner after attaching/opening same page context | `contextsEquivalent` compares real type/entity; banner only on actual change; unit test + E2E/capture checks |
+| V6 (P1) | Papers quick prompts missed (`/paper` matched before `/papers`) | ordered matching; unit test `quickPromptsFor`; E2E 27 |
+| V7 (P1) | Raw strategy IDs (`reversal_20`, aligned_… ) shown to users | central zh/en business-name map (`lib/strategies.ts`); ID secondary/tooltip; unit test + E2E 27 |
+| V8 (P1) | Raw DSML/XML pseudo-tool markup rendered in answers/history | server-side + client-side `strip_tool_markup`/`sanitize_assistant_content` with hidden-output notice; unit tests (backend + Vitest) |
+| V9 (P1) | Job Detail DAG panel empty for real plan schema | DAG renders `dag.nodes`, `dag.order`/topological order, category counts, `n_nodes` fallback, data version; seed fixture + JobsPage test + capture 10 |
+| V10 (P1) | Screenshots mismatched/inaccurate/duplicated (plan actions not visible, timeline duplicate, dense job views) | capture script rewritten with assertions; seeded synthetic DEMO job fixtures; 26 unique hashes, 26/26 distinct, timeline element crop validated; gallery rewritten |
+| V11 (P1) | Mobile notification popover overflowed 390 px | `.notif-panel-mobile` fixed within viewport; capture bounding-box check + E2E 27 |
+| P2 | Density/toolbar, mobile workspace layout, KPI truncation, streaming duplicate/raw codes, job step/event localization and states, panel collapse, error details, topbar narrow width, citation links, English Mock persistence | compact toolbar; workspace chat-first mobile layout with composer reachable; KPI auto-fit grid; single localized streaming status row; localized job step/event names, running-state capture and count auto-fit; 48 px collapse rail; localized error details; narrow topbar select; clickable `tc_` citation → tool-card highlight; Mock language cache + English table; E2E/Vitest/capture evidence |
+
+Final post-review verification (current): backend **594 passed / 2 skipped** (596 collected),
+ruff clean; frontend typecheck pass, lint **0 errors / 84 warnings**, Vitest **49 passed**
+(11 files), build pass; Playwright **27 passed** (14 existing + 13 assistant); capture
+**26 screenshots (26 unique), issues=0, failedChecks=0, 21/21 checks**; production
+data/account/prediction DBs unchanged; production server on 8787 untouched.

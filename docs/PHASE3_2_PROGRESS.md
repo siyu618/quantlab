@@ -1,9 +1,9 @@
 # Phase 3.2 Progress — Low Liquidity & Micro-Cap Alpha Research
 
 **Branch:** `siyu618/phase3-2-low-liquidity` (base `main` @ `4b43dfc`)
-**Warehouse:** `/Users/zhiyutian/quantlab/data` (base version `dv_aa0f5ec7e4e8`; Phase 3.2 adds
+**Warehouse:** `$HOME/quantlab/data` (base version `dv_aa0f5ec7e4e8`; Phase 3.2 adds
 new PIT datasets → new data version)
-**Artifacts:** `/Users/zhiyutian/quantlab/artifacts`
+**Artifacts:** `$HOME/quantlab/artifacts`
 **Research stage:** **exploratory** — 2016–2025 (incl. 2023–2025) already viewed in
 Phase 2/3.1; 2026 is not certified pristine (the warehouse contains 2026 bars and
 coverage reports). No holdout claim is made for any already-loaded year.

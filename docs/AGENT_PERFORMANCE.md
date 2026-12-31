@@ -58,7 +58,7 @@ Notes:
 
 | Job | Mode | Result | Wall time | Notes |
 |---|---|---|---:|---|
-| Research plan approval → real BACKTEST `job_20261231014521_131516a4` | FORWARD_PAPER | SUCCEEDED | 10.6 s | Real Phase 4.1 engine, 2 experiments (vol_20, max_lottery_21), 2024-01-01..2024-03-31; artifacts: plan.json 102 KB, report.html 117 KB, report.md 36 KB, report.json 89 KB, spec.yaml 3.4 KB, run_summary.json, experiments.json; `plan_hash=c4470f49aabb70ca` |
+| Research plan approval → real BACKTEST `job_20261231014521_131516a4` | FORWARD_PAPER | SUCCEEDED | 9.22 s recorded job wall (submit→complete 9.26 s; engine `elapsed_seconds` 8.55 s) | Real Phase 4.1 engine, 2 experiments (vol_20, max_lottery_21), 2024-01-01..2024-03-31; artifacts: plan.json 102 KB, report.html 117 KB, report.md 36 KB, report.json 89 KB, spec.yaml 3.4 KB, run_summary.json, experiments.json; `plan_hash=c4470f49aabb70ca` |
 | Real cancel test `job_20261231014537_c2be4071` | FORWARD_PAPER | CANCELLED | <1 s after cancel | RUNNING → CANCELLING → CANCELLED; process group killed; 0 lingering `job_exec` processes |
 | Demo BACKTEST via plan | DEMO | SUCCEEDED | ~0.3 s | synthetic labelled job, spec validated; no real engine |
 | Demo REPORT_GENERATION | DEMO | SUCCEEDED | 0.17–0.2 s (reported) | deterministic report artifact |

@@ -85,7 +85,7 @@ All 32 JT cells retained (31 insignificant at 5%; 3/3 no-skip significant negati
 
 ## 8. Reproduce
 ```bash
-export QUANTLAB_DATA_DIR=/Users/zhiyutian/quantlab/data QUANTLAB_ARTIFACTS_DIR=/Users/zhiyutian/quantlab/artifacts
+export QUANTLAB_DATA_DIR=$HOME/quantlab/data QUANTLAB_ARTIFACTS_DIR=$HOME/quantlab/artifacts
 uv run quantlab paper show --paper-id jegadeesh_titman_1993 --json
 uv run quantlab paper reproduce --paper-id jegadeesh_titman_1993 --config configs/papers/001_jegadeesh_titman_1993.yaml --json
 uv run quantlab research reproduce --id paper_001_jt1993_cross_market --mode cache_verification --json

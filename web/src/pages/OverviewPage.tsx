@@ -12,6 +12,7 @@ import { useI18n } from '../i18n';
 import { baseAxis, baseTooltip, useChartTheme } from '../lib/chartTheme';
 import { DASH, fmtCompactMoney, fmtDate, fmtDateTime, fmtMoney, fmtNav, fmtPct, fmtPctAbs, fmtSignedMoney, fmtWeight, fmtX, isNum, toneClass } from '../lib/format';
 import { useAppState } from '../state/AppState';
+import { strategyDisplayName } from '../lib/strategies';
 import { localizeKnown, localizeReason } from '../lib/localize';
 
 const RANGES = ['1M', '3M', '6M', '1Y', 'YTD', 'ALL'] as const;
@@ -68,7 +69,7 @@ export default function OverviewPage() {
     if (viewMode === 'multi') {
       (series.strategies || []).forEach((s: any, idx: number) => {
         chartSeries.push({
-          name: `${s.account_id} ${s.strategy_id}`, type: 'line', showSymbol: false, smooth: false,
+          name: `${s.account_id} ${strategyDisplayName(s.strategy_id, lang)}`, type: 'line', showSymbol: false, smooth: false,
           data: useReturn ? toY(s.nav, false) : s.nav,
           lineStyle: { width: 1.3, color: theme.palette[(idx + 1) % theme.palette.length] },
           itemStyle: { color: theme.palette[(idx + 1) % theme.palette.length] },
@@ -160,7 +161,7 @@ export default function OverviewPage() {
 
   const comparisonColumns = useMemo<DataColumn<any>[]>(() => [
     { key: 'account_id', header: t('overview.accountId'), cell: (r) => <span className="mono link">{r.account_id}</span>, accessor: (r) => r.account_id },
-    { key: 'strategy_id', header: t('common.strategy'), cell: (r) => <span className="font-medium">{r.strategy_id}</span>, accessor: (r) => r.strategy_id },
+    { key: 'strategy_id', header: t('common.strategy'), cell: (r) => <span className="font-medium" title={r.strategy_id}>{strategyDisplayName(r.strategy_id, lang)} <span className="mono text-[10px] text-muted font-normal">{r.strategy_id}</span></span>, accessor: (r) => r.strategy_id },
     { key: 'status', header: t('common.status'), cell: (r) => <StatusBadge status={r.status} />, accessor: (r) => r.status },
     { key: 'nav', header: t('common.nav'), align: 'right', cell: (r) => <span className="mono">{fmtNav(r.nav)}</span>, accessor: (r) => r.nav },
     { key: 'daily_return', header: t('overview.todayPnl'), align: 'right', cell: (r) => <ToneValue v={r.daily_return} />, accessor: (r) => r.daily_return },
@@ -234,7 +235,7 @@ export default function OverviewPage() {
           <InfoNote tone="muted">{t('overview.replayRangeHint', { window: replayWindow })}</InfoNote>
         )}
         {/* KPI strip */}
-        <section className="panel grid grid-cols-2 md:grid-cols-4 min-[1321px]:grid-cols-7 divide-x divide-y min-[1321px]:divide-y-0 divide-border">
+        <section className="panel kpi-auto-grid divide-x divide-y divide-border">
           <Kpi
             label={t('overview.totalAssets')}
             value={<span className="text-left block num">{fmtMoney(total)}</span>}
@@ -315,7 +316,7 @@ export default function OverviewPage() {
                     <span className="mono text-[11px] text-muted w-4">{idx + 1}</span>
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5">
-                        <span className="text-[12.5px] font-medium truncate">{r.strategy_id}</span>
+                        <span className="text-[12.5px] font-medium truncate" title={r.strategy_id}>{strategyDisplayName(r.strategy_id, lang)}</span>
                         <span className="mono text-[10.5px] text-muted">{r.account_id}</span>
                       </div>
                       <div className="text-[10.5px] text-muted mt-0.5 flex items-center gap-1.5">

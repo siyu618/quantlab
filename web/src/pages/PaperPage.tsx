@@ -5,8 +5,9 @@ import { useApiQuery, useDebounced } from '../api/hooks';
 import { DataTable, type DataColumn } from '../components/DataTable';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Button, EmptyState, ErrorState, InfoNote, Input, Kpi, Panel, Segmented, Select, StatusBadge, Tabs, ToneValue } from '../components/ui';
-import { useT } from '../i18n';
+import { useI18n } from '../i18n';
 import { useUrlParams } from '../hooks/useUrlState';
+import { strategyDisplayName } from '../lib/strategies';
 import { DASH, fmtMoney, fmtNav, fmtPct, fmtPctAbs, fmtWeight, fmtX, toneClass } from '../lib/format';
 import AttributionTab from './paper/AttributionTab';
 import LedgerTab from './paper/LedgerTab';
@@ -18,7 +19,7 @@ import TradesTab from './paper/TradesTab';
 const TABS = ['accounts', 'positions', 'orders', 'trades', 'ledger', 'attribution', 'risk'];
 
 export default function PaperPage() {
-  const t = useT();
+  const { t, lang } = useI18n();
   const [params, update] = useUrlParams(['tab', 'account', 'status', 'side', 'q', 'profit', 'industry', 'valuation', 'frozen', 'event', 'date', 'offset', 'portfolio']);
   const tab = TABS.includes(params.tab) ? params.tab : 'accounts';
   const setTab = (k: string) => update({ tab: k === 'accounts' ? null : k, offset: null });
@@ -55,7 +56,7 @@ export default function PaperPage() {
 }
 
 function AccountsTab({ filters, update }: { filters: Record<string, string>; update: (p: Record<string, string | null>) => void }) {
-  const t = useT();
+  const { t, lang } = useI18n();
   const navigate = useNavigate();
   const [qInput, setQInput] = useState(filters.q || '');
   const qDeb = useDebounced(qInput, 250);
@@ -69,7 +70,7 @@ function AccountsTab({ filters, update }: { filters: Record<string, string>; upd
 
   const columns = useMemo<DataColumn<any>[]>(() => [
     { key: 'account_id', header: t('overview.accountId'), width: 80, cell: (r) => <span className="mono link" title={r.name || r.account_id}>{r.account_id}</span>, accessor: (r) => r.account_id },
-    { key: 'strategy_id', header: t('common.strategy'), width: 156, cell: (r) => <span className="font-medium block truncate max-w-[152px]" title={r.strategy_id}>{r.strategy_id}</span>, accessor: (r) => r.strategy_id },
+    { key: 'strategy_id', header: t('common.strategy'), width: 176, cell: (r) => <span className="block min-w-0" title={r.strategy_id}><span className="font-medium block truncate">{strategyDisplayName(r.strategy_id, lang)}</span><span className="mono text-[10px] text-muted block truncate">{r.strategy_id}</span></span>, accessor: (r) => r.strategy_id },
     { key: 'account_type', header: t('paper.accountType'), width: 82, cell: (r) => <StatusBadge status={r.account_type === 'PAPER' ? 'ACTIVE' : 'PENDING'} label={r.account_type === 'PAPER' ? t('paper.paper') : t('paper.benchmark')} />, accessor: (r) => r.account_type },
     { key: 'status', header: t('common.status'), width: 84, cell: (r) => <StatusBadge status={r.status} />, accessor: (r) => r.status },
     { key: 'nav', header: t('common.nav'), align: 'right', width: 78, cell: (r) => <span className="mono">{fmtNav(r.nav)}</span>, accessor: (r) => r.nav },
