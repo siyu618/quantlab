@@ -1299,3 +1299,26 @@ def test_reconciliation_separates_benchmark_restatement_from_accounting(tmp_path
     res2 = reconcile_paper_store(ps, data, date=d1.isoformat())
     assert res2["accounting_ok"] is False and res2["publishable_absolute"] is False
     assert res2["n_accounting_errors"] >= 1
+
+
+def test_smoke_check_uses_generous_timeout_for_slow_benchmark_endpoint(monkeypatch) -> None:
+    calls: list[tuple[str, float]] = []
+
+    def fake_json(url, timeout=5.0):
+        calls.append((url, timeout))
+        if url.endswith("/healthz"):
+            return 200, {"status": "ok"}
+        if url.endswith("/api/v1/ops/runtime"):
+            return 200, {"runtime": {"process_start_commit": "a" * 40, "loaded_process": {"deploy_id": "rel_x"}}}
+        return 200, {}
+
+    def fake_status(url, timeout=5.0):
+        calls.append((url, timeout))
+        return 200
+
+    monkeypatch.setattr(dep_mod, "_http_json", fake_json)
+    monkeypatch.setattr(dep_mod, "_http_status", fake_status)
+    res = dep_mod.smoke_check("http://127.0.0.1:1", expected_commit="a" * 40, release_id="rel_x", timeout_s=30.0)
+    assert res["ok"] is True
+    bench = [t for u, t in calls if u.endswith("/api/v1/benchmark-check")]
+    assert bench and bench[0] >= 10.0

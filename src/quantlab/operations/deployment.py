@@ -673,7 +673,7 @@ def start_release_service(
         result["returncode"] = proc.poll()
         return result
     if smoke:
-        smoke_res = smoke_check(base, expected_commit=str(release.get("commit") or ""), release_id=rid, timeout_s=max(5.0, smoke_timeout_s / 2))
+        smoke_res = smoke_check(base, expected_commit=str(release.get("commit") or ""), release_id=rid, timeout_s=smoke_timeout_s)
         result["smoke"] = smoke_res
         result["healthy"] = bool(smoke_res.get("ok"))
     return result
@@ -685,9 +685,10 @@ def smoke_check(base_url: str, *, expected_commit: str = "", release_id: str = "
     def add(name: str, ok: bool, detail: Any = None) -> None:
         checks.append({"check": name, "ok": bool(ok), "detail": detail})
 
-    code, body = _http_json(base_url + "/healthz")
+    req_timeout = max(10.0, min(60.0, float(timeout_s or 15.0)))
+    code, body = _http_json(base_url + "/healthz", timeout=min(5.0, req_timeout))
     add("healthz", code == 200 and isinstance(body, dict) and body.get("status") == "ok", {"status": code})
-    rt_code, rt = _http_json(base_url + "/api/v1/ops/runtime")
+    rt_code, rt = _http_json(base_url + "/api/v1/ops/runtime", timeout=req_timeout)
     rt_obj = rt.get("runtime") if isinstance(rt, dict) else None
     proc_commit = None
     if isinstance(rt_obj, dict):
@@ -700,11 +701,13 @@ def smoke_check(base_url: str, *, expected_commit: str = "", release_id: str = "
         rel = lp.get("release_dir") or ""
         matched = (deploy_id == release_id) or (Path(rel).name == release_id if rel else False)
         add("release_id_match", bool(matched), {"deploy_id": deploy_id, "release_dir_name": Path(rel).name if rel else None})
-    f_code, _ = _http_json(base_url + "/api/v1/forward")
+    f_code, _ = _http_json(base_url + "/api/v1/forward", timeout=req_timeout)
     add("api_forward", f_code == 200, {"status": f_code})
-    b_code, _ = _http_json(base_url + "/api/v1/benchmark-check")
+    # benchmark-check cold-start reads local standardized panels and can take several seconds; use the
+    # full smoke timeout instead of the 5s default so a slow-but-healthy candidate is not killed.
+    b_code, _ = _http_json(base_url + "/api/v1/benchmark-check", timeout=req_timeout)
     add("api_benchmark_check", b_code == 200, {"status": b_code})
-    root_code = _http_status(base_url + "/")
+    root_code = _http_status(base_url + "/", timeout=req_timeout)
     add("frontend_index", root_code == 200, {"status": root_code})
     return {"ok": all(c["ok"] for c in checks), "checks": checks, "base_url": base_url, "checked_at": iso_ts()}
 
