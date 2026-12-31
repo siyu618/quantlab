@@ -207,3 +207,19 @@ frontend typecheck pass, lint 0 errors / 84 warnings, Vitest **50 passed**, buil
 Playwright **28 passed** (14 existing + 14 assistant); capture **26 unique, issues=0,
 failedChecks=0, 28/28 checks**; production paper/forward/papers/research DBs
 hash-unchanged; production assistant DB untouched; production 8787 untouched.
+
+## 10. Round-3 independent visual re-review (at 9001082) — PASS
+
+Round-3 re-review of `9001082` returned **PASS**: P0=0, remaining P1=0, new issues=0.
+P1-R1 FIXED (legacy `ses_0a9b99e636da4772` panel and workspace history/preview show no raw
+DSML markup; clean hidden-output notice); DAG stage list readable (no `[object Object]`,
+19 nodes/27 badges intact); zero KPI truncation at Overview 1920 open and Paper 1440 open;
+legacy EXECUTED-plan notification resolved/neutral (`resolved=true`, unread 0); 390px
+language toggle and FORWARD_PAPER mode readable with no overflow; 1440 workspace history
+rail 238px beside chat 934px with visible input; gallery screenshots/captions 08/10/19
+accurate; 26 unique PNG hashes, 28/28 capture checks, no private paths/tokens, no
+console/page/HTTP errors. Technical round-2 at `7fb4f4e` also returned PASS (0 P0/P1; all
+prior P1/P2 FIXED except a minor scenario-count note corrected in `9001082`). Coordinator
+merged `9001082` to `main`, reran full verification on merged main: ruff clean, pytest
+**595 passed / 2 skipped**, frontend typecheck, Vitest **50 passed**, lint 0 errors (84
+warnings), production build passed; restarted local read-only server on 8787 from main.
