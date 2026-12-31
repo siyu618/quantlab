@@ -40,6 +40,9 @@ export function Badge({ children, variant = 'neutral', className, title }: { chi
 const STATUS_VARIANT: Record<string, 'neutral' | 'blue' | 'up' | 'down' | 'warn' | 'danger' | 'ok'> = {
   SUCCESS: 'ok', COMPLETED: 'ok', COMPLETED_WITH_WARNINGS: 'warn', DEGRADED: 'warn', PASS: 'ok', HEALTHY: 'ok', READY: 'ok',
   ACTIVE: 'ok', NORMAL: 'ok', EVALUATED: 'ok', SUPPORTED: 'ok', CONFIRMED: 'ok', FILLED: 'ok', RECONCILED: 'ok', INSTALLED: 'warn',
+  CONSISTENT: 'ok', SOURCE_AHEAD: 'warn', RESTART_REQUIRED: 'warn', FRONTEND_OUTDATED: 'warn', MIXED_VERSION_RISK: 'danger',
+  INSTALLED_ENABLED: 'ok', INSTALLED_DISABLED: 'warn', INSTALLED_NOT_LOADED: 'warn', NOT_ENABLED: 'neutral', RESOLVED: 'ok', FROZEN: 'neutral',
+  PARTIALLY_EVALUATED: 'warn', MISSED: 'warn', BACKFILLED: 'neutral', TRUE_PROSPECTIVE: 'blue',
   RUNNING: 'blue', PENDING: 'neutral', PENDING_START: 'neutral', WAITING: 'warn', WAITING_FOR_DATA: 'warn',
   WAITING_FOR_PROVIDER: 'warn', SKIPPED: 'neutral', DRAFT: 'neutral', OPEN: 'blue', RESEARCHED: 'blue', PENDING_CONFIRMATION: 'warn',
   PARTIAL: 'warn', PARTIALLY_FILLED: 'warn', DEFERRED: 'warn', WARNING: 'warn', ALERT: 'warn', NOT_INSTALLED: 'neutral',

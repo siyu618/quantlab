@@ -17,3 +17,11 @@ uv run quantlab scheduler log [--lines N]   # log tail with rotation
 
 ## Reliability mechanisms
 Single-instance advisory flock (`artifacts/paper/scheduler/daily.lock`); duplicate launch exits gracefully. Heartbeat JSON (`heartbeat.json`, UTC/CST timestamps, run_id, status). Log rotation at 5 MB (`.log.1`). Daily run id is deterministic per date/mode so duplicate/crashed invocations resume steps; waiting data gates retry; timeout handled by launchd/process supervision; missed days recovered via `daily run --catch-up` (forward mode marks missed signals; replay mode runs sequentially in isolated DB); holidays/weekends return `NO_TRADING_DAY`; timezone decisions always Asia/Shanghai; network down → `WAITING_FOR_DATA`, no fake predictions; missed open → signal remains Track A observation, never retroactively TRUE_PROSPECTIVE for continuous account.
+
+
+## Phase 8.3.2 unified ops CLI & backup/manifest
+
+* `quantlab ops scheduler status|install|uninstall|enable|disable|logs` delegates to the same implementation as `quantlab scheduler` (single implementation). `status` reports `launchd_state` (`NOT_INSTALLED`/`INSTALLED_ENABLED`/`INSTALLED_DISABLED`/`INSTALLED_NOT_LOADED`) read-only via launchctl; configuration never implies installation.
+* `enable`/`disable` default to dry-run; `--apply` requires `QUANTLAB_ALLOW_TIMER_INSTALL=1`.
+* Post-run (`operations/automation.py::_post_run`) creates an idempotent `backup_daily_<YYYYMMDD>` backup and records an immutable run manifest (code version captured at process start; data version, config hash, warnings, errors).
+* Missed-run recovery/catch-up, single-instance lock, holidays, waiting-for-data, timeout and log rotation remain the Phase 7.1 mechanisms; `tests/unit/test_phase8_3_2_runtime_ops.py` adds lock reuse and backup/manifest idempotency tests.

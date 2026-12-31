@@ -76,3 +76,10 @@ and `curl --noproxy '*'`.
 - Attribution: granular v2 components/cost breakdown/benchmark-relative/completeness; Account Detail independent reconciliation expandable section.
 - AI panel: elapsed timer/current step/completed steps/cache badge/data provenance strip. Visual QA: `web/e2e/capture_phase831.mjs` (DEMO 8792 + FORWARD_PAPER read-only copy 8793) → `docs/screenshots/phase8_3_1/` (17 unique, 46 assertions).
 
+
+
+## Phase 8.3.2
+- Runtime/deployment checks: `uv run quantlab ops version|doctor|status|verify|deploy [--dry-run|--apply]|rollback`; local deploy never git pull/reset, refuses active jobs/dirty tree, rolls back to preserved release; see `docs/RUNTIME_OPERATIONS.md`.
+- Two forward tracks are always reported separately: legacy `forward.sqlite` (weekly account cadence) vs V3 daily observations (daily cadence); never merge counts.
+- Benchmark authority: derived benchmark v2 restated fields; original placeholder rows immutable; 2026-12-31 reconciliation ERROR is truthful (stored legacy placeholders).
+- Scheduler remains NOT_INSTALLED unless owner-authorized `--apply` + `QUANTLAB_ALLOW_TIMER_INSTALL=1`.

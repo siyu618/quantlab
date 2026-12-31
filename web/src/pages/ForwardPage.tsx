@@ -4,6 +4,7 @@ import { useApiQuery, useDebounced } from '../api/hooks';
 import LazyChart from '../charts/LazyChart';
 import { DataTable, type DataColumn } from '../components/DataTable';
 import { PageBody, PageHeader } from '../components/PageHeader';
+import { ForwardTracksPanel } from '../components/OpsPanels';
 import { Badge, Button, Drawer, EmptyState, ErrorState, InfoNote, Input, KeyValue, Kpi, LoadingPanel, Panel, Pagination, Select, StatusBadge, Tabs, ToneValue } from '../components/ui';
 import { useI18n } from '../i18n';
 import { useUrlParams } from '../hooks/useUrlState';
@@ -186,6 +187,7 @@ export default function ForwardPage() {
       />
       <div className="space-y-3.5">
         <InfoNote tone="blue" icon={<ShieldCheck size={13} />}>{t('forward.legitRule')} {t('forward.separationNote')}</InfoNote>
+        <ForwardTracksPanel tracks={sumQ.data?.tracks} />
         <section className="panel grid grid-cols-2 md:grid-cols-4 min-[1321px]:grid-cols-8 divide-x divide-y min-[1321px]:divide-y-0 divide-border">
           <Kpi label={t('forward.truePredictions')} value={<span className="text-left">{m.true_predictions ?? DASH}</span>} sub={`${t('forward.evalRecords')}: ${m.evaluation_records ?? DASH}`} />
           <Kpi label={t('forward.validEvals')} value={<span className="text-left">{m.valid_realized_returns ?? DASH}</span>} sub={`${t('forward.insufficient')}: ${m.insufficient_data ?? DASH}`} />

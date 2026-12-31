@@ -497,3 +497,10 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
   real screenshots; no broker/live orders/timers. Tests: backend 606 passed/2 skipped,
   ruff clean; frontend 50 Vitest/28 Playwright; `tests/unit/test_phase8_3_1_integrity.py`.
 
+
+## Phase 8.3.2 (runtime consistency, deployment & daily operations) quick reference
+
+* Commands: `uv run quantlab ops version|doctor|status|verify|deploy [--dry-run|--apply]|restart|rollback [--json]` (local-only deploy: clean-tree check, frontend build, immutable release under `artifacts/deployments/releases/`, isolated candidate smoke, graceful QuantLab-only stop, verify, automatic rollback; never git pull/reset); `uv run quantlab ops scheduler status|install|uninstall|enable|disable|logs` (dry-run default; `--apply` requires `QUANTLAB_ALLOW_TIMER_INSTALL=1`); `uv run quantlab ops forward-summary|benchmark|manifest`; `uv run python scripts/verify_phase8_3_2_deploy.py --port 8787 --json`.
+* Code: `src/quantlab/operations/{runtime_identity,deployment,benchmark_authority,forward_summary,run_manifest}.py`, `web/services/ops.py`, `/api/v1/ops/*`, `web/components/OpsPanels.tsx`, `scripts/phase83_2_ai_acceptance.py`, `web/e2e/capture_phase832.mjs`.
+* Docs: `docs/PHASE8_3_2_{DESIGN,RESULTS,REVIEW,GALLERY}.md`, `docs/RUNTIME_OPERATIONS.md`, `docs/acceptance/phase8_3_2_ai_acceptance.{md,json}`, `docs/screenshots/phase8_3_2/`.
+* Production 8787 untouched in development; final deploy pending coordinator; scheduler remains NOT_INSTALLED/NOT_ENABLED; production DB bytes unchanged; real 2026-12-31 reconciliation ERROR is truthful (immutable placeholder-contaminated stored rows).

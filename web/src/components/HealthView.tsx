@@ -4,6 +4,7 @@ import { useI18n } from '../i18n';
 import { DASH, fmtBytes, fmtDateTime, fmtNum } from '../lib/format';
 import { localizeKnown, localizeReason } from '../lib/localize';
 import { Badge, ErrorState, InfoNote, KeyValue, LoadingPanel, Panel, StatusBadge } from './ui';
+import { ForwardTracksPanel, RuntimePanel } from './OpsPanels';
 
 const FORMAT_ZH: Record<string, string> = { hash_only_manifest: '仅哈希清单', v1_manifest: 'v1 清单', legacy: '旧格式' };
 
@@ -26,6 +27,8 @@ export default function HealthView() {
   };
   return (
     <div className="space-y-3.5">
+      <RuntimePanel runtime={data.runtime_identity} consistencyState={data.runtime_consistency_state || data.runtime_identity?.consistency_state} warnings={data.runtime_identity?.warnings || []} />
+      {data.forward_tracks && <ForwardTracksPanel tracks={data.forward_tracks} />}
       <section className="panel px-4 py-3 flex items-center gap-4 flex-wrap">
         <div className="flex items-center gap-2">
           <Activity size={16} className="text-muted" />

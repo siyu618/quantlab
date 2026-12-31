@@ -913,3 +913,42 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   real screenshots; no broker/live orders/timers. Tests: backend 606 passed/2 skipped,
   ruff clean; frontend 50 Vitest/28 Playwright; `tests/unit/test_phase8_3_1_integrity.py`.
 
+
+## Phase 8.3.2 (runtime consistency, deployment & daily operations) quick reference
+
+* **Docs:** `docs/PHASE8_3_2_DESIGN.md`, `PHASE8_3_2_RESULTS.md`, `PHASE8_3_2_REVIEW.md`,
+  `PHASE8_3_2_GALLERY.md`, `RUNTIME_OPERATIONS.md`, `docs/acceptance/phase8_3_2_ai_acceptance.{md,json}`,
+  `docs/screenshots/phase8_3_2/` (30 unique screenshots + `_capture_report.json`).
+* **Code:** `src/quantlab/operations/{runtime_identity,deployment,benchmark_authority,forward_summary,run_manifest}.py`,
+  `web/services/ops.py`, `web/routers/operations.py` (`/ops/*`), `web/components/OpsPanels.tsx`,
+  `scripts/{phase83_2_ai_acceptance,verify_phase8_3_2_deploy}.py`, `web/e2e/capture_phase832.mjs`.
+* **Commands:**
+  `uv run quantlab ops version|doctor|status|verify|deploy|restart|rollback [--json]`
+  (`deploy --dry-run` default; `--apply --port 8787` performs local deployment;
+  `ops deploy --apply` builds frontend, snapshots release, smoke-tests candidate,
+  gracefully switches, rolls back on failure; never git pull/reset, never stops
+  non-QuantLab processes, refuses active jobs/uncommitted changes);
+  `uv run quantlab ops scheduler status|install|uninstall|enable|disable|logs [--dry-run|--apply]`;
+  `uv run quantlab ops forward-summary|benchmark|manifest [--json]`;
+  `uv run python scripts/verify_phase8_3_2_deploy.py --port 8787 --json`.
+* **Runtime identity:** process-start snapshot vs source HEAD vs frontend build;
+  states `CONSISTENT/SOURCE_AHEAD/RESTART_REQUIRED/FRONTEND_OUTDATED/MIXED_VERSION_RISK/UNKNOWN`;
+  health no longer lazily reports current git HEAD; historical unknown versions
+  are `UNKNOWN` (never fabricated).
+* **Benchmark authority:** single canonical resolver; real 2026-12-31 B002 derived
+  NAV 1.025369 (daily +2.106431%, cumulative +2.536861%), B001 1.005853 (+0.5853%),
+  7 accounts 7,000,000 → 6,961,765.79 → 6,991,399.56 (capital-weighted daily
+  +0.425665%, arithmetic excess −1.680767%); original placeholder rows preserved.
+* **Forward tracks:** `CONTINUOUS_PAPER_ACCOUNT_FORWARD` (forward.sqlite: 18 frozen,
+  9 TP / 9 BACKFILLED, 14 evaluated, 4 partial, 6 valid returns) and
+  `DAILY_FACTOR_OBSERVATION_V3` (daily.sqlite: 18 frozen, 9 evaluated, 9 pending)
+  always separate; V3 rows visible on Web/AI; legacy missed audit uses weekly
+  account cadence.
+* **Scheduler:** NOT installed/enabled by default; dry-run and owner-authorized
+  `--apply` + `QUANTLAB_ALLOW_TIMER_INSTALL=1` only; daily flow ends with
+  idempotent `backup_daily_<YYYYMMDD>` backup and run manifest.
+* **Acceptance:** real AI 10 questions via live isolated server + real Claude Code
+  (40 tool calls, 10/10 with tools, median 28.82 s); 30 screenshots / 31 checks
+  at 390/1280/1440/1920; production 8787 NOT restarted (final deploy pending
+  coordinator after review/merge); production DB hashes/mtimes unchanged.
+

@@ -21,3 +21,10 @@ State as of 2026-12-29: 9 TRUE_PROSPECTIVE records (signal 2026-12-29, target 20
 ### Phase 7.1 additions
 - Unified publisher: `quantlab prediction audit|list|verify|lineage`; grades LEGACY_V1/LEGACY_V2/PERSISTENCE_CONFIRMED_V3/UNVERIFIED/INVALID; original 9 stay LEGACY_V2; no retroactive upgrade; failed confirmation stays unverified.
 - Forward summary in sanitized runtime export `docs/runtime/forward_summary.json`.
+
+
+## Phase 8.3.2
+- Runtime/deployment checks: `uv run quantlab ops version|doctor|status|verify|deploy [--dry-run|--apply]|rollback`; local deploy never git pull/reset, refuses active jobs/dirty tree, rolls back to preserved release; see `docs/RUNTIME_OPERATIONS.md`.
+- Two forward tracks are always reported separately: legacy `forward.sqlite` (weekly account cadence) vs V3 daily observations (daily cadence); never merge counts.
+- Benchmark authority: derived benchmark v2 restated fields; original placeholder rows immutable; 2026-12-31 reconciliation ERROR is truthful (stored legacy placeholders).
+- Scheduler remains NOT_INSTALLED unless owner-authorized `--apply` + `QUANTLAB_ALLOW_TIMER_INSTALL=1`.

@@ -39,3 +39,23 @@ uv run quantlab scheduler status --json
 uv run quantlab scheduler install --dry-run
 uv run quantlab scheduler example
 ```
+
+
+## Phase 8.3.2 operations additions
+
+```bash
+uv run quantlab ops scheduler status --json      # installed_state NOT_INSTALLED / enabled false; never inferred from config
+uv run quantlab ops scheduler install --dry-run --json
+uv run quantlab ops scheduler enable --dry-run --json
+uv run quantlab ops scheduler disable --dry-run --json
+uv run quantlab ops scheduler logs --lines 100 --json
+uv run quantlab ops doctor --json
+uv run quantlab ops status --port 8787 --json
+uv run quantlab ops verify --port 8787 --json
+uv run python scripts/verify_phase8_3_2_deploy.py --port 8787 --json
+```
+The daily flow now ends with an idempotent backup (`backup_daily_<YYYYMMDD>`, skipped if
+present) and an immutable run manifest (`artifacts/run_manifests/`). Permanent launchd
+installation/enabling is a separately authorized owner action (`--apply` +
+`QUANTLAB_ALLOW_TIMER_INSTALL=1`); no timer is installed by default. See
+`docs/RUNTIME_OPERATIONS.md` for deployment/rollback runbook.

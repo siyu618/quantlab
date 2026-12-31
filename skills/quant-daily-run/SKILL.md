@@ -25,3 +25,10 @@ Rules: Asia/Shanghai dates; wait on missing data (no fake predictions/fills); re
 - Data readiness: `quantlab data readiness --date auto --write`; never judge readiness by MAX date alone.
 
 > **Phase 8:** read-only web workspace (`uv run quantlab web`, `quantlab web doctor`) exposes paper/forward/research/data/operations via FastAPI + React; see `skills/quant-web-workspace/SKILL.md` and `docs/WEB_WORKSPACE.md`.
+
+
+## Phase 8.3.2
+- Runtime/deployment checks: `uv run quantlab ops version|doctor|status|verify|deploy [--dry-run|--apply]|rollback`; local deploy never git pull/reset, refuses active jobs/dirty tree, rolls back to preserved release; see `docs/RUNTIME_OPERATIONS.md`.
+- Two forward tracks are always reported separately: legacy `forward.sqlite` (weekly account cadence) vs V3 daily observations (daily cadence); never merge counts.
+- Benchmark authority: derived benchmark v2 restated fields; original placeholder rows immutable; 2026-12-31 reconciliation ERROR is truthful (stored legacy placeholders).
+- Scheduler remains NOT_INSTALLED unless owner-authorized `--apply` + `QUANTLAB_ALLOW_TIMER_INSTALL=1`.

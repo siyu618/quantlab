@@ -28,7 +28,7 @@ export function NotificationsBell() {
   const items = (a.notifications || []).filter((n: any) => (filter === 'unread' ? (!n.read && !n.resolved) : true));
 
   const clickItem = async (n: any) => {
-    if (!n.read) await a.markNotificationRead(n.notification_id);
+    if (!n.read && !n.system) await a.markNotificationRead(n.notification_id);
     setOpen(false);
     if (n.action_url) navigate(n.action_url);
     else if (n.job_id) navigate(`/jobs/${n.job_id}`);
@@ -69,6 +69,7 @@ export function NotificationsBell() {
               <div key={n.notification_id} className={`px-3 py-2 border-b border-border/60 hover:bg-surface2 cursor-pointer ${n.requires_action && !n.read && !n.resolved ? 'border-l-2 border-l-warn bg-warn/5' : ''}`} onClick={() => clickItem(n)} data-testid="notification-item">
                 <div className="flex items-center gap-1.5">
                   <Badge variant={typeVariant}>{typeText}</Badge>
+                  {n.system && <Badge variant="blue">{t('notif.system')}</Badge>}
                   {resolved && <Badge variant="neutral">{t('notif.resolved')}</Badge>}
                   {n.requires_action && !n.read && !n.resolved && <Badge variant="warn">{t('notif.action')}</Badge>}
                   {!n.read && !resolved && <span className="w-1.5 h-1.5 rounded-full bg-brand" aria-label="unread" />}

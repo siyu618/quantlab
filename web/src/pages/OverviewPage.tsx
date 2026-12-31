@@ -5,6 +5,7 @@ import { useApiQuery } from '../api/hooks';
 import LazyChart from '../charts/LazyChart';
 import { DataTable, type DataColumn } from '../components/DataTable';
 import { AIBriefing } from '../components/AIBriefing';
+import { ForwardTracksPanel } from '../components/OpsPanels';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Sparkline } from '../components/Sparkline';
 import { Badge, Button, EmptyState, ErrorState, InfoNote, Kpi, LoadingPanel, Panel, Segmented, StatusBadge, ToneValue } from '../components/ui';
@@ -232,6 +233,15 @@ export default function OverviewPage() {
       />
       <div className="space-y-3.5">
         <AIBriefing data={data} />
+        {data?.runtime_identity?.consistency_state && data.runtime_identity.consistency_state !== 'CONSISTENT' && (
+          <InfoNote tone={data.runtime_identity.consistency_state === 'MIXED_VERSION_RISK' ? 'danger' : 'warn'}>
+            {t('ops.runtimeWarningShort')}: <span className="mono">{data.runtime_identity.consistency_state}</span>
+          </InfoNote>
+        )}
+        {data?.forward_tracks && <ForwardTracksPanel tracks={data.forward_tracks} compact />}
+        {isNum(k?.benchmark_stored_placeholder_count) && k.benchmark_stored_placeholder_count > 0 && (
+          <InfoNote tone="muted">{t('overview.restatedNote')} ({t('overview.placeholderRows', { n: k.benchmark_stored_placeholder_count })})</InfoNote>
+        )}
         {mode === 'HISTORICAL_REPLAY' && (
           <InfoNote tone="muted">{t('overview.replayRangeHint', { window: replayWindow })}</InfoNote>
         )}

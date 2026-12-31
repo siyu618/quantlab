@@ -202,7 +202,13 @@ function Topbar({ onOpenSearch, onOpenMobile, onOpenAssistant }: { onOpenSearch:
         ))}
       </nav>
       <div className="flex-1 min-w-0" />
-      <div className="hidden min-[1420px]:flex items-center gap-2 text-[11px] text-muted whitespace-nowrap shrink-0">
+      <div className="hidden xl:flex min-[1540px]:hidden items-center gap-1.5 text-[11px] text-muted whitespace-nowrap shrink-0" title={`${freshness.label} · ${t('common.latestTradingDay')}: ${tradeDate ? fmtDate(tradeDate) : '—'}`}>
+        <span className={clsx('w-1.5 h-1.5 rounded-full', freshness.dot)} />
+        <span className={freshness.cls}>{freshness.label}</span>
+        <span className="text-borderstrong">·</span>
+        <span className="mono text-ink">{tradeDate ? fmtDate(tradeDate) : '—'}</span>
+      </div>
+      <div className="hidden min-[1540px]:flex items-center gap-2 text-[11px] text-muted whitespace-nowrap shrink-0">
         <span className="flex items-center gap-1.5" title={freshness.label}>
           <span className={clsx('w-1.5 h-1.5 rounded-full', freshness.dot)} />
           <span className={freshness.cls}>{freshness.label}</span>
@@ -211,11 +217,6 @@ function Topbar({ onOpenSearch, onOpenMobile, onOpenAssistant }: { onOpenSearch:
         <span title={t('common.latestTradingDay')}>{t('common.latestTradingDay')}: <span className="mono text-ink">{tradeDate ? fmtDate(tradeDate) : '—'}</span></span>
         <span className="text-borderstrong">|</span>
         <span title={t('common.dataUpdated')}>{t('common.dataUpdated')}: <span className="mono text-ink">{ctx?.data_updated_at ? fmtDateTime(ctx.data_updated_at).slice(0, 16) : '—'}</span></span>
-      </div>
-      <div className="hidden xl:flex min-[1420px]:hidden items-center gap-1.5 text-[11px] text-muted whitespace-nowrap shrink-0" title={`${freshness.label} · ${t('common.latestTradingDay')}: ${tradeDate ? fmtDate(tradeDate) : '—'}`}>
-        <span className={clsx('w-1.5 h-1.5 rounded-full', freshness.dot)} />
-        <span className="hidden sm:inline">{t('common.latestTradingDay')}:</span>
-        <span className="mono text-ink">{tradeDate ? fmtDate(tradeDate) : '—'}</span>
       </div>
       <div className={clsx('flex items-center gap-0.5 sm:gap-1 rounded-md border px-1 sm:px-1.5 h-8 ml-0.5 sm:ml-1 shrink-0', 'border-border bg-surface2')} title={t('mode.dataMode')}>
         <ModeIcon size={14} className={clsx('shrink-0', modeInfo.text)} />
@@ -242,7 +243,7 @@ function Topbar({ onOpenSearch, onOpenMobile, onOpenAssistant }: { onOpenSearch:
           </select>
         )}
       </div>
-      <button type="button" className="hidden md:flex btn h-8 w-[120px] xl:w-[140px] min-[1420px]:w-[180px] justify-start text-muted gap-2 px-2.5 shrink-0" onClick={onOpenSearch} aria-label={t('common.search')}>
+      <button type="button" className="hidden md:flex btn h-8 w-[120px] xl:w-[132px] min-[1540px]:w-[180px] justify-start text-muted gap-2 px-2.5 shrink-0" onClick={onOpenSearch} aria-label={t('common.search')}>
         <Search size={14} />
         <span className="text-[12px] truncate flex-1 text-left">{t('common.search')}…</span>
         <kbd className="hidden min-[1420px]:inline mono text-[10px] border border-border rounded px-1 py-[1px] bg-surface2">⌘K</kbd>

@@ -4,6 +4,7 @@ import { Activity, AlertTriangle, ArrowRight, CheckCircle2, Clock3, DatabaseBack
 import { useApiQuery, useDebounced } from '../api/hooks';
 import { DataTable, type DataColumn } from '../components/DataTable';
 import HealthView from '../components/HealthView';
+import { DailyOpsPanel, DataIntegrityPanel, ForwardTracksPanel, ManifestsPanel, RuntimePanel } from '../components/OpsPanels';
 import { PageBody, PageHeader } from '../components/PageHeader';
 import { Badge, Button, Drawer, EmptyState, ErrorState, InfoNote, Input, JsonBlock, KeyValue, Kpi, LoadingPanel, Panel, Pagination, Segmented, Select, StatusBadge, SuccessIcon, Tabs } from '../components/ui';
 import { useI18n, useT } from '../i18n';
@@ -11,7 +12,7 @@ import { useUrlParams } from '../hooks/useUrlState';
 import { DASH, compactLevels, fmtBytes, fmtDate, fmtDateTime, fmtInt, fmtNum, fmtPct, fmtSeconds, isNum } from '../lib/format';
 import { localizeKnown, localizeReason } from '../lib/localize';
 
-const TABS = ['overview', 'pipeline', 'scheduler', 'logs', 'health', 'backups', 'parity'];
+const TABS = ['overview', 'runtime', 'pipeline', 'scheduler', 'forward', 'logs', 'health', 'backups', 'parity'];
 
 export default function OperationsPage() {
   const t = useT();
@@ -27,6 +28,8 @@ export default function OperationsPage() {
         items={TABS.map((k) => ({ key: k, label: t(`operations.tabs.${k}`) }))}
       />
       {tab === 'overview' && <OverviewTab onGo={(k) => update({ tab: k === 'overview' ? null : k })} />}
+      {tab === 'runtime' && <RuntimeOpsTab />}
+      {tab === 'forward' && <ForwardOpsTab />}
       {tab === 'pipeline' && <PipelineTab filters={params} update={update} />}
       {tab === 'scheduler' && <SchedulerTab />}
       {tab === 'logs' && <LogsTab />}
@@ -51,6 +54,12 @@ function OverviewTab({ onGo }: { onGo: (tab: string) => void }) {
   const runs = data?.daily_runs || {};
   return (
     <div className="space-y-3.5">
+      {data?.consistency_state && data.consistency_state !== 'CONSISTENT' && (
+        <InfoNote tone={data.consistency_state === 'MIXED_VERSION_RISK' ? 'danger' : 'warn'} icon={<AlertTriangle size={13} />}>
+          {t('ops.runtimeWarningShort')}: <span className="mono">{data.consistency_state}</span> — {(data.runtime_warnings || []).join('; ')}
+        </InfoNote>
+      )}
+      {data?.forward_tracks && <ForwardTracksPanel tracks={data.forward_tracks} compact />}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5">
         <Panel title={<><Activity size={14} /> {t('operations.health')}</>} actions={<StatusBadge status={health.overall_state} />}>
           <div className="space-y-1.5">
@@ -114,8 +123,36 @@ function OverviewTab({ onGo }: { onGo: (tab: string) => void }) {
           {(!data?.recent_logs || data.recent_logs.length === 0) && <EmptyState title={t('common.empty')} />}
         </div>
       </Panel>
+      <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5">
+        <DailyOpsPanel daily={data?.daily_operations} />
+        <DataIntegrityPanel integrity={data?.data_integrity} />
+      </div>
+      <ManifestsPanel manifests={data?.manifests} />
     </div>
   );
+}
+
+function RuntimeOpsTab() {
+  const t = useT();
+  const { data, isLoading, error, refetch } = useApiQuery<any>('ops-overview', '/ops/overview');
+  if (isLoading) return <LoadingPanel rows={10} />;
+  if (error) return <Panel><ErrorState error={error} onRetry={() => refetch()} /></Panel>;
+  const d = data || {};
+  return (
+    <div className="space-y-3.5">
+      <RuntimePanel runtime={d.runtime} consistencyState={d.consistency_state} warnings={d.runtime_warnings} deployment={d.deployment} />
+      <DailyOpsPanel daily={d.daily_operations} />
+      <DataIntegrityPanel integrity={d.data_integrity} />
+      <ManifestsPanel manifests={d.manifests} />
+    </div>
+  );
+}
+
+function ForwardOpsTab() {
+  const { data, isLoading, error, refetch } = useApiQuery<any>('ops-forward-tracks', '/ops/forward-tracks');
+  if (isLoading) return <LoadingPanel rows={8} />;
+  if (error) return <Panel><ErrorState error={error} onRetry={() => refetch()} /></Panel>;
+  return <ForwardTracksPanel tracks={data?.tracks} />;
 }
 
 function StepGlyph({ status }: { status: string }) {

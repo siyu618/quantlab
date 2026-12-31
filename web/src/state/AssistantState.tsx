@@ -128,7 +128,7 @@ export function AssistantProvider({ children }: { children: ReactNode }) {
   const refreshNotifications = useCallback(async () => {
     try {
       const res = await assistantFetch('/notifications?limit=50');
-      setNotifications(res.items || []);
+      setNotifications([...(res.system_notices || []), ...(res.items || [])]);
       setUnreadCount(res.unread_count || 0);
       setUnreadActionCount(res.unread_action_count || 0);
     } catch { /* ignore */ }
