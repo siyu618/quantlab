@@ -42,16 +42,19 @@ TERMINAL = {"COMPLETED", "FAILED", "CANCELLED", "INTERRUPTED", "IDLE", "ERROR"}
 
 
 
-TICKER_RE = re.compile(r"(?<![\d.])\d{6}(?!\d)")
+TICKER_RE = re.compile(r"(?<![0-9A-Za-z.])\d{6}(?![0-9A-Za-z])")
+PREFIXED_TICKER_RE = re.compile(r"(?i)(?<![0-9A-Za-z])(?:sh|sz|bj)\d{6}(?![0-9A-Za-z])")
 
 
 def redact_tickers(text: str) -> str:
-    """Redact bare 6-digit security/index codes (no raw tickers in committed acceptance evidence).
+    """Redact standalone 6-digit security/index codes (no raw tickers in committed evidence).
 
-    Decimal fractions (e.g. NAV 1.000000) and ISO fractional seconds
-    (e.g. 2026-12-31T15:15:46.123456Z) are preceded by a dot and are never
-    treated as ticker codes.
+    Digits inside longer tokens are never ticker codes and are preserved:
+    decimal fractions (1.000000), ISO fractional seconds and timestamps
+    (2026-12-31T15:15:46.123456Z), git SHAs / tool-call ids (hex) and data
+    versions. Prefixed forms (sh/sz/bj + 6 digits) are redacted as a whole.
     """
+    text = PREFIXED_TICKER_RE.sub("[REDACTED_SYMBOL]", text)
     return TICKER_RE.sub("[REDACTED_SYMBOL]", text)
 
 

@@ -1398,13 +1398,17 @@ def test_ai_acceptance_ticker_redaction_preserves_decimals_and_timestamps() -> N
     assert spec and spec.loader
     spec.loader.exec_module(mod)
     text = (
-        "600519 sh000300 932000 000905 300750 688981 830799; "
+        "600519 sh000300 932000 000905 300750 688981 830799 sh600519; "
         "NAV 1.000000 -> 1.025369; ts 2026-12-31T15:15:46.123456Z; "
-        "returns 0.012345 and 1.000000Z"
+        "returns 0.012345 and 1.000000Z; backup_20261231T103355Z; "
+        "sha f859ce342bac92d70f2919ba1cce883393bec29b; tc_ac883393cae74a"
     )
     out = mod.redact_tickers(text)
-    assert out.count("[REDACTED_SYMBOL]") == 7
+    assert out.count("[REDACTED_SYMBOL]") == 8
     assert "1.000000" in out and "1.025369" in out
     assert "15:15:46.123456Z" in out
     assert "0.012345" in out and "1.000000Z" in out
+    assert "backup_20261231T103355Z" in out
+    assert "f859ce342bac92d70f2919ba1cce883393bec29b" in out
+    assert "tc_ac883393cae74a" in out
     assert "600519" not in out and "932000" not in out
