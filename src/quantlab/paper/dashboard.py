@@ -55,9 +55,29 @@ def build_dashboard_data(paper_store: PaperStore, store: Any, *, mode: str = "FO
     if today is None:
         r = paper_store.fetchall("SELECT MAX(trading_date) AS d FROM nav_history")
         today = r[0]["d"] if r and r[0]["d"] else None
-    benchmark_navs = {}
-    b2 = paper_store.fetchall("SELECT trading_date, nav FROM nav_history WHERE account_id='B002' ORDER BY trading_date")
-    benchmark_navs = {x["trading_date"]: fnum(x["nav"]) for x in b2}
+    benchmark_navs: dict[str, float | None] = {}
+    benchmark_source = "authoritative_recomputed"
+    try:
+        if today:
+            b2 = paper_store.fetchall("SELECT trading_date, nav FROM nav_history WHERE account_id='B002' AND trading_date<=? ORDER BY trading_date", (today,))
+        else:
+            b2 = paper_store.fetchall("SELECT trading_date, nav FROM nav_history WHERE account_id='B002' ORDER BY trading_date")
+        b2_acc = paper_store.fetchone("SELECT inception_date FROM accounts WHERE account_id='B002'")
+        b2_inc = (b2_acc or {}).get("inception_date") or (str(b2[0]["trading_date"])[:10] if b2 else None)
+        if b2 and b2_inc:
+            from quantlab.paper.benchmark import benchmark_cumulative_nav
+
+            for x in b2:
+                d = str(x["trading_date"])[:10]
+                resolved = benchmark_cumulative_nav(
+                    data, account_id="B002", strategy_id="csi500_index", inception_date=b2_inc, target_date=d,
+                )
+                benchmark_navs[d] = float(resolved["nav"]) if resolved.get("status") == "READY" and resolved.get("nav") is not None else None
+    except Exception:  # noqa: BLE001
+        benchmark_navs = {}
+        benchmark_source = "unavailable"
+    if not benchmark_navs:
+        benchmark_source = "unavailable"
     acc_list = []
     for a in accounts:
         aid = a["account_id"]
@@ -72,17 +92,36 @@ def build_dashboard_data(paper_store: PaperStore, store: Any, *, mode: str = "FO
         alerts = paper_store.fetchall("SELECT * FROM risk_alerts WHERE account_id=? ORDER BY trading_date DESC LIMIT 20", (aid,))
         attribution_rows = paper_store.fetchall("SELECT * FROM attribution WHERE account_id=? ORDER BY trading_date DESC LIMIT 1", (aid,))
         attribution = json.loads(attribution_rows[0]["payload_json"]) if attribution_rows else {}
-        navs = [fnum(h["nav"]) for h in hist]
+        init = fnum(a["initial_capital"], 1.0)
+        auth_nav_map: dict[str, dict[str, Any]] = {}
+        if a.get("account_type") != "PAPER" and hist:
+            try:
+                from quantlab.paper.benchmark import benchmark_cumulative_nav
+
+                inc_d = a.get("inception_date") or str(hist[0]["trading_date"])[:10]
+                for h in hist:
+                    hd = str(h["trading_date"])[:10]
+                    rr = benchmark_cumulative_nav(data, account_id=aid, strategy_id=a["strategy_id"], inception_date=inc_d, target_date=hd)
+                    if rr.get("status") == "READY" and rr.get("nav") is not None:
+                        auth_nav_map[hd] = rr
+            except Exception:  # noqa: BLE001
+                auth_nav_map = {}
+        navs = [float(auth_nav_map[str(h["trading_date"])[:10]]["nav"]) if str(h["trading_date"])[:10] in auth_nav_map else fnum(h["nav"]) for h in hist]
         peak = 0.0
         mdd = 0.0
         for n in navs:
             peak = max(peak, n)
             if peak > 0:
                 mdd = min(mdd, n / peak - 1.0)
-        init = fnum(a["initial_capital"], 1.0)
-        eq = fnum(today_row["total_equity"]) if today_row else fnum(a["total_equity"])
-        nav = fnum(today_row["nav"]) if today_row else fnum(a["nav"])
-        daily_ret = fnum(today_row["daily_return"]) if today_row else None
+        today_key = str(today_row["trading_date"])[:10] if today_row else None
+        if today_key and today_key in auth_nav_map:
+            nav = float(auth_nav_map[today_key]["nav"])
+            eq = round(init * nav, 2)
+            daily_ret = float(auth_nav_map[today_key].get("daily_return") or 0.0)
+        else:
+            eq = fnum(today_row["total_equity"]) if today_row else fnum(a["total_equity"])
+            nav = fnum(today_row["nav"]) if today_row else fnum(a["nav"])
+            daily_ret = fnum(today_row["daily_return"]) if today_row else None
         cum_ret = (nav - 1.0) if today_row else None
         bench_nav = benchmark_navs.get(today) if today else None
         rel_nav = (nav / bench_nav) if (today_row and bench_nav and bench_nav > 0) else None
@@ -109,9 +148,11 @@ def build_dashboard_data(paper_store: PaperStore, store: Any, *, mode: str = "FO
                 for p in positions
             ],
             "nav_history": [
-                {"date": h["trading_date"], "nav": fnum(h["nav"]), "equity": fnum(h["total_equity"]),
-                 "daily_return": fnum(h["daily_return"]), "drawdown": fnum(h["drawdown"]),
-                 "benchmark_nav": None if h["benchmark_nav"] is None else fnum(h["benchmark_nav"]),
+                {"date": h["trading_date"], "nav": (float(auth_nav_map[str(h["trading_date"])[:10]]["nav"]) if str(h["trading_date"])[:10] in auth_nav_map else fnum(h["nav"])),
+                 "equity": (round(init * float(auth_nav_map[str(h["trading_date"])[:10]]["nav"]), 2) if str(h["trading_date"])[:10] in auth_nav_map else fnum(h["total_equity"])),
+                 "daily_return": (float(auth_nav_map[str(h["trading_date"])[:10]].get("daily_return") or 0.0) if str(h["trading_date"])[:10] in auth_nav_map else fnum(h["daily_return"])),
+                 "drawdown": fnum(h["drawdown"]),
+                 "benchmark_nav": benchmark_navs.get(str(h["trading_date"])[:10]),
                  "cash_ratio": ((fnum(h["available_cash"]) + fnum(h["frozen_cash"]) + fnum(h["unsettled_cash"])) / fnum(h["total_equity"], 1.0)) if fnum(h["total_equity"]) > 0 else 0.0}
                 for h in hist
             ],
@@ -158,6 +199,29 @@ def build_dashboard_data(paper_store: PaperStore, store: Any, *, mode: str = "FO
         industry_allocation = {}
     # ---- Phase 7.1 overview / operations panels (read-only summaries; no holdings in overview)
     steps_map = {int(s["step_no"]): s for s in steps}
+    integrity_info: dict[str, Any] = {}
+    try:
+        integrity_info = (json.loads(steps_map.get(11, {}).get("outputs_json") or "{}").get("integrity") or {})
+    except Exception:  # noqa: BLE001
+        integrity_info = {}
+    if not integrity_info and today:
+        # Older pipeline runs (before integrated independent reconciliation) have no integrity block:
+        # derive the read-only view for dashboard display; original run_steps rows are never rewritten.
+        try:
+            from quantlab.paper.reconciliation import reconcile_paper_store
+
+            rr = reconcile_paper_store(paper_store, data, date=today)
+            paper_rows = [x for x in (rr.get("results") or []) if x.get("account_type") == "PAPER"]
+            bench_rows = [x for x in (rr.get("results") or []) if x.get("account_type") != "PAPER"]
+            integrity_info = {
+                "level": rr.get("level"), "accounting_ok": bool(paper_rows and all(x.get("level") != "ERROR" for x in paper_rows)),
+                "benchmark_ok": bool(all(x.get("level") != "ERROR" for x in bench_rows)),
+                "excess_publishable": bool(rr.get("excess_publishable")), "blocked_accounts": [],
+                "errors": rr.get("errors") or [], "warnings": rr.get("warnings") or [],
+                "derived_read_only": True, "note": "derived read-only from independent reconciliation; original step11 row predates integrated gate",
+            }
+        except Exception:  # noqa: BLE001
+            integrity_info = {}
     expected_day = today or latest.get("stock_bars")
     readiness_status = None
     missing_count = None
@@ -205,7 +269,7 @@ def build_dashboard_data(paper_store: PaperStore, store: Any, *, mode: str = "FO
         "next_predictions_generated": {"next_target_date": next_pred_date, "n_predictions": next_pred_count, "manifest_written": manifest_written},
         "waiting_tasks": {"n_waiting_steps": len(waiting_steps), "waiting_steps": waiting_steps, "pending_accounts": pending_accs, "latest_run_status": run_status},
         "critical_alerts": {"n_critical": len(critical_alerts), "n_total": len(alerts_all), "critical": [{"account_id": a.get("account_id"), "rule_id": a.get("rule_id"), "severity": a.get("severity"), "message": a.get("message")} for a in critical_alerts[:10]]},
-        "reconciliation_failures": {"n_failed": recon_failures, "blocked_accounts": blocked_accs, "reconciliation_step_status": steps_map.get(11, {}).get("status")},
+        "reconciliation_failures": {"n_failed": recon_failures, "blocked_accounts": blocked_accs, "reconciliation_step_status": steps_map.get(11, {}).get("status"), "integrity_level": integrity_info.get("level"), "accounting_ok": integrity_info.get("accounting_ok"), "benchmark_ok": integrity_info.get("benchmark_ok"), "excess_publishable": integrity_info.get("excess_publishable"), "reasons": [f"{e.get('account_id')}:{e.get('code')}" for e in (integrity_info.get("errors") or [])[:8]]},
     }
     scheduler_info: dict[str, Any] = {"available": False}
     try:
@@ -260,11 +324,22 @@ def build_dashboard_data(paper_store: PaperStore, store: Any, *, mode: str = "FO
         "status_counts": {s: sum(1 for a in accounts if a["status"] == s) for s in sorted({a["status"] for a in accounts})},
         "blocked_accounts": blocked_accs, "pending_accounts": pending_accs,
         "step_status": steps_map.get(11, {}).get("status"), "n_failures": recon_failures,
+        "integrity": integrity_info,
+        "integrity_level": integrity_info.get("level"),
+        "accounting_ok": integrity_info.get("accounting_ok"),
+        "benchmark_ok": integrity_info.get("benchmark_ok"),
+        "excess_publishable": integrity_info.get("excess_publishable"),
+        "integrity_reasons": [
+            f"{e.get('account_id')}:{e.get('code')}:{e.get('message') or e.get('field')}"
+            for e in (integrity_info.get("errors") or [])[:10]
+        ],
+        "integrity_warnings": sorted({str(w.get("code")) for w in (integrity_info.get("warnings") or []) if w.get("code")}),
     }
     return {
         "schema": "quantlab.paper_dashboard_data.v1",
         "generated_at": iso_ts(),
         "mode": mode,
+        "benchmark_nav_source": benchmark_source,
         "demo_tag": mode == "HISTORICAL_REPLAY",
         "overview": overview,
         "data_freshness": {"stock_bars_latest": latest.get("stock_bars"), "index_bars_latest": latest.get("index_bars"), "calendar_latest": latest.get("trade_calendar"), "latest_trading_day": today, "readiness_status": readiness_status, "missing_count": missing_count, "datasets": data_readiness_detail},
@@ -733,7 +808,7 @@ function renderOverview() {{
     ['Next predictions', String((o.next_predictions_generated||{{}}).n_predictions ?? 0), 'target ' + ((o.next_predictions_generated||{{}}).next_target_date || '—') + ' · manifest ' + ((o.next_predictions_generated||{{}}).manifest_written ? 'written' : 'missing'), (o.next_predictions_generated||{{}}).n_predictions ? 'ok' : 'muted'],
     ['Waiting tasks', String((o.waiting_tasks||{{}}).n_waiting_steps ?? 0), 'pending accounts ' + (((o.waiting_tasks||{{}}).pending_accounts||[]).length), ((o.waiting_tasks||{{}}).n_waiting_steps ? 'warn' : 'ok')],
     ['Critical alerts', String((o.critical_alerts||{{}}).n_critical ?? 0), 'total alerts ' + ((o.critical_alerts||{{}}).n_total ?? 0), ((o.critical_alerts||{{}}).n_critical ? 'bad' : 'ok')],
-    ['Reconciliation', String((o.reconciliation_failures||{{}}).n_failed ?? 0) + ' failures', 'step ' + ((o.reconciliation_failures||{{}}).reconciliation_step_status || '—'), ((o.reconciliation_failures||{{}}).n_failed ? 'bad' : 'ok')],
+    ['Reconciliation', (o.reconciliation_failures||{{}}).integrity_level || (String((o.reconciliation_failures||{{}}).n_failed ?? 0) + ' failures'), 'step ' + ((o.reconciliation_failures||{{}}).reconciliation_step_status || '—') + ' · accounting ' + ((o.reconciliation_failures||{{}}).accounting_ok===false?'FAIL':((o.reconciliation_failures||{{}}).accounting_ok?'ok':'—')) + ' · benchmark ' + ((o.reconciliation_failures||{{}}).benchmark_ok===false?'FAIL':((o.reconciliation_failures||{{}}).benchmark_ok?'ok':'—')) + ' · excess ' + ((o.reconciliation_failures||{{}}).excess_publishable===false?'SUPPRESSED':((o.reconciliation_failures||{{}}).excess_publishable?'publishable':'—')), ((o.reconciliation_failures||{{}}).integrity_level==='ERROR'||(o.reconciliation_failures||{{}}).n_failed ? 'bad' : (((o.reconciliation_failures||{{}}).integrity_level==='WARNING'||(o.reconciliation_failures||{{}}).integrity_level==='UNAVAILABLE') ? 'warn' : 'ok'))],
   ];
   el('overviewGrid').innerHTML = cards.map(c => `<div class="ov-card"><div class="q">${{esc(c[0])}}</div><div class="a"><span class="pill ${{c[3]}}">${{esc(c[1])}}</span></div><div class="d">${{esc(c[2])}}</div></div>`).join('');
 }}
@@ -748,7 +823,7 @@ function renderOpsPanels() {{
   const be = DATA.broker_execution || {{}};
   el('brokerExec').innerHTML = `<div class="small" style="margin-bottom:4px">${{esc(be.broker_model_note||'')}}</div><div>Orders today: <b>${{be.n_orders_today ?? 0}}</b> · filled <b>${{be.n_filled_today ?? 0}}</b> · rejected <b>${{be.n_rejected_today ?? 0}}</b> · deferred <b>${{be.n_deferred_today ?? 0}}</b></div><div>Trades today: <b>${{be.n_trades_today ?? 0}}</b> · fees ${{fmt(be.fees_today_cny||0,2)}} · slippage ${{fmt(be.slippage_today_cny||0,2)}}</div>`;
   const rc = DATA.reconciliation || {{}};
-  el('reconcilePanel').innerHTML = `<div>Step status: <b>${{esc(rc.step_status||'—')}}</b> · failures <b>${{rc.n_failures ?? 0}}</b></div><div>Accounts: ${{esc(JSON.stringify(rc.status_counts||{{}}))}}</div><div>Blocked: ${{esc((rc.blocked_accounts||[]).join(', ')||'none')}}</div><div>Pending start: ${{esc((rc.pending_accounts||[]).join(', ')||'none')}}</div>`;
+  el('reconcilePanel').innerHTML = `<div>Step status: <b>${{esc(rc.step_status||'—')}}</b> · failures <b>${{rc.n_failures ?? 0}}</b> · integrity <b>${{esc(rc.integrity_level||'—')}}</b></div><div>Accounting: ${{rc.accounting_ok===true?'OK':(rc.accounting_ok===false?'FAIL':'—')}} · Benchmark: ${{rc.benchmark_ok===true?'OK':(rc.benchmark_ok===false?'FAIL':'—')}} · Excess: ${{rc.excess_publishable===true?'publishable':(rc.excess_publishable===false?'SUPPRESSED':'—')}}</div><div>Accounts: ${{esc(JSON.stringify(rc.status_counts||{{}}))}}</div><div>Blocked: ${{esc((rc.blocked_accounts||[]).join(', ')||'none')}}</div><div>Pending start: ${{esc((rc.pending_accounts||[]).join(', ')||'none')}}</div>${{(rc.integrity_reasons||[]).length ? '<div>Reasons: '+esc((rc.integrity_reasons||[]).join('; '))+'</div>' : ''}}${{(rc.integrity_warnings||[]).length ? '<div>Warnings: '+esc((rc.integrity_warnings||[]).join(', '))+'</div>' : ''}}`;
   const sc = DATA.scheduler || {{}};
   el('schedulerPanel').innerHTML = sc.available ? `<div>Lock: ${{(sc.lock||{{}}).locked ? 'HELD' : 'free'}} · plist installed: ${{sc.plist_installed ? 'yes' : 'no'}}</div><div>Times CST: ${{esc((sc.times_cst||[]).join(', '))}}</div><div>Heartbeat: ${{sc.heartbeat ? esc((sc.heartbeat.status||'') + ' ' + (sc.heartbeat.time_cst||'')) : 'none'}}</div><div class="small" style="margin-top:4px">${{esc(sc.note||'')}}</div>` : '<div class="chart-empty" style="height:120px">Scheduler status unavailable</div>';
   const bk = DATA.backup || {{}};

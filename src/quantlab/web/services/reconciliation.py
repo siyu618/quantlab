@@ -47,15 +47,18 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
     for r in res.get("results", []):
         accounts[str(r["account_id"])] = {
             "account_id": r["account_id"], "date": r["date"], "status": r.get("status"),
-            "ok": bool(r.get("ok")), "valid": bool(r.get("valid")),
+            "level": r.get("level"), "ok": bool(r.get("ok")), "valid": bool(r.get("valid")),
             "n_errors": len(r.get("errors") or []), "n_warnings": len(r.get("warnings") or []),
             "errors": r.get("errors") or [], "warnings": r.get("warnings") or [],
             "totals": r.get("totals"), "checks": r.get("checks"),
             "attribution_status": (r.get("attribution") or {}).get("status"),
+            "excess_publishable": (r.get("benchmark") or {}).get("excess_publishable") if r.get("account_type") == "PAPER" else None,
         }
+    level = res.get("level") or ("PASS" if res.get("valid") else "ERROR")
     return {
         "schema": "quantlab.paper_reconciliation_view.v2",
-        "status": "PASS" if res.get("valid") else "FAIL",
+        "status": level if level != "PASS" else ("PASS" if res.get("valid") else "FAIL"),
+        "level": level,
         "ok": bool(res.get("valid")),
         "available": True,
         "date": day_s,
@@ -63,9 +66,11 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
         "summary": res.get("summary"),
         "errors": res.get("errors") or [],
         "warnings": res.get("warnings") or [],
+        "publishable_absolute": res.get("publishable_absolute"),
+        "excess_publishable": res.get("excess_publishable"),
         "source": SOURCE,
         "read_only": True,
-        "note": "independent raw-table reconciliation; ORIGINAL DB is only read; benchmark warnings reflect preserved placeholder rows and derived v2 view",
+        "note": "independent raw-table reconciliation; ORIGINAL DB is only read; benchmark warnings reflect preserved placeholder rows and derived v2 view; benchmark unavailable suppresses excess publication while keeping verified absolute accounting",
     }
 
 

@@ -20,6 +20,8 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import queue
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -93,6 +95,7 @@ class PipelineConfig:
     update_base_delay_s: float = 1.0
     update_max_delay_s: float = 30.0
     update_sleep_fn: Any = None
+    reconciliation_timeout_s: float = 30.0
 
 
 class DailyPipeline:
@@ -896,38 +899,45 @@ class DailyPipeline:
         inc = acc.get("inception_date") or self.protocol.get("effective_from")
         if inc and day.isoformat() < str(inc):
             return {"account_id": aid, "status": "before_inception", "inception_date": inc}
-        hist = self.paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? ORDER BY trading_date", (aid,))
+        # As-of: only history <= run day is visible; later rows never influence a historical date.
+        hist = self.paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? AND trading_date<=? ORDER BY trading_date", (aid, day.isoformat()))
         if hist and hist[-1]["trading_date"] == day.isoformat():
             return {"account_id": aid, "status": "already_marked", "nav": fnum(hist[-1]["nav"])}
         initial = fnum(acc["initial_capital"], 1.0)
-        from quantlab.paper.benchmark import benchmark_for_account
+        from quantlab.paper.benchmark import benchmark_cumulative_nav
 
         first_day = (not hist) or (bool(inc) and day.isoformat() == str(inc)[:10])
-        obs = benchmark_for_account(
-            self.data, account_id=aid, strategy_id=sid, trading_date=day,
-            inception_date=inc, has_prior_nav=bool(hist), previous_trading_day=prev_day,
+        resolved = benchmark_cumulative_nav(
+            self.data, account_id=aid, strategy_id=sid, inception_date=inc, target_date=day,
         )
-        if not obs.get("evaluable") or obs.get("matched_interval_return") is None:
+        if resolved.get("status") != "READY" or resolved.get("nav") is None:
             return {
-                "account_id": aid, "status": "WAITING_FOR_DATA", "reason": obs.get("reason") or "benchmark return unavailable",
-                "benchmark": obs, "first_day": first_day,
+                "account_id": aid, "status": "WAITING_FOR_DATA",
+                "reason": resolved.get("reason") or "benchmark history unavailable",
+                "first_day": first_day, "resolver_status": resolved.get("status"),
+                "missing_date": resolved.get("missing_date"),
             }
-        r_today = float(obs["matched_interval_return"])
-        prev_nav = 1.0 if first_day else fnum(hist[-1]["nav"])
-        nav = prev_nav * (1.0 + r_today)
+        nav = float(resolved["nav"])
+        prev_nav = float(resolved["prev_nav"])
+        r_today = float(resolved["daily_return"])
+        obs = resolved.get("last_observation") or {}
         detail = {
-            "first_day": first_day,
+            "first_day": bool(resolved.get("first_day", first_day)),
             "inception_date": inc,
-            "benchmark_schema": obs.get("schema"),
-            "interval": obs.get("interval"),
+            "benchmark_schema": resolved.get("benchmark_schema"),
+            "interval": resolved.get("interval"),
             "matched_interval_return": r_today,
-            "standard_daily_return": obs.get("standard_daily_return"),
-            "status": obs.get("status"),
+            "standard_daily_return": resolved.get("standard_daily_return"),
+            "status": resolved.get("status"),
+            "source": resolved.get("source"),
+            "n_days": resolved.get("n_days"),
+            "prev_nav_authoritative": prev_nav,
+            "used_stored_history_as_base": False,
             "benchmark": {k: obs.get(k) for k in ("benchmark_id", "interval", "status", "reason", "reference", "universe")},
         }
-        equity = initial * nav
-        prev_equity = fnum(hist[-1]["total_equity"]) if hist else initial
-        daily_pnl = equity - prev_equity
+        equity = round(initial * nav, 2)
+        prev_equity = initial if bool(resolved.get("first_day", first_day)) else round(initial * prev_nav, 2)
+        daily_pnl = round(equity - prev_equity, 2)
         peak = max([fnum(h["nav"]) for h in hist] + [nav])
         dd = nav / peak - 1.0 if peak > 0 else 0.0
         snap = {
@@ -1053,32 +1063,252 @@ class DailyPipeline:
         status = "COMPLETED_WITH_WARNINGS" if anomalies else "COMPLETED"
         return {"status": status, "gate": True, "accounts": results, "anomalies": anomalies, "benchmark_navs": bench_navs, "benchmark_status": {aid: (next((r.get("benchmark", {}).get("status") for r in results if r.get("account_id") == aid), None)) for aid in ("B001", "B002")}}
 
+    def _independent_reconciliation(self, day_s: str) -> dict[str, Any]:
+        """Run the independent reconciliation with exception/timeout/empty-result capture."""
+        from quantlab.paper.reconciliation import reconcile_paper_store
+
+        q: queue.Queue = queue.Queue(maxsize=1)
+
+        def _run() -> None:
+            try:
+                res = reconcile_paper_store(self.paper_store, self.data, date=day_s)
+                q.put(("ok", res))
+            except Exception as exc:  # noqa: BLE001
+                q.put(("error", f"{type(exc).__name__}: {exc}"))
+
+        t = threading.Thread(target=_run, daemon=True, name=f"ql-independent-recon-{day_s}")
+        t.start()
+        try:
+            kind, payload = q.get(timeout=max(0.05, float(self.config.reconciliation_timeout_s)))
+        except queue.Empty:
+            return {
+                "status": "TIMEOUT", "level": "ERROR", "valid": False, "results": [], "errors": [
+                    {"account_id": "ALL", "date": day_s, "code": "INDEPENDENT_RECONCILIATION_TIMEOUT", "field": "timeout_s", "expected": "<= timeout", "actual": self.config.reconciliation_timeout_s, "message": "independent reconciliation exceeded timeout", "severity": "ERROR"}
+                ], "warnings": [], "summary": {"n_results": 0, "n_errors": 1, "n_warnings": 0, "n_unavailable": 0},
+            }
+        if kind == "error":
+            return {
+                "status": "EXCEPTION", "level": "ERROR", "valid": False, "results": [], "errors": [
+                    {"account_id": "ALL", "date": day_s, "code": "INDEPENDENT_RECONCILIATION_EXCEPTION", "field": "module", "expected": "ok", "actual": "exception", "message": str(payload), "severity": "ERROR"}
+                ], "warnings": [], "summary": {"n_results": 0, "n_errors": 1, "n_warnings": 0, "n_unavailable": 0},
+            }
+        res = payload if isinstance(payload, dict) else {}
+        if not res.get("results"):
+            return {
+                "status": "EMPTY", "level": "ERROR", "valid": False, "results": [], "errors": [
+                    {"account_id": "ALL", "date": day_s, "code": "INDEPENDENT_RECONCILIATION_EMPTY", "field": "results", "expected": ">=1 result", "actual": 0, "message": "independent reconciliation returned no results", "severity": "ERROR"}
+                ], "warnings": [], "summary": {"n_results": 0, "n_errors": 1, "n_warnings": 0, "n_unavailable": 0},
+            }
+        return res
+
+    def _mark_account_blocked(self, account_id: str) -> None:
+        with self.paper_store.transaction() as con:
+            con.execute("UPDATE accounts SET status=?, updated_at=? WHERE account_id=?", ("RECONCILIATION_BLOCKED", iso_ts(), account_id))
+
+    def _notify_integrity(self, run_id: str, day_s: str, integrity: dict[str, Any], blocked: list[str], warnings: list[dict[str, Any]]) -> dict[str, Any]:
+        """Create in-app Notification Center alerts when the assistant store exists (never creates it)."""
+        assistant_db = Path(self.store.settings.artifacts_dir) / "web_agent" / "assistant.sqlite"
+        if not assistant_db.exists():
+            return {"created": 0, "skipped": "assistant store not initialized"}
+        try:
+            from quantlab.assistant.notifications import create_notification
+            from quantlab.assistant.store import AssistantStore
+
+            astore = AssistantStore(assistant_db)
+            created = 0
+            for aid in blocked:
+                reasons = [e for e in (integrity.get("errors") or []) if e.get("account_id") in (aid, "ALL")]
+                body = "; ".join(f"{e.get('code')}: {e.get('message') or e.get('field')}" for e in reasons[:4]) or "independent/existing reconciliation blocked this account"
+                create_notification(
+                    astore, "DAILY_PIPELINE_FAILED", f"账户账务核验未通过，交易已阻断 · {aid} ({day_s})",
+                    body=body, severity="ERROR", action_url=f"/paper/accounts/{aid}",
+                    dedupe_key=f"pipeline:{self.mode}:{day_s}:{aid}:blocked", requires_action=True,
+                )
+                created += 1
+            warn_codes = sorted({str(w.get("code")) for w in warnings if w.get("code")})
+            if warn_codes or integrity.get("level") == "UNAVAILABLE":
+                detail = ", ".join(warn_codes[:6]) or "benchmark unavailable"
+                create_notification(
+                    astore, "DATA_QUALITY_WARNING", f"每日账务核验告警 · {day_s}",
+                    body=f"level={integrity.get('level')}; warnings={len(warnings)}; codes={detail}",
+                    severity="WARNING", action_url="/paper",
+                    dedupe_key=f"pipeline:{self.mode}:{day_s}:warnings", requires_action=False,
+                )
+                created += 1
+            return {"created": created, "assistant_db": str(assistant_db)}
+        except Exception as exc:  # noqa: BLE001
+            return {"created": 0, "error": f"{type(exc).__name__}: {exc}"}
+
     def _step11_reconcile(self, rc: dict[str, Any]) -> dict[str, Any]:
         day_s = rc["run_date_s"]
         results = []
-        blocked = []
+        blocked: list[str] = []
+        levels: dict[str, str] = {}
+        warnings: list[dict[str, Any]] = []
+        errors: list[dict[str, Any]] = []
+        existing_map: dict[str, dict[str, Any]] = {}
         for acc in self._paper_accounts():
             aid = acc["account_id"]
-            res = self.svc.reconcile(aid, trading_date=day_s, block_on_failure=True)
-            results.append({"account_id": aid, "type": "PAPER", "ok": res["ok"], "errors": res["errors"], "blocked": res["blocked"], "total_equity": res["total_equity"]})
-            if not res["ok"]:
-                blocked.append(aid)
+            try:
+                res = self.svc.reconcile(aid, trading_date=day_s, block_on_failure=True)
+            except Exception as exc:  # noqa: BLE001
+                res = {"ok": False, "errors": [f"existing reconciliation exception: {type(exc).__name__}: {exc}"], "blocked": False, "total_equity": None}
+            existing_map[aid] = res
         for acc in self._benchmark_accounts():
             aid = acc["account_id"]
-            a = self.paper_store.fetchone("SELECT * FROM accounts WHERE account_id=?", (aid,))
-            hist = self.paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? ORDER BY trading_date", (aid,))
-            errs = []
-            if hist:
-                nav = fnum(hist[-1]["nav"])
-                eq = fnum(hist[-1]["total_equity"])
-                init = fnum(a["initial_capital"], 1.0)
-                if abs(eq - nav * init) > 0.05:
-                    errs.append(f"benchmark equity {eq} != nav {nav} * initial {init}")
-            if abs(fnum(a["total_equity"]) - fnum(hist[-1]["total_equity"])) > 0.05 if hist else False:
-                errs.append("benchmark account equity differs from latest nav_history")
-            results.append({"account_id": aid, "type": "BENCHMARK_THEORETICAL", "ok": not errs, "errors": errs, "note": "theoretical NAV; no cash/position ledger identity applies"})
-        status = "COMPLETED_WITH_ERRORS" if blocked else "COMPLETED"
-        return {"status": status, "gate": True, "accounts": results, "blocked_accounts": blocked, "all_ok": not blocked}
+            try:
+                a = self.paper_store.fetchone("SELECT * FROM accounts WHERE account_id=?", (aid,))
+                hist = self.paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? AND trading_date<=? ORDER BY trading_date", (aid, day_s))
+                errs = []
+                if hist:
+                    nav = fnum(hist[-1]["nav"])
+                    eq = fnum(hist[-1]["total_equity"])
+                    init = fnum(a["initial_capital"], 1.0)
+                    if abs(eq - nav * init) > 0.05:
+                        errs.append(f"benchmark equity {eq} != nav {nav} * initial {init}")
+                if hist and abs(fnum(a["total_equity"]) - fnum(hist[-1]["total_equity"])) > 0.05:
+                    errs.append("benchmark account equity differs from latest nav_history")
+            except Exception as exc:  # noqa: BLE001
+                errs = [f"benchmark existing reconciliation exception: {type(exc).__name__}: {exc}"]
+            existing_map[aid] = {"ok": not errs, "errors": errs, "blocked": False}
+
+        # Independent reconciliation (single source of truth for the integrity gate)
+        ind = self._independent_reconciliation(day_s)
+        ind_ok_run = ind.get("status") not in ("TIMEOUT", "EXCEPTION", "EMPTY")
+        ind_by_acc = {str(r.get("account_id")): r for r in (ind.get("results") or [])} if ind_ok_run else {}
+        for e in (ind.get("errors") or []):
+            errors.append(e)
+        for w in (ind.get("warnings") or []):
+            warnings.append(w)
+
+        for acc in self._paper_accounts():
+            aid = acc["account_id"]
+            old = existing_map.get(aid) or {"ok": False, "errors": ["missing existing reconciliation"], "total_equity": None}
+            ind_r = ind_by_acc.get(aid)
+            reasons: list[dict[str, Any]] = []
+            if not old.get("ok"):
+                reasons.extend({"account_id": aid, "date": day_s, "code": "EXISTING_RECONCILIATION_FAILED", "field": "existing.errors", "expected": "ok", "actual": old.get("errors"), "message": "; ".join(str(x) for x in (old.get("errors") or [])[:3]), "severity": "ERROR"} for _ in [0])
+            if not ind_ok_run:
+                reasons.append({"account_id": aid, "date": day_s, "code": f"INDEPENDENT_RECONCILIATION_{ind.get('status', 'ERROR')}", "field": "independent", "expected": "ok", "actual": ind.get("status"), "message": "; ".join(str(e.get("message") or e.get("code")) for e in (ind.get("errors") or [])[:3]), "severity": "ERROR"})
+            elif ind_r is None:
+                reasons.append({"account_id": aid, "date": day_s, "code": "MISSING_INDEPENDENT_RESULT", "field": "independent.results", "expected": aid, "actual": None, "message": "independent reconciliation returned no result for this account", "severity": "ERROR"})
+            elif ind_r.get("status") in ("FAIL", "NO_NAV_ROW", "UNAVAILABLE") or ind_r.get("errors") or not ind_r.get("valid", False):
+                for ie in (ind_r.get("errors") or [{"code": f"INDEPENDENT_{ind_r.get('status')}", "account_id": aid, "date": day_s, "field": "independent", "expected": "ok", "actual": ind_r.get("status"), "message": ind_r.get("level") or ind_r.get("status")}]):
+                    reasons.append(ie)
+            if reasons:
+                self._mark_account_blocked(aid)
+                if aid not in blocked:
+                    blocked.append(aid)
+                levels[aid] = "ERROR"
+                for r in reasons:
+                    errors.append(r)
+            else:
+                lvl = str(ind_r.get("level") or ("WARNING" if ind_r.get("warnings") else "PASS"))
+                levels[aid] = lvl
+            benchmark_obj = (ind_r or {}).get("benchmark") or {}
+            results.append({
+                "account_id": aid, "type": "PAPER", "ok": not reasons,
+                "level": levels[aid],
+                "errors": [r for r in reasons],
+                "warnings": (ind_r or {}).get("warnings") or [],
+                "independently_verified": bool(not reasons and ind_r is not None and ind_ok_run),
+                "independent_status": (ind_r or {}).get("status"),
+                "excess_publishable": bool(benchmark_obj.get("excess_publishable", False)) if benchmark_obj else None,
+                "blocked": bool(reasons),
+                "total_equity": old.get("total_equity"),
+            })
+        benchmark_errors: list[dict[str, Any]] = []
+        for acc in self._benchmark_accounts():
+            aid = acc["account_id"]
+            old = existing_map.get(aid) or {"ok": True, "errors": []}
+            ind_r = ind_by_acc.get(aid)
+            errs: list[dict[str, Any]] = []
+            if not old.get("ok"):
+                errs.extend({"account_id": aid, "date": day_s, "code": "EXISTING_RECONCILIATION_FAILED", "field": "existing.errors", "expected": "ok", "actual": old.get("errors"), "message": "; ".join(str(x) for x in (old.get("errors") or [])[:3]), "severity": "ERROR"} for _ in [0])
+            if not ind_ok_run:
+                errs.append({"account_id": aid, "date": day_s, "code": f"INDEPENDENT_RECONCILIATION_{ind.get('status', 'ERROR')}", "field": "independent", "expected": "ok", "actual": ind.get("status"), "message": "independent reconciliation did not complete", "severity": "ERROR"})
+            elif ind_r is None:
+                errs.append({"account_id": aid, "date": day_s, "code": "MISSING_INDEPENDENT_RESULT", "field": "independent.results", "expected": aid, "actual": None, "message": "no independent result for benchmark account", "severity": "ERROR"})
+            elif ind_r.get("status") == "FAIL" or ind_r.get("errors"):
+                for ie in (ind_r.get("errors") or []):
+                    errs.append(ie)
+                levels[aid] = "ERROR"
+            elif ind_r.get("status") == "UNAVAILABLE":
+                levels[aid] = "UNAVAILABLE"
+                warnings.extend(ind_r.get("warnings") or [])
+            else:
+                levels[aid] = str(ind_r.get("level") or ("WARNING" if ind_r.get("warnings") else "PASS"))
+                warnings.extend(ind_r.get("warnings") or [])
+            if errs:
+                levels[aid] = "ERROR"
+                benchmark_errors.extend(errs)
+                errors.extend(errs)
+            results.append({
+                "account_id": aid, "type": "BENCHMARK_THEORETICAL", "ok": not errs, "level": levels.get(aid, "ERROR"),
+                "errors": errs, "warnings": (ind_r or {}).get("warnings") or [], "blocked": False,
+                "independently_verified": bool(not errs and ind_r is not None and ind_ok_run and ind_r.get("status") != "UNAVAILABLE"),
+                "independent_status": (ind_r or {}).get("status"),
+                "note": "theoretical NAV; no cash/position ledger identity applies",
+            })
+        if errors or blocked:
+            overall = "ERROR"
+        elif any(v == "UNAVAILABLE" for v in levels.values()) or warnings:
+            overall = "WARNING" if not any(v == "UNAVAILABLE" for v in levels.values()) else "UNAVAILABLE"
+        else:
+            overall = "PASS"
+        excess_publishable = bool(
+            ind.get("excess_publishable", False)
+            and not benchmark_errors
+            and not any((r.get("excess_publishable") is False) for r in results if r.get("type") == "PAPER")
+        )
+        integrity = {
+            "level": overall,
+            "accounting_ok": not blocked and ind_ok_run and bool(ind.get("publishable_absolute")),
+            "benchmark_ok": not benchmark_errors and ind.get("level") != "UNAVAILABLE",
+            "excess_publishable": excess_publishable,
+            "blocked_accounts": blocked,
+            "benchmark_errors": benchmark_errors,
+            "levels": levels,
+            "errors": errors,
+            "warnings": warnings,
+            "independent": {
+                "schema": ind.get("schema"), "status": ind.get("status"), "level": ind.get("level"),
+                "valid": ind.get("valid"), "summary": ind.get("summary"),
+                "n_errors": len(ind.get("errors") or []), "n_warnings": len(ind.get("warnings") or []),
+                "n_results": len(ind.get("results") or []),
+                "publishable_absolute": ind.get("publishable_absolute"),
+                "excess_publishable": ind.get("excess_publishable"),
+            },
+            "existing_reconciliation": "ran before independent reconciliation; both must pass for an account to remain publishable",
+        }
+        def _dedupe(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+            seen: set[tuple[Any, ...]] = set()
+            out: list[dict[str, Any]] = []
+            for it in items:
+                if not isinstance(it, dict):
+                    continue
+                key = (it.get("account_id"), it.get("date"), it.get("code"), it.get("field"), str(it.get("expected")), str(it.get("actual")))
+                if key in seen:
+                    continue
+                seen.add(key)
+                out.append(it)
+            return out
+
+        errors = _dedupe(errors)
+        warnings = _dedupe(warnings)
+        benchmark_errors = _dedupe(benchmark_errors)
+        integrity["errors"] = errors
+        integrity["warnings"] = warnings
+        integrity["benchmark_errors"] = benchmark_errors
+        integrity["accounting_ok"] = bool(not blocked and ind_ok_run)
+        notify = self._notify_integrity(rc.get("run_id") or "", day_s, integrity, blocked, warnings)
+        status = "COMPLETED_WITH_ERRORS" if (blocked or errors or benchmark_errors) else ("COMPLETED_WITH_WARNINGS" if warnings or overall == "UNAVAILABLE" else "COMPLETED")
+        return {
+            "status": status, "gate": True, "accounts": results,
+            "blocked_accounts": blocked, "all_ok": not (blocked or errors or benchmark_errors),
+            "levels": levels, "integrity": integrity, "independent": integrity["independent"],
+            "errors": errors, "warnings": warnings, "notifications": notify,
+        }
 
     def _step12_eval_forward(self, rc: dict[str, Any]) -> dict[str, Any]:
         day = rc["run_date"]

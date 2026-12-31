@@ -841,19 +841,20 @@ class AccountService:
         finally:
             con.close()
 
-    def unblock_account(self, account_id: str, *, note: str = "manual unblock after reconciliation") -> dict[str, Any]:
+    def unblock_account(self, account_id: str, *, note: str = "manual unblock after reconciliation", trading_date: str | None = None) -> dict[str, Any]:
         """Clear RECONCILIATION_BLOCKED only when reconciliation currently passes (audited correction)."""
-        rec = self.reconcile(account_id, block_on_failure=False)
+        rec = self.reconcile(account_id, trading_date=trading_date, block_on_failure=False)
         if not rec["ok"]:
             return {"account_id": account_id, "status": "REFUSED_STILL_INCONSISTENT", "errors": rec["errors"]}
+        td_event = (trading_date or iso_ts())[:10]
         with self.store.transaction() as con:
             con.execute("UPDATE accounts SET status=?, updated_at=? WHERE account_id=?", (str(AccountStatus.ACTIVE), iso_ts(), account_id))
             self._post_event(
-                con, account_id, LedgerEventType.CORRECTION, trading_date=iso_ts()[:10], amount=0,
+                con, account_id, LedgerEventType.CORRECTION, trading_date=td_event, amount=0,
                 source_event="reconciliation_unblock", idempotency_key=f"UNBLOCK|{account_id}|{iso_ts()}",
                 apply_position_delta=False, detail={"note": note},
             )
-        return {"account_id": account_id, "status": "ACTIVE", "note": note}
+        return {"account_id": account_id, "status": "ACTIVE", "note": note, "trading_date": td_event}
 
     # ------------------------------------------------------------------ reconciliation
     def reconcile(self, account_id: str, *, trading_date: str | None = None, block_on_failure: bool = False) -> dict[str, Any]:
@@ -862,7 +863,16 @@ class AccountService:
         warnings: list[str] = []
         try:
             acc = self._acc(con, account_id)
-            ts = trading_date or acc["current_trading_date"] or iso_ts()[:10]
+            if trading_date:
+                ts = trading_date
+            else:
+                # Default as-of = latest known ledger/trade/current date (never drops later rows when no date is given)
+                cand = [str(acc["current_trading_date"])[:10]] if acc["current_trading_date"] else []
+                for tbl in ("ledger", "trades"):
+                    r = con.execute(f"SELECT MAX(trading_date) d FROM {tbl} WHERE account_id=?", (account_id,)).fetchone()
+                    if r and r[0]:
+                        cand.append(str(r[0])[:10])
+                ts = max(cand) if cand else iso_ts()[:10]
             av, fz, un = D(acc["available_cash"]), D(acc["frozen_cash"]), D(acc["unsettled_cash"])
             for name, val in (("available_cash", av), ("frozen_cash", fz), ("unsettled_cash", un)):
                 if val < -EPS:
@@ -902,7 +912,7 @@ class AccountService:
             led_av = led_fz = led_un = D(0)
             pos_sum: dict[str, int] = {}
             events = con.execute(
-                "SELECT * FROM ledger WHERE account_id=? ORDER BY recorded_at, rowid", (account_id,)
+                "SELECT * FROM ledger WHERE account_id=? AND trading_date<=? ORDER BY recorded_at, rowid", (account_id, ts[:10])
             ).fetchall()
             seen_keys: set[str] = set()
             trade_fee_counts: dict[str, dict[str, int]] = {}
@@ -954,11 +964,11 @@ class AccountService:
                     errors.append(f"ledger position {sym} qty {q} missing from positions table")
             # no duplicate trades / per-trade fee check
             dup_trades = con.execute(
-                "SELECT trade_id, COUNT(*) c FROM trades WHERE account_id=? GROUP BY trade_id HAVING c>1", (account_id,)
+                "SELECT trade_id, COUNT(*) c FROM trades WHERE account_id=? AND trading_date<=? GROUP BY trade_id HAVING c>1", (account_id, ts[:10])
             ).fetchall()
             for r in dup_trades:
                 errors.append(f"duplicate trade {r['trade_id']}")
-            trades = con.execute("SELECT * FROM trades WHERE account_id=? ORDER BY trading_date, trade_id", (account_id,)).fetchall()
+            trades = con.execute("SELECT * FROM trades WHERE account_id=? AND trading_date<=? ORDER BY trading_date, trade_id", (account_id, ts[:10])).fetchall()
             for t in trades:
                 d = trade_fee_counts.get(t["trade_id"], {})
                 for fee_type in ("COMMISSION", "TRANSFER_FEE"):

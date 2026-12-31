@@ -692,6 +692,7 @@ class AssistantService:
                 "Otherwise answer the user in Markdown with citations from tool results. Never invent numbers."
             )
             initial_prompt = next_prompt
+            repair_attempts = 0
             while rounds < MAX_TOOL_ROUNDS:
                 if cancel_event.is_set():
                     cancelled = True
@@ -810,6 +811,15 @@ class AssistantService:
                         final_text, _had = strip_tool_markup(raw_final)
                     else:
                         final_text = raw_final
+                    if ("unparsed tool-request output hidden" in final_text or not final_text.strip()) and repair_attempts < 1:
+                        # Malformed tool markup / empty parse: ask once for a clean final answer instead of showing a placeholder
+                        repair_attempts += 1
+                        next_prompt = (
+                            "Your previous output contained unparsed tool-request markup and could not be parsed. "
+                            "Do not output any tool-request markup now. Using only the real TOOL_RESULTS already provided, "
+                            "write the complete final Markdown answer for the user's original question, citing tool_call_id, data_version and as_of, and never invent numbers."
+                        )
+                        continue
                     visible_text = final_text
                     self._update_message(assistant_msg_id, final_text, "FINAL", {"runtime": runtime_name, "runtime_session_id": runtime_session_id, "usage": usage_total, "timings": timings, "tool_calls": len(tool_calls)})
                     ev_mod.emit_event(self.store, "agent_message_final", session_id=session_id, trace_id=turn_id, payload={"turn_id": turn_id, "message_id": assistant_msg_id, "content": final_text, "status": "FINAL", "citations": []})

@@ -665,12 +665,13 @@ class ToolRegistry:
             "trading_date": bv.get("trading_date"), "previous_trading_day": bv.get("previous_trading_day"),
             "aggregate": bv.get("aggregate"),
             "accounts": bv.get("accounts") or {},
-            "benchmarks": {k: {kk: v.get(kk) for kk in ("account_id", "strategy_id", "benchmark_id", "status", "interval", "is_first_day", "matched_interval_return", "standard_daily_return", "open_to_close_return", "close_to_close_return", "evaluable", "reason", "reference") if kk in v} for k, v in (bv.get("benchmarks") or {}).items()},
+            "benchmarks": {k: {kk: v.get(kk) for kk in ("account_id", "strategy_id", "benchmark_id", "status", "benchmark_status", "benchmark_reason", "interval", "is_first_day", "matched_interval_return", "benchmark_return", "standard_daily_return", "open_to_close_return", "close_to_close_return", "evaluable", "reason", "reference", "authoritative_nav", "authoritative_prev_nav", "authoritative_daily_return", "authoritative_status", "authoritative_reason", "authoritative_source", "stored_nav", "stored_nav_is_placeholder", "stored_placeholder") if kk in v} for k, v in (bv.get("benchmarks") or {}).items()},
             "formulas": bv.get("formulas"),
             "restatement": bv.get("restatement"),
             "source": bv.get("source"),
             "accounting": {
-                "status": rv.get("status"), "ok": rv.get("ok"), "date": rv.get("date"),
+                "status": rv.get("status"), "level": rv.get("level"), "ok": rv.get("ok"), "date": rv.get("date"),
+                "publishable_absolute": rv.get("publishable_absolute"), "excess_publishable": rv.get("excess_publishable"),
                 "summary": rv.get("summary"), "errors": (rv.get("errors") or [])[:20], "warnings": (rv.get("warnings") or [])[:20],
                 "accounts": {k: {kk: v.get(kk) for kk in ("status", "ok", "valid", "n_errors", "n_warnings", "errors", "warnings", "totals") if kk in v} for k, v in (rv.get("accounts") or {}).items()},
                 "source": rv.get("source"),
@@ -698,10 +699,11 @@ class ToolRegistry:
         bench = [a for a in accounts if a.get("account_type") != "PAPER"]
         if args.get("account_id"):
             aid = str(args["account_id"])
-            paper = [a for a in accounts if a.get("account_id") == aid]
-            bench = []
-            if not paper:
+            matched = [a for a in accounts if a.get("account_id") == aid]
+            if not matched:
                 raise LookupError(f"account {aid} not found")
+            paper = [a for a in matched if a.get("account_type") == "PAPER"]
+            bench = [a for a in matched if a.get("account_type") != "PAPER"]
         sum_daily = sum((a.get("daily_pnl") or 0.0) for a in paper)
         sum_nav_daily = sum((a.get("nav_daily_pnl") or 0.0) for a in paper if a.get("nav_daily_pnl") is not None)
         has_nav_daily = any(a.get("nav_daily_pnl") is not None for a in paper)
@@ -800,8 +802,8 @@ class ToolRegistry:
             f"{len(paper)} 个 PAPER 账户在 {date} 合计日盈亏 {round(sum_daily, 2):,.2f} 元（权益 {round(total_equity, 2):,.2f} / 初始 {round(initial, 2):,.2f}）。"
             + (f" 费用合计：佣金 {fee_summary['commission_cny']:,.2f}、过户费 {fee_summary['transfer_fee_cny']:,.2f}、印花税 {fee_summary['stamp_duty_cny']:,.2f}、滑点 {fee_summary['slippage_cost_cny']:,.2f}。" if fee_summary else "")
             + (f" 订单状态：{order_status_counts}。" if order_status_counts else "")
-            + (f" 基准（{agg.get('benchmark_interval')}，{bm_ctx.get('status')}）：中证500 {agg.get('benchmark_return'):.4%}，等权市场 {agg.get('matched_equal_weight_return'):.4%}，7账户绝对 {agg.get('absolute_return'):.4%}，算术超额 {agg.get('arithmetic_excess_return'):.4%}，几何相对 {agg.get('geometric_relative_return'):.4%}。" if agg and agg.get("benchmark_return") is not None and agg.get("absolute_return") is not None else (f" 基准不可用：{bm_ctx.get('reason')}。" if bm_ctx.get("status") not in ("READY", None) else ""))
-            + (f" 独立账务核验：{accounting.get('status')}（errors={len(accounting.get('errors') or [])}, warnings={len(accounting.get('warnings') or [])}）。" if accounting else "")
+            + (f" 基准（{agg.get('benchmark_interval')}，{bm_ctx.get('status')}）：中证500 {agg.get('benchmark_return'):.4%}，等权市场 {agg.get('matched_equal_weight_return'):.4%}，组合绝对 {agg.get('absolute_return'):.4%}，算术超额 {agg.get('arithmetic_excess_return'):.4%}，几何相对 {agg.get('geometric_relative_return'):.4%}。" if agg and agg.get("benchmark_return") is not None and agg.get("absolute_return") is not None else (f" 基准不可用：{bm_ctx.get('reason')}。" if bm_ctx.get("status") not in ("READY", None) else ""))
+            + (f" 独立账务核验：{accounting.get('status')}/level={accounting.get('level')}（errors={len(accounting.get('errors') or [])}, warnings={len(accounting.get('warnings') or [])}; publishable_absolute={accounting.get('publishable_absolute')}, excess_publishable={accounting.get('excess_publishable')}）。" if accounting else "")
         )
         return {
             "summary": summary,
@@ -861,9 +863,12 @@ class ToolRegistry:
         data = self._accounts_data(wctx)
         date = str(args.get("date") or data["latest_date"] or "")[:10]
         aid = args.get("account_id")
-        accounts = [a for a in data["accounts"] if a.get("account_type") == "PAPER"] if wctx.mode != "DEMO" else [a for a in data["accounts"] if a.get("account_type") == "PAPER"]
+        known_ids = {str(a.get("account_id")) for a in data["accounts"]}
+        if aid and str(aid) not in known_ids:
+            raise LookupError(f"account {aid} not found")
+        accounts = [a for a in data["accounts"] if a.get("account_type") == "PAPER"]
         if aid:
-            accounts = [a for a in accounts if a.get("account_id") == str(aid)]
+            accounts = [a for a in data["accounts"] if a.get("account_id") == str(aid)]
         per_account = [{"account_id": a["account_id"], "strategy_id": a.get("strategy_id"), "daily_pnl_cny": round(a.get("daily_pnl") or 0.0, 2), "total_equity_cny": round(a.get("total_equity") or 0.0, 2), "nav": a.get("nav")} for a in accounts]
         nav_rows: list[dict[str, Any]] = []
         if wctx.mode != "DEMO":
@@ -878,7 +883,10 @@ class ToolRegistry:
                     "daily_return": _r(r.get("daily_return"), 8), "daily_pnl": _r(r.get("daily_pnl")), "drawdown": _r(r.get("drawdown"), 8),
                 })
             nav_rows = [{"account_id": k, "points": v[: max(1, min(int(args.get("limit") or 10), 60))]} for k, v in by_acc.items()]
-            nav_date = self._paper_rows(wctx, "SELECT account_id, daily_pnl FROM nav_history WHERE trading_date=?", (date,))
+            if aid:
+                nav_date = self._paper_rows(wctx, "SELECT account_id, daily_pnl FROM nav_history WHERE trading_date=? AND account_id=?", (date, str(aid)))
+            else:
+                nav_date = self._paper_rows(wctx, "SELECT account_id, daily_pnl FROM nav_history WHERE trading_date=?", (date,))
             nav_sum = round(sum((_num(r.get("daily_pnl")) or 0.0) for r in nav_date if not aid or str(r["account_id"]) == str(aid)), 2)
             nav_by = {str(r["account_id"]): _r(r.get("daily_pnl")) for r in nav_date}
         else:
@@ -1590,6 +1598,7 @@ class ToolRegistry:
         reg(ToolSpec("get_system_health", "System health snapshot across data/forward/paper/scheduler/account.", _obj({"section": _s("all|data|forward|paper|scheduler|account")}), _obj(), "READ", required_context=["Pipeline", "Overview"], handler=self._get_system_health))
         reg(ToolSpec("get_backup_status", "Backup inventory and latest verification status (hash-only).", _obj({}), _obj(), "READ", required_context=["Pipeline"], handler=self._get_backup_status))
         reg(ToolSpec("get_execution_parity", "Execution parity status (L1..L10) and honest caveats.", _obj({}), _obj(), "READ", required_context=["Pipeline"], handler=self._get_execution_parity))
+        reg(ToolSpec("get_execution_replay", "Isolated V1/V2 frozen-order execution replay from validated historical state (multi-day supported). Returns per-day cash/equity/NAV/PnL/fees/turnover/anomalies/reconciliation, V1/V2 differences, prior-state provenance and explicit UNSUPPORTED status when historical state is missing. Read-only; no DB writes.", _obj({"start_date": _s("YYYY-MM-DD range start (default latest)"), "end_date": _s("YYYY-MM-DD range end (default start)"), "account_id": _s("optional account ID")}), _obj(), "READ", timeout_s=60.0, required_context=["Account", "Overview", "Pipeline"], handler=self._get_execution_replay))
 
     def _get_data_coverage(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         from quantlab.web.services import data_center as svc_d
@@ -1690,6 +1699,68 @@ class ToolRegistry:
         latest = (b.get("items") or [None])[0] if b.get("items") else None
         summary = f"备份数量 {b.get('n_backups')}，最新 {latest.get('backup_id') if isinstance(latest, dict) else '—'}。"
         return {"summary": summary, "data": sanitize_deep({"n_backups": b.get("n_backups"), "latest": latest}), "citations": [{"type": "backups", "source": "backup manifests (read-only)", "route": "/operations"}]}
+
+    def _get_execution_replay(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
+        if wctx.mode == "DEMO":
+            return {"summary": "DEMO synthetic dataset has no real execution replay.", "data": {"available": False, "status": "SYNTHETIC_DEMO"}, "citations": []}
+        from quantlab.paper.data import MarketData
+        from quantlab.paper.execution_model import replay_v1_v2_multi_day
+        from quantlab.storage.store import DataStore
+        from quantlab.web.sqlite_ro import ro_connection
+
+        db = wctx.mode_ctx.paper_db
+        if not db.exists():
+            return {"summary": "paper.sqlite not found", "data": {"available": False, "status": "UNAVAILABLE"}, "citations": []}
+        with ro_connection(db, snapshot=True) as con:
+            rows = con.execute("SELECT MAX(trading_date) d FROM nav_history").fetchone()
+            latest = str(rows["d"])[:10] if rows and rows["d"] else None
+            if not latest:
+                return {"summary": "no nav_history rows yet", "data": {"available": False, "status": "WAITING_FOR_DATA"}, "citations": []}
+            end = str(args.get("end_date") or args.get("start_date") or latest)[:10]
+            start = str(args.get("start_date") or end)[:10]
+            try:
+                sd = dt.date.fromisoformat(start)
+                ed = dt.date.fromisoformat(end)
+            except Exception:  # noqa: BLE001
+                raise ValueError("start_date/end_date must be YYYY-MM-DD") from None
+            if ed < sd:
+                raise ValueError("end_date must be >= start_date")
+            if (ed - sd).days > 62:
+                raise ValueError("replay range limited to 62 calendar days")
+            if ed.isoformat() > latest:
+                raise ValueError(f"end_date {ed.isoformat()} is after latest available nav date {latest}")
+
+            class _RO:
+                def fetchall(self, sql: str, params: tuple[Any, ...] = ()) -> list[dict[str, Any]]:
+                    return [dict(r) for r in con.execute(sql, params).fetchall()]
+                def fetchone(self, sql: str, params: tuple[Any, ...] = ()) -> dict[str, Any] | None:
+                    r = con.execute(sql, params).fetchone()
+                    return dict(r) if r is not None else None
+
+            data = MarketData(DataStore(wctx.settings))
+            res = replay_v1_v2_multi_day(_RO(), data, start, end, account_id=str(args["account_id"]) if args.get("account_id") else None)
+        if not res.get("ok"):
+            summary = f"V1/V2 replay {start}..{end} unavailable: {res.get('status')} — {res.get('reason')}."
+            return {"summary": summary, "data": {"available": False, **{k: res.get(k) for k in ("status", "reason", "schema", "replay_class", "unsupported") if k in res}}, "citations": [{"type": "execution_replay", "source": "paper.sqlite (read-only)", "date": end, "route": "/paper"}]}
+        v1, v2 = res["v1"], res["v2"]
+        data_out = {
+            "available": True, "schema": res.get("schema"), "replay_class": res.get("replay_class"),
+            "start_date": start, "end_date": end, "calendar": res.get("calendar"), "accounts": res.get("accounts"),
+            "prior_states": res.get("prior_states"), "daily_differences_v2_minus_v1": res.get("daily_differences_v2_minus_v1"),
+            "differences_v2_minus_v1": res.get("differences_v2_minus_v1"), "order_outcome_differences": res.get("order_outcome_differences"),
+            "v1_totals": v1.get("totals"), "v2_totals": v2.get("totals"),
+            "v2_daily": [{k: d.get(k) for k in ("trading_date", "cash", "market_value", "total_equity", "daily_pnl", "commission", "transfer_fee", "stamp_duty", "slippage", "impact", "n_trades", "reconciliation_all_pass", "anomalies")} for d in v2.get("daily", [])],
+            "v1_daily": [{k: d.get(k) for k in ("trading_date", "cash", "market_value", "total_equity", "daily_pnl", "n_trades", "reconciliation_all_pass")} for d in v1.get("daily", [])],
+            "note": "Frozen-order replay from validated prior nav_history snapshot; no DB writes; synthetic/historical replay is NOT forward evidence. Full-strategy replay is explicitly UNSUPPORTED.",
+        }
+        summary = (
+            f"V1/V2 固定订单重放 {start}..{end}（{len(res.get('calendar') or [])} 个交易日，{len(res.get('accounts') or [])} 个账户）："
+            f"V2 成交 {v2['totals']['n_trades']} 笔，期末权益 {v2['totals']['equity_total']:,.2f}，PnL {v2['totals']['pnl_total']:,.2f}；"
+            f"V2−V1 差异：现金 {res['differences_v2_minus_v1'].get('cash_total', 0):.2f}、权益 {res['differences_v2_minus_v1'].get('equity_total', 0):.2f}、"
+            f"commission {res['differences_v2_minus_v1'].get('commission', 0):.2f}、slippage {res['differences_v2_minus_v1'].get('slippage_cost', 0):.2f}、"
+            f"execution_notional {res['differences_v2_minus_v1'].get('execution_notional', 0):.2f}（仅口径差异）。"
+        )
+        return {"summary": summary, "data": data_out, "citations": [{"type": "execution_replay", "source": "paper.sqlite (read-only) + local bars", "date": end, "route": "/paper"}]}
 
     def _get_execution_parity(self, svc: Any, wctx: Any, args: dict[str, Any], meta: dict[str, Any]) -> dict[str, Any]:
         from quantlab.web.services import operations as svc_o

@@ -32,6 +32,17 @@ QUESTIONS = [
     ("q8_low_vol_proof", "当前数据是否足以证明低波动率策略有效？"),
 ]
 
+FINAL_QUESTIONS = [
+    ("f1_latest_complete_day", "当前最新完整交易日是哪一天？2026-12-31 的数据是否已经就绪？"),
+    ("f2_forward_performance", "过去所有有效前向交易日中，七个模拟账户分别表现如何？请区分真实前向、历史回放和合成数据。"),
+    ("f3_beat_csi500", "哪些策略跑赢了中证500？使用了什么基准收益区间？"),
+    ("f4_placeholder_nav", "当前累计净值是否受到历史占位数据影响？请说明 stored 与 derived/authoritative 的区别。"),
+    ("f5_accounting", "当前账户账务核验是否通过？存在哪些告警？能否发布超额收益？"),
+    ("f6_replay_multiday", "V1 和 V2 多日重放是否存在经济结果差异？当前真实数据支持多少个交易日的重放？"),
+    ("f7_benchmark_missing", "如果基准数据缺失，哪些分析仍然可信？哪些结果不能发布？"),
+    ("f8_long_term", "现有样本是否足以判断策略长期有效？"),
+]
+
 
 def main() -> int:
     ap = argparse.ArgumentParser()
@@ -42,6 +53,7 @@ def main() -> int:
     ap.add_argument("--out-md", default="docs/acceptance/phase8_3_1_ai_acceptance.md")
     ap.add_argument("--timeout-s", type=float, default=240.0)
     ap.add_argument("--only", default="", help="Comma-separated question keys to run (default all)")
+    ap.add_argument("--suite", default="original", choices=["original", "final"], help="Question suite: original (Phase 8.3.1 initial) or final (final review)")
     args = ap.parse_args()
 
     from quantlab.assistant.security import scrub_secrets
@@ -68,8 +80,9 @@ def main() -> int:
         known_account_ids = set()
     records: list[dict[str, Any]] = []
     started_at = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
+    question_set = FINAL_QUESTIONS if args.suite == "final" else QUESTIONS
     try:
-        for key, question in QUESTIONS:
+        for key, question in question_set:
             if only and key not in only:
                 continue
             t0 = time.time()
@@ -138,13 +151,23 @@ def main() -> int:
                 by_key[r["key"]] = r
             else:
                 existing.append(r)
-        order = [k for k, _ in QUESTIONS]
+        order = [k for k, _ in question_set]
         records = sorted(by_key.values(), key=lambda r: order.index(r["key"]) if r.get("key") in order else 99)
     for r in records:
         ans = r.get("answer") or ""
         cited_all = set(re.findall(r"\b(?:P|B|D)\d{3}\b", ans)) | set(re.findall(r"\bpaper_[a-z0-9_]*\d[a-z0-9_]*\b", ans))
         r["cited_account_ids"] = sorted(cited_all)
         r["unknown_account_ids"] = sorted(c for c in cited_all if c not in known_account_ids)
+        tool_acc: set[str] = set()
+        for t in r.get("tool_calls") or []:
+            args_t = t.get("arguments")
+            if isinstance(args_t, dict):
+                a_id = args_t.get("account_id")
+                if isinstance(a_id, str) and a_id and a_id.upper() != "ALL":
+                    tool_acc.add(a_id)
+                if isinstance(args_t.get("account_ids"), list):
+                    tool_acc.update(str(x) for x in args_t["account_ids"] if x)
+        r["unknown_tool_account_ids"] = sorted(a for a in tool_acc if a not in set(known_account_ids))
     out = {
         "schema": "quantlab.phase8_3_1_ai_acceptance.v1",
         "generated_at": prev_generated,
@@ -156,6 +179,7 @@ def main() -> int:
         "validation": {
             "known_account_ids": sorted(known_account_ids),
             "unknown_account_ids_in_answers": sorted({u for r in records for u in (r.get("unknown_account_ids") or [])}),
+            "unknown_tool_account_ids": sorted({u for r in records for u in (r.get("unknown_tool_account_ids") or [])}),
             "note": "Every account-id-like token (P/B/D###, paper_* with a digit) in an answer is checked against paper.sqlite accounts; unknown ids are flagged (answers must only cite real accounts from tool results).",
         },
         "questions": records,
@@ -164,7 +188,8 @@ def main() -> int:
     pj.parent.mkdir(parents=True, exist_ok=True)
     pj.write_text(json.dumps(out, ensure_ascii=False, indent=2, default=str) + "\n", encoding="utf-8")
 
-    lines = ["# Phase 8.3.1 — Real Web AI Assistant Acceptance (8 Questions)", "", f"- generated_at (UTC): {started_at}", f"- runtime: `{args.runtime}` (real local CLI via restricted tool gateway)", "- data mode: FORWARD_PAPER (local production data read-only; temporary isolated assistant runtime; no production DB writes)", "- all tool records and answers sanitized (paths/secrets scrubbed)", ""]
+    suite_label = "Final Review" if args.suite == "final" else "Initial"
+    lines = [f"# Phase 8.3.1 — Real Web AI Assistant Acceptance ({suite_label}, 8 Questions)", "", f"- generated_at (UTC): {started_at}", f"- runtime: `{args.runtime}` (real local CLI via restricted tool gateway)", "- data mode: FORWARD_PAPER (local production data read-only; temporary isolated assistant runtime; no production DB writes)", "- all tool records and answers sanitized (paths/secrets scrubbed)", ""]
     for r in records:
         lines += [f"## {r['key']}", "", f"**Question:** {r['question']}", "", f"- status: `{r['status']}` · elapsed: {r['elapsed_s']}s · tool calls: {len(r['tool_calls'])}", ""]
         tr = r.get("timings") or {}
@@ -177,6 +202,8 @@ def main() -> int:
             lines.append("- (none)")
         if r.get("unknown_account_ids"):
             lines.append(f"- **VALIDATION WARNING:** answer cites account ids not present in paper.sqlite: {r['unknown_account_ids']}")
+        if r.get("unknown_tool_account_ids"):
+            lines.append(f"- **VALIDATION WARNING:** tool arguments used unknown account ids: {r['unknown_tool_account_ids']}")
         lines += ["", "**Answer:**", "", r["answer"] or "_(no answer)_", "", "---", ""]
     pm = Path(args.out_md)
     pm.parent.mkdir(parents=True, exist_ok=True)

@@ -1,5 +1,9 @@
 # Phase 8.3.1 — Benchmark v2 (Definition, Fix and 2026-12-30 Verification)
 
+## Authoritative multi-day continuity (final hardening)
+
+`benchmark_cumulative_nav()` is the unified authority for cumulative benchmark NAV: it recomputes every trading day from account inception through the target date from local standardized data (first day open→close, later close→close), never uses stored `nav_history` placeholders as a compounding base, ignores data after the target date, returns explicit unavailable on missing intermediate days (failures not cached; recovers after data sync), rejects non-trading days, and caches by data version + data directory. It feeds pipeline `_update_benchmark_nav`, reconciliation, benchmark check, web overview/performance, dashboard and AI tools. Stored ORIGINAL placeholder rows remain untouched; reconciliation reports `BENCHMARK_STORED_PLACEHOLDER`/`BENCHMARK_PRIOR_PLACEHOLDER` warnings and validates newer rows against the authoritative path. See `PHASE8_3_1_FINAL_REVIEW.md` for multi-day B001/B002 results, missing-bar, cross-year and as-of tests.
+
 ## 1. Definitions
 
 ### B002 — CSI 500 index (`000905`)

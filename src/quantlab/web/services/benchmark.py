@@ -125,24 +125,35 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
     for r in check.get("accounts", []):
         aid = str(r["account_id"])
         bm = r.get("benchmark") or {}
+        auth_status = r.get("authoritative_status") or bm.get("status")
+        auth_ready = auth_status == READY and r.get("authoritative_nav") is not None
         if r.get("account_type") == "PAPER":
             ex = r.get("excess") or {}
+            if not auth_ready:
+                ex = {**ex, "status": "UNAVAILABLE", "reason": r.get("authoritative_reason") or "benchmark cumulative history unavailable", "benchmark_return": None, "arithmetic_excess_return": None, "geometric_relative_return": None}
             rec = {
                 "account_id": aid, "strategy_id": r.get("strategy_id"),
                 "account_type": r.get("account_type"),
                 "absolute_return": clean_number(r.get("absolute_return")),
-                "benchmark_return": clean_number(bm.get("matched_interval_return")),
+                "benchmark_return": clean_number(bm.get("matched_interval_return")) if auth_ready else None,
                 "benchmark_interval": bm.get("interval"),
-                "benchmark_status": bm.get("status"),
-                "benchmark_reason": bm.get("reason"),
-                "benchmark_evaluable": bool(bm.get("evaluable")),
-                "standard_daily_return": clean_number(bm.get("standard_daily_return")),
+                "benchmark_status": auth_status,
+                "benchmark_reason": r.get("authoritative_reason") if not auth_ready else bm.get("reason"),
+                "benchmark_evaluable": bool(auth_ready and bm.get("evaluable")),
+                "standard_daily_return": clean_number(bm.get("standard_daily_return")) if auth_ready else None,
                 "standard_return_interval": bm.get("standard_return_interval"),
-                "arithmetic_excess_return": clean_number(ex.get("arithmetic_excess_return")),
-                "geometric_relative_return": clean_number(ex.get("geometric_relative_return")),
-                "excess_status": ex.get("status"), "excess_reason": ex.get("reason"),
+                "arithmetic_excess_return": clean_number(ex.get("arithmetic_excess_return")) if auth_ready else None,
+                "geometric_relative_return": clean_number(ex.get("geometric_relative_return")) if auth_ready else None,
+                "excess_status": "READY" if auth_ready else "UNAVAILABLE", "excess_reason": None if auth_ready else (r.get("authoritative_reason") or "benchmark data unavailable"),
                 "stored_benchmark_nav": clean_number(r.get("stored_benchmark_nav")),
                 "stored_benchmark_nav_is_placeholder": bool(r.get("stored_benchmark_nav_is_placeholder")),
+                "authoritative_benchmark_nav": clean_number(r.get("authoritative_benchmark_nav")),
+                "authoritative_nav": clean_number(r.get("authoritative_nav")),
+                "authoritative_prev_nav": clean_number(r.get("authoritative_prev_nav")),
+                "authoritative_daily_return": clean_number(r.get("authoritative_daily_return")),
+                "authoritative_status": auth_status,
+                "authoritative_reason": r.get("authoritative_reason"),
+                "authoritative_source": r.get("authoritative_source"),
                 "daily_pnl_cny": clean_number(r.get("daily_pnl_cny")),
                 "total_equity_cny": clean_number(r.get("total_equity_cny")),
                 "is_first_day": bool(r.get("is_first_day")),
@@ -158,14 +169,24 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
                 **bm,
                 "account_id": aid, "strategy_id": r.get("strategy_id"),
                 "account_type": r.get("account_type"),
-                "benchmark_status": bm.get("status"),
-                "benchmark_reason": bm.get("reason"),
+                "benchmark_status": auth_status,
+                "benchmark_reason": r.get("authoritative_reason") if not auth_ready else bm.get("reason"),
                 "benchmark_interval": bm.get("interval"),
-                "benchmark_return": clean_number(bm.get("matched_interval_return")),
+                "benchmark_return": clean_number(r.get("authoritative_daily_return")) if auth_ready else None,
+                "matched_interval_return": clean_number(r.get("authoritative_daily_return")) if auth_ready else None,
+                "standard_daily_return": clean_number(bm.get("standard_daily_return")) if auth_ready else None,
+                "authoritative_nav": clean_number(r.get("authoritative_nav")),
+                "authoritative_prev_nav": clean_number(r.get("authoritative_prev_nav")),
+                "authoritative_daily_return": clean_number(r.get("authoritative_daily_return")),
+                "authoritative_status": auth_status,
+                "authoritative_reason": r.get("authoritative_reason"),
+                "authoritative_source": r.get("authoritative_source"),
+                "authoritative_series": r.get("authoritative_series") or [],
                 "stored_nav": stored_nav,
                 "stored_daily_return": clean_number(r.get("stored_daily_return")),
                 "stored_nav_is_placeholder": stored_placeholder,
                 "stored_placeholder": stored_placeholder,
+                "stored_nav_matches_authoritative": bool(r.get("stored_nav_matches_authoritative")),
                 "deprecated_stored_value": clean_number(r.get("stored_daily_return")),
             }
     # aggregate across tradable PAPER accounts on the date
@@ -187,8 +208,8 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
     agg_abs = (total_pnl / initial_total) if initial_total > 0 and paper_rows else None
     csi = benchmarks.get("B002") or {}
     ew = benchmarks.get("B001") or {}
-    bm_ret = csi.get("matched_interval_return")
-    bm_status = csi.get("status")
+    bm_ret = csi.get("benchmark_return")
+    bm_status = csi.get("benchmark_status")
     from quantlab.paper.benchmark import excess_return_metrics
 
     agg_ex = excess_return_metrics(agg_abs, bm_ret, benchmark_status=str(bm_status or "WAITING_FOR_DATA"), benchmark_reason=csi.get("reason"), interval=csi.get("interval"))
@@ -201,8 +222,10 @@ def _build(ctx: Any, date: str | None) -> dict[str, Any]:
         "arithmetic_excess_return": clean_number(agg_ex.get("arithmetic_excess_return")),
         "geometric_relative_return": clean_number(agg_ex.get("geometric_relative_return")),
         "standard_csi500_return": clean_number(csi.get("standard_daily_return")),
-        "matched_csi500_return": clean_number(csi.get("open_to_close_return") if csi.get("interval") == "open_to_close" else csi.get("close_to_close_return")),
-        "matched_equal_weight_return": clean_number(ew.get("matched_interval_return")),
+        "matched_csi500_return": clean_number(bm_ret),
+        "authoritative_csi500_nav": clean_number(csi.get("authoritative_nav")),
+        "authoritative_equal_weight_nav": clean_number(ew.get("authoritative_nav")),
+        "matched_equal_weight_return": clean_number(ew.get("benchmark_return")),
         "standard_equal_weight_return": clean_number(ew.get("standard_daily_return")),
         "total_equity_cny": round(total_eq, 2) if paper_rows else None,
         "daily_pnl_cny": round(total_pnl, 2) if paper_rows else None,

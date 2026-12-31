@@ -18,10 +18,12 @@ from quantlab.paper.benchmark import (
     EXCESS_FORMULAS,
     MISSING,
     READY,
+    benchmark_cumulative_nav,
     benchmark_for_account,
     excess_return_metrics,
 )
 from quantlab.paper.execution_model import derive_trade_fields, execution_audit
+from quantlab.paper.util import iso_ts
 
 RECON_SCHEMA = "quantlab.paper_reconciliation.v2"
 TOL = 0.05
@@ -107,14 +109,50 @@ def reconcile_account_date(
     acc = dict(acc_row)
     acct_type = str(acc.get("account_type") or "PAPER")
     initial = _f(acc.get("initial_capital"))
-    nav_rows = [dict(r) for r in paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? ORDER BY trading_date", (account_id,))]
+    nav_rows = [dict(r) for r in paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? AND trading_date<=? ORDER BY trading_date", (account_id, td))]
     by_date = {str(r["trading_date"])[:10]: r for r in nav_rows}
+    gl = paper_store.fetchone("SELECT MAX(trading_date) d FROM nav_history")
+    global_latest = str(gl["d"])[:10] if gl and gl.get("d") else None
     if td not in by_date:
+        # A PENDING_START account with no NAV/activity has nothing to reconcile; it is not an error.
+        try:
+            has_activity = bool(paper_store.fetchone("SELECT 1 x FROM trades WHERE account_id=? LIMIT 1", (account_id,))) or bool(paper_store.fetchone("SELECT 1 x FROM ledger WHERE account_id=? LIMIT 1", (account_id,)))
+        except Exception:  # noqa: BLE001
+            has_activity = True
+        if str(acc.get("status") or "") == "PENDING_START" and not nav_rows and not has_activity:
+            return {
+                "account_id": account_id, "account_type": acct_type, "date": td, "ok": True, "valid": True,
+                "status": "NOT_STARTED", "level": "PASS", "errors": [], "warnings": warnings, "checks": checks,
+                "totals": {"initial_capital": initial, "cash": 0.0, "market_value": 0.0, "total_equity": round(initial, 2), "daily_pnl": 0.0, "daily_return": None, "nav": 1.0, "exp_cash_rebuilt": None, "n_trades": 0, "total_execution_cost": 0.0},
+                "attribution": None, "benchmark": None, "note": "PENDING_START account with no NAV/activity on this date",
+            }
         errors.append(_err(account_id, td, "NO_NAV_ROW", "nav_history", "row", None, f"no nav_history row for {account_id} on {td}; cannot reconcile an account/day with no NAV record"))
-        return {"account_id": account_id, "account_type": acct_type, "date": td, "ok": False, "valid": False, "errors": errors, "warnings": warnings, "checks": checks, "status": "NO_NAV_ROW"}
+        return {"account_id": account_id, "account_type": acct_type, "date": td, "ok": False, "valid": False, "errors": errors, "warnings": warnings, "checks": checks, "status": "NO_NAV_ROW", "level": "ERROR"}
     nav = by_date[td]
     prior_dates = [d for d in by_date if d < td]
     prior = by_date[prior_dates[-1]] if prior_dates else None
+    # Missing NAV rows between account inception and the requested date must be detected
+    # (e.g. a deleted NAV record must not look like a clean first day).
+    inc_s = str(acc.get("inception_date") or "")[:10]
+    if inc_s and inc_s <= td:
+        try:
+            cal_dates = [d.isoformat() for d in data.calendar() if inc_s <= d.isoformat() <= td]
+        except Exception:  # noqa: BLE001
+            cal_dates = []
+        missing_nav_dates = [d for d in cal_dates if d not in by_date]
+        if missing_nav_dates:
+            existing_min = min(by_date) if by_date else None
+            trade_dates = set()
+            try:
+                trade_dates = {str(r["trading_date"])[:10] for r in paper_store.fetchall("SELECT DISTINCT trading_date FROM trades WHERE account_id=? AND trading_date<=?", (account_id, td))}
+            except Exception:  # noqa: BLE001
+                trade_dates = set()
+            # Gaps between existing NAV rows are always errors; a missing leading date is only
+            # provable when trades occurred on it (e.g. a NAV record was deleted after trading),
+            # so a pipeline starting later without prior trading days is not falsely blocked.
+            flag_dates = [d for d in missing_nav_dates if (existing_min is None or d > existing_min) or d in trade_dates]
+            if flag_dates:
+                errors.append(_err(account_id, td, "MISSING_NAV_HISTORY", "nav_history.trading_date", len(cal_dates), len(by_date), f"missing NAV rows for {flag_dates[:5]}{'…' if len(flag_dates) > 5 else ''}"))
 
     def _check(code: str, field: str, expected: Any, actual: Any, tol: float = TOL, severity: str = "ERROR") -> None:
         ok = expected is not None and actual is not None and abs(float(expected) - float(actual)) <= tol
@@ -128,53 +166,124 @@ def reconcile_account_date(
     cash_acc = av + fz + un
     mv_acc = _f(acc.get("market_value"))
     eq_acc = _f(acc.get("total_equity"))
-    _check("EQUITY_IDENTITY", "accounts.cash+market_value", eq_acc, cash_acc + mv_acc, 0.02)
     nav_cash = _f(nav.get("available_cash")) + _f(nav.get("frozen_cash")) + _f(nav.get("unsettled_cash"))
     _check("NAV_EQUITY_IDENTITY", "nav_history.cash+market_value", _f(nav.get("total_equity")), nav_cash + _f(nav.get("market_value")), 0.02)
-    # accounts vs latest nav row
-    latest_date = max(by_date)
+    # accounts/positions are current-state tables: only compare them when reconciling the global latest date
+    latest_date = global_latest or max(by_date)
     if td == latest_date:
+        _check("EQUITY_IDENTITY", "accounts.cash+market_value", eq_acc, cash_acc + mv_acc, 0.02)
         _check("ACCOUNTS_VS_NAV_EQUITY", "nav_history.total_equity", eq_acc, _f(nav.get("total_equity")), 0.02)
         _check("ACCOUNTS_VS_NAV_CASH", "nav_history.cash", cash_acc, nav_cash, 0.02)
         _check("ACCOUNTS_VS_NAV_MV", "nav_history.market_value", mv_acc, _f(nav.get("market_value")), 0.02)
 
+    nav_dates_sorted = sorted(by_date)
+    prior_date = max((d for d in by_date if d < td), default=None)
+    prior_is_placeholder = bool(
+        prior is not None and prior_date == nav_dates_sorted[0]
+        and abs(_f(prior.get("nav")) - 1.0) < 1e-9
+    )
+    any_prior_placeholder = bool(
+        nav_dates_sorted and nav_dates_sorted[0] < td
+        and abs(_f(by_date[nav_dates_sorted[0]].get("nav")) - 1.0) < 1e-9
+    )
     if acct_type != "PAPER":
         # Theoretical benchmark accounts have no cash/position ledger; validate core NAV identities
-        # and, when requested, the derived benchmark v2.  Only the preserved ORIGINAL first-day
-        # placeholder (nav == 1.000000 with no prior NAV) is tolerated as a warning; any other
-        # mismatch is an error.
-        prev_eq = initial if prior is None else _f(prior.get("total_equity"))
+        # and the authoritative cumulative benchmark path.  Stored placeholders are never used as
+        # a compounding base: only the preserved first-day ORIGINAL placeholder is a warning.
         nav_val = _f(nav.get("nav"))
-        _check("NAV_VS_EQUITY", "nav_history.nav", _f(nav.get("total_equity")) / initial if initial > 0 else None, nav_val, TOL_NAV)
-        _check("DAILY_PNL_ROLLFORWARD", "nav_history.daily_pnl", _f(nav.get("total_equity")) - prev_eq, _f(nav.get("daily_pnl")), 0.02)
-        if prior is not None and _f(prior.get("nav")) > 0:
-            _check("DAILY_RETURN_FROM_NAV", "nav_history.daily_return", nav_val / _f(prior.get("nav")) - 1.0, _f(nav.get("daily_return")), 0.00001)
-        else:
-            _check("FIRST_DAY_RETURN_FROM_NAV", "nav_history.daily_return", nav_val - 1.0, _f(nav.get("daily_return")), 0.00001)
-        _check("CUMULATIVE_RETURN", "nav_history.cumulative_return", nav_val - 1.0, _f(nav.get("cumulative_return")), 0.000002)
-        benchmark_obj = None
+        bm = None
+        authority = None
+        auth_ready = False
+        auth_nav = None
+        auth_prev_nav = None
         if include_benchmark:
+            authority = benchmark_cumulative_nav(
+                data, account_id=account_id, strategy_id=str(acc.get("strategy_id")),
+                inception_date=acc.get("inception_date") or (nav_dates_sorted[0] if nav_dates_sorted else td), target_date=td,
+            )
+            auth_ready = authority.get("status") == READY and authority.get("nav") is not None
+            auth_nav = float(authority["nav"]) if auth_ready else None
+            auth_prev_nav = float(authority["prev_nav"]) if auth_ready and authority.get("prev_nav") is not None else None
             bm = benchmark_for_account(
                 data, account_id=account_id, strategy_id=str(acc.get("strategy_id")), trading_date=td,
                 inception_date=acc.get("inception_date"), has_prior_nav=prior is not None,
             )
-            stored_placeholder = bool(abs(nav_val - 1.0) < 1e-9 and prior is None)
-            derived_nav = _derived_cumulative_benchmark(
-                data, account_id=account_id, strategy_id=str(acc.get("strategy_id")),
-                dates=sorted(by_date), inception_date=acc.get("inception_date"),
-            )
+            if not auth_ready:
+                bm = {**bm, "status": authority.get("status") or MISSING, "evaluable": False, "reason": authority.get("reason") or "benchmark cumulative history unavailable"}
+        if auth_prev_nav is not None and abs(auth_prev_nav - 1.0) <= 1e-5:
+            prior_is_placeholder = False
+            any_prior_placeholder = False
+        if include_benchmark:
+            for d in nav_dates_sorted:
+                if d == td:
+                    continue
+                if any(e.get("code") == "BENCHMARK_HISTORY_MISMATCH" and e.get("field") == f"nav_history.{d}.nav" for e in errors):
+                    continue
+                auth_d = benchmark_cumulative_nav(
+                    data, account_id=account_id, strategy_id=str(acc.get("strategy_id")),
+                    inception_date=acc.get("inception_date") or (nav_dates_sorted[0] if nav_dates_sorted else td), target_date=d,
+                )
+                if auth_d.get("status") != READY or auth_d.get("nav") is None:
+                    continue
+                stored_d = _f(by_date[d].get("nav"))
+                auth_d_nav = float(auth_d["nav"])
+                placeholder_d = bool(
+                    d == nav_dates_sorted[0] and abs(stored_d - 1.0) < 1e-9 and abs(auth_d_nav - 1.0) > 1e-5
+                )
+                if not placeholder_d and abs(stored_d - auth_d_nav) > 1e-5:
+                    errors.append(_err(account_id, td, "BENCHMARK_HISTORY_MISMATCH", f"nav_history.{d}.nav", round(auth_d_nav, 6), stored_d, f"stored benchmark NAV on {d} differs from authoritative recomputed history"))
+        if any_prior_placeholder:
+            ph_date = nav_dates_sorted[0]
+            warnings.append(_err(account_id, td, "BENCHMARK_PRIOR_PLACEHOLDER", f"nav_history.{ph_date}.nav", None if auth_prev_nav is None else round(auth_prev_nav, 6), _f(by_date[ph_date].get("nav")), "ORIGINAL placeholder in historical NAV is not used as a compounding base; authoritative history is recomputed from local data and original rows are preserved", "WARNING"))
+        auth_first_day = bool((authority or {}).get("first_day", True)) if auth_ready else True
+        missing_prior_but_cumulative = bool(prior is None and auth_ready and not auth_first_day and auth_prev_nav is not None)
+        prev_eq = initial if prior is None else (
+            round(initial * auth_prev_nav, 2) if (prior_is_placeholder and auth_prev_nav is not None) else _f(prior.get("total_equity"))
+        )
+        if missing_prior_but_cumulative:
+            # First persisted benchmark row may start after inception; its daily PnL/return is the
+            # authoritative target-day move while nav is cumulative from inception.
+            prev_eq = round(initial * auth_prev_nav, 2)
+        _check("NAV_VS_EQUITY", "nav_history.nav", _f(nav.get("total_equity")) / initial if initial > 0 else None, nav_val, TOL_NAV)
+        _check("DAILY_PNL_ROLLFORWARD", "nav_history.daily_pnl", _f(nav.get("total_equity")) - prev_eq, _f(nav.get("daily_pnl")), 0.02)
+        if prior is not None:
+            if prior_is_placeholder and auth_ready and authority is not None and authority.get("daily_return") is not None:
+                _check("DAILY_RETURN_FROM_AUTHORITATIVE", "nav_history.daily_return", float(authority["daily_return"]), _f(nav.get("daily_return")), 0.00001)
+            elif _f(prior.get("nav")) > 0:
+                _check("DAILY_RETURN_FROM_NAV", "nav_history.daily_return", nav_val / _f(prior.get("nav")) - 1.0, _f(nav.get("daily_return")), 0.00001)
+        elif missing_prior_but_cumulative and authority is not None and authority.get("daily_return") is not None:
+            _check("DAILY_RETURN_FROM_AUTHORITATIVE", "nav_history.daily_return", float(authority["daily_return"]), _f(nav.get("daily_return")), 0.00001)
+        else:
+            _check("FIRST_DAY_RETURN_FROM_NAV", "nav_history.daily_return", nav_val - 1.0, _f(nav.get("daily_return")), 0.00001)
+        _check("CUMULATIVE_RETURN", "nav_history.cumulative_return", nav_val - 1.0, _f(nav.get("cumulative_return")), 0.000002)
+        stored_placeholder = bool(
+            abs(nav_val - 1.0) < 1e-9 and prior is None and auth_ready and auth_nav is not None
+            and abs(auth_nav - nav_val) > 1e-5
+        )
+        benchmark_obj = None
+        if include_benchmark:
             if stored_placeholder:
-                warnings.append(_err(account_id, td, "BENCHMARK_STORED_PLACEHOLDER", "nav_history.nav", None if derived_nav is None else round(derived_nav, 6), nav_val, "ORIGINAL stored placeholder 1.000000; derived v2 benchmark is computed read-only and the production DB is not rewritten", "WARNING"))
+                warnings.append(_err(account_id, td, "BENCHMARK_STORED_PLACEHOLDER", "nav_history.nav", None if auth_nav is None else round(auth_nav, 6), nav_val, "ORIGINAL stored placeholder 1.000000; derived v2 benchmark is computed read-only and the production DB is not rewritten", "WARNING"))
+            elif auth_ready:
+                _check("BENCHMARK_NAV_VS_DERIVED", "nav_history.nav", auth_nav, nav_val, 0.00001)
             else:
-                _check("BENCHMARK_NAV_VS_DERIVED", "nav_history.nav", derived_nav, nav_val, 0.00001)
-            if bm.get("status") != READY:
-                errors.append(_err(account_id, td, "BENCHMARK_UNAVAILABLE", "benchmark.status", READY, bm.get("status"), bm.get("reason") or "benchmark data missing"))
-            benchmark_obj = {"derived": bm, "derived_cumulative_nav": None if derived_nav is None else round(derived_nav, 6), "stored_nav": nav_val, "stored_daily_return": _f(nav.get("daily_return")), "stored_placeholder": stored_placeholder}
+                warnings.append(_err(account_id, td, "BENCHMARK_UNAVAILABLE", "benchmark.status", READY, (authority or {}).get("status"), (authority or {}).get("reason") or "benchmark data unavailable", "WARNING"))
+            benchmark_obj = {
+                "derived": bm, "authority": authority,
+                "derived_cumulative_nav": None if auth_nav is None else round(auth_nav, 6),
+                "derived_prev_nav": None if auth_prev_nav is None else round(auth_prev_nav, 6),
+                "stored_nav": nav_val, "stored_daily_return": _f(nav.get("daily_return")),
+                "stored_placeholder": stored_placeholder,
+                "authority_status": (authority or {}).get("status"),
+            }
         ok = not errors
+        unavailable = bool(include_benchmark and not auth_ready and not stored_placeholder)
+        status = "UNAVAILABLE" if unavailable and ok else ("PASS" if ok else "FAIL")
         return {
             "schema": RECON_SCHEMA, "account_id": account_id, "account_type": acct_type,
-            "strategy_id": acc.get("strategy_id"), "date": td, "ok": ok, "valid": ok,
-            "status": "PASS" if ok else "FAIL", "errors": errors, "warnings": warnings, "checks": checks,
+            "strategy_id": acc.get("strategy_id"), "date": td, "ok": ok, "valid": ok and not unavailable,
+            "status": status, "level": ("WARNING" if ok and not unavailable and warnings else ("UNAVAILABLE" if unavailable and ok else ("ERROR" if not ok else "PASS"))),
+            "errors": errors, "warnings": warnings, "checks": checks,
             "totals": {"initial_capital": initial, "cash": round(cash_acc, 2), "market_value": round(mv_acc, 2), "total_equity": round(eq_acc, 2), "daily_pnl": _f(nav.get("daily_pnl")), "daily_return": _f(nav.get("daily_return")), "nav": nav_val, "exp_cash_rebuilt": None, "n_trades": 0, "total_execution_cost": 0.0},
             "attribution": None,
             "benchmark": benchmark_obj,
@@ -391,32 +500,50 @@ def reconcile_account_date(
     benchmark = None
     if acct_type == "PAPER" and include_benchmark:
         bm_account, bm_strategy = _benchmark_spec(acc)
+        authority = None
+        auth_ready = False
         if not bm_account:
-            errors.append(_err(account_id, td, "BENCHMARK_UNAVAILABLE", "accounts.benchmark_id", "supported benchmark id", acc.get("benchmark_id"), "unsupported benchmark_id for derived v2 benchmark"))
+            warnings.append(_err(account_id, td, "BENCHMARK_UNAVAILABLE", "accounts.benchmark_id", "supported benchmark id", acc.get("benchmark_id"), "unsupported benchmark_id for derived v2 benchmark", "WARNING"))
             bm = {"status": MISSING, "reason": f"unsupported benchmark_id {acc.get('benchmark_id')}"}
+            derived_bm_nav = None
         else:
             bm = benchmark_for_account(
                 data, account_id=bm_account, strategy_id=bm_strategy, trading_date=td,
                 inception_date=acc.get("inception_date"), has_prior_nav=prior is not None,
             )
-        abs_ret = _f(nav.get("daily_return"))
-        ex = excess_return_metrics(abs_ret, bm.get("matched_interval_return"), benchmark_status=bm.get("status"), benchmark_reason=bm.get("reason"), interval=bm.get("interval"))
-        stored = nav.get("benchmark_nav")
-        stored_placeholder = bool(stored is not None and abs(_f(stored) - 1.0) < 1e-9 and prior is None)
-        derived_bm_nav = None
-        if bm_account:
-            derived_bm_nav = _derived_cumulative_benchmark(
+            authority = benchmark_cumulative_nav(
                 data, account_id=bm_account, strategy_id=bm_strategy,
-                dates=sorted(by_date), inception_date=acc.get("inception_date"),
+                inception_date=acc.get("inception_date") or (nav_dates_sorted[0] if nav_dates_sorted else td), target_date=td,
             )
+            auth_ready = authority.get("status") == READY and authority.get("nav") is not None
+            derived_bm_nav = float(authority["nav"]) if auth_ready else None
+            if auth_ready and authority.get("last_observation"):
+                obs_a = authority["last_observation"]
+                bm.update({
+                    "is_first_day": bool(authority.get("first_day")), "interval": obs_a.get("interval"),
+                    "matched_interval_return": authority.get("daily_return"),
+                    "standard_daily_return": obs_a.get("standard_daily_return"),
+                    "status": READY, "evaluable": True, "reason": None,
+                })
+            if not auth_ready:
+                bm = {**bm, "status": authority.get("status") or MISSING, "evaluable": False, "reason": authority.get("reason") or "benchmark cumulative history unavailable"}
+        abs_ret = _f(nav.get("daily_return"))
+        ex = excess_return_metrics(abs_ret, bm.get("matched_interval_return") if auth_ready else None, benchmark_status=(READY if auth_ready else (bm.get("status") or MISSING)), benchmark_reason=(None if auth_ready else (authority or bm).get("reason") or "benchmark data unavailable"), interval=bm.get("interval"))
+        stored = nav.get("benchmark_nav")
+        stored_placeholder = bool(
+            stored is not None and abs(_f(stored) - 1.0) < 1e-9 and prior is None
+            and derived_bm_nav is not None and abs(derived_bm_nav - 1.0) > 1e-5
+        )
         if stored_placeholder:
             warnings.append(_err(account_id, td, "BENCHMARK_STORED_PLACEHOLDER", "nav_history.benchmark_nav", None if derived_bm_nav is None else round(derived_bm_nav, 6), _f(stored), "ORIGINAL stored placeholder 1.000000; derived v2 computed from local data; production DB not rewritten", "WARNING"))
         elif stored is not None and derived_bm_nav is not None:
             _check("BENCHMARK_STORED_MISMATCH", "nav_history.benchmark_nav", round(derived_bm_nav, 6), _f(stored), 0.00001)
-        if bm.get("status") != READY:
-            errors.append(_err(account_id, td, "BENCHMARK_UNAVAILABLE", "benchmark.status", READY, bm.get("status"), bm.get("reason") or "benchmark data missing"))
-        benchmark = {"derived": bm, "excess": ex, "derived_cumulative_nav": None if derived_bm_nav is None else round(derived_bm_nav, 6), "stored_benchmark_nav": _f(stored) if stored is not None else None, "stored_placeholder": stored_placeholder, "formulas": EXCESS_FORMULAS}
+        if not auth_ready:
+            # Benchmark data unavailable must not invalidate verified absolute accounting; excess is suppressed.
+            warnings.append(_err(account_id, td, "BENCHMARK_UNAVAILABLE", "benchmark.status", READY, (authority or bm).get("status") or MISSING, (authority or bm).get("reason") or "benchmark data missing", "WARNING"))
+        benchmark = {"derived": bm, "excess": ex, "excess_publishable": bool(auth_ready and ex.get("status") == READY), "authority": authority, "derived_cumulative_nav": None if derived_bm_nav is None else round(derived_bm_nav, 6), "stored_benchmark_nav": _f(stored) if stored is not None else None, "stored_placeholder": stored_placeholder, "formulas": EXCESS_FORMULAS}
     ok = not errors
+    level = "ERROR" if not ok else ("WARNING" if warnings else "PASS")
     return {
         "schema": RECON_SCHEMA,
         "account_id": account_id,
@@ -426,6 +553,7 @@ def reconcile_account_date(
         "ok": ok,
         "valid": ok,
         "status": "PASS" if ok else "FAIL",
+        "level": level,
         "errors": errors,
         "warnings": warnings,
         "checks": checks,
@@ -475,7 +603,9 @@ def reconcile_paper_store(
     paper_results = [r for r in results if r.get("account_type") == "PAPER"]
     if not results:
         errors.append(_err("ALL", (date or (dates[0] if dates else "") or "")[:10], "NO_RESULTS", "results", ">=1 account/date result", 0, "reconciliation checked nothing; refusing to report a vacuous pass"))
-    valid = (not errors) and len(results) > 0
+    n_unavailable = sum(1 for r in results if r.get("status") == "UNAVAILABLE")
+    valid = (not errors) and len(results) > 0 and n_unavailable == 0
+    level = "ERROR" if (errors or not results) else ("UNAVAILABLE" if n_unavailable else ("WARNING" if warnings else "PASS"))
     return {
         "schema": RECON_SCHEMA,
         "dates": dates,
@@ -486,6 +616,8 @@ def reconcile_paper_store(
         "summary": {
             "n_results": len(results), "n_pass": sum(1 for r in results if r.get("status") == "PASS"),
             "n_fail": sum(1 for r in results if r.get("status") == "FAIL"),
+            "n_unavailable": sum(1 for r in results if r.get("status") == "UNAVAILABLE"),
+            "n_warning": sum(1 for r in results if r.get("level") == "WARNING"),
             "n_no_nav": sum(1 for r in results if r.get("status") == "NO_NAV_ROW"),
             "n_paper_accounts": len([a for a in acc_rows if a["account_type"] == "PAPER"]),
             "n_benchmark_accounts": len([a for a in acc_rows if a["account_type"] != "PAPER"]),
@@ -495,8 +627,88 @@ def reconcile_paper_store(
         },
         "errors": errors,
         "warnings": warnings,
+        "level": level,
+        "publishable_absolute": bool(not errors and results),
+        "excess_publishable": bool(not errors and results and n_unavailable == 0 and not any((r.get("benchmark") or {}).get("excess_publishable") is False for r in results if r.get("account_type") == "PAPER")),
         "valid": valid,
         "ok": valid,
+    }
+
+
+def recover_blocked_account(
+    paper_store: Any,
+    data: Any,
+    account_id: str,
+    trading_date: str,
+    *,
+    apply: bool = False,
+) -> dict[str, Any]:
+    """Safely re-verify a RECONCILIATION_BLOCKED account and optionally unblock it.
+
+    Requires BOTH the independent reconciliation and the existing AccountService
+    reconciliation to pass.  Dry-run by default; ``apply=True`` clears the block via
+    the audited ``unblock_account`` path (never deletes trades or history).
+    """
+    ind = reconcile_account_date(paper_store, data, account_id, trading_date, include_benchmark=True)
+    ind_ok = bool(
+        not ind.get("errors") and ind.get("ok") and ind.get("status") in ("PASS",)
+        and ind.get("valid", True)
+    )
+    if not ind_ok:
+        return {
+            "account_id": account_id, "date": trading_date[:10], "ok": False,
+            "status": "REFUSED_STILL_INCONSISTENT", "stage": "independent_reconciliation",
+            "errors": ind.get("errors") or [], "warnings": ind.get("warnings") or [],
+            "independent": ind, "applied": False,
+        }
+    from quantlab.paper.account import AccountService
+
+    svc = AccountService(paper_store)
+    old = svc.reconcile(account_id, trading_date=trading_date[:10], block_on_failure=False)
+    if not old.get("ok"):
+        return {
+            "account_id": account_id, "date": trading_date[:10], "ok": False,
+            "status": "REFUSED_STILL_INCONSISTENT", "stage": "existing_reconciliation",
+            "errors": old.get("errors") or [], "warnings": ind.get("warnings") or [],
+            "independent": ind, "existing": old, "applied": False,
+        }
+    if not apply:
+        return {
+            "account_id": account_id, "date": trading_date[:10], "ok": True,
+            "status": "RECOVERABLE_DRY_RUN", "applied": False,
+            "warnings": ind.get("warnings") or [], "independent": ind, "existing": old,
+            "note": "both reconciliations pass; rerun with apply=True (CLI --apply) to unblock",
+        }
+    res = svc.unblock_account(account_id, note=f"recovered after independent + existing reconciliation on {trading_date[:10]}", trading_date=trading_date[:10])
+    # Resolve any open pipeline "account blocked" notification for this account/date (when notification store exists).
+    resolved_notifications = 0
+    try:
+        ppath = Path(getattr(paper_store, "path", "")).resolve() if getattr(paper_store, "path", None) else None
+        adb = None
+        if ppath is not None:
+            for par in ppath.parents:
+                cand = par / "web_agent" / "assistant.sqlite"
+                if cand.exists():
+                    adb = cand
+                    break
+        if adb is not None and adb.exists():
+            from quantlab.assistant.store import AssistantStore
+
+            astore = AssistantStore(adb)
+            cur = astore.query("SELECT notification_id, action_url, dedupe_key FROM notifications WHERE resolved_at IS NULL AND requires_action=1")
+            ts = iso_ts()
+            for n in cur:
+                segs = [x for x in str(n.get("action_url") or "").split("/") if x]
+                if account_id in segs or f":{account_id}:blocked" in str(n.get("dedupe_key") or ""):
+                    astore.execute("UPDATE notifications SET resolved_at=?, read_at=COALESCE(read_at, ?) WHERE notification_id=?", (ts, ts, n["notification_id"]))
+                    resolved_notifications += 1
+    except Exception:  # noqa: BLE001
+        resolved_notifications = 0
+    return {
+        "account_id": account_id, "date": trading_date[:10], "ok": res.get("status") == "ACTIVE",
+        "status": res.get("status"), "applied": res.get("status") == "ACTIVE",
+        "warnings": ind.get("warnings") or [], "independent": ind, "existing": old,
+        "unblock": res, "resolved_notifications": resolved_notifications,
     }
 
 
@@ -667,4 +879,4 @@ def reconciliation_markdown(payload: dict[str, Any]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
-__all__ = ["RECON_SCHEMA", "reconcile_account_date", "reconcile_paper_store", "audit_paper_store", "reconciliation_markdown"]
+__all__ = ["RECON_SCHEMA", "reconcile_account_date", "reconcile_paper_store", "audit_paper_store", "recover_blocked_account", "reconciliation_markdown"]

@@ -469,3 +469,178 @@ def test_tool_cache_compact_catalog_and_turn_timings(tmp_path: Path) -> None:
         assert bd["total_duration_ms"] >= 0 and isinstance(bd["rounds_detail"], list)
     finally:
         svc.shutdown()
+
+
+# ------------------------------------------------- benchmark multi-day continuity (Phase 8.3.1 final review)
+class _IndexOverrideData(MarketData):
+    """Synthetic wrapper overriding 000905 bars for explicit continuity tests (TEST DATA)."""
+
+    def __init__(self, store, overrides, drops=None):
+        super().__init__(store)
+        self._ov = overrides
+        self._drops = set(drops or [])
+
+    def index_day(self, day, symbols=None):
+        if day in self._drops:
+            return {}
+        m = super().index_day(day, symbols)
+        if day in self._ov and "000905" in m:
+            row = dict(m["000905"])
+            row.update(self._ov[day])
+            m["000905"] = row
+        return m
+
+
+def _cont_split(store, prov, from_keys="theoretical_ew_market"):
+    d1, d2, d3 = prov.dates[270], prov.dates[271], prov.dates[272]
+    overrides = {
+        d1: {"open": 100.0, "close": 101.0, "high": 102.0, "low": 99.0},
+        d2: {"open": 101.2, "close": 102.01, "high": 102.5, "low": 100.8},
+        d3: {"open": 102.0, "close": 99.9698, "high": 102.2, "low": 99.5},
+    }
+    return d1, d2, d3, _IndexOverrideData(store, overrides)
+
+
+def test_benchmark_authoritative_cumulative_nav_ignores_placeholders_and_missing_days(tmp_path: Path) -> None:
+    from quantlab.paper.benchmark import benchmark_cumulative_nav, clear_benchmark_path_cache
+
+    store, prov = seed_long_store(tmp_path)
+    d1, d2, d3, data = _cont_split(store, prov)
+    clear_benchmark_path_cache()
+    # B002: +1% d1 open->close, +1% d2 close->close, -2% d3 close->close
+    r1 = benchmark_cumulative_nav(data, account_id="B002", strategy_id="csi500_index", inception_date=d1, target_date=d1)
+    r2 = benchmark_cumulative_nav(data, account_id="B002", strategy_id="csi500_index", inception_date=d1, target_date=d2)
+    r3 = benchmark_cumulative_nav(data, account_id="B002", strategy_id="csi500_index", inception_date=d1, target_date=d3)
+    assert r1["status"] == READY and r1["nav"] == pytest.approx(1.01, abs=1e-6)
+    assert r2["status"] == READY and r2["prev_nav"] == pytest.approx(1.01, abs=1e-6)
+    assert r2["nav"] == pytest.approx(1.01 * 1.01, abs=2e-6)
+    assert r3["nav"] == pytest.approx(1.01 * 1.01 * 0.98, abs=2e-6)
+    assert r3["daily_return"] == pytest.approx(-0.02, abs=1e-6)
+    # as-of query for d2 is unaffected by future d3 data
+    r2_again = benchmark_cumulative_nav(data, account_id="B002", strategy_id="csi500_index", inception_date=d1, target_date=d2)
+    assert r2_again["nav"] == r2["nav"] and r2_again["n_days"] == 2
+    # B001 also compounds independently (day1 synthetic EW open->close nonzero)
+    b1_1 = benchmark_cumulative_nav(data, account_id="B001", strategy_id="theoretical_ew_market", inception_date=d1, target_date=d1)
+    b1_2 = benchmark_cumulative_nav(data, account_id="B001", strategy_id="theoretical_ew_market", inception_date=d1, target_date=d2)
+    e1 = benchmark_for_account(data, account_id="B001", strategy_id="theoretical_ew_market", trading_date=d1, inception_date=d1, has_prior_nav=False)
+    e2 = benchmark_for_account(data, account_id="B001", strategy_id="theoretical_ew_market", trading_date=d2, inception_date=d1, has_prior_nav=True)
+    assert b1_1["status"] == READY and b1_2["status"] == READY
+    assert b1_2["nav"] == pytest.approx((1 + e1["matched_interval_return"]) * (1 + e2["matched_interval_return"]), abs=2e-6)
+    # weekend is explicitly NOT_TRADING_DAY, not 0 / fabricated
+    weekend = next(d for d in (dt.date(2025, 1, 4), dt.date(2025, 1, 5)) if d not in prov.dates)
+    wk = benchmark_cumulative_nav(data, account_id="B002", strategy_id="csi500_index", inception_date=d1, target_date=weekend)
+    assert wk["status"] == NOT_TRADING_DAY and wk["nav"] is None
+    # missing intermediate day must not be silently skipped; failure is not cached and recovers after data restore
+    missing_data = _IndexOverrideData(store, _cont_split(store, prov)[3]._ov, drops=[d2])
+    clear_benchmark_path_cache()
+    miss = benchmark_cumulative_nav(missing_data, account_id="B002", strategy_id="csi500_index", inception_date=d1, target_date=d3)
+    assert miss["status"] != READY and miss["nav"] is None and miss["missing_date"] == d2.isoformat()
+    # same data object, restore d2 -> retry succeeds (no negative caching)
+    missing_data._drops = set()
+    rec = benchmark_cumulative_nav(missing_data, account_id="B002", strategy_id="csi500_index", inception_date=d1, target_date=d3)
+    assert rec["status"] == READY and rec["nav"] == pytest.approx(r3["nav"], abs=1e-6)
+    # cross-year path (calendar spans 2024-12 -> 2025-01) computes continuously
+    cy1 = prov.dates[250]
+    cy2 = prov.dates[300]
+    assert cy1.year == 2024 and cy2.year == 2025
+    cy = benchmark_cumulative_nav(data, account_id="B002", strategy_id="csi500_index", inception_date=cy1, target_date=cy2)
+    assert cy["status"] == READY and cy["n_days"] == 51
+
+
+def test_pipeline_benchmark_continuity_ignores_legacy_placeholder_history(tmp_path: Path) -> None:
+    """Day1 ORIGINAL placeholders (nav=1.0) must not contaminate Day2/Day3 compounding."""
+    store, prov = seed_long_store(tmp_path)
+    d1, d2, d3, data = _cont_split(store, prov)
+    ps, _, _ = make_paper_env(store, effective_from=d1)
+    for sid in TRADABLE:
+        freeze_simple_prediction(ps, strategy_id=sid, signal_date=prov.dates[269], target_date=d1, targets={"000001": 0.5, "000002": 0.5}, mode=MODE_REPLAY)
+    pipe = DailyPipeline(
+        store, paper_store=ps, mode=MODE_REPLAY, protocol=latest_protocol(ps), data=data,
+        config=PipelineConfig(broker_model="THEORETICAL_OPEN", compute_signals=False),
+    )
+    assert pipe.run(run_date=d1)["status"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS")
+    # Simulate legacy ORIGINAL placeholder rows for B001/B002 on Day1
+    with ps.transaction() as con:
+        for bid in ("B001", "B002"):
+            con.execute("UPDATE nav_history SET nav='1.000000', total_equity='1000000.00', daily_return='0.000000', daily_pnl='0.00', cumulative_return='0.000000' WHERE account_id=? AND trading_date=?", (bid, d1.isoformat()))
+            con.execute("UPDATE accounts SET nav='1.000000', total_equity='1000000.00', daily_pnl='0.00' WHERE account_id=?", (bid,))
+    assert pipe.run(run_date=d2)["status"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS")
+    assert pipe.run(run_date=d3)["status"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS")
+    from quantlab.paper.benchmark import benchmark_cumulative_nav, clear_benchmark_path_cache
+
+    clear_benchmark_path_cache()
+    for bid, sid in (("B001", "theoretical_ew_market"), ("B002", "csi500_index")):
+        exp = benchmark_cumulative_nav(data, account_id=bid, strategy_id=sid, inception_date=d1, target_date=d3)
+        row_d3 = ps.fetchone("SELECT * FROM nav_history WHERE account_id=? AND trading_date=?", (bid, d3.isoformat()))
+        row_d2 = ps.fetchone("SELECT * FROM nav_history WHERE account_id=? AND trading_date=?", (bid, d2.isoformat()))
+        row_d1_orig = ps.fetchone("SELECT * FROM nav_history WHERE account_id=? AND trading_date=?", (bid, d1.isoformat()))
+        assert exp["status"] == READY
+        assert float(row_d3["nav"]) == pytest.approx(exp["nav"], abs=2e-6)
+        exp2 = benchmark_cumulative_nav(data, account_id=bid, strategy_id=sid, inception_date=d1, target_date=d2)
+        assert float(row_d2["nav"]) == pytest.approx(exp2["nav"], abs=2e-6)
+        # day3 daily pnl uses authoritative prev equity, not the placeholder predecessor
+        prev_aut_eq = round(1_000_000 * exp["prev_nav"], 2)
+        assert float(row_d3["total_equity"]) - prev_aut_eq == pytest.approx(float(row_d3["daily_pnl"]), abs=0.02)
+        # ORIGINAL placeholder row preserved (no automatic rewrite)
+        assert float(row_d1_orig["nav"]) == pytest.approx(1.0, abs=1e-9)
+    # reconciliation treats prior placeholder as warning and verifies against authoritative path
+    r = reconcile_paper_store(ps, data, date=d3.isoformat(), accounts=["B001", "B002"])
+    assert r["valid"] is True
+    assert any(w["code"] == "BENCHMARK_PRIOR_PLACEHOLDER" for w in r["warnings"])
+    # Web benchmark check / overview-style auth series agrees on Day3
+    from quantlab.paper.benchmark import benchmark_check_for_paper_store
+    chk = benchmark_check_for_paper_store(ps, data, d3)
+    b002 = next(x for x in chk["accounts"] if x["account_id"] == "B002")
+    assert b002["authoritative_nav"] == pytest.approx(exp["nav"], abs=1e-6)
+    assert [x["nav"] for x in b002["authoritative_series"]][-1] == pytest.approx(exp["nav"], abs=1e-6)
+
+
+def test_benchmark_first_nav_row_after_inception_uses_authoritative_close_to_close_and_b001_mapping(tmp_path: Path) -> None:
+    from quantlab.paper.benchmark import (
+        benchmark_check_for_paper_store,
+        benchmark_cumulative_nav,
+        clear_benchmark_path_cache,
+    )
+
+    store, prov = seed_long_store(tmp_path)
+    d1, d2, d3, data = _cont_split(store, prov)
+    # Account inception is d1 but pipeline first runs on d2 (missing first NAV row) -> target-day
+    # matched interval must be close-to-close from the authoritative resolver, not open-to-close.
+    ps, _, _ = make_paper_env(store, effective_from=d1)
+    freeze_simple_prediction(ps, strategy_id="low_amount_top30", signal_date=d1, target_date=d2, targets={"000001": 0.5, "000002": 0.5}, mode=MODE_REPLAY)
+    pipe = DailyPipeline(
+        store, paper_store=ps, mode=MODE_REPLAY, protocol=latest_protocol(ps), data=data,
+        config=PipelineConfig(broker_model="THEORETICAL_OPEN", compute_signals=False),
+    )
+    assert pipe.run(run_date=d2)["status"] in ("COMPLETED", "COMPLETED_WITH_WARNINGS")
+    clear_benchmark_path_cache()
+    chk = benchmark_check_for_paper_store(ps, data, d2)
+    p1 = next(x for x in chk["accounts"] if x["account_id"] == "P001")
+    auth = benchmark_cumulative_nav(data, account_id="B002", strategy_id="csi500_index", inception_date=d1, target_date=d2)
+    assert auth["status"] == READY and auth["first_day"] is False
+    assert p1["benchmark"]["is_first_day"] is False
+    assert p1["benchmark"]["interval"] == "close_to_close"
+    assert p1["benchmark"]["matched_interval_return"] == pytest.approx(auth["daily_return"], abs=1e-9)
+    r = reconcile_paper_store(ps, data, date=d2.isoformat(), accounts=["P001"])
+    assert r["valid"] is True
+    bm = r["results"][0]["benchmark"]
+    assert bm["derived"]["interval"] == "close_to_close"
+    assert bm["excess_publishable"] is True
+    # PAPER account with benchmark_id=B001 resolves the B001 series consistently (not hard-coded CSI500)
+    with ps.transaction() as con:
+        con.execute("UPDATE accounts SET benchmark_id='B001' WHERE account_id='P001'")
+    clear_benchmark_path_cache()
+    chk_b1 = benchmark_check_for_paper_store(ps, data, d2, accounts=["P001"])
+    p1b = next(x for x in chk_b1["accounts"] if x["account_id"] == "P001")
+    auth_b1 = benchmark_cumulative_nav(data, account_id="B001", strategy_id="theoretical_ew_market", inception_date=d1, target_date=d2)
+    assert p1b["benchmark"]["benchmark_id"] == "EW_MARKET"
+    assert p1b["benchmark"]["matched_interval_return"] == pytest.approx(auth_b1["daily_return"], abs=1e-9)
+    # Pre-inception target and null-inception fallback
+    pre = benchmark_cumulative_nav(data, account_id="B002", strategy_id="csi500_index", inception_date=d2, target_date=d1)
+    assert pre["status"] == "BEFORE_INCEPTION" and pre["nav"] is None
+    with ps.transaction() as con:
+        con.execute("UPDATE accounts SET benchmark_id='000905', inception_date=NULL WHERE account_id='P001'")
+    clear_benchmark_path_cache()
+    chk_null = benchmark_check_for_paper_store(ps, data, d2, accounts=["P001"])
+    p1n = next(x for x in chk_null["accounts"] if x["account_id"] == "P001")
+    assert p1n["authoritative_nav"] is not None and p1n["authoritative_nav"] > 0

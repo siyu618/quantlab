@@ -175,8 +175,10 @@ reporting all verified aggregates; compaction now preserves valid JSON.
 
 ## 11. Test results (current)
 
-- Backend `uv run pytest -q`: **609 passed, 2 skipped** (611 collected; baseline 597
-  collected + 14 new Phase 8.3.1 tests; skips are live network tests).
+- Backend `uv run pytest -q`: **630 passed, 2 skipped** (632 collected; baseline 597
+  collected + 35 new Phase 8.3.1 tests; skips are live network tests). Final review adds
+  benchmark continuity/as-of (4), integrated reconciliation gate/fault injection/recovery
+  (13) and multi-day replay (5) tests — see `docs/PHASE8_3_1_FINAL_REVIEW.md`.
 - `uv run ruff check .`: **clean**.
 - Frontend `npm run typecheck`: pass; `npm run lint`: **0 errors / 86 warnings**;
   `npm test`: **50 passed** (11 files); `npm run build`: pass.
@@ -184,6 +186,9 @@ reporting all verified aggregates; compaction now preserves valid JSON.
 - Browser visual QA (`web/e2e/capture_phase831.mjs`): **17 unique screenshots, 0 errors,
   0 overflow, 46/46 assertions**, widths 390/1280/1440/1920, zh/en, light/dark, DEMO and
   FORWARD_PAPER.
+- Final hardening (2026-12-31): authoritative benchmark continuity resolver, integrated
+  independent reconciliation gate, safe recovery CLI, multi-day replay, final real AI
+  acceptance (8/8 READY, 0 unknown account ids) — see `PHASE8_3_1_FINAL_REVIEW.md`.
 - Real-data acceptance: benchmark READY, reconcile 9/9 PASS (0 errors, 9 preserved
   placeholder warnings, cross-surface all pass), replay V1/V2 economics identical,
   210-trade audit PASS, P005 exact, 8 real AI questions all READY with 0 unknown account

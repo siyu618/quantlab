@@ -1326,8 +1326,13 @@ def performance(ctx: Any, account_id: str, *, start: str | None = None, end: str
     bv = get_benchmark_view(ctx, date=(str(rows[-1]["trading_date"])[:10] if rows else None)) if benchmark else {}
     acct_bm = (bv.get("accounts") or {}).get(account_id) or (bv.get("benchmarks") or {}).get(account_id) or {}
     bm_date = bv.get("trading_date")
-    points = []
     is_benchmark_acct = a["account_type"] != "PAPER"
+    bm_series_src = acct_bm if is_benchmark_acct else ((bv.get("benchmarks") or {}).get("B002") or {})
+    auth_map: dict[str, float] = {}
+    for x in bm_series_src.get("authoritative_series") or []:
+        if x.get("status") == "READY" and x.get("nav") is not None:
+            auth_map[str(x.get("trading_date"))[:10]] = float(x["nav"])
+    points = []
     for _idx_r, r in enumerate(rows):
         d = str(r["trading_date"])[:10]
         stored_bm = clean_number(r.get("benchmark_nav"))
@@ -1340,7 +1345,24 @@ def performance(ctx: Any, account_id: str, *, start: str | None = None, end: str
         if derived.get("benchmark_status") == "READY" and derived.get("benchmark_return") is not None:
             prev_nav = clean_number(rows[_idx_r - 1]["nav"]) if _idx_r > 0 else 1.0
             derived_nav = round((prev_nav or 1.0) * (1.0 + float(derived["benchmark_return"])), 6)
-        use_derived = bool(derived) and (stored_bm is None or (first_point and abs((stored_bm or 0.0) - 1.0) < 1e-9))
+        auth_nav = auth_map.get(d)
+        stored_is_placeholder = bool(first_point and stored_bm is not None and abs(stored_bm - 1.0) < 1e-9)
+        use_derived = bool(derived) and (stored_bm is None or stored_is_placeholder)
+        if auth_nav is not None:
+            shown_bm_nav = auth_nav
+            bm_nav_source = "authoritative_recomputed"
+        elif use_derived and derived_nav is not None and not stored_is_placeholder:
+            shown_bm_nav = derived_nav
+            bm_nav_source = "derived_matched_interval"
+        elif use_derived and derived_nav is not None and auth_map:
+            shown_bm_nav = None
+            bm_nav_source = "unavailable"
+        elif stored_is_placeholder:
+            shown_bm_nav = None
+            bm_nav_source = "unavailable_placeholder_not_used"
+        else:
+            shown_bm_nav = stored_bm if stored_bm is not None else bench_map.get(d)
+            bm_nav_source = "stored" if shown_bm_nav is not None else "unavailable"
         pts = {
             "trading_date": d,
             "nav": clean_number(r.get("nav")),
@@ -1351,7 +1373,8 @@ def performance(ctx: Any, account_id: str, *, start: str | None = None, end: str
             "daily_pnl_cny": clean_number(r.get("daily_pnl")),
             "cumulative_return": clean_number(r.get("cumulative_return")),
             "drawdown": clean_number(r.get("drawdown")),
-            "benchmark_nav": derived_nav if use_derived else (stored_bm if stored_bm is not None else bench_map.get(d)),
+            "benchmark_nav": shown_bm_nav,
+            "benchmark_nav_source": bm_nav_source,
         }
         if derived:
             pts.update({
@@ -1363,7 +1386,8 @@ def performance(ctx: Any, account_id: str, *, start: str | None = None, end: str
                 "arithmetic_excess_return": derived.get("arithmetic_excess_return"),
                 "geometric_relative_return": derived.get("geometric_relative_return"),
                 "stored_benchmark_nav": stored_bm,
-                "stored_benchmark_nav_is_placeholder": bool(derived.get("stored_benchmark_nav_is_placeholder") or (first_point and stored_bm is not None and abs(stored_bm - 1.0) < 1e-9)),
+                "stored_benchmark_nav_is_placeholder": bool(derived.get("stored_benchmark_nav_is_placeholder") or stored_is_placeholder),
+                "authoritative_status": derived.get("authoritative_status") or derived.get("benchmark_status"),
             })
         points.append(pts)
     return envelope(ctx, {

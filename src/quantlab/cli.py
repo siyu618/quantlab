@@ -9568,6 +9568,47 @@ def paper_audit_cmd(
         _p35_error("paper audit", exc)
 
 
+@paper_app.command("recover")
+def paper_recover_cmd(
+    ctx: typer.Context,
+    account: str = typer.Option(..., "--account", help="Blocked account ID"),
+    date: str | None = typer.Option(None, "--date", help="YYYY-MM-DD (default latest nav date)"),
+    apply: bool = typer.Option(False, "--apply", help="Actually clear RECONCILIATION_BLOCKED if both checks pass (default dry-run)"),
+    paper_db: Path | None = typer.Option(None, "--paper-db"),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Safe recovery: re-run independent + existing reconciliation, dry-run by default; --apply unblocks if both pass."""
+    from quantlab.paper.reconciliation import recover_blocked_account
+
+    try:
+        ps = _paper_ro_store(ctx, paper_db) if paper_db is not None else None
+        if apply:
+            # unblocking writes the paper DB; never open it read-only for apply
+            from quantlab.paper.db import PaperStore
+
+            store = _state(ctx).store()
+            dbp = Path(paper_db) if paper_db is not None else (Path(store.settings.artifacts_dir) / "paper" / "paper.sqlite")
+            if not dbp.exists():
+                raise FileNotFoundError(f"paper DB not found: {dbp}")
+            ps = PaperStore(dbp)
+        else:
+            ps = _paper_ro_store(ctx, paper_db)
+        data = _paper_data(ctx)
+        if date:
+            d = date
+        else:
+            rr = ps.fetchone("SELECT MAX(trading_date) d FROM nav_history WHERE account_id=?", (account,))
+            d = (str(rr["d"])[:10] if rr and rr.get("d") else None) or _latest_paper_date(ps) or dt.date.today().isoformat()
+        res = recover_blocked_account(ps, data, account, d, apply=apply)
+        typer.echo(json.dumps(res, ensure_ascii=False, indent=2, default=str) if as_json else f"recover {account} {d}: {res['status']} applied={res.get('applied')} errors={len(res.get('errors') or [])}")
+        if not res.get("ok"):
+            raise typer.Exit(code=1)
+    except typer.Exit:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("paper recover", exc)
+
+
 @paper_app.command("execution-audit")
 def paper_execution_audit_cmd(
     ctx: typer.Context,
@@ -9601,6 +9642,52 @@ def paper_execution_audit_cmd(
         raise
     except Exception as exc:  # noqa: BLE001
         _p35_error("paper execution-audit", exc)
+
+
+@paper_app.command("execution-replay")
+def paper_execution_replay_cmd(
+    ctx: typer.Context,
+    start: str | None = typer.Option(None, "--start", help="YYYY-MM-DD range start (default latest nav date)"),
+    end: str | None = typer.Option(None, "--end", help="YYYY-MM-DD range end (default start)"),
+    account: str | None = typer.Option(None, "--account", help="Optional account ID"),
+    paper_db: Path | None = typer.Option(None, "--paper-db"),
+    as_json: bool = typer.Option(False, "--json"),
+    output: Path | None = typer.Option(None, "--output"),
+) -> None:
+    """Multi-day V1/V2 frozen-order replay from validated historical snapshots (read-only, no DB writes)."""
+    from quantlab.paper.execution_model import replay_v1_v2_multi_day
+
+    try:
+        ps = _paper_ro_store(ctx, paper_db)
+        data = _paper_data(ctx)
+        d_end = end or start or _latest_paper_date(ps) or dt.date.today().isoformat()
+        d_start = start or d_end
+        res = replay_v1_v2_multi_day(ps, data, d_start, d_end, account_id=account)
+        if as_json:
+            text = json.dumps(res, ensure_ascii=False, indent=2, default=str)
+        else:
+            lines = [f"# Paper Execution Replay — {d_start} .. {d_end}", "", f"- ok: **{res.get('ok')}** status: {res.get('status') or 'OK'}", f"- replay_class: {res.get('replay_class')}", f"- accounts: {', '.join(res.get('accounts') or [])}", f"- days: {', '.join(res.get('calendar') or [])}", ""]
+            if res.get("ok"):
+                lines.append(f"- V1/V2 differences: {res.get('differences_v2_minus_v1')}")
+                lines.append(f"- order outcome differences: {res.get('order_outcome_differences')}")
+                lines.append("")
+                lines.append("| Date | Equity | Daily PnL | Trades | Recon |")
+                lines.append("|---|---:|---:|---:|---|")
+                for d in res["v2"]["daily"]:
+                    lines.append(f"| {d['trading_date']} | {d['total_equity']} | {d['daily_pnl']} | {d['n_trades']} | {d['reconciliation_all_pass']} |")
+            else:
+                lines.append(f"- reason: {res.get('reason')}")
+            text = "\n".join(lines).rstrip() + "\n"
+        if output:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(text, encoding="utf-8")
+        typer.echo(text)
+        if not res.get("ok"):
+            raise typer.Exit(code=2)
+    except typer.Exit:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _p35_error("paper execution-replay", exc)
 
 
 @paper_app.command("benchmark-check")

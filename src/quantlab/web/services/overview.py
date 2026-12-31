@@ -170,8 +170,14 @@ def _build(ctx: Any, range_: str = "3M", account_ids: list[str] | None = None) -
         b["interval"] = bmeta.get("interval")
         b["matched_return"] = bmeta.get("matched_interval_return")
         b["standard_daily_return"] = bmeta.get("standard_daily_return")
-        b["stored_placeholder"] = bool(bmeta.get("is_first_day") and bmeta.get("stored_nav") == 1.0)
+        b["stored_placeholder"] = bool(bmeta.get("stored_placeholder") or (bmeta.get("is_first_day") and bmeta.get("stored_nav") == 1.0))
         b["derived_view"] = True
+        b["authoritative_status"] = bmeta.get("authoritative_status")
+        auth_series = bmeta.get("authoritative_series") or []
+        if auth_series:
+            smap = {str(x.get("trading_date"))[:10]: x.get("nav") for x in auth_series}
+            b["nav"] = [smap.get(d) for d in dates]
+            b["authoritative_series"] = True
         if latest_date and latest_date in dates and bmeta.get("matched_interval_return") is not None and b.get("stored_placeholder"):
             # first-day stored placeholder: baseline was 1.0; matched interval return replaces it for display
             idx_latest = dates.index(latest_date)

@@ -26,6 +26,10 @@ Cash identities (no double count):
 
 V1 and V2 have **identical quantities and economics** when quantities/config are unchanged; V2 only separates the market reference from friction. The difference `effective_notional − execution_notional` equals slippage + impact.
 
+### Multi-day replay (final hardening)
+
+`replay_v1_v2_multi_day(paper_store, data, start, end, account_id=None)` and single-day `replay_v1_v2` share an engine that reconstructs state strictly before the replay start from the latest `nav_history` snapshot (cash buckets, positions quantity/average cost/last price, previous NAV/equity), pending orders (`requested − trades before start`), prior trades/ledger and prior execution-model provenance; current positions/accounts are never used. It supports first-day build, hold, rebalance/sell, T+1 availability, cash constraints, suspension/deferral carry-over, corporate actions (cash dividend and bonus/transfer shares), cross-year calendars and non-trading dates. Per-day outputs: cash/buckets, market value, equity, daily PnL/return, NAV, commission, transfer fee, stamp duty, slippage, impact, turnover, fills, pending orders, corporate actions, execution anomalies, reconciliation. V1/V2 use identical inputs; `differences_v2_minus_v1`, `daily_differences_v2_minus_v1` and `order_outcome_differences` expose representation vs propagation differences. Missing prior state returns `UNSUPPORTED_PRIOR_STATE`; full-strategy replay returns `UNSUPPORTED_FULL_STRATEGY_REPLAY`; no-trading range returns `NO_TRADING_DAYS`. Real 2026-12-30 replay matches original ledger exactly; see `PHASE8_3_1_FINAL_REVIEW.md`.
+
 ## 2. 210-trade audit result (2026-12-30, ORIGINAL read-only)
 
 - Orders **210**, trades **210** (buy 210, sell 0); audit status **PASS**; invariant issue rows **0**.

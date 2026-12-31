@@ -95,7 +95,10 @@ def test_synthetic_workspace_contracts(tmp_path: Path) -> None:
     assert ov["kpis"]["initial_capital_cny"] == pytest.approx(2_000_000.0)
     assert ov["kpis"]["today_pnl_cny"] == pytest.approx(20_000.0)
     assert ov["kpis"]["cumulative_return"] == pytest.approx(0.01)
-    assert ov["kpis"]["relative_csi500_return"] == pytest.approx(0.01 - 0.01)
+    # Phase 8.3.1 final: the synthetic fixture has no index/stock bars on 2026-12-29, so the
+    # benchmark is explicitly unavailable; unverified excess must not be fabricated from stored rows.
+    assert ov["kpis"]["benchmark_status"] != "READY"
+    assert ov["kpis"]["relative_csi500_return"] is None
     assert ov["account_types"]["excluded_from_total_assets"] == ["B001", "B002"]
     assert {r["account_id"] for r in ov["ranking"]} == {"P001", "P002"}
     assert any(s["account_id"] == "B001" for s in ov["series"]["benchmarks"])

@@ -33,7 +33,7 @@ import datetime as dt
 import json
 from typing import Any
 
-from quantlab.paper.benchmark import EXCESS_FORMULAS, benchmark_for_account, excess_return_metrics
+from quantlab.paper.benchmark import EXCESS_FORMULAS, excess_return_metrics
 from quantlab.paper.data import MarketData
 from quantlab.paper.db import PaperStore
 from quantlab.paper.util import dec_str, fnum, iso_ts
@@ -119,14 +119,27 @@ def compute_attribution(
         elif e["event_type"] == "DELISTING_SETTLEMENT":
             delist_events[str(sym)] = {"proceeds": fnum(e["amount"]), "shares": abs(int(e["quantity"]))}
 
-    # benchmark (matched interval; first-day open-to-close, later close-to-close)
-    has_prior = prev_date is not None
-    bm = benchmark_for_account(
-        data, account_id=account_id, strategy_id=str(acc.get("strategy_id") or "paper"), trading_date=day,
-        inception_date=acc.get("inception_date"), has_prior_nav=has_prior,
+    # benchmark: authoritative cumulative path (same resolver as pipeline/benchmark/web)
+    from quantlab.paper.benchmark import benchmark_cumulative_nav
+
+    bid = str(acc.get("benchmark_id") or "000905").upper()
+    bm_aid, bm_sid = ("B001", "theoretical_ew_market") if bid in ("B001", "EW_MARKET") else ("B002", "csi500_index")
+    inc_attr = acc.get("inception_date")
+    if not inc_attr:
+        first_nav = paper_store.fetchone("SELECT MIN(trading_date) d FROM nav_history WHERE account_id=?", (account_id,))
+        inc_attr = (first_nav or {}).get("d") if isinstance(first_nav, dict) else None
+    authority = benchmark_cumulative_nav(
+        data, account_id=bm_aid, strategy_id=bm_sid,
+        inception_date=inc_attr or day, target_date=day,
     )
-    bm_ret = bm.get("matched_interval_return")
-    bm_status = bm.get("status")
+    if authority.get("status") == "READY" and authority.get("daily_return") is not None:
+        bm_ret = float(authority["daily_return"])
+        bm_status = "READY"
+        bm = {"matched_interval_return": bm_ret, "status": bm_status, "interval": authority.get("interval"), "reason": None}
+    else:
+        bm_ret = None
+        bm_status = authority.get("status") or "MISSING_BENCHMARK_DATA"
+        bm = {"matched_interval_return": None, "status": bm_status, "interval": None, "reason": authority.get("reason")}
 
     # ---------------- first-day open building (no prior nav row) ----------------
     first_day = prev_date is None

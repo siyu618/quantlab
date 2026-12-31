@@ -367,6 +367,128 @@ def benchmark_for_strategy(data: Any, strategy_id: str, trading_date: dt.date | 
     return benchmark_for_account(data, account_id=aid, strategy_id=strategy_id, trading_date=trading_date, inception_date=inception_date, has_prior_nav=has_prior_nav)
 
 
+_BENCHMARK_PATH_CACHE: dict[tuple[str, str, str, str], dict[str, Any]] = {}
+_BENCHMARK_PATH_CACHE_MAX = 128
+
+
+def _benchmark_data_version(data: Any) -> str:
+    """Cache key component tied to the warehouse data version + data directory (and object when unavailable)."""
+    try:
+        store = getattr(data, "store", None)
+        if store is not None and hasattr(store, "current_data_version"):
+            dv = str(store.current_data_version())
+            settings = getattr(store, "settings", None)
+            data_dir = str(getattr(settings, "data_dir", "")) if settings is not None else ""
+            return f"{dv}|{data_dir}"
+    except Exception:  # noqa: BLE001
+        pass
+    return f"obj:{id(data)}"
+
+
+def benchmark_cumulative_nav(
+    data: Any,
+    *,
+    account_id: str,
+    strategy_id: str,
+    inception_date: Any,
+    target_date: Any,
+) -> dict[str, Any]:
+    """Authoritative cumulative benchmark NAV from ``inception_date`` through ``target_date``.
+
+    Always recomputes from local standardized bars/calendar via
+    :func:`benchmark_for_account`; stored ``nav_history`` values are never used as a
+    compounding base (so preserved historical placeholders cannot contaminate later
+    days).  Only dates <= ``target_date`` are read.  A missing intermediate trading
+    day returns an explicit unavailable status; it is never silently skipped.  The
+    per-day return cache is keyed by data version + account + strategy + inception,
+    and failed dates are not cached so a later data sync can recover.
+    """
+    day = _date(target_date)
+    inc = _date(inception_date)
+    if day is None:
+        return {"status": MISSING, "reason": "invalid target_date", "nav": None, "prev_nav": None, "daily_return": None, "evaluable": False}
+    if not _is_trading_day(data, day):
+        return {"status": NOT_TRADING_DAY, "reason": f"{day.isoformat()} is not a trading day", "nav": None, "prev_nav": None, "daily_return": None, "evaluable": False, "trading_date": day.isoformat()}
+    try:
+        calendar = [d for d in data.calendar() if isinstance(d, dt.date)]
+    except Exception:  # noqa: BLE001
+        calendar = []
+    if inc is None:
+        inc = day
+    if inc > day:
+        return {"status": "BEFORE_INCEPTION", "reason": f"target {day.isoformat()} precedes inception {inc.isoformat()}", "nav": None, "prev_nav": None, "daily_return": None, "evaluable": False, "trading_date": day.isoformat(), "inception_date": inc.isoformat()}
+    required = [d for d in calendar if inc <= d <= day]
+    if not required:
+        if not calendar and inc == day:
+            # Minimal fallback only when no calendar is available and this is the single inception day.
+            required = [day]
+        else:
+            return {"status": MISSING, "reason": f"no trading days in calendar between {inc.isoformat()} and {day.isoformat()}", "nav": None, "prev_nav": None, "daily_return": None, "evaluable": False, "trading_date": day.isoformat()}
+    if required[-1] != day:
+        return {"status": MISSING, "reason": f"target {day.isoformat()} is not in the trading calendar", "nav": None, "prev_nav": None, "daily_return": None, "evaluable": False, "trading_date": day.isoformat()}
+    dv = _benchmark_data_version(data)
+    ckey = (dv, str(account_id), str(strategy_id), inc.isoformat())
+    cache = _BENCHMARK_PATH_CACHE.get(ckey)
+    if cache is None:
+        cache = {"returns": {}, "obs": {}}
+        if len(_BENCHMARK_PATH_CACHE) >= _BENCHMARK_PATH_CACHE_MAX:
+            _BENCHMARK_PATH_CACHE.pop(next(iter(_BENCHMARK_PATH_CACHE)))
+        _BENCHMARK_PATH_CACHE[ckey] = cache
+    returns: dict[str, float] = cache["returns"]
+    obs_by_date: dict[str, dict[str, Any]] = cache["obs"]
+    for i, d in enumerate(required):
+        ds = d.isoformat()
+        if ds in returns:
+            continue
+        prev = required[i - 1] if i > 0 else None
+        obs = benchmark_for_account(
+            data, account_id=account_id, strategy_id=strategy_id, trading_date=d,
+            inception_date=inc, has_prior_nav=(i > 0), previous_trading_day=prev,
+        )
+        if obs.get("status") != READY or obs.get("matched_interval_return") is None:
+            return {
+                "status": obs.get("status") if obs.get("status") in (NOT_TRADING_DAY, MISSING) else MISSING,
+                "reason": f"benchmark return unavailable on {ds}: {obs.get('reason') or obs.get('status')}",
+                "nav": None, "prev_nav": None, "daily_return": None, "evaluable": False,
+                "trading_date": day.isoformat(), "missing_date": ds,
+            }
+        returns[ds] = float(obs["matched_interval_return"])
+        obs_by_date[ds] = obs
+    nav = 1.0
+    prev_nav = 1.0
+    for d in required:
+        prev_nav = nav
+        nav *= 1.0 + returns[d.isoformat()]
+    last_obs = obs_by_date.get(day.isoformat()) or {}
+    return {
+        "status": READY,
+        "reason": None,
+        "trading_date": day.isoformat(),
+        "inception_date": inc.isoformat(),
+        "first_day": len(required) == 1,
+        "n_days": len(required),
+        "dates": [d.isoformat() for d in required],
+        "nav": round(nav, 6),
+        "prev_nav": round(prev_nav, 6),
+        "daily_return": returns[day.isoformat()],
+        "interval": last_obs.get("interval"),
+        "standard_daily_return": last_obs.get("standard_daily_return"),
+        "matched_interval_return": returns[day.isoformat()],
+        "evaluable": True,
+        "source": "recomputed_from_local_standardized_data",
+        "stored_history_used_as_base": False,
+        "cache_key": {"data_version": dv, "account_id": str(account_id), "strategy_id": str(strategy_id), "inception_date": inc.isoformat()},
+        "reference": last_obs.get("reference"),
+        "universe": last_obs.get("universe"),
+        "benchmark_schema": last_obs.get("schema"),
+        "last_observation": last_obs,
+    }
+
+
+def clear_benchmark_path_cache() -> None:
+    _BENCHMARK_PATH_CACHE.clear()
+
+
 def excess_return_metrics(absolute_return: float | None, benchmark_return: float | None, *, benchmark_status: str = READY, benchmark_reason: str | None = None, interval: str | None = None) -> dict[str, Any]:
     """Compute arithmetic and geometric relative returns; null when either input/benchmark invalid."""
     a, b = _f(absolute_return), _f(benchmark_return)
@@ -413,26 +535,57 @@ def benchmark_check_for_paper_store(
     for a in rows:
         aid = str(a["account_id"])
         sid = str(a["strategy_id"])
-        nav_rows = paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? ORDER BY trading_date", (aid,))
+        nav_rows = paper_store.fetchall("SELECT * FROM nav_history WHERE account_id=? AND trading_date<=? ORDER BY trading_date", (aid, day_s))
         prior = [r for r in nav_rows if str(r["trading_date"])[:10] < day_s]
         today_row = next((r for r in nav_rows if str(r["trading_date"])[:10] == day_s), None)
-        first_day = (not prior) or (str(a.get("inception_date") or "")[:10] == day_s)
-        key = (sid if sid in ("theoretical_ew_market", "csi500_index") else "csi500_index", aid if sid in ("theoretical_ew_market", "csi500_index") else "PAPER", first_day)
+        inc_date = a.get("inception_date") or (str(nav_rows[0]["trading_date"])[:10] if nav_rows else day_s)
+        first_day = (not prior) or (str(inc_date)[:10] == day_s)
+        if a.get("account_type") == "PAPER":
+            bm_aid, bm_sid = ("B001", "theoretical_ew_market") if str(a.get("benchmark_id") or "").upper() in ("B001", "EW_MARKET") else ("B002", "csi500_index")
+            bm_inception = inc_date
+        else:
+            bm_aid, bm_sid = aid, sid
+            bm_inception = inc_date
+        authority = benchmark_cumulative_nav(
+            data, account_id=bm_aid, strategy_id=bm_sid, inception_date=bm_inception, target_date=day,
+        )
+        key = (bm_sid, bm_aid, first_day)
         if key not in benchmarks_cache:
             benchmarks_cache[key] = benchmark_for_account(
-                data, account_id=key[1], strategy_id=key[0], trading_date=day,
-                inception_date=a.get("inception_date"), has_prior_nav=bool(prior),
+                data, account_id=bm_aid, strategy_id=bm_sid, trading_date=day,
+                inception_date=bm_inception, has_prior_nav=bool(prior),
             )
         bm = dict(benchmarks_cache[key])
-        # If a versioned sidecar has a specific benchmark, expose it alongside; computed is authoritative here.
+        if authority.get("status") == READY and authority.get("last_observation"):
+            obs_a = authority["last_observation"]
+            bm.update({
+                "account_id": aid, "is_first_day": bool(authority.get("first_day")),
+                "interval": obs_a.get("interval"), "matched_interval_return": authority.get("daily_return"),
+                "standard_daily_return": obs_a.get("standard_daily_return"),
+                "open_to_close_return": obs_a.get("open_to_close_return"),
+                "close_to_close_return": obs_a.get("close_to_close_return"),
+                "status": READY, "evaluable": True, "reason": None,
+                "reference": obs_a.get("reference"), "universe": obs_a.get("universe"),
+            })
         rec: dict[str, Any] = {
             "account_id": aid,
             "strategy_id": sid,
             "account_type": a.get("account_type"),
             "inception_date": str(a.get("inception_date"))[:10] if a.get("inception_date") else None,
-            "is_first_day": first_day,
+            "is_first_day": bool(authority.get("first_day")) if authority.get("status") == READY else first_day,
             "benchmark": bm,
+            "authoritative": authority,
+            "authoritative_nav": authority.get("nav") if authority.get("status") == READY else None,
+            "authoritative_prev_nav": authority.get("prev_nav") if authority.get("status") == READY else None,
+            "authoritative_daily_return": authority.get("daily_return") if authority.get("status") == READY else None,
+            "authoritative_status": authority.get("status"),
+            "authoritative_reason": authority.get("reason"),
+            "authoritative_source": authority.get("source"),
+            "authoritative_stored_history_used_as_base": False,
         }
+        if authority.get("status") != READY and bm.get("status") == READY:
+            bm = {**bm, "status": authority.get("status") or MISSING, "evaluable": False, "reason": authority.get("reason") or "benchmark cumulative history unavailable"}
+            rec["benchmark"] = bm
         if a.get("account_type") == "PAPER":
             if today_row is not None:
                 abs_ret = _f(today_row.get("daily_return"))
@@ -451,15 +604,47 @@ def benchmark_check_for_paper_store(
                     "previous_trading_day": str(prev_row["trading_date"])[:10] if prev_row else None,
                     "excess": ex,
                     "stored_benchmark_nav": _f(today_row.get("benchmark_nav")),
-                    "stored_benchmark_nav_is_placeholder": bool(today_row.get("benchmark_nav") is not None and _f(today_row.get("benchmark_nav")) == 1.0 and first_day),
+                    "stored_benchmark_nav_is_placeholder": bool(
+                        today_row.get("benchmark_nav") is not None and _f(today_row.get("benchmark_nav")) == 1.0 and first_day
+                        and authority.get("status") == READY and authority.get("nav") is not None
+                        and abs(float(authority["nav"]) - 1.0) > 1e-5
+                    ),
+                    "authoritative_benchmark_nav": authority.get("nav") if authority.get("status") == READY else None,
+                    "authoritative_benchmark_nav_status": authority.get("status"),
                 })
             else:
                 rec.update({"absolute_return": None, "excess": excess_return_metrics(None, bm.get("matched_interval_return"), benchmark_status=WAITING, interval=bm.get("interval")), "status": "NO_NAV_ROW"})
         else:
+            series = []
+            for hr in nav_rows:
+                hd = str(hr["trading_date"])[:10]
+                auth_d = benchmark_cumulative_nav(
+                    data, account_id=bm_aid, strategy_id=bm_sid, inception_date=bm_inception, target_date=hd,
+                )
+                series.append({
+                    "trading_date": hd,
+                    "nav": auth_d.get("nav") if auth_d.get("status") == READY else None,
+                    "prev_nav": auth_d.get("prev_nav") if auth_d.get("status") == READY else None,
+                    "daily_return": auth_d.get("daily_return") if auth_d.get("status") == READY else None,
+                    "status": auth_d.get("status"),
+                    "reason": auth_d.get("reason"),
+                    "stored_nav": _f(hr.get("nav")),
+                    "stored_is_placeholder": bool(
+                        _f(hr.get("nav")) == 1.0 and len([x for x in nav_rows if str(x["trading_date"])[:10] < hd]) == 0
+                        and auth_d.get("status") == READY and auth_d.get("nav") is not None and abs(float(auth_d["nav"]) - 1.0) > 1e-5
+                    ),
+                })
             rec.update({
                 "stored_nav": _f(today_row.get("nav")) if today_row is not None else None,
                 "stored_daily_return": _f(today_row.get("daily_return")) if today_row is not None else None,
-                "stored_nav_is_placeholder": bool(today_row is not None and first_day and _f(today_row.get("nav")) is not None and abs(_f(today_row.get("nav")) - 1.0) < 1e-9),
+                "stored_nav_is_placeholder": bool(
+                    today_row is not None and first_day and _f(today_row.get("nav")) is not None
+                    and abs(_f(today_row.get("nav")) - 1.0) < 1e-9
+                    and authority.get("status") == READY and authority.get("nav") is not None
+                    and abs(float(authority["nav"]) - 1.0) > 1e-5
+                ),
+                "stored_nav_matches_authoritative": bool(today_row is not None and authority.get("status") == READY and _f(today_row.get("nav")) is not None and abs(_f(today_row.get("nav")) - float(authority["nav"])) <= 1e-5),
+                "authoritative_series": series,
             })
         results.append(rec)
     return {
@@ -473,11 +658,12 @@ def benchmark_check_for_paper_store(
             "n_accounts": len(results),
             "n_ready": sum(1 for r in results if r.get("benchmark", {}).get("status") == READY),
             "n_unavailable": sum(1 for r in results if r.get("benchmark", {}).get("status") != READY),
+            "n_authoritative_unavailable": sum(1 for r in results if r.get("authoritative_status") != READY),
         },
     }
 
 
 __all__ = [
     "BENCHMARK_SCHEMA", "BENCHMARK_DEFINITIONS", "EXCESS_FORMULAS", "READY", "PARTIAL", "MISSING", "WAITING", "NOT_TRADING_DAY",
-    "ew_market_observation", "benchmark_for_account", "benchmark_for_strategy", "excess_return_metrics", "benchmark_check_for_paper_store",
+    "ew_market_observation", "benchmark_for_account", "benchmark_for_strategy", "benchmark_cumulative_nav", "clear_benchmark_path_cache", "excess_return_metrics", "benchmark_check_for_paper_store",
 ]

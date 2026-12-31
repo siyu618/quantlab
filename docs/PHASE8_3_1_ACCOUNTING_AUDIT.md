@@ -34,6 +34,13 @@ Errors include account/date/code/field/expected/actual and make `valid=false` (C
 - initial 1,000,000.00 − buy effective notional 980,878.45 − commission 294.28 − transfer fee 9.78 − stamp duty 0.00 = derived cash **18,817.49** (recorded 18,817.49); + market value 986,764.10 = equity **1,005,581.59** (recorded 1,005,581.59), matches=True.
 - The original acceptance report's 1,005,581.18 is 0.41 CNY below the ledger; the ledger-derived value is **1,005,581.59** and is used everywhere in v2 outputs. Historical ORIGINAL rows were not rewritten; the acceptance document carries a correction note and links to the program-generated analysis.
 
+### Final hardening (2026-12-31)
+
+- Daily pipeline Step 11 now runs **existing reconciliation → independent reconciliation → integrity gate**; output includes `integrity.level` (`PASS`/`WARNING`/`ERROR`/`UNAVAILABLE`), per-account levels, `blocked_accounts`, benchmark errors vs accounting errors, `excess_publishable`, diagnostics and deduped Notification Center alerts. Benchmark data unavailable suppresses unverified excess while keeping independently verified absolute accounting publishable; independent exception/timeout/empty-result blocks all affected accounts; crash before validation is retry-safe with no duplicate trades.
+- Safe recovery: `recover_blocked_account()` / `quantlab paper recover --account ID --date D [--apply]` re-runs both reconciliations, dry-run by default, refuses while inconsistent; `--apply` uses the audited unblock path (correction ledger event; trades/history never deleted).
+- Additional checks: missing NAV history (deleted record with trades / gaps), authoritative benchmark prior/current NAV mismatch, `MISSING_NAV_HISTORY`; all rebuild/ledger queries remain bounded to the requested date.
+- CLI exit codes: `paper reconcile|audit` non-zero on errors/unavailable; `paper recover` non-zero when refused; `paper execution-replay` non-zero unless ok. See `PHASE8_3_1_FINAL_REVIEW.md` for the fault-injection matrix.
+
 ## 3. CLI commands
 
 ```bash
