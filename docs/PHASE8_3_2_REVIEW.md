@@ -152,6 +152,24 @@ Reviewer C (round 2): FIX REQUIRED — 0 P0 / 1 remaining P1 / 3 P2.
 | C P2-2 DEMO Operations overview rendered `[object Object]` for health sections | P2 | Frontend normalizes object-shaped section states (`v.state`) and DEMO `operations_overview` returns string states like the real API; Vitest page test asserts no `[object Object]`; capture asserts no `[object Object]` on DEMO overview and real operations. |
 | C P2-3 Q10 typo "parserity" | P2 | Model output recorded verbatim (not edited); absent in the final clean-deploy re-run. |
 
+### Independent review round 3 (at commit 54be014)
+
+- Reviewer B: **PASS** — no accounting/quant regression; found a wall-clock-dependent
+  new test (`test_readonly_scheduler_and_health_never_create_or_write_paper_db`
+  hit `SKIP_BEFORE_CLOSE` at 2027-01-01 00:11 CST).
+- Reviewer A: product P1-4/P1-6 and all round-2 P2s verified FIXED; only the same
+  wall-clock test blocked PASS.
+- Reviewer C: **PASS** (P1-A and both popover/DEMO P2s verified live; 31/56/0
+  screenshots, Vitest 59, E2E 28).
+- Reviewer D: **PASS** (private paths removed, read-only store, sanitized
+  acceptance, production untouched; noted the same test flakiness).
+- Fix: `scheduler_status` accepts keyword-only `now`; the read-only scheduler/health
+  tests inject `FIXED_NOW = 2026-12-31T08:00Z` (16:00 CST trading day) and assert
+  `RUN_NEW` on fresh and chmod-555 artifacts dirs; other scheduler/health tests
+  audited (existing ones already inject `now` or accept `SKIP_BEFORE_CLOSE`).
+  Full pytest re-run at real 2027-01-01 00:17 CST: 676 passed, 2 skipped; ruff
+  clean; frontend typecheck/lint clean, Vitest 59.
+
 Additional reviews/fixes may follow; final independent PASS is still required.
 
 ## Residual risks / known issues

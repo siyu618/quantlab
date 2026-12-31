@@ -882,7 +882,7 @@ def test_readonly_ops_paths_do_not_create_directories(tmp_path: Path) -> None:
     assert rm_mod.read_run_manifest(st, "missing") is None
     backup_mod.backup_status(st)
     backup_mod.list_backups(st)
-    sched_mod.scheduler_status(st)
+    sched_mod.scheduler_status(st, now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
     sched_mod.lock_status(st)
     sched_mod.read_heartbeat(st)
     arts = Path(st.settings.artifacts_dir)
@@ -1429,8 +1429,10 @@ def test_readonly_scheduler_and_health_never_create_or_write_paper_db(tmp_path: 
     # fresh artifacts: scheduler status/gate and health sections create nothing (no paper.sqlite)
     gate = sched_mod.scheduler_should_run(st, now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
     assert gate["action"] in ("RUN_NEW", "SKIP_ALREADY_COMPLETED", "SKIP_NOT_TRADING_DAY")
-    st_res = sched_mod.scheduler_status(st)
+    FIXED_NOW = dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC)  # 16:00 CST on a trading day
+    st_res = sched_mod.scheduler_status(st, now=FIXED_NOW)
     assert st_res["schema"] == "quantlab.paper_scheduler_status.v1"
+    assert st_res["gate"]["action"] == "RUN_NEW"
     health_scheduler(st, None, now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
     collect_health(st, "scheduler", now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
     assert not default_paper_store_path(st).exists()
@@ -1442,8 +1444,8 @@ def test_readonly_scheduler_and_health_never_create_or_write_paper_db(tmp_path: 
     art_ro.chmod(stat.S_IRUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH)
     try:
         st_ro = _store(art_ro, tmp_path / "data_ro")
-        res_ro = sched_mod.scheduler_status(st_ro)
-        assert res_ro["gate"]["action"] in ("RUN_NEW", "SKIP_ALREADY_COMPLETED", "SKIP_NOT_TRADING_DAY")
+        res_ro = sched_mod.scheduler_status(st_ro, now=FIXED_NOW)
+        assert res_ro["gate"]["action"] == "RUN_NEW"
         assert not (art_ro / "paper").exists()
     finally:
         art_ro.chmod(0o755)
@@ -1459,7 +1461,7 @@ def test_readonly_scheduler_and_health_never_create_or_write_paper_db(tmp_path: 
               "sides": {str(s): (s.stat().st_size, s.stat().st_mtime_ns) if s.exists() else None for s in sides}}
     g2 = sched_mod.scheduler_should_run(st2, now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
     assert g2["action"] in ("RUN_NEW", "SKIP_ALREADY_COMPLETED", "SKIP_NOT_TRADING_DAY", "RESUME_EXISTING_RUN")
-    sched_mod.scheduler_status(st2)
+    sched_mod.scheduler_status(st2, now=FIXED_NOW)
     health_scheduler(st2, None, now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
     collect_health(st2, "scheduler", now=dt.datetime(2026, 12, 31, 8, 0, tzinfo=dt.UTC))
     assert db.read_bytes() == before["bytes"] and hashlib.sha256(db.read_bytes()).hexdigest() == before["sha"]

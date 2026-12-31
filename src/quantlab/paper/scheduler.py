@@ -641,7 +641,7 @@ def disable_scheduler(store: Any, *, dry_run: bool = True, apply: bool = False, 
     return {"status": "DISABLED" if (disabled and commands_ok) else "DISABLE_FAILED", "label": lbl, "results": results, "commands_ok": commands_ok, "system_modified": True, "state": final}
 
 
-def scheduler_status(store: Any, paper_store: Any | None = None) -> dict[str, Any]:
+def scheduler_status(store: Any, paper_store: Any | None = None, *, now: dt.datetime | None = None) -> dict[str, Any]:
     cfg = load_scheduler_config(store)
     plist = plist_install_path(cfg.get("label", DEFAULT_LABEL))
     lstate = launchd_state(store, cfg.get("label", DEFAULT_LABEL))
@@ -652,7 +652,10 @@ def scheduler_status(store: Any, paper_store: Any | None = None) -> dict[str, An
             runs = paper_store.fetchall("SELECT * FROM daily_runs WHERE mode='FORWARD_PAPER' ORDER BY run_date DESC LIMIT 5")
         except Exception:  # noqa: BLE001
             runs = []
-    now_cst = dt.datetime.now(dt.UTC).astimezone(SHANGHAI_TZ)
+    if now is not None:
+        now_cst = (now.astimezone(SHANGHAI_TZ) if now.tzinfo else now.replace(tzinfo=dt.UTC).astimezone(SHANGHAI_TZ))
+    else:
+        now_cst = dt.datetime.now(dt.UTC).astimezone(SHANGHAI_TZ)
     dep = resolve_deployment_root(store, cfg)
     gate = scheduler_should_run(store, now=now_cst, paper_store=paper_store)
     return {

@@ -363,8 +363,11 @@ Gallery: `docs/PHASE8_3_2_GALLERY.md`; report:
 ## 11. Tests & regression evidence
 
 * Backend: `ruff check .` clean; `pytest` **678 collected → 676 passed, 2 skipped**
-  in 237.78 s (baseline 630 passed / 2 skipped + 46 tests in
-  `tests/unit/test_phase8_3_2_runtime_ops.py`). New tests cover eager startup
+  (re-run on 2027-01-01 after the round-3 wall-clock fix: 265.12 s; baseline 630
+  passed / 2 skipped + 46 tests in
+  `tests/unit/test_phase8_3_2_runtime_ops.py`). `scheduler_status(..., now=...)`
+  accepts an injected time so scheduler/health read-only tests are deterministic
+  regardless of wall clock/holiday. New tests cover eager startup
   capture/real Git HEAD moved after start, dirty-at-start, process/frontend
   version mismatch, deploy dry-run/lock/active-job refusal/failure rollback/
   rollback dry-run/active-job rollback block/unmanaged rollback preflight/
