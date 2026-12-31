@@ -3,13 +3,13 @@
     "latest_run": {
       "status": "COMPLETED_WITH_WARNINGS"
     },
-    "paper_max_nav": 1.005611,
-    "paper_mean_cumulative_return": -0.005462,
-    "paper_mean_nav": 0.994538,
-    "paper_min_nav": 0.983841,
-    "risk_alerts_total": 2
+    "paper_max_nav": 1.010868,
+    "paper_mean_cumulative_return": -0.001229,
+    "paper_mean_nav": 0.998771,
+    "paper_min_nav": 0.969836,
+    "risk_alerts_total": 4
   },
-  "data_version": "dv_5d0a2d11d41b",
+  "data_version": "dv_3d1780008440",
   "forward_headline": {
     "available": true,
     "by_provenance": {
@@ -26,50 +26,50 @@
     "n_invalid": 0,
     "n_observations": 18,
     "n_true_prospective": 9,
-    "pending": 9,
+    "pending": 0,
     "prediction_latency_s": null,
     "proof_grade_counts": {
       "LEGACY_V1": 9,
       "LEGACY_V2": 9
     },
-    "valid_realized_returns": 0,
+    "valid_realized_returns": 6,
     "waiting_for_data": 0
   },
-  "generated_at": "2026-12-30T23:56:41.255528Z",
+  "generated_at": "2026-12-31T10:34:03.625301Z",
   "health_headline": {
     "code_version": {
-      "code_version": "0.1.0+25c14d519c9a",
-      "git_commit": "25c14d519c9a67bcf286007fe9a338cf257af767",
+      "code_version": "0.1.0+2135e35c2f05",
+      "git_commit": "2135e35c2f05ccd5649a74f0fe5f42397df5584e",
       "package_version": "0.1.0"
     },
-    "overall_state": "WAITING",
+    "overall_state": "HEALTHY",
     "states": {
       "account": "HEALTHY",
-      "data": "WAITING",
+      "data": "HEALTHY",
       "forward": "HEALTHY",
       "paper": "HEALTHY",
-      "scheduler": "WAITING"
+      "scheduler": "HEALTHY"
     }
   },
   "items": {
     "backup_latest": {
       "value": {
-        "mtime": "2026-12-30T23:56:28.693144Z",
-        "name": "backup_20261230T235628Z_after_1230_real_run"
+        "mtime": "2026-12-31T10:33:55.275462Z",
+        "name": "backup_20261231T103355Z_after_1231_real_run"
       }
     },
     "daily_run_last_success": {
-      "value": "2026-12-30"
+      "value": "2026-12-31"
     },
     "daily_run_status": {
-      "trading_date": "2026-12-30",
+      "trading_date": "2026-12-31",
       "value": "COMPLETED_WITH_WARNINGS"
     },
     "data_readiness": {
-      "value": "WAITING_FOR_PROVIDER"
+      "value": "READY"
     },
     "data_version": {
-      "value": "dv_5d0a2d11d41b"
+      "value": "dv_3d1780008440"
     },
     "forward_backfilled": {
       "value": 9
@@ -84,7 +84,7 @@
       "value": 0
     },
     "forward_pending": {
-      "value": 9
+      "value": 0
     },
     "forward_predictions_total": {
       "value": 18
@@ -93,22 +93,22 @@
       "value": 9
     },
     "forward_valid_realized_returns": {
-      "value": 0
+      "value": 6
     },
     "forward_waiting_for_data": {
       "value": 0
     },
     "health_overall": {
-      "value": "WAITING"
+      "value": "HEALTHY"
     },
     "latest_index_date": {
-      "value": "2026-12-30"
+      "value": "2026-12-31"
     },
     "latest_stock_date": {
-      "value": "2026-12-30"
+      "value": "2026-12-31"
     },
     "latest_trading_day": {
-      "value": "2026-12-30"
+      "value": "2026-12-31"
     },
     "layer": {
       "value": "FORWARD_PAPER"
@@ -123,10 +123,10 @@
     },
     "paper_aggregate_nav": {
       "value": {
-        "max_nav": 1.005611,
-        "mean_cumulative_return": -0.005462,
-        "mean_nav": 0.994538,
-        "min_nav": 0.983841
+        "max_nav": 1.010868,
+        "mean_cumulative_return": -0.001229,
+        "mean_nav": 0.998771,
+        "min_nav": 0.969836
       }
     },
     "paper_benchmark_account_count": {
@@ -136,8 +136,8 @@
       "value": 0
     },
     "scheduler_gate": {
-      "state": "WAITING",
-      "value": "SKIP_BEFORE_CLOSE"
+      "state": "HEALTHY",
+      "value": "SKIP_ALREADY_COMPLETED"
     },
     "schema_version": {
       "value": "quantlab.runtime_export.v1"
@@ -156,9 +156,9 @@
   "n_summary_items": 26,
   "note": "field-allowlist export; no holdings, prediction tickers, target weights, raw bars, secrets, env vars, absolute paths or local database files",
   "scheduler_headline": {
-    "gate_action": "SKIP_BEFORE_CLOSE",
-    "state": "WAITING"
+    "gate_action": "SKIP_ALREADY_COMPLETED",
+    "state": "HEALTHY"
   },
   "schema": "quantlab.runtime_export.v1",
-  "trading_day": "2026-12-30"
+  "trading_day": "2026-12-31"
 }
