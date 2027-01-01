@@ -1,0 +1,87 @@
+# Phase 8.4.2 — Self-review (implementation stage)
+
+Status: **self-review only**. Independent reviews A–D and fresh independent acceptance A–D
+are performed by the coordinator after this checkpoint and are **not** claimed here.
+
+## Defects found during implementation and fixed
+
+| # | Issue found | Impact | Fix |
+|---|---|---|---|
+| 1 | Setting `LC_ALL=C.UTF-8` in the sanitized subprocess environment caused the spawned pytest subprocess to segfault (exit -11) on macOS | workspace tests failed spuriously | removed locale overrides from `_sanitized_env` (Python defaults to UTF-8 on macOS; no locale env leak) |
+| 2 | Cancellation race: external `cancel` wrote flag + sent SIGTERM; child exited before the monitor's next 0.2 s poll, so final status became `FAILED` instead of `CANCELLED` | cancel reported `cancelled: false` | monitor now checks cancel flag after wait and marks `CANCELLED`; integration test asserts cancel works and is idempotent on terminal records |
+| 3 | Two `factor run` calls within the same second produced the same experiment id (name+timestamp hash), second refused by immutable experiment guard | rapid runs failed | experiment id includes microsecond timestamp + factor id/version/frequency |
+| 4 | Expression-factor reference comparison executed the safe expression engine even when `mode="reference"` | reference check could falsely PASS (comparing expression with itself) | reference mode always executes the independent `tests/reference.py` through the approved backend; absent approval → WARN `APPROVAL_REQUIRED` |
+| 5 | Validation warm-up only `lookback*2+20`; with default universe `min_listing_days=250`, short validation windows had zero eligible stock-days | false coverage FAIL | `effective_warmup` accounts for PIT min listing age (~1.55×calendar) in validation/run/reproduce/test smoke |
+| 6 | `factor register --version V` snapshot used version V but working `metadata.yaml` still had old version → `working_matches_latest` false | confusing mismatch after register | register updates working metadata version to match the snapshot (versions/experiments untouched) |
+| 7 | `factor test` smoke loaded the full 10-year PIT panel for tiny sample checks | slow/memory heavy on real warehouse | smoke uses recent ~1-year window derived from `data catalog` max date; full validation remains on requested range |
+| 8 | Test helper function named `test_factor` was collected by pytest from a non-test module | pytest collection error | renamed to `run_factor_test` |
+| 9 | Duplicate/placeholder helpers and unused imports in new modules | lint/quality | cleaned; `ruff check .` clean |
+
+## Boundary / honesty review
+
+- **No false sandbox claim.** Trusted subprocess is labelled
+  `REVIEWED_TRUSTED_LOCAL_SUBPROCESS_NOT_OS_SANDBOX` in approvals, execution records,
+  validation output, Web API, Skills and docs; `limits_not_enforced` explicitly includes
+  filesystem and network isolation. Container backend status is a live probe with evidence
+  and install instructions; on this host it is `UNAVAILABLE` and never silently falls back.
+- **No auto-approval / bypass.** `record_approval` rejects missing approver or review hash
+  (`E_APPROVAL_INVALID`); execution lookup requires exact code/metadata/aux hashes; tests
+  verify editing code or auxiliary files invalidates approval. No env/flag bypass exists.
+- **No fabricated capabilities.** Unsupported frequencies fail metadata validation;
+  container execution is not claimed verified; OS untrusted code execution is documented
+  unavailable; no task-specific factor code or Skill answers exist (test asserts banned
+  task terms absent from Skills).
+- **Data honesty.** Factor slices contain only declared fields up to requested `end` with
+  `labels_included: false`; PIT eligibility mask; forward labels and IC evaluation run in
+  platform analytics. Tests verify no label fields exist and slice ends at `end`.
+- **Immutability.** Version snapshots read-only + content hashes; metadata changes under
+  same version rejected; completed experiment records cannot be overwritten; built-in
+  factor cache untouched by custom flows (tested).
+- **Derived from real bugs found by tests, not hardcoded results.** Acceptance A–D will be
+  run independently by the coordinator.
+
+## Remaining gaps / limitations (honest)
+
+1. **Isolated container backend not verified live** on this host (Docker daemon absent,
+   Podman no machine, no Lima/Colima/VM images). Interface, live probe, `UNAVAILABLE`
+   path and hardened command builder are implemented/tested structurally; actual container
+   execution, network blocking, unmounted-data and read-only-mount tests remain unverified
+   until an operator enables a runtime + sandbox image.
+2. **Trusted subprocess is not an OS sandbox**: approved local code could still read other
+   readable files or open sockets. Protection is explicit review/approval plus API-level
+   data boundary and resource/cleanup controls.
+3. **Python custom factors are factor-evaluation assets only** — not wired into the
+   portfolio backtest engine or paper trading (Spec V2/portfolio engine consumes safe
+   expressions); promotion to formal strategy library/paper trading intentionally not
+   implemented.
+4. **Validation cost**: Python validation executes code up to 9 times (full, truncated,
+   future-perturbed, sample baseline/repeat/permuted/NaN-injected/reference, short history).
+   Full-market runs are bounded by the 15 min default timeout and 8 GiB RSS-poll limit but
+   can be slow; sample checks are small.
+5. **Validation cannot prove absence of look-ahead by itself**; relies on combined 3-way
+   truncation/perturbation, PIT slice boundary and backend controls. `reference_comparison`
+   is WARN when no independent reference is supplied; duplicate check compares against
+   built-in factors on a small sample; static scan is advisory only.
+6. **Web is read-only and minimal**: custom factor detail panel shows definition/code/
+   validation/runs/experiments/reproduction/report path/text metrics; it does not render
+   custom IC charts or expose new write endpoints. DEMO mode does not synthesize custom
+   factors. Multiple workspaces defining the same custom `factor_id` resolve detail to the
+   most recently registered asset (CLI `factor inspect` without `--research-id` errors when
+   ambiguous).
+7. **Test suite runtime**: validation tests spawn many subprocesses (synthetic data only);
+   all other Phase 1–8.4.1 behavior preserved (full regression reported in RESULTS).
+8. **Independent acceptance A–D and reviews A–D pending coordinator.**
+
+## Self-review checklist
+
+- [x] No core-source edit needed to add a factor; factor definitions generic.
+- [x] Custom factors never auto-enter built-in registry / paper trading / formal library.
+- [x] Approval bound to exact hashes; no bypass; no auto-approval.
+- [x] Honest isolation claims everywhere; container UNAVAILABLE with instructions.
+- [x] Resource limits enforced/monitored as documented; backtest engine not forced to 8 GiB.
+- [x] Unified validation checks incl. 3-way truncation/future perturbation/permutation/
+      determinism/NaN/short history/duplicate/reference/limits with samples/diffs.
+- [x] Workspace layout/versioning/diff/restore/lifecycle/asset queries/reproduce.
+- [x] Skills generic, Claude/Codex compatible, example executed in tests.
+- [x] Read-only Web extension; GET-only preserved; artifact bytes unchanged in test.
+- [x] Tests + ruff + frontend checks + full regression (see RESULTS).

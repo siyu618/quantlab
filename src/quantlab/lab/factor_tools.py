@@ -230,39 +230,42 @@ def _lookahead_check(
     }
 
 
-def evaluate_factor(
+def evaluate_dense_on_panel(
     store: Any,
+    panel: Any,
+    dense: np.ndarray,
+    meta: dict[str, Any],
     *,
-    expression: str | None = None,
-    factor: str | None = None,
-    start: str | dt.date = "2016-01-01",
-    end: str | dt.date = "2025-12-31",
+    factor_id: str | None,
+    start_d: dt.date,
+    end_d: dt.date,
     horizon: int = 5,
     decay_horizons: list[int] | None = None,
     quantiles: int = 5,
     frequency: str = "weekly",
     top_n: int = 30,
     direction: str = "ascending",
-    neutralization: list[str] | None = None,
     min_names: int = 30,
-    warmup_days: int = 400,
-    check_lookahead: bool = False,
+    mask: np.ndarray | None = None,
+    lookahead: dict[str, Any] | None = None,
     universe: dict[str, Any] | None = None,
     output_path: Path | str | None = None,
+    t0: float | None = None,
+    extra_warnings: list[str] | None = None,
 ) -> dict[str, Any]:
-    t0 = time.perf_counter()
-    start_d = parse_date(start) if isinstance(start, str) else start
-    end_d = parse_date(end) if isinstance(end, str) else end
-    if end_d < start_d:
-        raise ValueError("--end must be >= --start")
-    expr, meta = build_expression(expression=expression, factor=factor, neutralization=neutralization)
-    ast = meta["ast"]
-    panel = _load_panel(store, start_d, end_d, warmup_days)
+    """Shared analytics for any dense factor array aligned to ``panel`` semantics.
+
+    Used both by expression evaluation (``evaluate_factor``) and by Python
+    custom factors (after execution through the reviewed-code backend).  Forward
+    returns are computed here (evaluation only), never inside factor code.
+    """
+    t0 = time.perf_counter() if t0 is None else t0
     un = dict(DEFAULT_UNIVERSE)
     if universe:
         un.update({k: v for k, v in universe.items() if v is not None})
-    mask = an.eligible_mask(panel, un)
-    dense = evaluate_dense(ast, panel, eligibility=mask)
+    if mask is None:
+        mask = an.eligible_mask(panel, un)
+    dense = np.asarray(dense, dtype=np.float64)
     window_rows = [i for i, d in enumerate(panel.calendar) if start_d <= d <= end_d]
     in_window = np.zeros(panel.n_days, dtype=bool)
     in_window[window_rows] = True
@@ -329,14 +332,13 @@ def evaluate_factor(
             "note": "cross-sectional Spearman correlation between group index and group mean forward return per date (Spearman mean; positive rate = share of dates > 0)",
         }
     turnover = _turnover(dense, mask, rows, top_n=top_n, direction=direction)
-    lookahead = _lookahead_check(panel, ast, start_d, end_d, eligibility=mask) if check_lookahead else None
     result = {
-        "factor_id": factor,
-        "expression": meta["expression"],
-        "base_expression": meta["base_expression"],
-        "neutralization": meta["neutralization"],
-        "expression_hash": meta["expression_hash"],
-        "dependencies": meta["dependencies"],
+        "factor_id": factor_id,
+        "expression": meta.get("expression"),
+        "base_expression": meta.get("base_expression"),
+        "neutralization": meta.get("neutralization") or [],
+        "expression_hash": meta.get("expression_hash"),
+        "dependencies": meta.get("dependencies") or {},
         "data_version": getattr(panel, "data_version", None),
         "start": start_d.isoformat(),
         "end": end_d.isoformat(),
@@ -363,6 +365,7 @@ def evaluate_factor(
         ),
         "warnings": [
             "2016-2025 history was already viewed in earlier phases; EXPLORATORY only, not independent OOS",
+            *(extra_warnings or []),
         ],
         "elapsed_seconds": round(time.perf_counter() - t0, 3),
     }
@@ -379,6 +382,48 @@ def evaluate_factor(
         p.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
         result["artifact_path"] = str(p)
     return result
+
+
+def evaluate_factor(
+    store: Any,
+    *,
+    expression: str | None = None,
+    factor: str | None = None,
+    start: str | dt.date = "2016-01-01",
+    end: str | dt.date = "2025-12-31",
+    horizon: int = 5,
+    decay_horizons: list[int] | None = None,
+    quantiles: int = 5,
+    frequency: str = "weekly",
+    top_n: int = 30,
+    direction: str = "ascending",
+    neutralization: list[str] | None = None,
+    min_names: int = 30,
+    warmup_days: int = 400,
+    check_lookahead: bool = False,
+    universe: dict[str, Any] | None = None,
+    output_path: Path | str | None = None,
+) -> dict[str, Any]:
+    t0 = time.perf_counter()
+    start_d = parse_date(start) if isinstance(start, str) else start
+    end_d = parse_date(end) if isinstance(end, str) else end
+    if end_d < start_d:
+        raise ValueError("--end must be >= --start")
+    expr, meta = build_expression(expression=expression, factor=factor, neutralization=neutralization)
+    ast = meta["ast"]
+    panel = _load_panel(store, start_d, end_d, warmup_days)
+    un = dict(DEFAULT_UNIVERSE)
+    if universe:
+        un.update({k: v for k, v in universe.items() if v is not None})
+    mask = an.eligible_mask(panel, un)
+    dense = evaluate_dense(ast, panel, eligibility=mask)
+    lookahead = _lookahead_check(panel, ast, start_d, end_d, eligibility=mask) if check_lookahead else None
+    return evaluate_dense_on_panel(
+        store, panel, dense, meta, factor_id=factor, start_d=start_d, end_d=end_d,
+        horizon=horizon, decay_horizons=decay_horizons, quantiles=quantiles, frequency=frequency,
+        top_n=top_n, direction=direction, min_names=min_names, mask=mask, lookahead=lookahead,
+        universe=universe, output_path=output_path, t0=t0,
+    )
 
 
 def neutralize_factor(
@@ -513,6 +558,7 @@ __all__ = [
     "DEFAULT_UNIVERSE",
     "build_expression",
     "correlate_factors",
+    "evaluate_dense_on_panel",
     "evaluate_factor",
     "neutralize_factor",
     "validate_expression",

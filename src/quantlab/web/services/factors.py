@@ -238,6 +238,15 @@ def list_factors(
 ) -> dict[str, Any]:
     bundle = _load_bundle(ctx)
     rows = [_factor_row(str(reg.get("factor_id")), reg, bundle) for reg in bundle["registry"]]
+    # Phase 8.4.2: custom research factor assets (read-only scan of artifacts/research/*/factors)
+    builtin_ids = {str(r["factor_id"]) for r in rows}
+    seen_custom: set[str] = set()
+    for asset in reversed(_load_custom_assets(ctx)):
+        fid = str(asset.get("factor_id"))
+        if fid in builtin_ids or fid in seen_custom:
+            continue
+        seen_custom.add(fid)
+        rows.append(_custom_factor_row(asset, ctx))
     families: dict[str, int] = {}
     for r in rows:
         families[str(r["family"])] = families.get(str(r["family"]), 0) + 1
@@ -352,7 +361,10 @@ def get_factor(ctx: Any, factor_id: str) -> dict[str, Any] | None:
     bundle = _load_bundle(ctx)
     reg = next((r for r in bundle["registry"] if str(r.get("factor_id")) == factor_id), None)
     if reg is None:
-        return None
+        asset = next((a for a in reversed(_load_custom_assets(ctx)) if str(a.get("factor_id")) == factor_id), None)
+        if asset is None:
+            return None
+        return _custom_factor_detail(ctx, asset)
     row = _factor_row(factor_id, reg, bundle)
     metric = bundle["metrics"].get(factor_id) or {}
     detail = bundle["detailed"].get(factor_id) or {}
@@ -698,3 +710,432 @@ def compare_factors(ctx: Any, ids: list[str]) -> dict[str, Any]:
 
 
 __all__ = ["SOURCE", "ALPHA_SOURCE", "list_factors", "get_factor", "compare_factors", "list_alphas", "FAMILY_ORDER"]
+
+
+# ---------------------------------------------------------------------------
+# Phase 8.4.2 custom research factor assets (read-only; artifacts/research/*/factors)
+# ---------------------------------------------------------------------------
+CUSTOM_SOURCE = "artifacts/research/<research_id>/factors asset store (read-only, EXPLORATORY)"
+
+CUSTOM_FAMILY = "Custom Research"
+
+
+def _read_json_file(path: Path) -> Any:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _load_custom_assets(ctx: Any) -> list[dict[str, Any]]:
+    if getattr(ctx, "mode", None) == "DEMO":
+        return []
+
+    def loader() -> list[dict[str, Any]]:
+        root = ctx.artifacts_dir / "research"
+        out: list[dict[str, Any]] = []
+        if not root.is_dir():
+            return out
+        for mp in sorted(root.glob("*/factors/*/versions/*/metadata.json")):
+            rec = _read_json_file(mp)
+            if not isinstance(rec, dict):
+                continue
+            try:
+                rel = mp.relative_to(root).parts
+            except Exception:  # noqa: BLE001
+                continue
+            rid = str(rec.get("research_id") or rel[0])
+            fid = str(rec.get("factor_id") or rel[2])
+            ver = str(rec.get("factor_version") or rel[4])
+            if not fid or not ver:
+                continue
+            vdir = mp.parent
+            validation = _read_json_file(vdir / "validation.json")
+            runs = _read_json_file(vdir / "runs.json")
+            reproductions = _read_json_file(vdir / "reproductions.json")
+            lifecycle = _read_json_file(vdir / "lifecycle.json")
+            code_text = None
+            if rec.get("definition_type") == "python":
+                fp = vdir / "factor.py"
+                if fp.is_file():
+                    try:
+                        code_text = fp.read_text(encoding="utf-8", errors="replace")[:20000]
+                    except Exception:  # noqa: BLE001
+                        code_text = None
+            executions: list[dict[str, Any]] = []
+            ex_root = root / rid / "execution"
+            if ex_root.is_dir():
+                for rp in sorted(ex_root.glob("exec_*/record.json")):
+                    r = _read_json_file(rp)
+                    if isinstance(r, dict) and str(r.get("factor_id")) == fid and str(r.get("factor_version")) == ver:
+                        executions.append(r)
+            experiments: list[dict[str, Any]] = []
+            exp_root = root / rid / "experiments"
+            if exp_root.is_dir():
+                for ep in sorted(exp_root.glob("*.json")):
+                    e = _read_json_file(ep)
+                    if not isinstance(e, dict):
+                        continue
+                    fd = e.get("factor_definition") if isinstance(e.get("factor_definition"), dict) else {}
+                    if str(e.get("factor_id") or fd.get("factor_id") or "") == fid:
+                        experiments.append(e)
+            out.append({
+                "research_id": rid,
+                "factor_id": fid,
+                "factor_version": ver,
+                "metadata": rec,
+                "validation": validation if isinstance(validation, dict) else None,
+                "runs": runs if isinstance(runs, list) else [],
+                "reproductions": reproductions if isinstance(reproductions, list) else [],
+                "lifecycle_events": lifecycle if isinstance(lifecycle, list) else [],
+                "executions": executions,
+                "experiments": experiments,
+                "python_code": code_text,
+                "version_dir": str(vdir),
+                "registered_at": rec.get("registered_at") or rec.get("created_at") or "",
+            })
+        out.sort(key=lambda a: (str(a.get("registered_at")), str(a.get("factor_id")), str(a.get("factor_version"))))
+        return out
+
+    return ctx.cached("custom_factor_assets", {}, loader, ttl=15.0)
+
+
+def _custom_correlations(validation: dict[str, Any] | None) -> list[dict[str, Any]]:
+    if not isinstance(validation, dict):
+        return []
+    for chk in validation.get("checks") or []:
+        if isinstance(chk, dict) and chk.get("check_id") == "duplicate_factor":
+            corrs = ((chk.get("evidence") or {}).get("correlations")) or []
+            out = []
+            for c in corrs[:10]:
+                if isinstance(c, dict) and c.get("rank_corr") is not None:
+                    out.append({"factor_id": c.get("factor_id"), "corr": clean_number(c.get("rank_corr"))})
+            return out
+    return []
+
+
+def _custom_failure_reason(validation: dict[str, Any] | None, meta: dict[str, Any]) -> str | None:
+    if isinstance(validation, dict) and validation.get("failed_checks"):
+        details = []
+        for chk in validation.get("checks") or []:
+            if isinstance(chk, dict) and chk.get("status") == "FAIL":
+                details.append(f"{chk.get('check_id')}: {str(chk.get('detail') or '')[:160]}")
+        if not details:
+            details = [str(x) for x in validation.get("failed_checks")]
+        return "; ".join(details)[:600]
+    if meta.get("validation_status") == "FAIL":
+        return "validation failed (see validation.json)"
+    return None
+
+
+def _custom_factor_row(asset: dict[str, Any], ctx: Any) -> dict[str, Any]:
+    meta = asset.get("metadata") or {}
+    validation = asset.get("validation")
+    runs = asset.get("runs") or []
+    latest_run = runs[-1] if runs else {}
+    metrics = latest_run.get("metrics") if isinstance(latest_run, dict) else {}
+    metrics = metrics if isinstance(metrics, dict) else {}
+    fid = str(asset.get("factor_id"))
+    ver = str(asset.get("factor_version"))
+    lifecycle = str(meta.get("lifecycle_status") or "DRAFT")
+    validation_status = str(meta.get("validation_status") or "NOT_VALIDATED")
+    passed = bool(meta.get("validation_passed")) if metadata_passed(meta) else None
+    corr = _custom_correlations(validation if isinstance(validation, dict) else None)
+    source_type = str(meta.get("source_type") or "AGENT_GENERATED")
+    expression = meta.get("expression") if meta.get("definition_type") == "expression" else None
+    display_expr = expression or f"python:{str(meta.get('code_hash') or '')[:12]}"
+    return {
+        "factor_id": fid,
+        "name": sanitize_text(str(meta.get("factor_name") or fid)),
+        "identifier": f"{fid}@{ver}",
+        "family": CUSTOM_FAMILY,
+        "description": sanitize_text(str(meta.get("description") or "")),
+        "formula": sanitize_text(str(meta.get("mathematical_definition") or "")),
+        "expression": sanitize_text(str(display_expr)),
+        "parameters": meta.get("parameters") or {},
+        "direction": meta.get("direction"),
+        "frequency": meta.get("frequency"),
+        "lookback": meta.get("lookback"),
+        "min_observations": None,
+        "version": ver,
+        "factor_version": ver,
+        "implementation_hash": meta.get("code_hash"),
+        "data_availability": "research_custom",
+        "required_fields": meta.get("required_fields") or [],
+        "research_source": f"custom_research:{source_type}",
+        "author": meta.get("author_type"),
+        "author_type": meta.get("author_type"),
+        "research_layer": "EXPLORATORY_CUSTOM_RESEARCH",
+        "research_data_version": latest_run.get("data_version") if isinstance(latest_run, dict) else None,
+        "lifecycle": lifecycle,
+        "lifecycle_status": lifecycle,
+        "validation_status": validation_status,
+        "validation_passed": passed,
+        "definition_type": meta.get("definition_type"),
+        "source": "custom_research",
+        "source_type": source_type,
+        "is_agent_generated": source_type == "AGENT_GENERATED",
+        "source_reference": sanitize_text(str(meta.get("source_reference") or "")),
+        "research_id": asset.get("research_id"),
+        "code_hash": meta.get("code_hash"),
+        "content_hash": meta.get("content_hash"),
+        "created_at": meta.get("created_at"),
+        "rank_ic": clean_number(metrics.get("mean_rank_ic")),
+        "icir": clean_number(metrics.get("icir_weekly")),
+        "hac_t": clean_number(metrics.get("hac_t")),
+        "hac_p": None,
+        "q_value_bh": None,
+        "coverage": clean_number(metrics.get("coverage_ratio")),
+        "turnover": clean_number(metrics.get("mean_one_way_turnover")),
+        "correlation": clean_number(corr[0]["corr"]) if corr else None,
+        "top_correlations": corr,
+        "forward_performance": {
+            "status": "NOT_FORWARD_VALIDATED",
+            "true_prospective_records": 0,
+            "note": "Custom research factor: no true prospective forward validation; results are EXPLORATORY only.",
+        },
+        "quality_gate": {
+            "bias_audit_overall": "NOT_APPLICABLE",
+            "screening_status": validation_status,
+            "failed_checks": (validation or {}).get("failed_checks") if isinstance(validation, dict) else None,
+        },
+        "rationale": sanitize_text(str(meta.get("hypothesis") or "")),
+        "metrics_available": bool(metrics),
+        "detail_available": True,
+        "enabled": True,
+        "failure_reason": _custom_failure_reason(validation if isinstance(validation, dict) else None, meta),
+        "formal_strategy_library": "NOT_PROMOTED (research custom factor asset only; never auto paper trading)",
+    }
+
+
+def metadata_passed(meta: dict[str, Any]) -> bool:
+    return "validation_passed" in meta and meta.get("validation_passed") is not None
+
+
+def _compact_execution_web(rec: dict[str, Any]) -> dict[str, Any]:
+    approval = rec.get("approval") if isinstance(rec.get("approval"), dict) else {}
+    return {
+        "execution_id": rec.get("execution_id"),
+        "kind": rec.get("kind"),
+        "mode": rec.get("mode"),
+        "status": rec.get("status"),
+        "backend": rec.get("backend"),
+        "isolation_claim": rec.get("isolation_claim"),
+        "approved": rec.get("approved"),
+        "approver": approval.get("approver"),
+        "wall_seconds": clean_number(rec.get("wall_seconds")),
+        "cpu_time_s": clean_number(rec.get("cpu_time_s")),
+        "peak_memory_mb": clean_number(rec.get("peak_memory_mb")),
+        "exit_code": rec.get("exit_code"),
+        "error": sanitize_text(str(rec.get("error") or ""))[:300] or None,
+        "error_code": rec.get("error_code"),
+        "resource_limits_requested": rec.get("resource_limits_requested") or {},
+        "limits_not_enforced": rec.get("limits_not_enforced") or [],
+        "started_at": rec.get("started_at") or rec.get("created_at"),
+        "finished_at": rec.get("finished_at"),
+    }
+
+
+def _custom_factor_detail(ctx: Any, asset: dict[str, Any]) -> dict[str, Any]:
+    meta = asset.get("metadata") or {}
+    validation = asset.get("validation") if isinstance(asset.get("validation"), dict) else None
+    runs = asset.get("runs") or []
+    reproductions = asset.get("reproductions") or []
+    executions = asset.get("executions") or []
+    experiments = asset.get("experiments") or []
+    row = _custom_factor_row(asset, ctx)
+    latest_run = runs[-1] if runs else None
+    latest_repro = reproductions[-1] if reproductions else None
+    latest_exec_by_id = {str(e.get("execution_id")): e for e in executions if isinstance(e, dict)}
+    run_view = []
+    for r in reversed(runs[-20:]):
+        if not isinstance(r, dict):
+            continue
+        ex = latest_exec_by_id.get(str(r.get("execution_id"))) if r.get("execution_id") else None
+        run_view.append({
+            "run_id": r.get("run_id"),
+            "experiment_id": r.get("experiment_id"),
+            "status": "SUCCEEDED" if r.get("result_path") else "RECORDED",
+            "created_at": r.get("created_at"),
+            "data_version": r.get("data_version"),
+            "period": {"start": r.get("start"), "end": r.get("end")},
+            "horizon": r.get("horizon"),
+            "frequency": r.get("frequency"),
+            "parameters": r.get("parameters") or {},
+            "metrics": r.get("metrics") or {},
+            "backend": r.get("backend"),
+            "isolation_claim": r.get("isolation_claim"),
+            "factor_code_hash": r.get("factor_code_hash"),
+            "execution": _compact_execution_web(ex) if isinstance(ex, dict) else None,
+        })
+    exp_view = []
+    for e in reversed(experiments[-20:]):
+        if not isinstance(e, dict):
+            continue
+        exp_view.append({
+            "experiment_id": e.get("experiment_id"),
+            "experiment_name": e.get("experiment_name"),
+            "status": e.get("status"),
+            "created_at": e.get("created_at"),
+            "dataset_version": e.get("dataset_version"),
+            "factor_version": e.get("factor_version"),
+            "factor_code_hash": e.get("factor_code_hash"),
+            "metrics": e.get("metrics") or {},
+            "conclusion": sanitize_text(str(e.get("conclusion") or ""))[:400] or None,
+            "error": sanitize_text(str(e.get("error") or ""))[:300] or None,
+            "warnings": sanitize_deep(e.get("warnings") or []),
+        })
+    val_view = None
+    if validation:
+        failed = []
+        warns = []
+        for chk in validation.get("checks") or []:
+            if not isinstance(chk, dict):
+                continue
+            item = {
+                "check_id": chk.get("check_id"),
+                "status": chk.get("status"),
+                "critical": chk.get("critical"),
+                "detail": sanitize_text(str(chk.get("detail") or ""))[:400],
+            }
+            if chk.get("status") == "FAIL":
+                failed.append(item)
+            elif chk.get("status") == "WARN":
+                warns.append(item)
+        val_view = {
+            "status": validation.get("status"),
+            "passed": validation.get("passed"),
+            "summary": validation.get("summary") or {},
+            "failed_checks": failed,
+            "warning_checks": warns,
+            "checks": [
+                {
+                    "check_id": c.get("check_id"),
+                    "status": c.get("status"),
+                    "critical": c.get("critical"),
+                    "detail": sanitize_text(str(c.get("detail") or ""))[:300],
+                }
+                for c in (validation.get("checks") or [])
+                if isinstance(c, dict)
+            ],
+            "validated_at": validation.get("validated_at"),
+            "elapsed_seconds": validation.get("elapsed_seconds"),
+            "next_actions": sanitize_deep(validation.get("next_actions") or []),
+            "warnings": sanitize_deep(validation.get("warnings") or []),
+        }
+    versions = []
+    for a in _load_custom_assets(ctx):
+        if a.get("research_id") == asset.get("research_id") and a.get("factor_id") == asset.get("factor_id"):
+            am = a.get("metadata") or {}
+            versions.append({
+                "factor_version": a.get("factor_version"),
+                "definition_type": am.get("definition_type"),
+                "code_hash": am.get("code_hash"),
+                "metadata_hash": am.get("metadata_hash"),
+                "content_hash": am.get("content_hash"),
+                "lifecycle_status": am.get("lifecycle_status"),
+                "validation_status": am.get("validation_status"),
+                "created_at": am.get("created_at"),
+                "registered_at": am.get("registered_at"),
+                "active_in_view": a.get("factor_version") == asset.get("factor_version"),
+            })
+    runs_summary = [
+        _compact_execution_web(e) for e in executions[-20:] if isinstance(e, dict)
+    ]
+    # keep resource/usage summary of latest execution
+    latest_exec = runs_summary[-1] if runs_summary else None
+    custom = {
+        "research_id": asset.get("research_id"),
+        "factor_id": asset.get("factor_id"),
+        "factor_version": asset.get("factor_version"),
+        "source_type": meta.get("source_type"),
+        "is_agent_generated": meta.get("source_type") == "AGENT_GENERATED",
+        "source_reference": sanitize_text(str(meta.get("source_reference") or "")),
+        "author_type": meta.get("author_type"),
+        "definition_type": meta.get("definition_type"),
+        "expression": sanitize_text(str(meta.get("expression") or "")) or None,
+        "python_code": sanitize_text(str(asset.get("python_code") or ""))[:20000] if asset.get("python_code") else None,
+        "mathematical_definition": sanitize_text(str(meta.get("mathematical_definition") or "")),
+        "required_fields": meta.get("required_fields") or [],
+        "lookback": meta.get("lookback"),
+        "frequency": meta.get("frequency"),
+        "parameters": meta.get("parameters") or {},
+        "code_hash": meta.get("code_hash"),
+        "metadata_hash": meta.get("metadata_hash"),
+        "content_hash": meta.get("content_hash"),
+        "lifecycle_status": meta.get("lifecycle_status"),
+        "validation_status": meta.get("validation_status"),
+        "lifecycle_events": sanitize_deep(asset.get("lifecycle_events") or []),
+        "versions": versions,
+        "validation": val_view,
+        "runs": run_view,
+        "experiments": exp_view,
+        "executions": runs_summary,
+        "latest_execution": latest_exec,
+        "reproduction": {
+            "latest": sanitize_deep(latest_repro) if isinstance(latest_repro, dict) else None,
+            "history": sanitize_deep(reproductions[-10:]),
+            "status": (latest_repro or {}).get("classification") if isinstance(latest_repro, dict) else "NOT_REPRODUCED",
+        },
+        "failure_reason": row["failure_reason"],
+        "report": {
+            "result_path": latest_run.get("result_path") if isinstance(latest_run, dict) else None,
+            "values_path": ((latest_run.get("values_info") or {}).get("values_path")) if isinstance(latest_run, dict) and isinstance(latest_run.get("values_info"), dict) else None,
+            "research_workspace": f"artifacts/research/{asset.get('research_id')}/",
+            "note": "Read-only artifact references; research reports are generated by the lab CLI.",
+        },
+        "formal_strategy_library": "NOT_PROMOTED (research custom factor asset only; never auto paper trading)",
+        "honesty_note": (
+            "Custom research factor validated by Phase 8.4.2 checks; results are EXPLORATORY and not an alpha verdict. "
+            "Python execution uses reviewed trusted local subprocess (NOT an OS sandbox) unless isolated container backend is available."
+        ),
+    }
+    sections = {
+        "custom_factor": custom,
+        "definition": {
+            "name": row["name"], "identifier": row["identifier"], "description": row["description"],
+            "formula": row["formula"], "parameters": row["parameters"], "direction": row["direction"],
+            "frequency": row["frequency"], "lookback": row["lookback"], "min_observations": row["min_observations"],
+            "version": row["version"], "implementation_hash": row["implementation_hash"],
+            "data_availability": row["data_availability"], "research_layer": row["research_layer"],
+            "source": "custom_research", "source_type": row["source_type"],
+            "is_agent_generated": row["is_agent_generated"], "definition_type": row["definition_type"],
+            "factor_version": row["factor_version"], "validation_status": row["validation_status"],
+        },
+        "source_paper": {
+            "paper_ids": [], "research_source": row["research_source"], "author": row["author"],
+            "note": "Custom research factor asset (source: research workspace); no linked paper registry entry.",
+        },
+        "dependencies": {"required_fields": row["required_fields"], "lookback": row["lookback"], "min_observations": None},
+        "expression": {"formula": row["formula"], "parameters": row["parameters"], "implementation_hash": row["implementation_hash"]},
+        "research_history": {
+            "available": bool(exp_view), "screening_data_version": row["research_data_version"],
+            "layer": "EXPLORATORY_CUSTOM_RESEARCH", "screening_factors": len(versions),
+            "notes": [
+                "Custom research factor asset under artifacts/research/<research_id>/factors/ (read-only view).",
+                "Not in the built-in Factor Registry; never auto-enters paper trading or formal strategy library.",
+            ],
+        },
+        "ic_series": {"available": False, "granularity": None, "series": [], "monthly_series": [], "monthly_granularity_note": "No persisted IC series for custom research factor; see run metrics in the custom factor panel."},
+        "rolling_ic": {"available": False, "series": [], "reason": "No persisted per-factor rolling IC series for custom research factors."},
+        "quantile_returns": {"available": False, "groups": [], "note": "Quantile tables are stored in the factor run result artifact; not persisted in the read-only factor library view."},
+        "monotonicity": {"available": False, "monotonicity": None, "yearly_sign_consistency": None, "top_minus_bottom_5d": None},
+        "style_exposure": {"available": False, "style_rank_corr": {}, "industry_rank_r2": None, "note": "Style/risk exposures unavailable for custom research factors."},
+        "cost_sensitivity": {"available": False, "estimated_roundtrip_cost_bps": None, "top_decile_turnover_weekly": None, "bottom_decile_turnover_weekly": None, "turnover": None, "annualized_cost_drag": None, "note": "Custom factor runs are factor evaluations only; no portfolio cost model applied."},
+        "correlation": {"available": bool(row["top_correlations"]), "top_correlations": row["top_correlations"], "high_corr_pairs": [], "opposite_equivalent_pairs": [], "note": "Built-in factor rank correlations from the duplicate-factor validation check (small sample)."},
+        "independent_predictive": {"incremental_ic_approx": None, "q_value_bh_5d": None, "hac_t": row["hac_t"], "same_formula_window_group": [], "note": "Not computed for custom research factors."},
+        "forward_validation": {"status": "NOT_FORWARD_VALIDATED", "true_prospective_records": 0, "note": "No true prospective forward validation for custom research factors; historical exploration is not forward evidence.", "forward_ledger_page": "/forward"},
+        "limitations": {
+            "reasons": [row["failure_reason"]] if row["failure_reason"] else [],
+            "barred_reasons": [],
+            "bias_checks": {"validation_status": row["validation_status"]} if row["validation_status"] else {},
+            "severely_biased": None,
+            "notes": [
+                "Custom research factor: EXPLORATORY only; validation PASS is not an alpha verdict.",
+                "2016–2025 data has been viewed in earlier phases: not independent out-of-sample evidence.",
+                "Python custom code executes only after explicit review approval via the execution backend; trusted subprocess is NOT an OS sandbox when container backend is unavailable.",
+            ],
+        },
+        "linked": {"alphas": [], "studies": [], "experiments": exp_view, "papers": []},
+    }
+    return envelope(ctx, {"available": True, "factor": row, "sections": sections, "metrics": {"custom_factor": custom}}, source=CUSTOM_SOURCE, as_of=None)

@@ -6158,6 +6158,20 @@ def capabilities_cmd(
             "reports": ["lab report generate|inspect|export --id <id>"],
             "quality": ["lab quality validate|audit|bias-check --id <id>"],
             "workspace_isolation": "artifacts/research/<research_id>/ (directory isolation only, NOT an OS sandbox; formal data/paper/forward DBs read-only)",
+            "custom_factor_development": [
+                "research workspace create --research-id <rid>", "factor init --research-id <rid> --factor-id <fid> --definition-type python|expression",
+                "factor register --research-id <rid> --factor-id <fid>", "factor test --research-id <rid> --factor-id <fid>",
+                "factor validate --research-id <rid> --factor-id <fid> --start <s> --end <e>",
+                "factor run --research-id <rid> --factor-id <fid> --start <s> --end <e>",
+                "factor inspect --research-id <rid> --factor-id <fid>", "factor reproduce --research-id <rid> --factor-id <fid> --run-id <run_id>",
+                "factor versions|diff|restore --research-id <rid> --factor-id <fid>",
+            ],
+            "research_execution": [
+                "research execution backends --json", "research execution approve --research-id <rid> --factor-id <fid> --version <ver> --approver <name> --review-hash <hash>",
+                "research execution status|list|cancel --run-id <exec_id>",
+            ],
+            "custom_factor_skills": ["skills/custom-factor-development/SKILL.md", "skills/research-execution/SKILL.md", "skills/factor-validation/SKILL.md"],
+            "custom_factor_execution_backends": "trusted_subprocess = reviewed/approved trusted code only, NOT an OS sandbox; isolated_container = Docker/Podman, availability live-probed and may be UNAVAILABLE with install instructions",
         },
         notes=[
             "New research within current capability needs only a Research Spec V2 YAML/JSON; no per-study Python file.",
@@ -7754,8 +7768,49 @@ def factor_generate_cmd(ctx: typer.Context, base: str = typer.Option("negate(pct
 
 
 @factor_app.command("validate")
-def factor_validate_cmd(ctx: typer.Context, expression: str = typer.Option(..., "--expression", "--expr"), max_depth: int = typer.Option(6, "--max-depth"), max_nodes: int = typer.Option(25, "--max-nodes"), max_windows: int = typer.Option(3, "--max-windows"), as_json: bool = typer.Option(False, "--json")) -> None:
-    """Validate a safe expression against parser rules and complexity budget."""
+def factor_validate_cmd(
+    ctx: typer.Context,
+    expression: str | None = typer.Option(None, "--expression", "--expr"),
+    max_depth: int = typer.Option(6, "--max-depth"),
+    max_nodes: int = typer.Option(25, "--max-nodes"),
+    max_windows: int = typer.Option(3, "--max-windows"),
+    research_id: str | None = typer.Option(None, "--research-id", help="Custom factor validation: research workspace id."),
+    factor_id: str | None = typer.Option(None, "--factor-id", help="Custom factor validation: registered factor id."),
+    version: str | None = typer.Option(None, "--version", help="Custom factor validation: registered factor version."),
+    start: str = typer.Option("2016-01-01", "--start"),
+    end: str = typer.Option("2025-12-31", "--end"),
+    warmup_days: int = typer.Option(400, "--warmup-days"),
+    horizon: int = typer.Option(5, "--horizon"),
+    frequency: str = typer.Option("weekly", "--frequency"),
+    backend: str = typer.Option("auto", "--backend", help="auto | trusted_subprocess | isolated_container"),
+    timeout_seconds: int | None = typer.Option(None, "--timeout"),
+    memory_mb: int | None = typer.Option(None, "--memory-mb"),
+    cpu_cores: int | None = typer.Option(None, "--cpu-cores"),
+    max_output_bytes: int | None = typer.Option(None, "--max-output-bytes"),
+    reference_file: Path | None = typer.Option(None, "--reference-file", help="Independent reference implementation file (copied to workspace tests/reference.py)."),
+    unified: bool = typer.Option(False, "--unified", help="Unified Phase 8.4.2 expression/custom factor validation."),
+    as_json: bool = typer.Option(False, "--json"),
+) -> None:
+    """Validate a factor.
+
+    Legacy (default): validate a safe expression against parser rules/complexity budget.
+    Unified (--unified or --research-id/--factor-id): full Phase 8.4.2 factor validation
+    (schema, NaN/Inf, coverage, constant, determinism, symbol permutation, 3-way truncation/future
+    perturbation, duplicate, reference, resource limits). Python code requires explicit approval.
+    """
+    if unified or research_id or factor_id:
+        from quantlab.lab.cli_custom import run_unified_validate
+
+        run_unified_validate(
+            ctx, expression=expression, research_id=research_id, factor_id=factor_id,
+            version=version, start=start, end=end, warmup_days=warmup_days, horizon=horizon,
+            frequency=frequency, backend=backend, timeout_seconds=timeout_seconds,
+            memory_mb=memory_mb, cpu_cores=cpu_cores, max_output_bytes=max_output_bytes,
+            reference_file=reference_file, as_json=as_json,
+        )
+        return
+    if expression is None:
+        raise typer.BadParameter("provide --expression (legacy validation) or --unified/--research-id/--factor-id (unified validation)")
     from quantlab.phase6.factor_factory import validate_factor_expression
 
     res = validate_factor_expression(expression, budget={"max_depth": max_depth, "max_nodes": max_nodes, "max_windows": max_windows})
@@ -10188,7 +10243,7 @@ def scheduler_disable_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True,
 # Phase 8.4.1 agent-native research CLI (thin wrappers over existing engines)
 from quantlab.lab.cli import attach_lab_cli as _attach_lab_cli  # noqa: E402
 
-_attach_lab_cli(app, data_app, factor_app)
+_attach_lab_cli(app, data_app, factor_app, research_app)
 
 
 __all__ = ["app"]

@@ -200,3 +200,45 @@ doing exploratory work.
 - [ ] Failed experiments and all variants retained; final answer does not cherry-pick.
 - [ ] Report inspected/exported; every number traceable to artifact path + data version +
       command; limitations and next actions listed; no tradable-alpha overclaim.
+
+
+## Custom factor workflow (Phase 8.4.2, generic)
+
+Any new factor definition can be developed without editing QuantLab source. Read
+`skills/custom-factor-development/SKILL.md`, `skills/research-execution/SKILL.md` and
+`skills/factor-validation/SKILL.md` for the full workflow.
+
+```bash
+uv run quantlab research workspace create --research-id <rid> --question "<q>" --hypothesis "<h>" --json
+uv run quantlab research execution backends --json   # real isolation availability
+uv run quantlab factor init --research-id <rid> --factor-id <fid> --definition-type expression|python \
+  --description "<d>" --formula "<definition>" --required-fields daily_return,amount --lookback 20 \
+  --parameters '{"window": 20}' --json
+# edit factors/<fid>/factor.py (python) and tests/{reference.py,test_factor.py}
+uv run quantlab factor register --research-id <rid> --factor-id <fid> --json
+# Python only, after explicit reviewer approval (bound to exact content hashes):
+uv run quantlab research execution approve --research-id <rid> --factor-id <fid> --version <ver> \
+  --approver <reviewer> --review-hash <hash> --json
+uv run quantlab factor test --research-id <rid> --factor-id <fid> --json
+uv run quantlab factor validate --research-id <rid> --factor-id <fid> --start <s> --end <e> --json
+# inline expression validation (no registration): add --unified --expression '<expr>'
+uv run quantlab factor run --research-id <rid> --factor-id <fid> --start <s> --end <e> --json
+uv run quantlab factor inspect --research-id <rid> --factor-id <fid> --json
+uv run quantlab factor reproduce --research-id <rid> --factor-id <fid> --run-id <run_id> --json
+```
+
+- `EXPRESSION` factors run in the safe expression engine (no approval). `PYTHON` factors run
+  only through the reviewed-code execution backend; the trusted subprocess is **NOT an OS
+  sandbox** and the isolated container backend may be `UNAVAILABLE` with install
+  instructions. Never bypass approval; never modify core source to add a factor.
+- Custom factors are research assets only: never auto-enter paper trading/formal strategy
+  library; lifecycle `DRAFT → VALIDATING → VALIDATED → RESEARCHED` (`RESEARCHED` is
+  exploratory, not an alpha verdict).
+- Additional error codes: `E_APPROVAL_REQUIRED`, `E_APPROVAL_INVALID`,
+  `E_BACKEND_UNAVAILABLE`, `E_FACTOR_NOT_FOUND`, `E_FACTOR_NOT_REGISTERED`,
+  `E_FACTOR_VERSION_CONFLICT`, `E_FACTOR_VERSION_MISMATCH`,
+  `E_FACTOR_VALIDATION_FAILED`, `E_FACTOR_EXECUTION_FAILED`, `E_EXECUTION_BUSY`,
+  `E_WORKSPACE_NOT_FOUND`, `E_FACTOR_RUN_NOT_FOUND`.
+- Known limitation: Python custom factors are factor-evaluation assets (IC/RankIC/quantile/
+  turnover/experiments); they are not wired into the portfolio backtest engine. Use the
+  declarative expression path for `lab backtest run --expression`.

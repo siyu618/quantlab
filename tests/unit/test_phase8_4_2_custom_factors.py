@@ -1,0 +1,950 @@
+"""Phase 8.4.2 custom factor SDK, validation, execution backend & isolation tests.
+
+All data are synthetic TEST DATA (mutation provider); no real credentials,
+production DBs or private files are touched.  Tests that exercise the
+reviewed-code execution backend record explicit approvals via the same
+function the CLI uses (no hidden bypass exists).
+"""
+
+from __future__ import annotations
+
+import fcntl
+import json
+import textwrap
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from quantlab.config import Settings
+from quantlab.lab.custom_factor import (
+    CustomFactor,
+    FactorAssetError,
+    FactorData,
+    diff_versions,
+    find_factor_assets,
+    inspect_factor,
+    list_versions,
+    metadata_hash,
+    normalize_metadata,
+    resolve_version,
+    restore_version,
+    validate_factor_metadata,
+    version_dir,
+    working_matches_version,
+)
+from quantlab.lab.custom_factor_tools import (
+    create_workspace,
+    init_factor,
+    inspect_workspace,
+    register,
+    reproduce_factor,
+    run_custom_factor,
+    run_factor_test,
+)
+from quantlab.lab.custom_factor_tools import versions as list_versions_tool
+from quantlab.lab.factor_validation import compare_arrays, validate_factor
+from quantlab.lab.research_data import (
+    extract_fields,
+    load_panel,
+    make_slice,
+    sample_slice,
+)
+from quantlab.lab.research_execution import (
+    BACKEND_CONTAINER,
+    BACKEND_TRUSTED,
+    DEFAULT_BACKTEST_LIMITS,
+    ExecutionError,
+    _container_command,
+    backend_status,
+    cancel_execution,
+    clear_backend_cache,
+    execute_code,
+    factor_limits,
+    find_approval,
+    list_executions,
+    recommended_backtest_limits,
+    record_approval,
+)
+from quantlab.lab.workspace import research_workspace_dir
+from quantlab.storage.store import DataStore
+from tests.phase41_helpers import seed_mutation_store
+
+
+@pytest.fixture(scope="module")
+def env(tmp_path_factory):
+    base = tmp_path_factory.mktemp("p842")
+    store = DataStore(Settings(data_dir=base / "data", artifacts_dir=base / "artifacts"))
+    store.init()
+    prov = seed_mutation_store(store)
+    return SimpleNamespace(
+        store=store, prov=prov, base=base,
+        start=prov.dates[300].isoformat(), end=prov.dates[-1].isoformat(),
+        short_start=prov.dates[-160].isoformat(),
+    )
+
+
+GOOD_FACTOR_BODY = '''        w = int(context.parameters.get("window", 5))
+        r = data.field("daily_return")
+        a = data.field("amount")
+        n, m = r.shape
+        with np.errstate(divide="ignore", invalid="ignore"):
+            x = np.abs(r) / (a / 1e8)
+        out = np.full((n, m), np.nan, dtype=np.float64)
+        for t in range(w - 1, n):
+            win = x[t - w + 1 : t + 1]
+            cnt = np.isfinite(win).sum(axis=0)
+            with np.errstate(invalid="ignore"):
+                mean = np.nansum(win, axis=0) / np.where(cnt > 0, cnt, np.nan)
+            out[t] = np.where(cnt >= max(1, w // 2), mean, np.nan)
+        return out'''
+
+
+def _factor_code(
+    fid: str,
+    body: str,
+    *,
+    fields: tuple[str, ...] = ("daily_return", "amount"),
+    lookback: int = 5,
+    params: dict | None = None,
+    version: str = "1.0.0",
+    description: str = "Synthetic TEST DATA custom factor",
+) -> str:
+    return f'''from __future__ import annotations
+
+import time
+
+import numpy as np
+
+from quantlab.lab.custom_factor import CustomFactor, FactorContext, FactorData
+
+
+class Factor(CustomFactor):
+    factor_id = {fid!r}
+    factor_name = {fid!r}
+    factor_version = {version!r}
+    description = {description!r}
+    mathematical_definition = "synthetic test definition"
+    required_fields = {fields!r}
+    lookback = {lookback!r}
+    frequency = "daily"
+    parameters = {dict(params or {}).__repr__()}
+    direction = "higher_is_better"
+    source_type = "AGENT_GENERATED"
+    source_reference = "unit-test"
+    author_type = "agent"
+
+    def compute(self, data: FactorData, context: FactorContext):
+{textwrap.indent(textwrap.dedent(body).strip(chr(10)), "        ")}
+'''
+
+
+GOOD_REFERENCE = '''from __future__ import annotations
+
+import numpy as np
+
+
+def compute_reference(data, context):
+    w = int(context.parameters.get("window", 5))
+    r = data.field("daily_return")
+    a = data.field("amount")
+    n, m = r.shape
+    out = np.full((n, m), np.nan, dtype=np.float64)
+    for t in range(w - 1, n):
+        for j in range(m):
+            vals = []
+            for tt in range(t - w + 1, t + 1):
+                rv, av = r[tt, j], a[tt, j]
+                if np.isfinite(rv) and np.isfinite(av) and av != 0:
+                    vals.append(abs(rv) / (av / 1e8))
+            if len(vals) >= 2:
+                out[t, j] = sum(vals) / len(vals)
+    return out
+'''
+
+GOOD_TEST = '''import numpy as np
+
+from factor import Factor
+from quantlab.lab.custom_factor import FactorContext, FactorData
+
+
+def test_contract():
+    f = Factor()
+    n, m = 10, 2
+    r = np.full((n, m), 0.01)
+    a = np.full((n, m), 1e8)
+    data = FactorData(
+        calendar=tuple(f"2024-01-{i + 1:02d}" for i in range(n)), symbols=("A", "B"),
+        fields={"daily_return": r, "amount": a}, eligible=np.ones((n, m), dtype=bool),
+        window_start_row=0, parameters={"window": 5}, data_version="synthetic_test",
+    )
+    ctx = FactorContext(
+        factor_id="x", factor_version="1.0.0", research_id="test", frequency="daily",
+        as_of=data.calendar[-1], start=data.calendar[0], end=data.calendar[-1], lookback=5,
+        parameters={"window": 5}, data_version="synthetic_test", warmup_rows=0, window_start_row=0,
+    )
+    out = f.compute(data, ctx)
+    assert out.shape == (n, m)
+    assert np.isclose(out[-1, 0], 0.01, rtol=1e-6)
+'''
+
+
+def _write_and_register(
+    env,
+    rid: str,
+    fid: str,
+    body: str = GOOD_FACTOR_BODY,
+    *,
+    fields: tuple[str, ...] = ("daily_return", "amount"),
+    lookback: int = 5,
+    params: dict | None = None,
+    version: str = "1.0.0",
+    reference: str | None = GOOD_REFERENCE,
+    test: str | None = GOOD_TEST,
+    register_now: bool = True,
+    source_type: str = "AGENT_GENERATED",
+    definition_type: str = "python",
+    expression: str | None = None,
+):
+    create_workspace(env.store, rid, question="Q synthetic?", hypothesis="H1 synthetic TEST DATA")
+    res = init_factor(
+        env.store, rid, fid, definition_type=definition_type, description="Synthetic TEST DATA custom factor",
+        formula="synthetic test definition", required_fields=list(fields), lookback=lookback,
+        parameters=params or {"window": 5}, direction="higher_is_better",
+        source_type=source_type, source_reference="unit-test", hypothesis="H1 synthetic", version=version,
+        expression=expression, force=True,
+    )
+    fdir = Path(res["factor_dir"])
+    ws = research_workspace_dir(env.store, rid)
+    (ws / "tests").mkdir(parents=True, exist_ok=True)
+    effective_params = params or {"window": 5}
+    if definition_type == "python":
+        (fdir / "factor.py").write_text(
+            _factor_code(fid, body, fields=fields, lookback=lookback, params=effective_params, version=version),
+            encoding="utf-8",
+        )
+    if reference is not None:
+        (ws / "tests" / "reference.py").write_text(reference, encoding="utf-8")
+    if test is not None:
+        (ws / "tests" / "test_factor.py").write_text(test, encoding="utf-8")
+    reg = register(env.store, rid, fid, version=version) if register_now else None
+    return res, reg
+
+
+def _approve(env, rid: str, fid: str, version: str | None = None, approver: str = "unit-reviewer"):
+    return record_approval(
+        env.store, research_id=rid, factor_id=fid, version=version,
+        approver=approver, review_hash="f" * 64, notes="unit test reviewed synthetic code",
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1. SDK contract, metadata, registry/versioning
+# ---------------------------------------------------------------------------
+def test_sdk_metadata_contract_and_version_lifecycle(env):
+    store = env.store
+    # direct SDK base class
+    class Bad(CustomFactor):
+        factor_id = "Bad-Id"
+        factor_name = "x"
+        description = "d"
+        mathematical_definition = "m"
+        required_fields = ("not_a_field",)
+        lookback = 0
+        frequency = "weekly"
+        source_type = "BUILTIN"
+
+    errs = Bad().validate_metadata()
+    assert any("factor_id must match" in e for e in errs)
+    assert any("not supported" in e and "weekly" in e for e in errs)
+    assert any("BUILTIN is reserved" in e for e in errs)
+    assert any("lookback" in e for e in errs)
+    assert any("unsupported required field" in e for e in errs)
+
+    # builtin id collision rejected
+    builtin_errs = validate_factor_metadata(normalize_metadata({
+        "factor_id": "reversal_20", "factor_name": "r", "description": "d",
+        "mathematical_definition": "m", "required_fields": ["daily_return"], "lookback": 5,
+    }))
+    assert any("built-in" in e for e in builtin_errs)
+    # factor with unsupported frequency explicit
+    freq_errs = validate_factor_metadata(normalize_metadata({
+        "factor_id": "valid_factor", "factor_name": "v", "description": "d",
+        "mathematical_definition": "m", "required_fields": ["daily_return"], "lookback": 5,
+        "frequency": "weekly",
+    }))
+    assert any("only ('daily',)" in e for e in freq_errs)
+    # metadata hash changes with parameters, not description
+    base_meta = {
+        "factor_id": "hash_check", "factor_name": "h", "factor_version": "1.0.0",
+        "description": "d1", "mathematical_definition": "m", "required_fields": ["daily_return"],
+        "lookback": 5, "parameters": {"window": 5},
+    }
+    h1 = metadata_hash(base_meta)
+    assert h1 == metadata_hash({**base_meta, "description": "changed description"})
+    assert h1 != metadata_hash({**base_meta, "parameters": {"window": 10}})
+
+    # FactorData contract
+    data = FactorData(
+        calendar=("2024-01-01", "2024-01-02"), symbols=("A", "B"),
+        fields={"daily_return": np.zeros((2, 2))}, eligible=np.ones((2, 2), dtype=bool),
+        window_start_row=0, parameters={}, data_version="synthetic_test",
+    )
+    assert data.n_days == 2 and data.n_syms == 2
+    with pytest.raises(KeyError):
+        data.field("forward_return")
+
+    # init -> register idempotent -> version conflict -> new version -> diff -> restore
+    rid = "unit_versioning"
+    _res, reg = _write_and_register(env, rid, "versioned_factor")
+    assert reg["created"] is True
+    reg2 = register(store, rid, "versioned_factor")
+    assert reg2["created"] is False and reg2["content_hash"] == reg["content_hash"]
+    # invalid init id
+    with pytest.raises(FactorAssetError, match="factor_id must match"):
+        init_factor(store, rid, "../evil", description="x", formula="y", required_fields=["daily_return"])
+    with pytest.raises(FactorAssetError) as ei:
+        init_factor(store, rid, "reversal_20", description="x", formula="y", required_fields=["daily_return"])
+    assert ei.value.code == "E_INVALID_FACTOR_METADATA"
+
+    # modify code -> same version conflict
+    fpath = research_workspace_dir(store, rid) / "factors" / "versioned_factor" / "factor.py"
+    orig_code = fpath.read_text()
+    fpath.write_text(orig_code + "\n# modified after register\n")
+    with pytest.raises(FactorAssetError) as ei2:
+        register(store, rid, "versioned_factor")
+    assert ei2.value.code == "E_FACTOR_VERSION_CONFLICT"
+    # bump version -> new immutable snapshot with different content hash
+    reg_v2 = register(store, rid, "versioned_factor", version="1.0.1")
+    assert reg_v2["created"] is True and reg_v2["content_hash"] != reg["content_hash"]
+    assert [v["factor_version"] for v in list_versions(store, rid, "versioned_factor")] == ["1.0.0", "1.0.1"]
+    vlist = list_versions_tool(store, rid, "versioned_factor")
+    assert vlist["n_versions"] == 2 and vlist["working_matches_latest"]["matches"] is True
+    df = diff_versions(store, rid, "versioned_factor", "1.0.0", "1.0.1")
+    assert df["code_changed"] is True and "modified after register" in df["code_diff"]
+    # restore v1 working files; versions/runs unchanged
+    restored = restore_version(store, rid, "versioned_factor", "1.0.0")
+    assert restored["restored_version"] == "1.0.0"
+    assert fpath.read_text() == orig_code
+    assert len(list_versions(store, rid, "versioned_factor")) == 2
+    # working matches v1 but not v2
+    v1 = resolve_version(store, rid, "versioned_factor", "1.0.0")
+    v2 = resolve_version(store, rid, "versioned_factor", "1.0.1")
+    assert working_matches_version(store, rid, "versioned_factor", v1)[0] is True
+    assert working_matches_version(store, rid, "versioned_factor", v2)[0] is False
+
+    # workspace guards
+    with pytest.raises(ValueError):
+        research_workspace_dir(store, "../escape")
+    with pytest.raises(FactorAssetError):
+        init_factor(store, rid, "Bad Id", description="x", formula="y", required_fields=["daily_return"])
+    # assets searchable by id
+    assets = find_factor_assets(store, factor_id="versioned_factor")
+    assert len(assets) == 2 and {a["research_id"] for a in assets} == {rid}
+    insp = inspect_factor(store, rid, "versioned_factor")
+    assert len(insp["versions"]) == 2
+    assert insp["formal_strategy_library_promotion"].startswith("NOT_IMPLEMENTED")
+
+
+# ---------------------------------------------------------------------------
+# 2. Execution backend: explicit approval gating and honest isolation claims
+# ---------------------------------------------------------------------------
+def test_approval_gating_and_execution_record(env):
+    store = env.store
+    rid = "unit_approval"
+    _write_and_register(env, rid, "approval_factor")
+    ws = research_workspace_dir(store, rid)
+    # test without approval -> APPROVAL_REQUIRED, nothing executed
+    t = run_factor_test(store, rid, "approval_factor")
+    assert t["status"] == "APPROVAL_REQUIRED" and t["passed"] is False
+    assert any("approve" in a for a in t["next_actions"])
+    # approval requires explicit approver & review hash (no bypass)
+    with pytest.raises(ExecutionError) as e1:
+        record_approval(store, research_id=rid, factor_id="approval_factor", approver="", review_hash="x")
+    assert e1.value.code == "E_APPROVAL_INVALID"
+    with pytest.raises(ExecutionError) as e2:
+        record_approval(store, research_id=rid, factor_id="approval_factor", approver="reviewer")
+    assert e2.value.code == "E_APPROVAL_INVALID"
+    # exact-hash approval required
+    rec = resolve_version(store, rid, "approval_factor")
+    appr, reason = find_approval(
+        store, research_id=rid, factor_id="approval_factor", factor_version="1.0.0",
+        code_hash=rec["code_hash"], metadata_hash=rec["metadata_hash"],
+    )
+    assert appr is None and "no review approval" in reason
+    approval = _approve(env, rid, "approval_factor")
+    assert approval["approver"] == "unit-reviewer"
+    assert approval["isolation_claim"] == "REVIEWED_TRUSTED_LOCAL_SUBPROCESS_NOT_OS_SANDBOX"
+    assert "NOT an OS sandbox" in approval["warning"]
+    assert "tests/reference.py" in approval["auxiliary_hashes"]
+    assert "tests/test_factor.py" in approval["auxiliary_hashes"]
+
+    t2 = run_factor_test(store, rid, "approval_factor")
+    assert t2["status"] == "PASS", t2
+    assert [e["status"] for e in t2["executions"]] == ["SUCCEEDED", "SUCCEEDED"]
+    smoke = t2["smoke_execution"]
+    assert smoke["backend"] == BACKEND_TRUSTED
+    assert smoke["isolation_claim"] == "REVIEWED_TRUSTED_LOCAL_SUBPROCESS_NOT_OS_SANDBOX"
+    assert smoke["approved"] is True and smoke["approver"] == "unit-reviewer"
+    assert "filesystem_isolation" in smoke["limits_not_enforced"]
+    assert "network_isolation" in smoke["limits_not_enforced"]
+    rec_full = json.loads(Path(smoke["record_path"]).read_text())
+    assert rec_full["resource_limits_requested"]["profile"] == "factor_compute"
+    assert rec_full["resource_limits_requested"]["memory_mb"] == 8192
+    assert "RLIMIT_CPU" in rec_full["limits_enforced"]
+    assert rec_full["labels_included"] is False
+    assert rec_full["cpu_time_s"] is not None and rec_full["peak_memory_mb"] is not None
+    assert rec_full["wall_seconds"] > 0 and rec_full["exit_code"] == 0
+    assert rec_full["code_hash"] == rec["code_hash"] and rec_full["approval"]["approval_id"].startswith("apr_")
+    # sandbox limitation is recorded honestly, never claimed as OS isolation
+    assert any("NOT an OS sandbox" in w for w in rec_full["warnings"])
+
+    # editing factor code invalidates approval for the new content
+    fdir = research_workspace_dir(store, rid) / "factors" / "approval_factor"
+    (fdir / "factor.py").write_text((fdir / "factor.py").read_text() + "\n# edit\n")
+    reg2 = register(store, rid, "approval_factor", version="1.0.1")
+    assert reg2["created"] is True
+    t3 = run_factor_test(store, rid, "approval_factor", version="1.0.1")
+    assert t3["status"] == "APPROVAL_REQUIRED"
+    assert "approval" in (t3.get("reason") or "").lower()
+    # editing an auxiliary file after approval invalidates it too
+    register(store, rid, "approval_factor", version="1.0.2")  # same code, same metadata
+    _approve(env, rid, "approval_factor", version="1.0.2")
+    (ws / "tests" / "reference.py").write_text(GOOD_REFERENCE + "\n# changed reference\n")
+    t4 = run_factor_test(store, rid, "approval_factor", version="1.0.2")
+    assert t4["status"] == "APPROVAL_REQUIRED"
+    assert "auxiliary file" in (t4.get("reason") or "")
+    # approvals are auditable
+    recs = list_executions(store, research_id=rid)
+    assert recs["n"] >= 2 and len(recs["approvals"]) >= 2
+
+
+# ---------------------------------------------------------------------------
+# 3. Resource limits, timeouts, invalid output, huge output, cleanup
+# ---------------------------------------------------------------------------
+def test_trusted_subprocess_limits_invalid_output_and_cleanup(env):
+    store = env.store
+    rid = "unit_limits"
+    create_workspace(store, rid)
+    loaded = load_panel(store, start=env.short_start, end=env.end, warmup_days=60)
+    sl = sample_slice(loaded, lookback=5)
+
+    def run_case(fid: str, body: str, *, fields=("daily_return",), params=None, limits=None, backend="auto", exec_id=None):
+        res, _reg = _write_and_register(
+            env, rid, fid, body, fields=fields, lookback=5, params=params or {}, reference=None,
+            test=None, version="1.0.0",
+        )
+        _approve(env, rid, fid)
+        rec = resolve_version(store, rid, fid)
+        return execute_code(
+            store, research_id=rid, factor_id=fid, version_record=rec, kind="unit_limit",
+            mode="factor", sl=sl, field_names=list(fields), parameters=params or {},
+            context={
+                "factor_id": fid, "factor_version": "1.0.0", "research_id": rid,
+                "frequency": "daily", "as_of": sl.calendar[-1].isoformat(),
+                "start": loaded.start.isoformat(), "end": loaded.end.isoformat(),
+                "lookback": 5, "parameters": params or {}, "data_version": loaded.data_version,
+            },
+            window_start_row=0, backend=backend, limits=limits or {}, execution_id=exec_id,
+        )
+
+    # timeout / infinite loop
+    t0 = time.time()
+    r_timeout = run_case("f_timeout", "while True:\n    pass", limits={"timeout_seconds": 1})
+    assert r_timeout["status"] == "TIMEOUT"
+    assert r_timeout["killed_for_timeout"] is True
+    assert time.time() - t0 < 10
+    assert r_timeout["record_path"] and Path(r_timeout["record_path"]).exists()
+
+    # memory over limit (288 MB allocation vs 120 MB limit)
+    r_mem = run_case(
+        "f_memory",
+        "x = np.ones((6000, 6000), dtype=np.float64)\ntime.sleep(5)\nreturn x * 0.0",
+        limits={"memory_mb": 120, "timeout_seconds": 30},
+    )
+    assert r_mem["status"] == "MEMORY_LIMIT_EXCEEDED"
+    assert r_mem["killed_for_memory"] is True
+
+    # invalid output type
+    r_bad = run_case("f_badout", "return 'not-an-array'")
+    assert r_bad["status"] == "FAILED"
+    assert r_bad["error_code"] == "E_INVALID_OUTPUT"
+    assert "must return" in (r_bad["error"] or "")
+
+    # invalid output shape
+    r_shape = run_case("f_badshape", "return np.zeros((2, 2))")
+    assert r_shape["status"] == "FAILED"
+    assert "shape mismatch" in (r_shape["error"] or "")
+
+    # huge output (compressed npz larger than configured output limit)
+    r_big = run_case(
+        "f_bigout",
+        "rng = np.random.default_rng(0)\nreturn rng.random(data.field('daily_return').shape)",
+        limits={"max_output_bytes": 1024},
+    )
+    assert r_big["status"] in ("FAILED", "OUTPUT_LIMIT_EXCEEDED")
+    assert r_big["error_code"] == "E_OUTPUT_TOO_LARGE" or r_big["killed_for_output_limit"]
+
+    # huge stdout is truncated in the record, not dumped unbounded
+    r_out = run_case(
+        "f_stdout", "print('x' * 200000)\nreturn np.zeros(data.field('daily_return').shape)",
+    )
+    assert r_out["status"] == "SUCCEEDED"
+    assert r_out["stdout_truncated"] is True
+    assert len(r_out["stdout"]) <= 64 * 1024
+    rec = json.loads(Path(r_out["record_path"]).read_text())
+    assert rec["resource_limits_observed"]["stdout_bytes"] > 64 * 1024
+
+    # missing declared/undeclared field: code asks for an undeclared field -> clean failure
+    r_missing = run_case(
+        "f_missing_field", "a = data.field('amount')\nreturn np.zeros(a.shape)", fields=("daily_return",),
+    )
+    assert r_missing["status"] == "FAILED"
+    assert "was not requested" in (r_missing["error"] or "") or "KeyError" in (r_missing["error"] or "")
+    # metadata declaring an unsupported field is rejected before execution
+    with pytest.raises(FactorAssetError):
+        _write_and_register(env, rid, "f_bad_field", body="return None", fields=("not_a_field",))
+
+    # single-task concurrency lock
+    lock_path = Path(store.settings.artifacts_dir) / "research" / ".execution.lock"
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open("w") as fh:
+        fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with pytest.raises(ExecutionError) as busy:
+            run_case("f_busy", "return np.zeros(data.field('daily_return').shape)")
+        assert busy.value.code == "E_EXECUTION_BUSY"
+        fcntl.flock(fh, fcntl.LOCK_UN)
+
+    # input slice arrays are cleaned up after execution (kept meta only)
+    ex_dir = Path(r_out["execution_dir"])
+    assert (ex_dir / "input" / "meta.json").exists()
+    assert not list((ex_dir / "input").glob("*.npy"))
+
+
+# ---------------------------------------------------------------------------
+# 4. Cancellation of a running execution
+# ---------------------------------------------------------------------------
+def test_cancel_running_execution(env):
+    store = env.store
+    rid = "unit_cancel"
+    create_workspace(store, rid)
+    body = "for _ in range(300):\n    time.sleep(0.1)\nreturn np.zeros(data.field('daily_return').shape)"
+    _write_and_register(env, rid, "cancel_factor", body, fields=("daily_return",), reference=None, test=None)
+    _approve(env, rid, "cancel_factor")
+    rec = resolve_version(store, rid, "cancel_factor")
+    loaded = load_panel(store, start=env.short_start, end=env.end, warmup_days=60)
+    sl = sample_slice(loaded, lookback=5)
+    out: dict[str, object] = {}
+
+    def _run():
+        out["rec"] = execute_code(
+            store, research_id=rid, factor_id="cancel_factor", version_record=rec, kind="unit_cancel",
+            mode="factor", sl=sl, field_names=["daily_return"], parameters={},
+            context={
+                "factor_id": "cancel_factor", "factor_version": "1.0.0", "research_id": rid,
+                "frequency": "daily", "as_of": sl.calendar[-1].isoformat(),
+                "start": loaded.start.isoformat(), "end": loaded.end.isoformat(),
+                "lookback": 5, "parameters": {}, "data_version": loaded.data_version,
+            },
+            window_start_row=0, backend="auto", limits={}, execution_id="exec_unit_cancel",
+        )
+
+    th = threading.Thread(target=_run)
+    th.start()
+    record_path = research_workspace_dir(store, rid) / "execution" / "exec_unit_cancel" / "record.json"
+    deadline = time.time() + 8
+    status = None
+    while time.time() < deadline:
+        if record_path.exists():
+            try:
+                status = json.loads(record_path.read_text()).get("status")
+            except Exception:  # noqa: BLE001
+                status = None
+            if status == "RUNNING":
+                break
+        time.sleep(0.05)
+    assert status == "RUNNING"
+    t0 = time.time()
+    c = cancel_execution(store, "exec_unit_cancel", research_id=rid)
+    th.join(timeout=10)
+    assert not th.is_alive()
+    assert c["cancelled"] is True and c["status"] == "CANCELLED"
+    assert time.time() - t0 < 8
+    final = out.get("rec") or {}
+    assert final.get("status") == "CANCELLED" and final.get("killed_for_cancel") is True
+    # cancelling a terminal execution is a no-op
+    again = cancel_execution(store, "exec_unit_cancel", research_id=rid)
+    assert again["cancelled"] is False
+
+
+# ---------------------------------------------------------------------------
+# 5. Container backend unavailability, honest evidence and command builder
+# ---------------------------------------------------------------------------
+def test_container_backend_unavailability_and_structure(env):
+    store = env.store
+    clear_backend_cache()
+    st = backend_status(force=True)
+    cb = st["backends"]["isolated_container"]
+    tb = st["backends"]["trusted_subprocess"]
+    assert tb["available"] is True and tb["requires_approval"] is True and tb["auto_approval"] is False
+    assert tb["isolation_claim"] == "REVIEWED_TRUSTED_LOCAL_SUBPROCESS_NOT_OS_SANDBOX"
+    assert {"filesystem isolation (can read other readable paths)", "network isolation"} <= set(tb["not_enforced"])
+    assert "NOT a security sandbox" in st["honesty_note"]
+    if not cb["available"]:
+        assert cb["isolation_claim"] == "UNAVAILABLE"
+        assert cb["reason"]
+        assert cb["install_instructions"] and any("Docker" in x or "docker" in x for x in cb["install_instructions"])
+        assert any(x.get("runtime") == "docker" for x in cb["evidence"])
+        assert any(x.get("runtime") == "podman" for x in cb["evidence"])
+    else:  # pragma: no cover - only if a runtime is actually enabled on this host
+        assert cb["isolation_claim"] == "OS_CONTAINER_ISOLATION_VERIFIED"
+
+    # requesting the container backend without a runtime returns UNAVAILABLE and does NOT silently run
+    rid = "unit_container"
+    _write_and_register(env, rid, "container_factor")
+    _approve(env, rid, "container_factor")
+    rec = resolve_version(store, rid, "container_factor")
+    loaded = load_panel(store, start=env.short_start, end=env.end, warmup_days=60)
+    sl = sample_slice(loaded, lookback=5)
+    r = execute_code(
+        store, research_id=rid, factor_id="container_factor", version_record=rec, kind="unit_container",
+        mode="factor", sl=sl, field_names=["daily_return", "amount"], parameters={"window": 5},
+        context={"factor_id": "container_factor", "factor_version": "1.0.0", "research_id": rid,
+                 "frequency": "daily", "as_of": sl.calendar[-1].isoformat(), "start": loaded.start.isoformat(),
+                 "end": loaded.end.isoformat(), "lookback": 5, "parameters": {"window": 5},
+                 "data_version": loaded.data_version},
+        window_start_row=0, backend=BACKEND_CONTAINER, limits={},
+    )
+    if not cb["available"]:
+        assert r["status"] == "UNAVAILABLE"
+        assert r["isolation_claim"] == "UNAVAILABLE" and r["available"] is False
+        assert r.get("values_path") is None
+        assert r.get("install_instructions")
+        rec_disk = json.loads(Path(r["record_path"]).read_text())
+        assert rec_disk["status"] == "UNAVAILABLE" and rec_disk["backend"] == BACKEND_CONTAINER
+        assert rec_disk["backend_evidence"]
+
+    # hardened container command structure (builder only; execution not claimed)
+    cmd = _container_command(
+        "docker", "quantlab-research-sandbox:latest",
+        code_mount_name="/tmp/work/factor.py", work_dir=Path("/tmp/w"),
+        input_dir=Path("/tmp/in"), output_dir=Path("/tmp/out"),
+        limits=factor_limits(), mode="factor",
+    )
+    joined = " ".join(cmd)
+    for flag in ("--network none", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges",
+                 "--user 65534:65534", "--cpus 4", "--memory 8192m", "--pids-limit 256",
+                 "/input:ro", "/output:rw", ":/code:ro"):
+        assert flag in joined
+    assert "docker.sock" not in joined and "HOME" not in joined and "SSH_AUTH_SOCK" not in joined
+    # resource limit profiles: factor compute default vs full backtest engine (not 8GB)
+    assert factor_limits()["memory_mb"] == 8192 and factor_limits()["concurrency"] == 1
+    assert factor_limits()["timeout_seconds"] == 900 and factor_limits()["cpu_cores"] == 4
+    assert recommended_backtest_limits()["memory_mb"] > 8192
+    assert DEFAULT_BACKTEST_LIMITS["memory_mb"] >= 32768
+    assert "8297" in DEFAULT_BACKTEST_LIMITS["note"]
+
+
+# ---------------------------------------------------------------------------
+# 6. Validation checks: PASS + failure modes
+# ---------------------------------------------------------------------------
+def _validate_short(env, rid, fid, version=None, **kw):
+    return validate_factor(
+        env.store, research_id=rid, factor_id=fid, version=version,
+        start=env.short_start, end=env.end, warmup_days=120, horizon=5, frequency="weekly", **kw,
+    )
+
+
+def test_validation_pass_and_structured_checks(env):
+    store = env.store
+    rid = "unit_validate_pass"
+    _write_and_register(env, rid, "good_factor")
+    _approve(env, rid, "good_factor")
+    v = _validate_short(env, rid, "good_factor")
+    assert v["status"] == "PASS", [(c["check_id"], c["status"], c["detail"]) for c in v["checks"] if c["status"] == "FAIL"]
+    assert v["passed"] is True and v["failed_checks"] == []
+    ids = {c["check_id"] for c in v["checks"]}
+    expected = {
+        "metadata_contract", "dependency_code_version", "input_fields", "output_schema", "time_index",
+        "nan_inf", "coverage", "constant_factor", "extreme_values", "missing_value_handling",
+        "window_boundary", "repeat_determinism", "symbol_alignment", "truncation_check",
+        "future_data_perturbation", "duplicate_factor", "reference_comparison", "resource_limits",
+        "static_safety_scan",
+    }
+    assert expected <= ids
+    by_id = {c["check_id"]: c for c in v["checks"]}
+    assert by_id["truncation_check"]["status"] == "PASS"
+    assert by_id["truncation_check"]["evidence"]["truncated_vs_perturbed"]["passed"] is True
+    assert by_id["reference_comparison"]["status"] == "PASS"
+    assert by_id["repeat_determinism"]["status"] == "PASS"
+    assert by_id["symbol_alignment"]["status"] == "PASS"
+    assert by_id["resource_limits"]["status"] == "WARN"
+    assert "NOT enforced" in by_id["resource_limits"]["detail"] or "not enforced" in by_id["resource_limits"]["detail"].lower()
+    assert by_id["static_safety_scan"]["evidence"]["advisory_only"] is True
+    rec = resolve_version(store, rid, "good_factor")
+    assert rec["validation_status"] == "PASS" and rec["lifecycle_status"] == "VALIDATED"
+    # persisted artifact
+    assert (version_dir(store, rid, "good_factor", "1.0.0") / "validation.json").exists()
+
+
+def test_validation_detects_lookahead_leak(env):
+    store = env.store
+    rid = "unit_lookahead"
+    leak_body = '''        r = data.field("daily_return")
+        a = data.field("amount")
+        with np.errstate(divide="ignore", invalid="ignore"):
+            x = np.abs(r) / (a / 1e8)
+        # LOOK-AHEAD: subtracts full-sample time mean over the provided slice
+        return x - np.nanmean(x)'''
+    _write_and_register(env, rid, "leaky_factor", leak_body, reference=None, test=None)
+    _approve(env, rid, "leaky_factor")
+    v = _validate_short(env, rid, "leaky_factor")
+    assert v["status"] == "FAIL"
+    assert "truncation_check" in v["failed_checks"]
+    assert "future_data_perturbation" in v["failed_checks"]
+    by_id = {c["check_id"]: c for c in v["checks"]}
+    ev = by_id["truncation_check"]["evidence"]
+    assert ev["full_vs_truncated"]["passed"] is False
+    assert ev["full_vs_perturbed"]["passed"] is False
+    assert ev["samples"], "truncation failure must include mismatch samples"
+    assert by_id["truncation_check"]["critical"] is True
+    rec = resolve_version(store, rid, "leaky_factor")
+    assert rec["validation_status"] == "FAIL" and rec["lifecycle_status"] != "VALIDATED"
+
+
+def test_validation_detects_constant_order_nondeterminism_and_reference_mismatch(env):
+    # constant factor
+    rid = "unit_failures"
+    _write_and_register(
+        env, rid, "const_factor",
+        "return np.ones(data.field('daily_return').shape) * 3.0",
+        fields=("daily_return",), reference=None, test=None,
+    )
+    _approve(env, rid, "const_factor")
+    vc = _validate_short(env, rid, "const_factor")
+    assert "constant_factor" in vc["failed_checks"]
+
+    # order-dependent factor (symbol column index misuse)
+    _write_and_register(
+        env, rid, "order_factor",
+        "r = data.field('daily_return')\nout = np.zeros_like(r)\nout[:, :] = np.arange(r.shape[1])[None, :] + r * 0.0\nout[:, 0] = 1.0\nreturn out",
+        fields=("daily_return",), reference=None, test=None,
+    )
+    _approve(env, rid, "order_factor")
+    vo = _validate_short(env, rid, "order_factor")
+    assert "symbol_alignment" in vo["failed_checks"]
+    assert {c["check_id"]: c for c in vo["checks"]}["symbol_alignment"]["critical"] is True
+
+    # nondeterministic factor
+    _write_and_register(
+        env, rid, "random_factor",
+        "rng = np.random.default_rng()\nreturn rng.random(data.field('daily_return').shape)",
+        fields=("daily_return",), reference=None, test=None,
+    )
+    _approve(env, rid, "random_factor")
+    vr = _validate_short(env, rid, "random_factor")
+    assert "repeat_determinism" in vr["failed_checks"]
+
+    # independent reference mismatch (reference returns wrong constant)
+    _write_and_register(
+        env, rid, "ref_mismatch",
+        GOOD_FACTOR_BODY,
+        reference='''import numpy as np
+
+def compute_reference(data, context):
+    return np.zeros(data.field("daily_return").shape)
+''',
+        test=None,
+    )
+    _approve(env, rid, "ref_mismatch")
+    vref = _validate_short(env, rid, "ref_mismatch")
+    assert "reference_comparison" in vref["failed_checks"]
+    assert {c["check_id"]: c for c in vref["checks"]}["reference_comparison"]["evidence"]["n_mismatch"] > 0
+
+    # reference reusing the factor module under test is rejected statically
+    _write_and_register(
+        env, rid, "ref_reuse",
+        GOOD_FACTOR_BODY,
+        reference='''from factor import Factor
+
+def compute_reference(data, context):
+    return None
+''',
+        test=None,
+    )
+    _approve(env, rid, "ref_reuse")
+    vreuse = _validate_short(env, rid, "ref_reuse")
+    assert "reference_comparison" in vreuse["failed_checks"]
+    assert "independent" in {c["check_id"]: c for c in vreuse["checks"]}["reference_comparison"]["detail"]
+
+
+def test_validation_detects_duplicate_and_expression_validation(env):
+    store = env.store
+    # exact built-in duplicate via expression path (inline, no approval, no persistence)
+    dup = validate_factor(
+        store, expression='existing_factor(factor="momentum_20")',
+        start=env.short_start, end=env.end, warmup_days=120, horizon=5, frequency="weekly",
+    )
+    assert dup["status"] == "FAIL"
+    assert "duplicate_factor" in dup["failed_checks"]
+    dup_ev = {c["check_id"]: c for c in dup["checks"]}["duplicate_factor"]["evidence"]
+    assert any(c["factor_id"] == "momentum_20" and c["exact_match"] for c in dup_ev["correlations"])
+
+    # a non-duplicate expression passes inline validation
+    ok = validate_factor(
+        store, expression="rolling_mean(amount, 3)",
+        start=env.short_start, end=env.end, warmup_days=120, horizon=5, frequency="weekly",
+    )
+    assert ok["status"] == "PASS", [(c["check_id"], c["status"], c["detail"]) for c in ok["checks"] if c["status"] == "FAIL"]
+    assert ok["factor_id"] == "inline_expression"
+    # inline validation never writes workspace artifacts
+    assert not (Path(store.settings.artifacts_dir) / "research" / "inline_expression").exists()
+
+    # expression with lookahead cannot be expressed? safe expression engine is trailing-only; truncation passes
+    by_id = {c["check_id"]: c for c in ok["checks"]}
+    assert by_id["truncation_check"]["status"] == "PASS"
+    assert by_id["static_safety_scan" if "static_safety_scan" in by_id else "resource_limits"]["status"] in ("PASS", "WARN")
+
+
+# ---------------------------------------------------------------------------
+# 7. Data provider boundary: no labels, PIT window cut, truncation invariance
+# ---------------------------------------------------------------------------
+def test_data_provider_no_lookahead_boundary(env):
+    store = env.store
+    loaded = load_panel(store, start=env.start, end=env.end, warmup_days=120)
+    sl = make_slice(loaded, row_end=loaded.end_row)
+    # slice ends exactly at requested end date (label buffer rows are excluded)
+    assert sl.calendar[-1].isoformat() <= env.end
+    assert sl.calendar[-1].isoformat() == env.end
+    # only requested fields are materialized; no forward-return labels exist
+    fields = extract_fields(sl, ["daily_return", "amount"])
+    assert set(fields) == {"daily_return", "amount"}
+    assert all("forward" not in name and "label" not in name for name in fields)
+    # writing an input slice records labels_included=False and bounded meta
+    from quantlab.lab.research_data import write_input_slice
+
+    in_dir = env.base / "slice_check"
+    info = write_input_slice(
+        in_dir, sl=sl, field_names=["daily_return", "amount"], parameters={"window": 5},
+        context={"factor_id": "x", "as_of": env.end}, window_start_row=0, max_output_bytes=1024,
+    )
+    meta = json.loads((in_dir / "meta.json").read_text())
+    assert meta["labels_included"] is False
+    assert meta["calendar"][-1] == env.end
+    assert set(meta["field_files"]) == {"daily_return", "amount"}
+    assert "forward_return" not in json.dumps(meta)
+    assert info["slice_bytes"] > 0
+    # FactorData refuses undeclared/label fields
+    from quantlab.lab.custom_factor import FactorData
+
+    fd = FactorData(
+        calendar=tuple(meta["calendar"]), symbols=tuple(meta["symbols"]), fields=fields,
+        eligible=np.ones((sl.n_days, sl.n_syms), dtype=bool),
+        window_start_row=0, parameters={}, data_version=loaded.data_version,
+    )
+    with pytest.raises(KeyError):
+        fd.field("forward_return_5d")
+    with pytest.raises(KeyError):
+        fd.field("close")  # not declared -> not provided
+
+
+# ---------------------------------------------------------------------------
+# 8. Cache pollution, completed-experiment immutability, workspace isolation
+# ---------------------------------------------------------------------------
+def test_cache_pollution_immutability_and_workspace_isolation(env):
+    store = env.store
+    rid = "unit_immut"
+    _write_and_register(env, rid, "immut_factor")
+    _approve(env, rid, "immut_factor")
+    v = _validate_short(env, rid, "immut_factor")
+    assert v["status"] == "PASS"
+    cache_dir = Path(store.settings.artifacts_dir) / "factors" / "cache"
+    before = sorted(str(p.relative_to(cache_dir)) for p in cache_dir.rglob("*")) if cache_dir.exists() else []
+    run = run_custom_factor(
+        store, rid, "immut_factor", start=env.short_start, end=env.end, horizon=5, decay_horizons=[5],
+        frequency="weekly", min_names=10, warmup_days=120,
+    )
+    assert run["lifecycle_updated_to_researched"] is True
+    run_id = run["run_id"]
+    vdir = version_dir(store, rid, "immut_factor", "1.0.0")
+    snapshot_files = {
+        p.name: p.read_bytes() for p in vdir.iterdir()
+        if p.is_file() and p.name in ("metadata.json", "factor.py", "runs.json", "validation.json")
+    }
+    # builtin factor cache untouched by custom factor operations
+    after = sorted(str(p.relative_to(cache_dir)) for p in cache_dir.rglob("*")) if cache_dir.exists() else []
+    assert before == after
+    # completed experiment record cannot be overwritten with different content
+    exp_path = research_workspace_dir(store, rid) / "experiments" / f"{run_id}.json"
+    exp_before = exp_path.read_bytes()
+    with pytest.raises(ValueError):
+        from quantlab.lab.experiment_tools import create_experiment
+
+        create_experiment(store, rid, experiment_id=run_id, name="different", payload={"metrics": {"x": 1}})
+    assert exp_path.read_bytes() == exp_before
+    # second run creates a new experiment id; first run's recorded artifacts remain
+    run2 = run_custom_factor(
+        store, rid, "immut_factor", start=env.short_start, end=env.end, horizon=5, decay_horizons=[5],
+        frequency="weekly", min_names=10, warmup_days=120,
+    )
+    assert run2["run_id"] != run_id
+    runs = json.loads((vdir / "runs.json").read_text())
+    assert [r["run_id"] for r in runs][:2] == [run_id, run2["run_id"]]
+    assert all(snapshot_files[n] == (vdir / n).read_bytes() for n in ("metadata.json", "factor.py", "validation.json") if (vdir / n).exists())
+    # reproduce first run remains IDENTICAL
+    rep = reproduce_factor(store, rid, "immut_factor", run_id=run_id)
+    assert rep["classification"] == "IDENTICAL"
+
+    # version conflict blocked; edited working file does not change registered v1 snapshot
+    fpath = research_workspace_dir(store, rid) / "factors" / "immut_factor" / "factor.py"
+    fpath.write_text(fpath.read_text() + "\n# v2 change\n")
+    with pytest.raises(FactorAssetError) as conf:
+        register(store, rid, "immut_factor")
+    assert conf.value.code == "E_FACTOR_VERSION_CONFLICT"
+    assert (vdir / "factor.py").read_bytes() == snapshot_files["factor.py"]
+    # running unregistered edited working files is refused
+    with pytest.raises(FactorAssetError) as mm:
+        run_custom_factor(store, rid, "immut_factor", start=env.short_start, end=env.end, min_names=10, warmup_days=120)
+    assert mm.value.code == "E_FACTOR_VERSION_MISMATCH"
+
+    # workspace isolation: same factor_id in another research workspace is independent
+    rid2 = "unit_immut_other"
+    _write_and_register(env, rid2, "immut_factor", body="return np.zeros(data.field('daily_return').shape)", fields=("daily_return",), params={"window": 5}, reference=None, test=None)
+    assets = find_factor_assets(store, factor_id="immut_factor")
+    assert {a["research_id"] for a in assets} == {rid, rid2}
+    a1 = inspect_workspace(store, rid)
+    a2 = inspect_workspace(store, rid2)
+    assert {f["factor_id"] for f in a1["factors"]} == {"immut_factor"}
+    assert a1["workspace_dir"] != a2["workspace_dir"]
+    # cross-workspace factor versions are separate directories
+    d1 = version_dir(store, rid, "immut_factor", "1.0.0")
+    d2 = version_dir(store, rid2, "immut_factor", "1.0.0")
+    assert d1 != d2 and d1.exists() and d2.exists()
+    # assets of workspace 2 have their own runs (initially none)
+    insp2 = inspect_factor(store, rid2, "immut_factor")
+    assert insp2["runs"] == [] and insp2["experiments"] == []
+
+
+def test_compare_arrays_and_metrics_helpers_and_backend_status_cached(env):
+    a = np.array([[1.0, np.nan], [2.0, 3.0]])
+    b = a.copy()
+    c = compare_arrays(a, b, calendar=["2024-01-01", "2024-01-02"], symbols=["A", "B"], atol=1e-8, rtol=1e-7)
+    assert c["passed"] is True and c["n_mismatch"] == 0
+    b2 = a.copy()
+    b2[0, 0] = 1.5
+    c2 = compare_arrays(a, b2, calendar=["2024-01-01", "2024-01-02"], symbols=["A", "B"], atol=1e-8, rtol=1e-7)
+    assert c2["passed"] is False and c2["samples"][0]["symbol"] == "A"
+    b3 = a.copy()
+    b3[1, 1] = np.nan
+    c3 = compare_arrays(a, b3, calendar=["2024-01-01", "2024-01-02"], symbols=["A", "B"], atol=1e-8, rtol=1e-7)
+    assert c3["passed"] is False and c3["nan_pattern_mismatch"] == 1
+    c4 = compare_arrays(a, np.zeros((3, 3)), calendar=[], symbols=[], atol=1e-8, rtol=1e-7)
+    assert c4["passed"] is False and c4["shape_mismatch"] is True
+    from quantlab.lab.research_execution import detect_container_runtime
+
+    d1 = detect_container_runtime()
+    d2 = detect_container_runtime()
+    assert d1 is d2 and d1["checked_at"] == d2["checked_at"]

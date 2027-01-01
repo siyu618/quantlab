@@ -25,6 +25,9 @@ read files and run shell commands can use them. QuantLab tools are the same
 | "List experiments, compare variants, reproduce, record a failed attempt" | `references/experiment-management.md` |
 | "Validate/audit a study, check look-ahead/survivorship/overfitting/bias" | `references/research-validation.md` |
 | "Write/inspect/export a report" | `references/research-report.md` |
+| "Create a new custom factor (expression or Python), version it, inspect/diff/reproduce" | `skills/custom-factor-development/SKILL.md` + `references/{sdk,workflow}.md` |
+| "How is research code executed? Who approves Python? Limits/status/cancel?" | `skills/research-execution/SKILL.md` + `references/approval_and_limits.md` |
+| "Validate a factor: schema/NaN/coverage/lookahead/duplicate/reference checks" | `skills/factor-validation/SKILL.md` + `references/checks.md` |
 | Existing curated studies/papers/Phase 3–8 workflows | existing `skills/quant-*` (e.g. `quant-research`, `quant-factor`, `quant-backtest`, `quant-research-review`, `quant-report`) |
 
 ## Step 0 — always discover (never read source first)
@@ -69,6 +72,35 @@ immutable lab experiment records are `quantlab lab experiment`.
 6. **Inspect/export report** (`lab report inspect --id <id> --json`, `lab report export`).
 7. **Record failures and all attempts** (`lab experiment fail ...`; never only the best).
 8. Record next actions and evidence paths in your final answer.
+
+## Custom factor quick path (Phase 8.4.2)
+
+Any new factor definition can be developed without editing QuantLab source:
+
+```bash
+uv run quantlab research workspace create --research-id <rid> --question "<q>" --hypothesis "<h>" --json
+uv run quantlab factor init --research-id <rid> --factor-id <fid> --definition-type expression|python \
+  --description "<d>" --formula "<definition>" --required-fields daily_return,amount --lookback 20 --json
+# (edit factors/<fid>/factor.py, tests/reference.py, tests/test_factor.py)
+uv run quantlab factor register --research-id <rid> --factor-id <fid> --json
+# Python only, after explicit reviewer approval:
+uv run quantlab research execution approve --research-id <rid> --factor-id <fid> --version <ver> \
+  --approver <reviewer> --review-hash <hash> --json
+uv run quantlab factor test --research-id <rid> --factor-id <fid> --json
+uv run quantlab factor validate --research-id <rid> --factor-id <fid> --start <s> --end <e> --json
+uv run quantlab factor run --research-id <rid> --factor-id <fid> --start <s> --end <e> --json
+uv run quantlab factor inspect --research-id <rid> --factor-id <fid> --json
+uv run quantlab factor reproduce --research-id <rid> --factor-id <fid> --run-id <run_id> --json
+```
+
+- Declarative expressions run in the safe expression engine (no approval); Python runs only
+  through the reviewed-code backend. Check `research execution backends --json` for real
+  isolation availability; trusted subprocess is **NOT an OS sandbox** and isolated container
+  may be UNAVAILABLE with install instructions.
+- Custom factors are research assets under `artifacts/research/<rid>/factors/<fid>/`; they
+  never auto-enter the built-in registry, paper trading or the formal strategy library.
+- Lifecycle: `DRAFT → VALIDATING → VALIDATED → RESEARCHED` (+ explicit REJECTED/ARCHIVED);
+  `RESEARCHED` = exploratory evaluation, not an alpha verdict.
 
 ## Data quality constraints you must state
 

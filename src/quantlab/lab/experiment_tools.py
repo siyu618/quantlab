@@ -40,6 +40,13 @@ _ALLOWED_PAYLOAD_KEYS = set(REQUIRED_EXPERIMENT_FIELDS) | {
     "period",
     "experiment_name",
     "artifacts_meta",
+    "factor_id",
+    "factor_version",
+    "factor_code_hash",
+    "factor_metadata_hash",
+    "factor_definition_type",
+    "factor_parameters",
+    "factor_source_type",
 }
 
 
@@ -103,6 +110,13 @@ def create_experiment(
         "question": raw.get("question") or manifest.get("question"),
         "hypothesis": raw.get("hypothesis") or manifest.get("hypothesis"),
         "factor_definition": raw.get("factor_definition"),
+        "factor_id": raw.get("factor_id"),
+        "factor_version": raw.get("factor_version"),
+        "factor_code_hash": raw.get("factor_code_hash"),
+        "factor_metadata_hash": raw.get("factor_metadata_hash"),
+        "factor_definition_type": raw.get("factor_definition_type"),
+        "factor_parameters": _clean_json(raw.get("factor_parameters") or {}),
+        "factor_source_type": raw.get("factor_source_type"),
         "dataset_version": dv,
         "universe_definition": raw.get("universe_definition"),
         "code_version": raw.get("code_version") or _code_version(),

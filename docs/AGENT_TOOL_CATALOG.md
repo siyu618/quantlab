@@ -93,3 +93,17 @@ Errors exit non-zero with `errors[0] = {code, message, detail}`.
   backtest/portfolio/research runs, paper/forward writes) still initialize metadata and
   are not claimed read-only. Historical metadata-only touch is disclosed in
   `docs/PHASE8_4_1_CORRECTIONS.md`.
+
+
+## Phase 8.4.2 tool descriptors (`tools list --json`)
+
+14 new descriptors (names `quantlab.*`): `factor_init`, `factor_register`, `factor_test`,
+`factor_validate`, `factor_run`, `factor_inspect`, `factor_reproduce`,
+`research_workspace_create`, `research_workspace_inspect`, `research_execution_backends`,
+`research_execution_approve`, `research_execution_status`, `research_execution_cancel`
+(plus `factor_versions/diff/restore` via CLI). All emit the Phase 4 JSON envelope with
+`{success, status, run_id, data_version, summary, metrics, warnings, errors, artifacts,
+next_actions}`; errors exit non-zero with stable codes. `capabilities --json` adds a
+`custom_factor_development` / `research_execution` command map and `custom_factor_skills`.
+Skills: `skills/custom-factor-development/SKILL.md`, `skills/research-execution/SKILL.md`,
+`skills/factor-validation/SKILL.md`; router `skills/quantlab/SKILL.md`.

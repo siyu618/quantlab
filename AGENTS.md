@@ -872,3 +872,56 @@ and lab report/quality/results/status/experiment commands; benchmark descriptor 
 `rebalance: every_n`. Remaining gaps unchanged: data gaps (quality gate FAIL
 survivorship/delisting), style exposure/attribution collinearity, nav normalization,
 tradable EW flag, isolation not OS sandbox, timeout/memory not enforced. Reviews A–D at cf32e6a returned FIX REQUIRED; fixes applied; re-review pending coordinator.
+
+
+## Phase 8.4.2 (agent-generated factors & controlled research execution) quick reference
+
+* **Generic custom factor SDK (no core edits):** workspace-scoped research factor assets under
+  `artifacts/research/<research_id>/factors/<factor_id>/` with `metadata.yaml` + `factor.py`
+  (Python `CustomFactor.compute(data, context)`) or declarative expression; versioned immutable
+  snapshots (`code_hash`/`metadata_hash`/`content_hash`), `versions/`, `diff`, `restore`,
+  tests/reference, values parquet, runs/reproductions/lifecycle. Custom factors never enter the
+  built-in `FactorRegistry`, paper trading or formal strategy library.
+* **Commands:** `quantlab research workspace create|inspect`; `quantlab factor init|register|test|
+  run|inspect|versions|diff|restore|reproduce`; `quantlab factor validate` (unified when
+  `--unified`/`--research-id`/`--factor-id`, legacy expression complexity check unchanged);
+  `quantlab research execution backends|approve|list|status|cancel`. All `--json` envelopes with
+  stable error codes (`E_APPROVAL_REQUIRED`, `E_FACTOR_VERSION_CONFLICT`, `E_EXECUTION_BUSY`, ...).
+* **Execution backends (honest):** `TrustedSubprocessBackend` runs only explicitly approved code
+  (approval bound to code/metadata/aux hashes + approver + review hash; no auto-approval/bypass);
+  `REVIEWED_TRUSTED_LOCAL_SUBPROCESS_NOT_OS_SANDBOX`; enforces wall timeout, RLIMIT_CPU,
+  RLIMIT_FSIZE, approximate RSS-poll kill, single-task lock, sanitized env, process-group cleanup;
+  filesystem/network NOT enforced. `IsolatedContainerBackend` (Docker/Podman `--network none
+  --read-only` non-root etc.) is live-probed and reports `UNAVAILABLE` with install instructions on
+  this host (Docker daemon not running, Podman no machine, no VM images) — never silently falls back.
+  Factor-compute default limits 4 CPU / 8192 MB / 900 s / concurrency 1 / 512 MB output; full
+  backtest engine is NOT capped at 8 GiB (baseline peak ~8297 MB; separate 32 GiB reference profile).
+* **Validation (`factor validate`):** 18 structured PASS/WARN/FAIL/SKIP checks with samples/diffs:
+  metadata, code/dependency hash, input fields, output schema, time index, NaN/Inf, coverage,
+  constant, extremes, missing-value (NaN injection), window boundary (short history), repeat
+  determinism, symbol permutation, 3-way truncation (full vs truncated vs future-perturbed),
+  future perturbation, duplicate vs built-ins, independent reference (must not import factor.py),
+  resource limits, advisory static scan (NOT a sandbox). Lifecycle DRAFT→VALIDATING→VALIDATED→
+  RESEARCHED (+ explicit REJECTED/ARCHIVED); RESEARCHED ≠ alpha verdict.
+* **Data boundary:** factor code receives only declared PIT fields, calendar up to requested `end`
+  (no label buffer, no forward returns, `labels_included=false`), eligibility mask, parameters,
+  data_version; labels/evaluation run separately in platform analytics.
+* **Web (read-only, minimal):** `/api/v1/factors` + `/api/v1/factors/{id}` include custom research
+  factor rows/detail (source badge, Python definition, version, validation status/failed reasons,
+  runs/resource usage/isolation claim, experiments, reproduction, report path); FactorDetailPage
+  custom panel; no Web IDE/chat/shell; GET-only and artifact bytes unchanged.
+* **Skills:** `skills/custom-factor-development/SKILL.md` (+ `references/sdk.md`,
+  `references/workflow.md`, `examples/example_trailing_zscore.py`), `skills/research-execution/SKILL.md`
+  (+ `references/approval_and_limits.md`), `skills/factor-validation/SKILL.md` (+ `references/checks.md`);
+  `skills/quantlab/SKILL.md` router updated.
+* **Code:** `src/quantlab/lab/{custom_factor,research_data,custom_factor_runner,research_execution,
+  factor_validation,custom_factor_tools,cli_custom}.py`; additive edits to
+  `lab/{cli,workspace,factor_tools,experiment_tools}.py`, `cli.py`, `agent/tools.py`,
+  `web/services/factors.py`, `web/src/pages/{FactorDetailPage,AlphaLibraryPage}.tsx`, i18n.
+* **Docs/tests:** `docs/PHASE8_4_2_{EXTENSION_AUDIT,DESIGN,RESULTS,REVIEW}.md`,
+  `docs/CUSTOM_FACTOR_SDK.md`, `docs/RESEARCH_EXECUTION.md`, `docs/RESEARCH_ISOLATION.md`;
+  `tests/unit/test_phase8_4_2_custom_factors.py`, `tests/unit/test_phase8_4_2_web.py`,
+  `tests/integration/test_phase8_4_2_cli.py` (synthetic TEST DATA only). Independent acceptance
+  A–D (fresh agents) and independent reviews pending coordinator; honest gap: OS container backend
+  UNAVAILABLE on this host, arbitrary untrusted Python disabled, Python custom factors are
+  factor-evaluation assets (not wired into the portfolio backtest engine/paper trading).

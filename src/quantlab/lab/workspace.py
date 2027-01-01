@@ -19,7 +19,10 @@ from quantlab.timeutil import now_iso
 
 WORKSPACE_SCHEMA = "quantlab.research_workspace.v1"
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{1,80}$")
-_SUBDIRS = ("code", "configs", "runs", "metrics", "reports", "logs", "experiments")
+_SUBDIRS = (
+    "code", "configs", "runs", "metrics", "reports", "logs", "experiments",
+    "factors", "tests", "execution",
+)
 
 REQUIRED_EXPERIMENT_FIELDS = (
     "research_id",
@@ -207,6 +210,20 @@ def init_workspace(
             f"- frozen_at: {manifest.get('hypothesis_frozen_at') or now_iso()}\n\n"
             "All 2016-2025 history is EXPLORATORY unless a prospective protocol was pre-registered.\n",
             encoding="utf-8",
+        )
+    plan_path = ws / "plan.json"
+    if not plan_path.exists():
+        _write_json(
+            plan_path,
+            {
+                "schema": "quantlab.research_plan.v1",
+                "research_id": research_id,
+                "question": manifest.get("question"),
+                "hypothesis": manifest.get("hypothesis"),
+                "research_stage": research_stage,
+                "planned_steps": [],
+                "created_at": now_iso(),
+            },
         )
     return manifest
 

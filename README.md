@@ -1007,3 +1007,42 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   disambiguation, sub-period index benchmark `by_period`, cost component fields/policy,
   `--output` and benchmark `operator describe`, control syntax, Spec V2 `every_n`.
   See `docs/PHASE8_4_1_RESULTS.md` §4–§7 and `docs/PHASE8_4_1_REVIEW.md`.
+
+
+## Phase 8.4.2 — Agent-generated factors & controlled research execution
+
+* **Custom factor SDK (generic, no core source edits):** `research workspace create/inspect`;
+  `factor init|register|test|run|inspect|versions|diff|restore|reproduce`; unified
+  `factor validate` (expression or Python custom factor); declarative expression path
+  (safe engine, no approval) + Python `CustomFactor` SDK (workspace `factor.py`, dense PIT
+  arrays, trailing-only, no labels). Factors are versioned research assets under
+  `artifacts/research/<research_id>/factors/<factor_id>/` (immutable content hashes,
+  lifecycle DRAFT→VALIDATING→VALIDATED→RESEARCHED, never auto-promoted to paper trading).
+* **Controlled execution:** `research execution backends|approve|list|status|cancel`.
+  `TrustedSubprocessBackend` runs only explicitly reviewed/approved code (approval bound
+  to code/metadata/auxiliary file hashes + approver + review hash; no auto-approval or
+  bypass) and is honestly labelled **NOT an OS sandbox**; it enforces wall timeout,
+  `RLIMIT_CPU`, `RLIMIT_FSIZE`, approximate RSS-poll kill, concurrency lock, sanitized env
+  and process-group cleanup. `IsolatedContainerBackend` (Docker/Podman hardened command
+  builder, live probe) is **UNAVAILABLE** on the development host (no daemon/machine/VM) and
+  returns exact install/enable instructions instead of silently falling back. Default
+  factor-compute limits: 4 CPU / 8 GiB / 15 min / concurrency 1 / 512 MiB output; full
+  backtest engine not capped at 8 GiB (baseline peak ~8297 MB).
+* **Unified validation:** 18 structured checks incl. output schema/time index/NaN/Inf/
+  coverage/constant/extremes, NaN injection, short-history boundary, repeat determinism,
+  symbol permutation, 3-way truncation + future perturbation, duplicate vs built-ins,
+  independent reference comparison and resource limits. Limit: checks cannot alone prove
+  absence of look-ahead; combined with PIT slice boundary and data-access controls.
+* **Web (read-only, minimal):** Factor Library/Detail pages include custom factor source/
+  Agent-generated badges, Python definition, version, validation status/failed reasons,
+  runs/resource usage/isolation claim, experiments, reproduction and report artifact path.
+  Existing GET-only security unchanged; DEMO remains isolated synthetic data.
+* **Skills/docs:** `skills/custom-factor-development/`, `skills/research-execution/`,
+  `skills/factor-validation/`, updated `skills/quantlab/SKILL.md` router; docs
+  `PHASE8_4_2_{EXTENSION_AUDIT,DESIGN,RESULTS,REVIEW}.md`, `CUSTOM_FACTOR_SDK.md`,
+  `RESEARCH_EXECUTION.md`, `RESEARCH_ISOLATION.md`.
+* **Status:** implementation complete with synthetic TEST DATA tests; independent
+  acceptance A–D (fresh Claude Code/Codex agents: custom illiquidity, market-model residual
+  vol, downside/ordinary/upside beta, independent novel factor) and independent reviews are
+  pending coordinator; Python custom factors are factor-evaluation assets only (not wired
+  into the portfolio backtest engine/paper trading).

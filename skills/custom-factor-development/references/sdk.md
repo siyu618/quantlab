@@ -1,0 +1,87 @@
+# Custom Factor SDK reference
+
+## Metadata fields (metadata.yaml and class attributes)
+
+| Field | Required | Notes |
+|---|---|---|
+| `factor_id` | yes | `^[a-z][a-z0-9_]{2,63}$`; must not collide with built-in/legacy factor ids or aliases |
+| `factor_name` | yes | human-readable name |
+| `factor_version` | yes | immutable version label; content hash changes with any execution-relevant change |
+| `definition_type` | yes | `python` or `expression` |
+| `description` | yes | what the factor measures |
+| `mathematical_definition` | yes | exact formula/definition text |
+| `required_fields` | yes | subset of platform PIT fields (see `capabilities --json`); python factors need at least one |
+| `lookback` | yes | integer >= 1 trading days of trailing history needed |
+| `frequency` | yes | only `daily` supported; others explicitly UNAVAILABLE |
+| `parameters` | yes | JSON mapping of default parameters (validated by `validate_parameters`) |
+| `direction` | yes | `higher_is_better` / `lower_is_better` / `two_sided` |
+| `source_type` | yes | `AGENT_GENERATED` / `USER_DEFINED` / `EXPRESSION` / `PAPER_REPRODUCTION` (`BUILTIN` reserved) |
+| `source_reference` | recommended | generation source (prompt/session/agent/person) |
+| `author_type` | yes | `agent` / `human` / `platform` |
+| `hypothesis` | optional | falsifiable hypothesis text |
+| `expression` | expression only | safe expression text |
+
+Stored per registered version (immutable): `code_hash` (sha256 of `factor.py` or expression
+hash), `metadata_hash` (execution-relevant metadata), `content_hash` (combined), 
+`dependency_version`, `lifecycle_status`, `validation_status`, `created_at`,
+`research_id`.
+
+## FactorData
+
+| Member | Description |
+|---|---|
+| `calendar` / `dates` | tuple of ISO date strings, warm-up rows first, ending at the requested `end` date |
+| `symbols` | tuple of symbol ids (stable sorted order) |
+| `n_days`, `n_syms` | grid dimensions |
+| `field(name)` | dense float64 `[n_days, n_syms]`, NaN for missing; raises `KeyError` if not declared |
+| `has_field(name)` | membership check |
+| `fields` | mapping of declared field arrays (read-only in the runner) |
+| `eligible` | bool `[n_days, n_syms]` PIT eligibility mask (universe filters) |
+| `window_start_row` | first row inside the requested window (rows before are warm-up) |
+| `parameters` | effective parameters (after `validate_parameters`) |
+
+No forward-return labels, no file paths, no warehouse handles and no calendar dates after
+`end` are provided. The input slice is bounded to `required_fields`.
+
+## FactorContext
+
+Attributes: `factor_id`, `factor_version`, `research_id`, `frequency`, `as_of`, `start`,
+`end`, `lookback`, `parameters`, `data_version`, `warmup_rows`, `window_start_row`,
+`direction`, `note`. Also supports `context["name"]` lookup and `context.as_dict()`.
+
+## Output forms
+
+Accepted return values from `compute(data, context)`:
+
+1. `numpy.ndarray` of shape `(data.n_days, data.n_syms)`, numeric dtype.
+2. `dict` with key `"values"` holding (1).
+3. `polars.DataFrame` (or pandas DataFrame) with columns `date`, `symbol`, `value`
+   (dates ISO/date, symbols must exist in `data.symbols`, duplicates rejected).
+4. `dict` with lists `date`, `symbol`, `value`.
+
+Non-finite results must be `NaN`. `+/-Inf` is converted to `NaN` by the runner and flagged
+as a validation FAIL. Non-numeric output, wrong shape or unknown (date, symbol) rows fail
+with `E_INVALID_OUTPUT`.
+
+## Window / missing-value semantics
+
+- Rolling computations must be trailing-only; value at row `t` may depend only on rows `<= t`.
+- Missing inputs are `NaN`; handle them explicitly (e.g. require a minimum count in the
+  window, otherwise return `NaN`). Never forward-fill from future data.
+- Rows before `window_start_row` exist only as warm-up history; validation/most checks
+  compare all rows, evaluation metrics use rows inside the requested window.
+
+## Immutability and hashing
+
+- `factor register` snapshots `factor.py` + `metadata.yaml` into `versions/<version>/`.
+  The snapshot files are read-only; re-registering different content under the same
+  version fails with `E_FACTOR_VERSION_CONFLICT`.
+- `factor restore --version V` copies the snapshot back to the working files without
+  touching any registered version, run record or completed experiment.
+- `factor diff --from-version A --to-version B` shows unified code diff + metadata field diffs.
+
+## Related
+
+- Validation checks: `skills/factor-validation/SKILL.md`
+- Execution backend/approval: `skills/research-execution/SKILL.md`
+- Expression language: `docs/FACTOR_EXPRESSION.md`

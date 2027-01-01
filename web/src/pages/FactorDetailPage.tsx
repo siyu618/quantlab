@@ -82,17 +82,148 @@ export default function FactorDetailPage() {
 
   const f = data.factor;
   const s = data.sections || {};
+  const cf = s.custom_factor;
+  const stVariant = (st: any) => (st === 'PASS' || st === 'SUCCEEDED' || st === 'IDENTICAL') ? 'ok' : (st === 'FAIL' || st === 'FAILED' || st === 'DIFFERENT') ? 'danger' : (st === 'WARN' || st === 'APPROVAL_REQUIRED' || st === 'UNAVAILABLE' || st === 'TIMEOUT' || st === 'VALIDATING') ? 'warn' : 'neutral';
   const sec = (title: string, icon: any, content: any) => (
     <Panel title={<>{icon} {title}</>}>{content}</Panel>
   );
   return (
     <PageBody>
       <PageHeader
-        title={<span className="flex items-center gap-2 flex-wrap"><span className="mono">{f.factor_id}</span><span>{f.name}</span><Badge variant="neutral">{f.family}</Badge><span className="mono text-[11px] text-muted">{f.lifecycle}</span></span>}
+        title={<span className="flex items-center gap-2 flex-wrap"><span className="mono">{f.factor_id}</span><span>{f.name}</span><Badge variant="neutral">{f.family}</Badge>{f.source === 'custom_research' && <Badge variant={f.is_agent_generated ? 'warn' : 'neutral'}>{f.is_agent_generated ? t('alpha.agentGenerated') : (f.source_type || 'CUSTOM')}</Badge>}{f.source === 'custom_research' && <Badge variant="neutral" className="mono">v{f.factor_version}</Badge>}<span className="mono text-[11px] text-muted">{f.lifecycle}</span></span>}
         subtitle={f.description}
         meta={<><span>{t('alpha.researchSource')}: <span className="mono text-ink">{f.research_source}</span></span><span>·</span><span>{t('common.dataVersion')}: <span className="mono text-ink">{f.research_data_version || DASH}</span></span><span>·</span><span>{f.research_layer}</span></>}
         actions={<Button onClick={() => navigate('/alpha-library')}><ArrowLeft size={13} /> {t('alpha.backToList')}</Button>}
       />
+      {cf && (
+        <div className="mb-3.5 space-y-3.5">
+          <Panel title={<>{t('alpha.customFactor')} <Badge variant={cf.is_agent_generated ? 'warn' : 'neutral'} className="ml-1">{cf.is_agent_generated ? t('alpha.agentGenerated') : cf.source_type}</Badge> <Badge variant="neutral" className="mono">v{cf.factor_version}</Badge> <Badge variant={stVariant(cf.validation_status)}>{t('alpha.validationStatus')}: {cf.validation_status}</Badge> <Badge variant={stVariant(cf.lifecycle_status)}>{cf.lifecycle_status}</Badge></>}>
+            <div className="space-y-2.5">
+              <InfoNote>{localizeKnown(cf.honesty_note, lang)}</InfoNote>
+              {cf.failure_reason && <InfoNote tone="danger">{t('alpha.failureReason')}: {cf.failure_reason}</InfoNote>}
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                <KeyValue label={t('alpha.factorVersion')} mono>{cf.factor_version || DASH}</KeyValue>
+                <KeyValue label={t('alpha.definitionType')} mono>{cf.definition_type || DASH}</KeyValue>
+                <KeyValue label={t('alpha.researchWorkspace')} mono>{cf.research_id || DASH}</KeyValue>
+                <KeyValue label={t('alpha.sourceType') || 'Source'}>{cf.source_type || DASH}{cf.source_reference ? ` · ${cf.source_reference}` : ''}</KeyValue>
+                <KeyValue label={t('alpha.codeHash')} mono>{cf.code_hash ? String(cf.code_hash).slice(0, 16) : DASH}</KeyValue>
+                <KeyValue label={t('alpha.contentHash')} mono>{cf.content_hash ? String(cf.content_hash).slice(0, 16) : DASH}</KeyValue>
+                <KeyValue label={t('alpha.validationStatus')}>{cf.validation_status || DASH}</KeyValue>
+                <KeyValue label={t('alpha.reproductionStatus')}><Badge variant={stVariant(cf.reproduction?.status)}>{cf.reproduction?.status || DASH}</Badge></KeyValue>
+              </div>
+              <div className="text-[11.5px] text-muted">{t('alpha.notPromoted')}</div>
+            </div>
+          </Panel>
+          <Panel title={<>{t('alpha.pythonDefinition')}</>}>
+            <div className="space-y-2.5">
+              <KeyValue label={t('alpha.formula')} className="block"><span className="mono text-[12px] whitespace-pre-wrap break-words">{cf.mathematical_definition || DASH}</span></KeyValue>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                <KeyValue label={t('alpha.frequency')}>{cf.frequency || DASH}</KeyValue>
+                <KeyValue label={t('alpha.lookback')}>{cf.lookback ?? DASH}</KeyValue>
+                <KeyValue label={t('alpha.requiredFields')}>{Array.isArray(cf.required_fields) ? cf.required_fields.join(', ') : DASH}</KeyValue>
+                <KeyValue label={t('alpha.parameters')} mono>{JSON.stringify(cf.parameters || {})}</KeyValue>
+              </div>
+              {cf.definition_type === 'expression' && (
+                <pre className="mono text-[11.5px] bg-surface2 border border-border rounded px-2.5 py-2 overflow-auto max-h-48 whitespace-pre-wrap break-words">{cf.expression || DASH}</pre>
+              )}
+              {cf.definition_type === 'python' && (
+                <details open={Boolean(cf.python_code)}>
+                  <summary className="cursor-pointer text-[12px] text-muted hover:text-ink">{t('alpha.pythonDefinition')}</summary>
+                  <pre className="mono text-[11.5px] bg-surface2 border border-border rounded px-2.5 py-2 overflow-auto max-h-80 whitespace-pre-wrap break-words">{cf.python_code || DASH}</pre>
+                </details>
+              )}
+            </div>
+          </Panel>
+          <Panel title={<>{t('alpha.validationChecks')}</>}>
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Badge variant={stVariant(cf.validation?.status)}>{t('alpha.validationStatus')}: {cf.validation?.status || cf.validation_status || DASH}</Badge>
+                {cf.validation?.summary && Object.entries(cf.validation.summary).map(([k, v]) => <Badge key={k} variant={k === 'FAIL' ? 'danger' : k === 'WARN' ? 'warn' : k === 'PASS' ? 'ok' : 'neutral'} className="mono">{k} {String(v)}</Badge>)}
+              </div>
+              {(cf.validation?.failed_checks || []).length > 0 && (
+                <div className="space-y-1">
+                  {(cf.validation.failed_checks || []).map((c: any, i: number) => (
+                    <div key={i} className="text-[11.5px] text-danger">• <span className="mono">{c.check_id}</span>: {c.detail}</div>
+                  ))}
+                </div>
+              )}
+              {(cf.validation?.warning_checks || []).slice(0, 6).map((c: any, i: number) => (
+                <div key={`w-${i}`} className="text-[11.5px] text-muted">• <span className="mono">{c.check_id}</span> (WARN): {c.detail}</div>
+              ))}
+              {(cf.validation?.checks || []).length > 0 && (
+                <details>
+                  <summary className="cursor-pointer text-[12px] text-muted hover:text-ink">{t('alpha.validationChecks')} ({cf.validation.checks.length})</summary>
+                  <table className="table-dense w-full mt-1.5">
+                    <thead><tr><th>{t('alpha.validationChecks')}</th><th>{t('common.status')}</th><th>{t('alpha.metricValue')}</th></tr></thead>
+                    <tbody>{cf.validation.checks.map((c: any, i: number) => (
+                      <tr key={i}><td className="mono">{c.check_id}</td><td><Badge variant={stVariant(c.status)}>{c.status}</Badge></td><td className="text-[11.5px]">{c.detail}</td></tr>
+                    ))}</tbody>
+                  </table>
+                </details>
+              )}
+              {(cf.validation?.next_actions || []).length > 0 && (
+                <div className="text-[11.5px] text-muted">
+                  <span className="font-medium">{t('alpha.nextActions')}:</span>
+                  <ul className="mt-1 space-y-0.5">{(cf.validation.next_actions || []).map((a: string, i: number) => <li key={i} className="mono break-words">• {a}</li>)}</ul>
+                </div>
+              )}
+            </div>
+          </Panel>
+          <Panel title={<>{t('alpha.runs')}</>}>
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+                <KeyValue label={t('alpha.runStatus')}><Badge variant={stVariant(cf.latest_execution?.status)}>{cf.latest_execution?.status || DASH}</Badge></KeyValue>
+                <KeyValue label={t('alpha.backend')} mono>{cf.latest_execution?.backend || DASH}</KeyValue>
+                <KeyValue label={t('alpha.wallSeconds')}>{fmtNum(cf.latest_execution?.wall_seconds, 2)}</KeyValue>
+                <KeyValue label={t('alpha.peakMemoryMb')}>{fmtNum(cf.latest_execution?.peak_memory_mb, 1)}</KeyValue>
+                <KeyValue label={t('alpha.cpuSeconds')}>{fmtNum(cf.latest_execution?.cpu_time_s, 2)}</KeyValue>
+                <KeyValue label={t('alpha.isolationClaim')} className="col-span-2 md:col-span-3"><span className="mono text-[11px]">{cf.latest_execution?.isolation_claim || DASH}</span></KeyValue>
+              </div>
+              {(cf.latest_execution?.limits_not_enforced || []).length > 0 && (
+                <div className="text-[11.5px] text-muted">{t('alpha.isolationClaim')}: {cf.latest_execution.limits_not_enforced.join(', ')} (not enforced)</div>
+              )}
+              {(cf.runs || []).length === 0 ? <div className="text-[12px] text-muted">{t('alpha.noRunsYet')}</div> : (
+                <table className="table-dense w-full">
+                  <thead><tr><th>{t('alpha.runs')}</th><th>{t('common.status')}</th><th>{t('alpha.backend')}</th><th className="text-right">{t('alpha.wallSeconds')}</th><th className="text-right">{t('alpha.peakMemoryMb')}</th><th className="text-right">{t('alpha.rankIc')}</th><th className="text-right">{t('alpha.hacT')}</th></tr></thead>
+                  <tbody>{cf.runs.map((r: any, i: number) => (
+                    <tr key={r.run_id || i}>
+                      <td className="mono text-[11px]">{r.run_id}{r.created_at ? <div className="text-[10px] text-muted">{r.created_at}</div> : null}</td>
+                      <td><Badge variant={stVariant(r.execution?.status || r.status)}>{r.execution?.status || r.status}</Badge></td>
+                      <td className="mono text-[11px]">{r.backend || DASH}</td>
+                      <td className="num">{fmtNum(r.execution?.wall_seconds, 2)}</td>
+                      <td className="num">{fmtNum(r.execution?.peak_memory_mb, 1)}</td>
+                      <td className="num">{fmtNum(r.metrics?.mean_rank_ic, 4)}</td>
+                      <td className="num">{fmtNum(r.metrics?.hac_t, 2)}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+              )}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="space-y-1">
+                  <div className="section-label">{t('alpha.experimentsHistory')} ({cf.experiments?.length || 0})</div>
+                  {(cf.experiments || []).length === 0 ? <div className="text-[11.5px] text-muted">{DASH}</div> : (cf.experiments || []).slice().reverse().map((e: any, i: number) => (
+                    <div key={e.experiment_id || i} className="text-[11.5px]">
+                      <span className="mono">{e.experiment_id}</span> · <Badge variant={stVariant(e.status)}>{e.status}</Badge>
+                      <span className="text-muted"> · {e.created_at || DASH}</span>
+                      {e.error && <div className="text-danger">{e.error}</div>}
+                    </div>
+                  ))}
+                </div>
+                <div className="space-y-1">
+                  <div className="section-label">{t('alpha.reproduction')}</div>
+                  {cf.reproduction?.latest ? (
+                    <div className="text-[11.5px] space-y-0.5">
+                      <div><Badge variant={stVariant(cf.reproduction.latest.classification)}>{cf.reproduction.latest.classification}</Badge> <span className="mono">{cf.reproduction.latest.run_id || ''}</span></div>
+                      <div className="text-muted">{t('alpha.reproductionStatus')}: {cf.reproduction.latest.reproduced_at || DASH} · diff={fmtNum(cf.reproduction.latest.metrics_max_abs_diff, 6)}</div>
+                    </div>
+                  ) : <div className="text-[11.5px] text-muted">{cf.reproduction?.status || DASH}</div>}
+                  <div className="text-[11.5px] text-muted break-words">{t('alpha.researchReport')}: <span className="mono">{cf.report?.result_path || DASH}</span></div>
+                </div>
+              </div>
+            </div>
+          </Panel>
+        </div>
+      )}
       <div className="grid grid-cols-1 xl:grid-cols-2 gap-3.5 items-start">
         {sec(t('alpha.sectionDefinition'), <Info size={14} />, (
           <div className="space-y-3">

@@ -1146,12 +1146,19 @@ def _register_lab_apps(app: typer.Typer) -> None:
             _emit_error(exc, as_json=as_json)
 
 
-def attach_lab_cli(app: typer.Typer, data_app: typer.Typer, factor_app: typer.Typer) -> None:
-    """Attach Phase 8.4.1 commands to the existing CLI (reuses existing state/store)."""
+def attach_lab_cli(app: typer.Typer, data_app: typer.Typer, factor_app: typer.Typer, research_app: typer.Typer | None = None) -> None:
+    """Attach Phase 8.4.1 + 8.4.2 commands to the existing CLI (reuses existing state/store)."""
     _register_doctor(app)
     _register_data_extensions(data_app)
     _register_factor_extensions(factor_app)
     _register_lab_apps(app)
+    from quantlab.lab.cli_custom import register_custom_commands
+
+    if research_app is None:
+        import quantlab.cli as _cli
+
+        research_app = getattr(_cli, "research_app", None)
+    register_custom_commands(factor_app, research_app)
 
 
 __all__ = ["attach_lab_cli"]
