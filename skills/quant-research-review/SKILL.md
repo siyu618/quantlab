@@ -41,3 +41,16 @@ Review record JSON (status, verdict, independent_context, checklist, findings,
 disconfirming_evidence, conclusion) + concise summary of severe issues.
 
 > **Phase 4.1**: review reproducibility via `quantlab research reproduce --id <id> --mode cache_verification|report|full --json` (IDENTICAL/NUMERICALLY_EQUIVALENT/DIFFERENT/MISSING_ARTIFACT/INVALID/FAILED); verify `quantlab artifact verify --json`; never fabricate review records; blind tests require source hash unchanged.
+
+## Phase 8.4.1 agent-native quick path (also available)
+
+For a fresh agent or a new factor/strategy question, start at `skills/quantlab/SKILL.md`
+(router) and its `references/`. Reuse these generic commands before writing specs/scripts:
+`quantlab doctor --json`; `quantlab data catalog|describe|quality --json`;
+`quantlab factor evaluate|neutralize|correlate --json` (arbitrary safe expressions);
+`quantlab lab backtest run|status|results|compare --json`;
+`quantlab lab experiment create|fail|list|show|compare|reproduce|import-study --json`;
+`quantlab lab report generate|inspect|export --json`;
+`quantlab lab quality validate|audit|bias-check --json`;
+`quantlab lab workspace init|show --json`. See `docs/AGENT_RESEARCH_GUIDE.md` and
+`docs/AGENT_TOOL_CATALOG.md`. Existing Phase 3–8 commands/artifacts remain unchanged.

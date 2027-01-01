@@ -12,7 +12,7 @@ Skill change**. Protocol froze in `docs/PHASE8_4_1_BASELINE_PROTOCOL.md` and
 ## Environment and exact commands
 
 ```bash
-DATA=/Users/zhiyutian/quantlab/data   # read-only warehouse, data_version dv_3d1780008440
+DATA=$HOME/quantlab/data   # read-only warehouse, data_version dv_3d1780008440
 # 1. Discovery / data checks (all read-only)
 uv run quantlab --data-dir $DATA data status --json
 uv run quantlab --data-dir $DATA data coverage

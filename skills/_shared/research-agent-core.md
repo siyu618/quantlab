@@ -73,3 +73,10 @@ Final answer should summarize: research_id/version/plan_hash, data version, peri
 headline metrics, quality gate status, independent review status, artifact paths, and
 explicit limitations/next actions. Claude Code / Codex / Orca all consume the same JSON
 envelope and artifacts; Orca workers report via their coordinator protocol.
+## Phase 8.4.1 agent-native research lab (generic, preferred when no Phase-specific spec exists)
+Start at `skills/quantlab/SKILL.md` + `references/{data-discovery,factor-research,backtesting,experiment-management,research-validation,research-report}.md`.
+Generic commands (same JSON envelope everywhere, `--json`): `quantlab doctor`; `quantlab data catalog|describe|quality`;
+`quantlab factor evaluate|neutralize|correlate` (safe expressions/PIT controls); `quantlab lab backtest run|status|results|compare`;
+`quantlab lab experiment create|fail|list|show|compare|reproduce|import-study`; `quantlab lab report generate|inspect|export`;
+`quantlab lab quality validate|audit|bias-check`; `quantlab lab workspace init|show`. Workspace isolation is
+`artifacts/research/<research_id>/` and is directory isolation only (NOT an OS sandbox). See `docs/AGENT_RESEARCH_GUIDE.md`.

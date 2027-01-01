@@ -1,0 +1,61 @@
+# Agent Tool Catalog (Phase 8.4.1)
+
+Machine-readable discovery: `uv run quantlab tools list --json`,
+`uv run quantlab tools describe <name> --json`, `uv run quantlab capabilities --json`,
+`uv run quantlab <command> --help`. All new tools emit the common JSON envelope:
+
+```json
+{"success": true, "status": "ok", "run_id": "...", "data_version": "dv_...", "summary": "...",
+ "metrics": {...}, "warnings": [...], "errors": [], "artifacts": {...}, "next_actions": [...]}
+```
+
+Errors exit non-zero with `errors[0] = {code, message, detail}`.
+
+## New Phase 8.4.1 commands
+
+| CLI | Key options | Returns (extra keys beyond envelope) | Common error codes |
+|---|---|---|---|
+| `quantlab doctor` | `--require-real`, `--json` | `checks[]` (check_id/status/detail), `capabilities`, `data_version`, `metrics` | `E_DOCTOR_FAILED` |
+| `quantlab data catalog` | `--json` | `catalog` (datasets: schema/columns/PK/partition/coverage/sources/limitations, gaps summary) | `E_INVALID_INPUT` |
+| `quantlab data describe` | `--dataset NAME`, `--json` | `dataset` (schema, coverage, gaps, known_limitations, bars quality/completeness) | `E_INVALID_INPUT` |
+| `quantlab data quality` | `--json` | `quality` (completeness, quality counts, tri-state status, delisted/ST/suspension/limit, gaps, issues summary) | `E_INVALID_INPUT` |
+| `quantlab factor evaluate` | `--expression\|--factor`, `--start/--end`, `--horizon`, `--decay-horizons`, `--quantiles`, `--frequency daily\|weekly\|monthly`, `--top-n`, `--direction`, `--neutralize`, `--min-names`, `--warmup-days`, `--check-lookahead`, `--output`, `--json` | `factor` (expression, hash, deps, coverage, factor_stats, ic by horizon, primary_ic, quantiles, turnover, lookahead) | `E_INVALID_INPUT`, `E_LOOKAHEAD_FAILED` |
+| `quantlab factor neutralize` | `--expression\|--factor`, `--controls` (cap,float_cap,industry,liquidity or field/factor), `--start/--end`, `--horizon`, `--frequency`, `--min-names`, `--evaluate/--no-evaluate`, `--check-lookahead`, `--json` | `factor` (neutralized_expression, hash, pit_note, evaluation) | `E_INVALID_INPUT` |
+| `quantlab factor correlate` | `--expressions 'a;b'`, `--factors f1,f2`, `--start/--end`, `--frequency`, `--min-names`, `--json` | `correlation` (items coverage, correlation_matrix Pearson/rank summary) | `E_INVALID_INPUT` |
+| `quantlab lab workspace init` | `--research-id`, `--question`, `--hypothesis`, `--stage`, `--json` | `workspace` (manifest: isolation, dirs, data_version) | `E_INVALID_INPUT` |
+| `quantlab lab workspace show` | `--research-id`, `--json` | `workspace` | `E_SPEC_NOT_FOUND` |
+| `quantlab lab backtest run` | `--config <spec_v2.yaml>\|--expression`, `--research-id`, `--name`, `--question`, `--hypothesis`, `--start/--end`, `--warmup-days`, `--horizon`, `--direction`, `--top-n`, `--rebalance`, `--neutralize`, `--benchmarks`, `--seed`, `--max-weight`, `--cash-buffer`, `--initial-capital`, `--commission-rate`, `--min-commission`, `--slippage-bps`, `--cost-multiplier`, `--min-listing-days`, `--st-mode`, `--walk-forward`, `--attribution/--no-attribution`, `--force`, `--dry-run`, `--config-out`, `--json` | `backtest` (research_id, plan/spec hash, headline_metrics, quality_gate_summary, acceptance_status, ingested_experiments, artifacts) | `E_INVALID_SPEC`, `UNSUPPORTED_CAPABILITY`, `E_DATA_VERSION_MISMATCH`, `E_WORKFLOW_FAILED`, `E_WORKFLOW_BUDGET_EXCEEDED` |
+| `quantlab lab backtest status` | `--id`, `--run-id`, `--json` | `study` (status, version, latest_run, quality_gate, report, artifacts) | `E_SPEC_NOT_FOUND` |
+| `quantlab lab backtest results` | `--id`, `--experiment`, `--experiments/--no-experiments`, `--json` | `results` (headline_metrics, benchmarks, experiments table, quality_gate checks, acceptance, failed_experiments, known_limitations, artifacts) | `E_ARTIFACT_MISSING`, `E_SPEC_NOT_FOUND` |
+| `quantlab lab backtest compare` | `ID_A ID_B`, `--json` | `comparison` (metric_diffs, field_diffs, same_data_version); studies or experiments | `E_ARTIFACT_MISSING`, `E_SPEC_NOT_FOUND` |
+| `quantlab lab experiment create` | `--research-id`, `--experiment-id`, `--name`, `--question`, `--hypothesis`, `--factor-definition`, `--dataset-version`, `--universe-definition`, `--strategy-parameters`, `--transaction-cost-model`, `--benchmark`, `--random-seed`, `--train-period`, `--validation-period`, `--test-period`, `--execution-time-seconds`, `--metrics`, `--warnings`, `--artifacts`, `--conclusion`, `--status`, `--study-id`, `--payload-file`, `--json` | `experiment` (immutable record with all required fields + `fields_missing` + Run Manifest mirror) | `E_INVALID_INPUT`, `E_SPEC_NOT_FOUND` |
+| `quantlab lab experiment fail` | `--research-id`, `--name`, `--error`, `--payload-file`, `--json` | `experiment` (status FAILED retained) | `E_INVALID_INPUT` |
+| `quantlab lab experiment list` | `--research-id`, `--status`, `--limit`, `--json` | `experiments[]` compact | `E_INVALID_INPUT` |
+| `quantlab lab experiment show` | `EXPERIMENT_ID`, `--research-id`, `--json` | `experiment` + `artifact_status[]` + `run_manifest` | `E_SPEC_NOT_FOUND` |
+| `quantlab lab experiment compare` | `EXP_A EXP_B`, `--json` | `comparison` (different_fields, field_diffs, metric_diffs) | `E_SPEC_NOT_FOUND` |
+| `quantlab lab experiment reproduce` | `EXPERIMENT_ID`, `--mode cache_verification\|report\|full`, `--json` | `reproduce` (classification IDENTICAL/NUMERICALLY_EQUIVALENT/DIFFERENT/MISSING_ARTIFACT/INVALID/FAILED) | `E_WORKFLOW_FAILED`, `E_SPEC_NOT_FOUND` |
+| `quantlab lab experiment import-study` | `--id <registered V2 study>`, `--json` | `import_result` (imported count, experiment_ids, workspace) | `E_SPEC_NOT_FOUND` |
+| `quantlab lab report generate` | `--id`, `--output`, `--json` | `report` (n_sections, artifacts) | `E_SPEC_NOT_FOUND`, `E_ARTIFACT_MISSING` |
+| `quantlab lab report inspect` | `--id`, `--section [key]`, `--json` | `report` (compact headline/summary/conclusion/hypotheses/quality_gate/acceptance/multiple_testing/failed_experiments/limitations/sections/artifacts) | `E_ARTIFACT_MISSING`, `E_INVALID_INPUT` |
+| `quantlab lab report export` | `--id`, `--format markdown\|html\|json\|all`, `--output`, `--full`, `--json` | `export` + `artifacts{format: path}` | `E_ARTIFACT_MISSING` |
+| `quantlab lab quality validate` | `--id`, `--strict`, `--json` | `validation` (valid, checks, errors, warnings) | `E_INVALID_RESEARCH`, `E_SPEC_NOT_FOUND` |
+| `quantlab lab quality audit` | `--id`, `--strict`, `--json` | `audit` (status, findings[{check_id,status,critical,detail,evidence}], finding_counts, critical_failures) | `E_QUALITY_GATE_FAILED` (only with `--strict` critical FAIL), `E_SPEC_NOT_FOUND` |
+| `quantlab lab quality bias-check` | `--id`, `--strict`, `--json` | `audit` (bias subset) | same as audit |
+
+## Key existing commands reused (not duplicated)
+
+`data status|coverage|inspect|audit|readiness|query|versions|validate`;
+`capabilities`; `operator list|describe|search|examples`; `tools list|describe`;
+`factor list|show|describe|compute|analyze|analyze-all|correlation|decay|quantile|extreme|validate|generate|canonicalize|similarity`;
+`research validate|compile|explain|register|plan|run|status|report|reproduce|examples|list|show|compare`;
+`artifact list|show|lineage|verify`; `audit universe|factor|strategy|all`;
+`benchmark audit`; `memory search|show|list`; `ops manifest/status` (Run Manifest view).
+
+## Output data policy
+
+- No raw OHLCV/market dumps in responses: use aggregates, summaries, compact tables,
+  filtered/paginated `data query`, and artifact paths.
+- Report inspect/export defaults avoid the multi-megabyte `report.json`; `--full` is explicit.
+- Artifacts are written under the configured `--artifacts-dir` (research workspace
+  `artifacts/research/<research_id>/`; existing engine output under
+  `artifacts/research/phase4_1/<id>/`); `data/` is read-only.

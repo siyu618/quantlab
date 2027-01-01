@@ -6073,6 +6073,17 @@ def capabilities_cmd(
             "historical limit prices, opening-auction volume, delisting announcement dates, calibrated market impact unavailable",
             "true prospective shadow record count = 0 (latest warehouse bar 2026-12-23; no broker/live orders)",
         ],
+        agent_native_research={
+            "entry_skill": "skills/quantlab/SKILL.md",
+            "doctor": "uv run quantlab doctor --json",
+            "data_discovery": ["data catalog", "data describe --dataset <name>", "data quality"],
+            "factor_research": ["factor evaluate --expression <expr>", "factor neutralize --expression <expr> --controls cap,industry,liquidity", "factor correlate --expressions '<a>;<b>'"],
+            "backtest": ["lab backtest run --expression <expr> --research-id <id>", "lab backtest status --id <id>", "lab backtest results --id <id>", "lab backtest compare <a> <b>"],
+            "experiments": ["lab experiment create|fail|list|show|compare|reproduce|import-study"],
+            "reports": ["lab report generate|inspect|export --id <id>"],
+            "quality": ["lab quality validate|audit|bias-check --id <id>"],
+            "workspace_isolation": "artifacts/research/<research_id>/ (directory isolation only, NOT an OS sandbox; formal data/paper/forward DBs read-only)",
+        },
         notes=[
             "New research within current capability needs only a Research Spec V2 YAML/JSON; no per-study Python file.",
             "Unsupported capabilities fail compile with UNSUPPORTED_CAPABILITY; unavailable operators are never silently substituted.",
@@ -10097,6 +10108,12 @@ def scheduler_disable_cmd(ctx: typer.Context, dry_run: bool = typer.Option(True,
     res = disable_scheduler(_ro_store(ctx), dry_run=dry_run, apply=not dry_run, label=label)
     _print_json(res) if as_json else console.print(f"scheduler disable: {res.get('status')} system_modified={res.get('system_modified')}")
 
+
+
+# Phase 8.4.1 agent-native research CLI (thin wrappers over existing engines)
+from quantlab.lab.cli import attach_lab_cli as _attach_lab_cli  # noqa: E402
+
+_attach_lab_cli(app, data_app, factor_app)
 
 
 __all__ = ["app"]

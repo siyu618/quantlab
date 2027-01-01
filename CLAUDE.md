@@ -505,3 +505,39 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
 * Docs: `docs/PHASE8_3_2_{DESIGN,RESULTS,REVIEW,GALLERY}.md`, `docs/RUNTIME_OPERATIONS.md`, `docs/acceptance/phase8_3_2_ai_acceptance.{md,json}`, `docs/screenshots/phase8_3_2/`.
 * Review rounds: A/B/D/C P0+P1 fixes implemented, round-2 fixes verified, round-3 B/C/D PASS and A wall-clock test fixed (deterministic scheduler now injection) (eager identity, read-only paths, rollback/restart active-job guards, snapshot-previous first-deploy rollback, Overview derived KPIs, PAPER restatement contract, reconciliation accounting-vs-benchmark-restatement classification, clickable status reasons, coalesced cold caches, AI acceptance re-run on clean final deploy).
 * Production 8787 untouched in development; final deploy pending coordinator (first deploy: `ops snapshot-previous --commit 9001082 --frontend-dist "$HOME/quantlab/web/dist" --apply`); scheduler remains NOT_INSTALLED/NOT_ENABLED; production DB bytes unchanged; real 2026-12-31 reconciliation ERROR is truthful (11 benchmark-restatement errors, 0 accounting errors; `accounting_ok=true`, `publishable_absolute=true`, `excess_publishable=false`). Runtime identity captured eagerly at startup (dirty-at-start → RESTART_REQUIRED).
+
+## Phase 8.4.1 (agent-native quant research) quick reference
+
+* **Method:** real low-volatility baseline executed on base `376949b` and committed before
+  any platform/Skill change (`docs/PHASE8_4_1_BASELINE_PROTOCOL.md`,
+  `docs/research/phase8_4_1_baseline_low_volatility.md`,
+  `docs/research/phase8_4_1_baseline_metrics.json`,
+  `configs/research/phase8_4_1/baseline_low_vol.{yaml,protocol.yaml}`), then capability
+  audit + thin generic wrappers + composable Skills.
+* **Docs:** `docs/PHASE8_4_1_CAPABILITY_AUDIT.md`, `PHASE8_4_1_DESIGN.md`,
+  `PHASE8_4_1_RESULTS.md`, `PHASE8_4_1_REVIEW.md` (self-review only; independent
+  acceptance A/B/C pending coordinator), `AGENT_RESEARCH_GUIDE.md`, `AGENT_TOOL_CATALOG.md`.
+* **Code:** `src/quantlab/lab/` (`workspace`, `catalog`, `factor_tools`,
+  `backtest_tools`, `experiment_tools`, `report_tools`, `quality_tools`, `doctor`, `cli`);
+  CLI wiring in `src/quantlab/cli.py`; 23 additional descriptors in `agent/tools.py`.
+* **Commands:** `quantlab doctor [--json]`; `quantlab data catalog|describe|quality [--json]`;
+  `quantlab factor evaluate|neutralize|correlate [--json]`;
+  `quantlab lab workspace init|show`;
+  `quantlab lab backtest run|status|results|compare`;
+  `quantlab lab experiment create|fail|list|show|compare|reproduce|import-study`;
+  `quantlab lab report generate|inspect|export`;
+  `quantlab lab quality validate|audit|bias-check`. All support `--json` envelopes with
+  `status/run_id/data_version/metrics/warnings/artifacts/next_actions`.
+* **Skills:** `skills/quantlab/SKILL.md` router + `references/{data-discovery,factor-research,
+  backtesting,experiment-management,research-validation,research-report}.md`; existing
+  `quant-*` skills point to the new path.
+* **Isolation:** `artifacts/research/<research_id>/{manifest.json,hypothesis.md,code,
+  configs,runs,metrics,reports,logs,experiments}`; directory isolation only, NOT an OS
+  sandbox. Formal data/paper/forward DBs and completed experiments stay read-only.
+* **Baseline headline (EXPLORATORY 2016-2025, dv_3d1780008440):** RankIC 20d -0.0595
+  (HAC t -7.60), full-control -0.0384 (t -9.09); primary weekly Top30 20d low-vol
+  cumulative -35.89%, Sharpe -0.307, costs 297,758 CNY, turnover 35.55x; theoretical EW
+  +56.93%, CSI500 -1.97%; H1/H2 statistically supported, H3 NOT supported; quality gate
+  FAIL (survivorship, delisting). Data gaps unchanged/disclosed.
+* **Tests:** `tests/unit/test_phase8_4_1_lab.py`, `tests/integration/test_phase8_4_1_cli.py`
+  (synthetic TEST DATA; includes documented Skill example execution). Frontend untouched.

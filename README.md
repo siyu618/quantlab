@@ -966,3 +966,29 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   (final deploy pending coordinator after review/merge); production DB hashes/
   mtimes unchanged.
 
+
+## Phase 8.4.1 — Agent-native quant research
+
+* **Baseline first (EXPLORATORY, 2016-2025, `dv_3d1780008440`):** low-volatility 20/60/120d
+  baseline committed before platform/Skill changes — H1/H2 statistically supported
+  (20d RankIC -0.0595, HAC t -7.60; full-control -0.0384, t -9.09), H3 NOT supported
+  for frozen primary weekly Top30 next-open strategy (-35.89% cumulative, Sharpe -0.307,
+  costs 297,758 CNY, turnover 35.55x vs theoretical EW +56.93%, CSI500 -1.97%); quality
+  gate FAIL (survivorship/delisting), truncation test PASS. Evidence:
+  `docs/research/phase8_4_1_baseline_low_volatility.md`,
+  `docs/research/phase8_4_1_baseline_metrics.json`,
+  `configs/research/phase8_4_1/`.
+* **Capabilities:** `quantlab doctor --json`; `data catalog|describe|quality`;
+  `factor evaluate|neutralize|correlate` (arbitrary safe expressions, PIT controls,
+  truncation look-ahead); `lab backtest run|status|results|compare` (Spec V2 engine:
+  next-open, costs, benchmarks, quality gate); `lab experiment create|fail|list|show|
+  compare|reproduce|import-study` (immutable records mirroring existing Run Manifest);
+  `lab report generate|inspect|export`; `lab quality validate|audit|bias-check`;
+  `lab workspace init|show` (`artifacts/research/<research_id>/`, directory isolation
+  only, NOT an OS sandbox).
+* **Skills:** `skills/quantlab/SKILL.md` router + references for data-discovery,
+  factor-research, backtesting, experiment-management, research-validation, research-report;
+  existing `quant-*` skills updated with pointers.
+* **Docs:** `docs/PHASE8_4_1_CAPABILITY_AUDIT.md`, `PHASE8_4_1_DESIGN.md`,
+  `PHASE8_4_1_RESULTS.md`, `PHASE8_4_1_REVIEW.md` (self-review; independent acceptance
+  A/B/C pending coordinator), `AGENT_RESEARCH_GUIDE.md`, `AGENT_TOOL_CATALOG.md`.

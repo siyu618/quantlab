@@ -1,0 +1,451 @@
+"""Generic experiment records built on the existing Run Manifest registry.
+
+Each experiment is stored immutably at
+``<artifacts>/research/<research_id>/experiments/<experiment_id>.json`` and is
+mirrored (best effort) into the existing ``artifacts/run_manifests`` registry
+via :func:`quantlab.operations.run_manifest.record_run_manifest`.  Failed
+experiments are recorded with ``status="FAILED"`` and are never discarded.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+from quantlab.lab.workspace import (
+    REQUIRED_EXPERIMENT_FIELDS,
+    _code_version,
+    _data_version,
+    experiment_dir,
+    init_workspace,
+    record_workspace_experiment,
+    research_workspace_dir,
+)
+from quantlab.timeutil import now_iso
+
+_ALLOWED_PAYLOAD_KEYS = set(REQUIRED_EXPERIMENT_FIELDS) | {
+    "name",
+    "research_stage",
+    "config_hash",
+    "study_id",
+    "error",
+    "started_at",
+    "finished_at",
+    "raw_metrics",
+    "parameter",
+    "period",
+    "experiment_name",
+    "artifacts_meta",
+}
+
+
+def _clean_json(obj: Any) -> Any:
+    import math
+
+    import numpy as np
+
+    if isinstance(obj, float):
+        return obj if math.isfinite(obj) else None
+    if isinstance(obj, np.floating):
+        v = float(obj)
+        return v if math.isfinite(v) else None
+    if isinstance(obj, np.integer):
+        return int(obj)
+    if isinstance(obj, np.ndarray):
+        return [_clean_json(v) for v in obj.tolist()]
+    if isinstance(obj, dict):
+        return {str(k): _clean_json(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_clean_json(v) for v in obj]
+    if isinstance(obj, (Path,)):
+        return str(obj)
+    return obj
+
+
+def _next_experiment_id(research_id: str, name: str | None) -> str:
+    raw = f"{research_id}:{name or ''}:{now_iso()}"
+    h = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:10]
+    prefix = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in (name or "exp"))[:32]
+    return f"{prefix}_{h}"
+
+
+def create_experiment(
+    store: Any,
+    research_id: str,
+    *,
+    experiment_id: str | None = None,
+    name: str | None = None,
+    question: str | None = None,
+    hypothesis: str | None = None,
+    status: str = "SUCCEEDED",
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Create one immutable experiment record (all required fields populated)."""
+    raw = dict(payload or {})
+    unknown = sorted(set(raw) - _ALLOWED_PAYLOAD_KEYS)
+    if unknown:
+        raise ValueError(f"unknown experiment field(s): {unknown}; allowed: {sorted(_ALLOWED_PAYLOAD_KEYS)}")
+    manifest = init_workspace(store, research_id, question=question, hypothesis=hypothesis)
+    eid = str(experiment_id or raw.get("experiment_id") or _next_experiment_id(research_id, name or raw.get("name")))
+    dv = raw.get("dataset_version") or manifest.get("data_version") or _data_version(store)
+    warnings = list(raw.get("warnings") or [])
+    missing: list[str] = []
+    record: dict[str, Any] = {
+        "schema": "quantlab.research_experiment.v1",
+        "research_id": research_id,
+        "experiment_id": eid,
+        "experiment_name": raw.get("experiment_name") or name,
+        "parent_experiment_id": raw.get("parent_experiment_id"),
+        "question": raw.get("question") or manifest.get("question"),
+        "hypothesis": raw.get("hypothesis") or manifest.get("hypothesis"),
+        "factor_definition": raw.get("factor_definition"),
+        "dataset_version": dv,
+        "universe_definition": raw.get("universe_definition"),
+        "code_version": raw.get("code_version") or _code_version(),
+        "strategy_parameters": raw.get("strategy_parameters") or {},
+        "transaction_cost_model": raw.get("transaction_cost_model") or {},
+        "benchmark": raw.get("benchmark") or [],
+        "random_seed": raw.get("random_seed"),
+        "train_period": raw.get("train_period"),
+        "validation_period": raw.get("validation_period"),
+        "test_period": raw.get("test_period"),
+        "execution_time_seconds": raw.get("execution_time_seconds"),
+        "status": str(raw.get("status") or status),
+        "metrics": _clean_json(raw.get("metrics") or {}),
+        "raw_metrics": _clean_json(raw.get("raw_metrics") or {}),
+        "warnings": warnings,
+        "artifacts": _clean_json(raw.get("artifacts") or []),
+        "conclusion": raw.get("conclusion"),
+        "error": raw.get("error"),
+        "config_hash": raw.get("config_hash"),
+        "study_id": raw.get("study_id"),
+        "research_stage": raw.get("research_stage") or manifest.get("research_stage") or "EXPLORATORY",
+        "parameter": raw.get("parameter"),
+        "period": raw.get("period"),
+        "created_at": now_iso(),
+        "started_at": raw.get("started_at"),
+        "finished_at": raw.get("finished_at"),
+        "immutable": True,
+    }
+    for key in REQUIRED_EXPERIMENT_FIELDS:
+        if record.get(key) in (None, "", [], {}) and key not in ("parent_experiment_id", "train_period", "validation_period", "random_seed", "warnings", "artifacts", "metrics", "conclusion", "execution_time_seconds"):
+            missing.append(key)
+    if missing:
+        warnings.append(f"unspecified fields: {missing}")
+        record["warnings"] = warnings
+    record["fields_missing"] = missing
+    record = _clean_json(record)
+    return record_workspace_experiment(store, research_id, record)
+
+
+def record_failed_experiment(
+    store: Any,
+    research_id: str,
+    *,
+    name: str,
+    error: str,
+    payload: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    raw = dict(payload or {})
+    raw["error"] = str(error)
+    raw["conclusion"] = raw.get("conclusion") or "FAILED: experiment did not complete; retained for transparency."
+    return create_experiment(
+        store, research_id, name=name, status="FAILED", payload=raw,
+    )
+
+
+def find_experiment_record(
+    store: Any, experiment_id: str, *, research_id: str | None = None
+) -> dict[str, Any] | None:
+    if research_id:
+        try:
+            p = experiment_dir(store, research_id, experiment_id)
+        except ValueError:
+            return None
+        if p.exists():
+            return json.loads(p.read_text(encoding="utf-8"))
+        return None
+    root = Path(store.settings.artifacts_dir) / "research"
+    if not root.exists():
+        return None
+    # direct path search first (fast, avoids scanning phase4_1 internals)
+    for child in sorted(root.iterdir()):
+        if not child.is_dir() or child.name in ("phase4_1", "phase4", "phase3", "phase3_5", "phase5", "phase6", "papers"):
+            continue
+        p = child / "experiments" / f"{experiment_id}.json"
+        if p.exists():
+            return json.loads(p.read_text(encoding="utf-8"))
+    return None
+
+
+def list_experiment_records(
+    store: Any, *, research_id: str | None = None, limit: int = 100, status: str | None = None
+) -> list[dict[str, Any]]:
+    root = Path(store.settings.artifacts_dir) / "research"
+    if research_id:
+        dirs = [root / research_id / "experiments"]
+    else:
+        dirs = []
+        if root.exists():
+            dirs = [
+                c / "experiments"
+                for c in sorted(root.iterdir())
+                if c.is_dir() and c.name not in ("phase4_1", "phase4", "phase3", "phase3_5", "phase5", "phase6", "papers")
+            ]
+    out: list[dict[str, Any]] = []
+    for d in dirs:
+        if not d.exists():
+            continue
+        for p in sorted(d.glob("*.json")):
+            with contextlib.suppress(Exception):
+                rec = json.loads(p.read_text(encoding="utf-8"))
+                if not isinstance(rec, dict):
+                    continue
+                if status and rec.get("status") != status:
+                    continue
+                out.append(rec)
+    out.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("experiment_id"))), reverse=True)
+    return out[: max(int(limit), 0)] if limit else out
+
+
+def _compact(rec: dict[str, Any]) -> dict[str, Any]:
+    metrics = rec.get("metrics") or {}
+    keep = (
+        "cumulative_return", "annualized_return", "annualized_volatility", "sharpe", "sortino",
+        "max_drawdown", "calmar", "total_costs", "turnover_annualized", "trade_count", "rank_ic", "hac_t",
+    )
+    return {
+        "research_id": rec.get("research_id"),
+        "experiment_id": rec.get("experiment_id"),
+        "experiment_name": rec.get("experiment_name"),
+        "status": rec.get("status"),
+        "dataset_version": rec.get("dataset_version"),
+        "factor_definition": rec.get("factor_definition"),
+        "benchmark": rec.get("benchmark"),
+        "random_seed": rec.get("random_seed"),
+        "test_period": rec.get("test_period"),
+        "execution_time_seconds": rec.get("execution_time_seconds"),
+        "metrics": {k: metrics.get(k) for k in keep if k in metrics},
+        "warnings": rec.get("warnings") or [],
+        "conclusion": rec.get("conclusion"),
+        "error": rec.get("error"),
+        "created_at": rec.get("created_at"),
+        "record_path": str(rec.get("_path")) if rec.get("_path") else None,
+    }
+
+
+def show_experiment_record(
+    store: Any, experiment_id: str, *, research_id: str | None = None
+) -> dict[str, Any]:
+    rec = find_experiment_record(store, experiment_id, research_id=research_id)
+    if rec is None:
+        raise KeyError(f"experiment {experiment_id!r} not found")
+    artifacts = []
+    for a in rec.get("artifacts") or []:
+        p = a.get("path") if isinstance(a, dict) else str(a)
+        artifacts.append({"path": p, "exists": bool(p and Path(str(p)).exists())})
+    out = dict(rec)
+    out["artifact_status"] = artifacts
+    try:
+        from quantlab.operations.run_manifest import read_run_manifest
+
+        out["run_manifest"] = read_run_manifest(store, experiment_id)
+    except Exception:  # noqa: BLE001
+        out["run_manifest"] = None
+    return out
+
+
+def _diff_numeric(a: Any, b: Any) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    if isinstance(a, dict) and isinstance(b, dict):
+        for k in sorted(set(a) | set(b)):
+            va, vb = a.get(k), b.get(k)
+            if isinstance(va, (int, float)) and isinstance(vb, (int, float)) and not isinstance(va, bool) and not isinstance(vb, bool):
+                out[k] = {"a": float(va), "b": float(vb), "delta_b_minus_a": float(vb) - float(va)}
+    return out
+
+
+def compare_experiment_records(store: Any, id_a: str, id_b: str) -> dict[str, Any]:
+    a = find_experiment_record(store, id_a)
+    b = find_experiment_record(store, id_b)
+    if a is None:
+        raise KeyError(f"experiment {id_a!r} not found")
+    if b is None:
+        raise KeyError(f"experiment {id_b!r} not found")
+    compare_fields = (
+        "factor_definition", "dataset_version", "universe_definition", "strategy_parameters",
+        "transaction_cost_model", "benchmark", "random_seed", "train_period", "validation_period",
+        "test_period", "research_stage",
+    )
+    diffs = {
+        f: {"a": a.get(f), "b": b.get(f), "same": a.get(f) == b.get(f)}
+        for f in compare_fields
+    }
+    metric_a = a.get("metrics") or {}
+    metric_b = b.get("metrics") or {}
+    return {
+        "a": _compact(a),
+        "b": _compact(b),
+        "same_data_version": a.get("dataset_version") == b.get("dataset_version"),
+        "different_fields": [f for f, d in diffs.items() if not d["same"]],
+        "field_diffs": diffs,
+        "metric_diffs": _diff_numeric(metric_a, metric_b),
+        "conclusion": {"a": a.get("conclusion"), "b": b.get("conclusion")},
+        "warnings": {"a": a.get("warnings") or [], "b": b.get("warnings") or []},
+    }
+
+
+def reproduce_experiment_record(
+    store: Any,
+    experiment_id: str,
+    *,
+    mode: str = "cache_verification",
+    abs_tol: float = 1e-9,
+    rel_tol: float = 1e-7,
+) -> dict[str, Any]:
+    rec = find_experiment_record(store, experiment_id)
+    if rec is None:
+        raise KeyError(f"experiment {experiment_id!r} not found")
+    study_id = rec.get("study_id") or rec.get("research_id")
+    from quantlab.engine import registry as ereg
+
+    try:
+        registered = study_id and ereg.get_spec_record(store, str(study_id)) is not None
+    except Exception:  # noqa: BLE001
+        registered = False
+    if registered:
+        res = ereg.reproduce_research(store, str(study_id), mode=mode)
+        cls = str(res.get("classification") or "FAILED")
+        return {
+            "experiment_id": experiment_id,
+            "study_id": study_id,
+            "mode": mode,
+            "classification": cls,
+            "identical": bool(res.get("identical")),
+            "reason": res.get("reason"),
+            "diffs": res.get("diffs") or [],
+            "tolerance": {"abs": abs_tol, "rel": rel_tol},
+            "study_reproduce": {
+                k: res.get(k) for k in ("classification", "identical", "elapsed_seconds", "reason")
+            },
+            "record_metrics": rec.get("metrics") or {},
+            "artifacts": rec.get("artifacts") or [],
+        }
+    # No registered study: verify recorded artifacts exist (cache verification only).
+    arts = rec.get("artifacts") or []
+    missing = []
+    for a in arts:
+        p = a.get("path") if isinstance(a, dict) else str(a)
+        if not p or not Path(str(p)).exists():
+            missing.append(str(p))
+    cls = "MISSING_ARTIFACT" if missing or not arts else "IDENTICAL"
+    return {
+        "experiment_id": experiment_id,
+        "study_id": study_id,
+        "mode": mode,
+        "classification": cls,
+        "identical": cls == "IDENTICAL",
+        "reason": (
+            "all recorded artifacts exist (cache presence check only; not a recomputation)"
+            if cls == "IDENTICAL"
+            else f"missing artifacts or no recorded artifacts: {missing or 'none recorded'}"
+        ),
+        "diffs": missing,
+        "tolerance": {"abs": abs_tol, "rel": rel_tol},
+        "record_metrics": rec.get("metrics") or {},
+        "artifacts": arts,
+    }
+
+
+def import_study_experiments(store: Any, research_id: str) -> dict[str, Any]:
+    """Ingest an existing registered V2 study's experiments into lab workspace records.
+
+    Read-only on existing study artifacts; writes only ``artifacts/research/<id>/experiments``.
+    """
+    from quantlab.engine import registry as ereg
+
+    rec = ereg.get_spec_record(store, research_id)
+    if rec is None:
+        raise KeyError(f"study {research_id!r} is not registered in the V2 engine registry")
+    spec = rec["spec"]
+    sp = spec["spec"]
+    out_dir = Path(store.settings.artifacts_dir) / "research" / "phase4_1" / research_id
+    exp_path = out_dir / "experiments.json"
+    run_summary_p = out_dir / "run_summary.json"
+    experiments = []
+    if exp_path.exists():
+        experiments = json.loads(exp_path.read_text(encoding="utf-8")).get("experiments") or []
+    init_workspace(
+        store, research_id,
+        question=sp.get("question"), hypothesis=sp.get("hypothesis"),
+        research_stage=sp.get("research_stage", "EXPLORATORY"),
+        metadata={"imported_from_study": research_id},
+    )
+    period = (sp.get("experiments", {}).get("periods") or [{}])[0]
+    created = []
+    baseline_id = None
+    for e in experiments:
+        eid = f"{research_id}__{e.get('name') or e.get('experiment_id')}"
+        eid = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in eid)
+        payload = {
+            "experiment_id": eid,
+            "experiment_name": e.get("name"),
+            "parent_experiment_id": baseline_id if e.get("name") != "baseline" else None,
+            "question": sp.get("question"),
+            "hypothesis": sp.get("hypothesis"),
+            "factor_definition": {"features": sp.get("features"), "signals": sp.get("signals"), "transformations": sp.get("transformations")},
+            "dataset_version": sp.get("data", {}).get("version"),
+            "universe_definition": sp.get("universe"),
+            "strategy_parameters": {"portfolio": sp.get("portfolio"), "execution": sp.get("execution"), "experiment": e.get("name")},
+            "transaction_cost_model": sp.get("costs"),
+            "benchmark": sp.get("benchmarks"),
+            "random_seed": sp.get("resources", {}).get("random_seed"),
+            "train_period": None,
+            "validation_period": {"walk_forward": sp.get("validation", {}).get("walk_forward")},
+            "test_period": {"start": period.get("start"), "end": period.get("end"), "name": period.get("name")},
+            "execution_time_seconds": None,
+            "status": "SUCCEEDED" if e.get("status") == "ok" else str(e.get("status") or "FAILED").upper(),
+            "metrics": e.get("metrics") or {},
+            "warnings": [f"error: {e.get('error')}"] if e.get("error") else [],
+            "artifacts": [str(out_dir / "report" / "report.json"), str(out_dir / "run_summary.json")],
+            "conclusion": None,
+            "error": e.get("error"),
+            "study_id": research_id,
+            "research_stage": sp.get("research_stage"),
+            "config_hash": e.get("config_hash"),
+            "raw_metrics": {"yearly_returns": e.get("yearly_returns"), "active_plus": e.get("active_plus")},
+        }
+        if e.get("name") == "baseline":
+            baseline_id = eid
+        payload["parent_experiment_id"] = baseline_id if payload["parent_experiment_id"] is None and baseline_id and eid != baseline_id else None
+        created.append(create_experiment(store, research_id, payload=payload))
+    if run_summary_p.exists() and not created:
+        summary = json.loads(run_summary_p.read_text(encoding="utf-8"))
+        created.append(create_experiment(store, research_id, name="study", payload={
+            "experiment_id": f"{research_id}__study",
+            "study_id": research_id,
+            "metrics": {"n_experiments": summary.get("n_experiments"), "elapsed_seconds": summary.get("elapsed_seconds")},
+            "artifacts": [str(out_dir / "run_summary.json")],
+            "status": "SUCCEEDED" if summary.get("status") == "COMPLETED" else str(summary.get("status")),
+        }))
+    return {
+        "research_id": research_id,
+        "imported": len(created),
+        "experiment_ids": [c["experiment_id"] for c in created],
+        "workspace": str(research_workspace_dir(store, research_id)),
+    }
+
+
+__all__ = [
+    "compare_experiment_records",
+    "create_experiment",
+    "find_experiment_record",
+    "import_study_experiments",
+    "list_experiment_records",
+    "record_failed_experiment",
+    "reproduce_experiment_record",
+    "show_experiment_record",
+]

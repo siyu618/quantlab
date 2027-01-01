@@ -841,3 +841,20 @@ Read [docs/RESEARCH_AGENT.md](docs/RESEARCH_AGENT.md), [docs/RESEARCH_SPEC.md](d
   real screenshots; no broker/live orders/timers. Tests: backend 606 passed/2 skipped,
   ruff clean; frontend 50 Vitest/28 Playwright; `tests/unit/test_phase8_3_1_integrity.py`.
 
+
+## Phase 8.4.1 — agent-native research (thin wrappers + Skills)
+
+Method: real baseline study first (frozen protocol commit `c7fe52a`, evidence `16ce59e`,
+`docs/research/phase8_4_1_baseline_low_volatility.md`), then `docs/PHASE8_4_1_CAPABILITY_AUDIT.md`,
+generic `src/quantlab/lab/` wrappers over existing engines/registries (no new registry,
+no task-specific branches, no MCP), `skills/quantlab/SKILL.md` router + 6 references,
+and tests `tests/unit/test_phase8_4_1_lab.py`, `tests/integration/test_phase8_4_1_cli.py`.
+Commands: `quantlab doctor`; `data catalog|describe|quality`; `factor evaluate|neutralize|correlate`;
+`lab workspace init|show`; `lab backtest run|status|results|compare`;
+`lab experiment create|fail|list|show|compare|reproduce|import-study`;
+`lab report generate|inspect|export`; `lab quality validate|audit|bias-check` (all `--json`).
+Workspace isolation `artifacts/research/<research_id>/` is directory-only, NOT an OS sandbox;
+formal data/paper/forward DBs and completed experiments remain read-only. 2016–2025 remains
+EXPLORATORY; no fabricated independent acceptance (A/B/C pending coordinator).
+Docs: `docs/PHASE8_4_1_{DESIGN,RESULTS,REVIEW}.md`, `docs/AGENT_RESEARCH_GUIDE.md`,
+`docs/AGENT_TOOL_CATALOG.md`.

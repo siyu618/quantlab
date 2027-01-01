@@ -1,0 +1,136 @@
+# Phase 8.4.1 — Agent-Native Quant Research: Design
+
+## Goal
+
+Make a fresh Agent (Claude Code / Codex CLI / human) able to discover and complete
+real quantitative research through **CLI + Skills only**, without reading QuantLab
+source, while reusing the existing deterministic engines and preserving full
+reproducibility and data-honesty guarantees.
+
+Development method (strict): Stage 1 real baseline study on base `376949b`
+committed first (`c7fe52a` protocol, `16ce59e` evidence) → Stage 2 capability audit →
+Stage 3 generic capabilities → Stage 4 composable Skills → Stage 5 tests/docs.
+No platform code or Skill was changed before the baseline was committed.
+
+## Non-goals / prohibitions honoured
+
+- No new AI researcher business system, no multi-agent orchestration framework, no
+  new agent framework, no MCP server (CLI + Skills proved sufficient), no large Web
+  features, no new task-specific Python modules or `research_id` dispatch.
+- No low-volatility/reversal/factor-specific branches: all research flows use generic
+  safe expressions, Spec V2 compiler/executor, and existing registries.
+- No production data/DB changes, no paper/forward writes, no broker, no timers.
+- Existing Phase 1–8.3.2 commands, artifacts, tests and backups remain unchanged.
+
+## Architecture (thin wrappers over existing engines)
+
+New package `src/quantlab/lab/` (~1,700 lines total including CLI), no new registry:
+
+| Module | Responsibility | Reuses |
+|---|---|---|
+| `lab/catalog.py` | compact data catalog/describe/quality | `data/status.py`, `data/audit.py`, `schemas.py` |
+| `lab/factor_tools.py` | arbitrary safe expression evaluate / neutralize / correlate | `engine/expressions.py`, `experiments/low_liquidity_research.load_research_panel` + `execution_aware_forward_returns`, `engine/analytics.py`, `engine/executor._truncate_panel` |
+| `lab/backtest_tools.py` | generic V2 backtest run/status/results/compare; expression→Spec V2 defaults | `engine/spec_v2.py`, `engine/registry.py`, `engine/compiler.py`, `engine/executor.py`, `engine/report.py` |
+| `lab/workspace.py` | `artifacts/research/<research_id>/` scaffold, path guards, immutable experiment files | `operations/run_manifest.py` via `lab/experiment_tools.py` |
+| `lab/experiment_tools.py` | experiment create/fail/list/show/compare/reproduce/import-study | existing Run Manifest (`record_run_manifest`) + engine registry (`reproduce_research`) |
+| `lab/report_tools.py` | report generate/inspect/export (compact, avoids multi-MB dump) | `engine/registry.regenerate_report`, report artifacts |
+| `lab/quality_tools.py` | structural validate + evidence-based audit/bias-check findings | existing V2 quality gate/report JSON, workspace records, data version |
+| `lab/doctor.py` | top-level read-only preflight | warehouse status, operator/factor/tool registries |
+| `lab/cli.py` | Typer commands attached to existing CLI (`doctor`, `data catalog/describe/quality`, `factor evaluate/neutralize/correlate`, `lab ...`) | `agent/envelope.py` (uniform JSON envelope) |
+
+Existing files touched: `src/quantlab/cli.py` (one attach call + `capabilities`
+extra field), `src/quantlab/agent/tools.py` (23 tool descriptors appended),
+`skills/*` (new router/references + pointers in existing skills), docs, tests.
+
+## CLI surface
+
+- `quantlab doctor [--json] [--require-real]`
+- `quantlab data catalog|describe --dataset NAME|quality [--json]`
+- `quantlab factor evaluate [--expression ...|--factor ...] [--neutralize ...]
+  [--check-lookahead] [--decay-horizons ...] [--frequency ...] [--json]`
+- `quantlab factor neutralize --expression ... --controls cap,industry,liquidity [--json]`
+- `quantlab factor correlate --expressions 'a;b' [--factors f1,f2] [--json]`
+- `quantlab lab workspace init|show`
+- `quantlab lab backtest run|status|results|compare`
+- `quantlab lab experiment create|fail|list|show|compare|reproduce|import-study`
+- `quantlab lab report generate|inspect|export`
+- `quantlab lab quality validate|audit|bias-check`
+
+Discovery: top-level `--help`, `doctor --json`, `capabilities --json`,
+`tools list|describe --json`, per-command `--help`; Skills router
+`skills/quantlab/SKILL.md` + `references/*.md`.
+
+## JSON envelope & errors
+
+Every new command emits the existing Phase 4 envelope plus `run_id` and
+`data_version` at top level:
+`{success, status, run_id, data_version, summary, metrics, warnings, errors, artifacts, next_actions, ...command detail}`.
+Errors return non-zero exit code with stable code: `E_INVALID_INPUT`,
+`E_INVALID_SPEC`, `UNSUPPORTED_CAPABILITY`, `E_DATA_VERSION_MISMATCH`,
+`E_ARTIFACT_MISSING`, `E_SPEC_NOT_FOUND`, `E_WORKFLOW_FAILED`,
+`E_LOOKAHEAD_FAILED`, `E_DOCTOR_FAILED`, `E_INVALID_RESEARCH`,
+`E_QUALITY_GATE_FAILED`. Large data is never dumped: catalog/describe/quality return
+aggregates, factor evaluation returns summary metrics, report inspect is compact,
+report export defaults to a summary JSON (`--full` explicit), data samples require
+`data query --limit`.
+
+## Generic factor semantics
+
+- Any safe expression from `docs/FACTOR_EXPRESSION.md` (`rolling_*`, cross-section,
+  `neutralize(...)`, `existing_factor(factor="...")`) is evaluated on the shared PIT
+  research panel (raw bars for execution/valuation, total-return adjusted closes for
+  signals, PIT industry/float-cap overlay, no backfill).
+- `--neutralize cap,float_cap,industry,liquidity` maps to
+  `log_market_cap`, `log_float_market_cap`, PIT CSRC `industry`, registered
+  `amount_mean_20`; residual expression hash is recorded. Missing PIT controls drop
+  that stock-date and emit a zero-coverage warning if nothing remains.
+- Forward labels are execution-aware next-open entry (evaluation only, never signals).
+- Truncation check recomputes the expression on a midpoint-truncated panel and compares
+  all prior rows (tolerance 1e-5); failure returns `E_LOOKAHEAD_FAILED`.
+
+## Generic backtest semantics
+
+`lab backtest run --expression ...` constructs a valid Research Spec V2 from generic
+parameters (period, warmup, direction, TopN/rebalance/max weight/cash buffer,
+neutralization, costs, benchmarks, seed, listing age, ST mode, walk-forward flag,
+attribution flag), validates it strictly, writes the exact YAML under the workspace
+`configs/spec_v2.yaml`, registers it immutably in the existing V2 registry, executes via
+the generic compiler/executor (next-open, lots/T+1, historical fees/stamp/transfer,
+slippage, delisting settlement, benchmarks, capacity/multiple-testing diagnostics,
+truncation test, quality gate), then ingests every expanded experiment as an immutable
+lab experiment record. Failure during registration/execution records a `FAILED`
+experiment and returns the error.
+
+## Experiment records
+
+Fields (all always present; unspecified listed in `warnings` / `fields_missing`):
+`research_id, experiment_id, parent_experiment_id, question, hypothesis,
+factor_definition, dataset_version, universe_definition, code_version,
+strategy_parameters, transaction_cost_model, benchmark, random_seed, train_period,
+validation_period, test_period, execution_time_seconds, status, metrics, warnings,
+artifacts, conclusion, error, config_hash, study_id, research_stage`.
+Stored at `artifacts/research/<id>/experiments/<experiment_id>.json`; mirrored into the
+existing `artifacts/run_manifests/<id>.json` via `record_run_manifest` (no new
+registry). Identical re-creation is idempotent (fingerprint ignoring timestamps);
+different content under an existing id is rejected.
+
+## Workspace isolation (explicit boundary)
+
+`artifacts/research/<research_id>/` layout: `manifest.json`, `hypothesis.md`, `code/`,
+`configs/`, `runs/`, `metrics/`, `reports/`, `logs/`, `experiments/`. Guards reject path
+traversal/reserved ids and artifacts_dir == data_dir. Engine-generated study artifacts
+stay in existing `artifacts/research/phase4_1/<id>/`.
+
+**This is directory isolation by code convention, NOT an OS-level security sandbox.**
+Research scripts can still access the filesystem/network if run directly; only run
+reviewed research code and controlled operators. Formal market data is read-only in all
+new commands; paper/forward DBs, frozen signals and completed experiments are never
+written by lab commands. Resource budgets (`max_experiments`, `max_total_backtests`)
+are enforced by the existing compiler; `timeout_seconds`/`memory_budget_mb` remain
+recorded but not hard-enforced (known gap).
+
+## Compatibility
+
+- Outputs append-only; no existing command/schema changed semantically.
+- Backend tests appended; frontend untouched (no Web changes).
+- Skills are plain Markdown + `uv run quantlab` commands; no Orca-specific APIs.

@@ -193,3 +193,16 @@ Read `skills/_shared/research-agent-core.md` and `docs/BENCHMARK_AUDIT.md`, `doc
 - Research 001: A +318.73% full / +235.03% aligned; E cap+industry +99.36% / +97.60%; F/F2 negative; residual RankIC significant (HAC t −8.67/−5.94) but not robust tradable long-only Alpha. Research 002: aligned low_amount +235.03% vs C1 −15.71%/C5 +30.49%/Ridge +20.32%/LightGBM +5.03%; style-matched random +156.32% insignificant (p 0.309); cost explains only ~3–18% of net gap vs ML; theoretical→tradable gap confounded by holding-window convention + frictions.
 
 > **Phase 4.1**: run backtests through a Research Spec V2 (`configs/research/v2/`), not per-study scripts; `quantlab research compile --config ... --json` shows experiments/cache/budget and parameter bindings; costs/execution/universe fields map to the same portfolio engine (next-open, lots, T+1, historical costs, delisting settlement).
+
+## Phase 8.4.1 agent-native quick path (also available)
+
+For a fresh agent or a new factor/strategy question, start at `skills/quantlab/SKILL.md`
+(router) and its `references/`. Reuse these generic commands before writing specs/scripts:
+`quantlab doctor --json`; `quantlab data catalog|describe|quality --json`;
+`quantlab factor evaluate|neutralize|correlate --json` (arbitrary safe expressions);
+`quantlab lab backtest run|status|results|compare --json`;
+`quantlab lab experiment create|fail|list|show|compare|reproduce|import-study --json`;
+`quantlab lab report generate|inspect|export --json`;
+`quantlab lab quality validate|audit|bias-check --json`;
+`quantlab lab workspace init|show --json`. See `docs/AGENT_RESEARCH_GUIDE.md` and
+`docs/AGENT_TOOL_CATALOG.md`. Existing Phase 3–8 commands/artifacts remain unchanged.
