@@ -1,0 +1,28 @@
+# Frozen baseline protocol manifest (Phase 8.4.1) — committed before baseline execution.
+protocol_version: phase8_4_1_baseline_v1
+frozen_at_cst: "2027-01-01"
+base_commit: "376949b"
+data_version: "dv_3d1780008440"
+research_stage: EXPLORATORY
+sample_period: {start: "2016-01-01", end: "2025-12-31"}
+universe: {markets: [SH, SZ], exclude_st: true, st_mode: research, exclude_suspended: true, exclude_zero_volume: true, min_listing_days: 250}
+factors:
+  vol_20: rolling_std(daily_return, 20)
+  vol_60: rolling_std(daily_return, 60)
+  vol_120: rolling_std(daily_return, 120)
+label_horizon_days: 5
+neutralizations: [raw, log_market_cap, industry_csrc_pit, log_amount_20, full_size_industry_liquidity]
+portfolio:
+  method: top_n
+  top_n: 30
+  direction: ascending
+  weighting: equal_weight
+  rebalance: weekly
+  max_weight: 0.10
+  cash_buffer: 0.01
+execution: {price: next_open, lot_size: 100, t_plus_1: true, initial_capital: 1000000}
+costs: {commission_rate: 0.0003, min_commission: 5.0, stamp_duty: historical, transfer_fee: historical, slippage_bps: 5.0}
+benchmarks: [csi500, theoretical_equal_weight, random_top_n, size_matched_random, liquidity_matched_random, high_vol_top30]
+metrics: [coverage, missing_ratio, ic, rank_ic, icir, hac_t, ic_decay, quantile_returns, monotonicity, turnover, long_short, factor_correlation, annual_return, volatility, sharpe, sortino, max_drawdown, calmar, excess, ir, monthly_returns, yearly_returns, cost_contribution]
+robustness: [windows_20_60_120, top_n_20_30_50, rebalance_weekly_monthly, costs_0x_1x_2x, regimes, walk_forward]
+control_factors: [high_volatility_top30, random_top30, size_matched_random, liquidity_matched_random, equal_weight_all, csi500]
