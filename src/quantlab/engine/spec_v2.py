@@ -61,6 +61,30 @@ SUPPORTED_BENCHMARKS = {
     "csi2000", "random_top_n", "deterministic_nearest_match", "randomized_matched_sampling",
     "cash",
 }
+BENCHMARK_PARAMETERS: dict[str, tuple[str, ...]] = {
+    "theoretical_equal_weight": (),
+    "tradable_equal_weight": (),
+    "csi300": (), "csi500": (), "csi1000": (), "csi2000": (),
+    "random_top_n": ("top_n", "seed"),
+    "deterministic_nearest_match": ("match_variables", "target_feature", "max_distance", "top_n", "seed"),
+    "randomized_matched_sampling": ("match_variables", "target_feature", "max_distance", "top_n", "seed", "sampling", "n_candidates", "max_draws"),
+    "cash": ("annual_rate",),
+}
+UNIVERSE_DEFAULTS: dict[str, Any] = {
+    "markets": ["SH", "SZ"],
+    "exclude_st": True,
+    "st_mode": "research",
+    "exclude_suspended": True,
+    "exclude_zero_volume": True,
+    "min_listing_days": 250,
+    "max_listing_days": 0,
+    "min_price": 0.0,
+    "min_avg_amount_20": 0.0,
+    "min_market_cap": 0.0,
+    "max_market_cap": 0.0,
+    "boards": [],
+    "float_share_delay_days": 0,
+}
 BENCHMARK_INDEX_SYMBOLS = {"csi300": "000300", "csi500": "000905", "csi1000": "000852", "csi2000": "932000"}
 REBALANCE_FREQUENCIES = ("daily", "weekly", "biweekly", "monthly", "quarterly", "semiannual", "annual", "every_n")
 DIRECTIONS = ("ascending", "descending")
@@ -321,7 +345,7 @@ def _norm_universe(raw: Any, data: dict[str, Any], errors: list[str]) -> dict[st
     allowed = ("markets", "exclude_st", "st_mode", "exclude_suspended", "exclude_zero_volume", "min_listing_days", "max_listing_days", "min_price", "min_avg_amount_20", "min_market_cap", "max_market_cap", "boards", "float_share_delay_days")
     if not _check_keys(raw, allowed, errors, path):
         return {}
-    markets = raw.get("markets", data.get("markets", ["SH", "SZ"]))
+    markets = raw.get("markets", data.get("markets", UNIVERSE_DEFAULTS["markets"]))
     if not isinstance(markets, list) or not markets or any(m not in CHINA_MARKETS for m in markets):
         bad = [m for m in markets if m not in CHINA_MARKETS] if isinstance(markets, list) else markets
         raise ResearchSpecV2Error(f"{path}.markets: unsupported market(s) {bad}; supported: {list(CHINA_MARKETS)}", code=UNSUPPORTED_CAPABILITY, errors=[f"{path}.markets: unsupported market(s) {bad}"])
@@ -332,20 +356,21 @@ def _norm_universe(raw: Any, data: dict[str, Any], errors: list[str]) -> dict[st
     bad_boards = sorted(set(boards) - {"main", "chinext", "star", "bse"})
     if bad_boards:
         raise ResearchSpecV2Error(f"{path}.boards: unsupported board(s) {bad_boards}", code=UNSUPPORTED_CAPABILITY, errors=[f"{path}.boards: unsupported board(s) {bad_boards}"])
+    ud = UNIVERSE_DEFAULTS
     out = {
         "markets": sorted({m.upper() for m in markets}),
-        "exclude_st": _get_bool(raw, "exclude_st", True, errors, f"{path}.exclude_st"),
-        "st_mode": _get_str(raw, "st_mode", "research", errors, f"{path}.st_mode", choices=("research", "strict")),
-        "exclude_suspended": _get_bool(raw, "exclude_suspended", True, errors, f"{path}.exclude_suspended"),
-        "exclude_zero_volume": _get_bool(raw, "exclude_zero_volume", True, errors, f"{path}.exclude_zero_volume"),
-        "min_listing_days": _get_num(raw, "min_listing_days", 250, 0, 5000, errors, f"{path}.min_listing_days", integer=True),
-        "max_listing_days": _get_num(raw, "max_listing_days", 0, 0, 20000, errors, f"{path}.max_listing_days", integer=True),
-        "min_price": _get_num(raw, "min_price", 0.0, 0.0, 1e6, errors, f"{path}.min_price"),
-        "min_avg_amount_20": _get_num(raw, "min_avg_amount_20", 0.0, 0.0, 1e12, errors, f"{path}.min_avg_amount_20"),
-        "min_market_cap": _get_num(raw, "min_market_cap", 0.0, 0.0, 1e15, errors, f"{path}.min_market_cap"),
-        "max_market_cap": _get_num(raw, "max_market_cap", 0.0, 0.0, 1e15, errors, f"{path}.max_market_cap"),
+        "exclude_st": _get_bool(raw, "exclude_st", ud["exclude_st"], errors, f"{path}.exclude_st"),
+        "st_mode": _get_str(raw, "st_mode", ud["st_mode"], errors, f"{path}.st_mode", choices=("research", "strict")),
+        "exclude_suspended": _get_bool(raw, "exclude_suspended", ud["exclude_suspended"], errors, f"{path}.exclude_suspended"),
+        "exclude_zero_volume": _get_bool(raw, "exclude_zero_volume", ud["exclude_zero_volume"], errors, f"{path}.exclude_zero_volume"),
+        "min_listing_days": _get_num(raw, "min_listing_days", ud["min_listing_days"], 0, 5000, errors, f"{path}.min_listing_days", integer=True),
+        "max_listing_days": _get_num(raw, "max_listing_days", ud["max_listing_days"], 0, 20000, errors, f"{path}.max_listing_days", integer=True),
+        "min_price": _get_num(raw, "min_price", ud["min_price"], 0.0, 1e6, errors, f"{path}.min_price"),
+        "min_avg_amount_20": _get_num(raw, "min_avg_amount_20", ud["min_avg_amount_20"], 0.0, 1e12, errors, f"{path}.min_avg_amount_20"),
+        "min_market_cap": _get_num(raw, "min_market_cap", ud["min_market_cap"], 0.0, 1e15, errors, f"{path}.min_market_cap"),
+        "max_market_cap": _get_num(raw, "max_market_cap", ud["max_market_cap"], 0.0, 1e15, errors, f"{path}.max_market_cap"),
         "boards": sorted({str(b).lower() for b in boards}),
-        "float_share_delay_days": _get_num(raw, "float_share_delay_days", 0, 0, 60, errors, f"{path}.float_share_delay_days", integer=True),
+        "float_share_delay_days": _get_num(raw, "float_share_delay_days", ud["float_share_delay_days"], 0, 60, errors, f"{path}.float_share_delay_days", integer=True),
     }
     if out["max_listing_days"] and out["max_listing_days"] <= out["min_listing_days"]:
         _err(errors, f"{path}.max_listing_days", "must be > min_listing_days when set")
@@ -836,15 +861,7 @@ def _norm_benchmarks(raw: Any, errors: list[str]) -> list[dict[str, Any]]:
             continue
         if name not in SUPPORTED_BENCHMARKS:
             raise ResearchSpecV2Error(f"{p}: unsupported benchmark {name!r}; supported: {sorted(SUPPORTED_BENCHMARKS)}", code=UNSUPPORTED_CAPABILITY, errors=[f"{p}: unsupported benchmark {name!r}"])
-        allowed: dict[str, tuple[str, ...]] = {
-            "theoretical_equal_weight": (),
-            "tradable_equal_weight": (),
-            "csi300": (), "csi500": (), "csi1000": (), "csi2000": (),
-            "random_top_n": ("top_n", "seed"),
-            "deterministic_nearest_match": ("match_variables", "target_feature", "max_distance", "top_n", "seed"),
-            "randomized_matched_sampling": ("match_variables", "target_feature", "max_distance", "top_n", "seed", "sampling", "n_candidates", "max_draws"),
-            "cash": ("annual_rate",),
-        }[name]
+        allowed = BENCHMARK_PARAMETERS[name]
         _check_keys(params, allowed, errors, p)
         norm_params: dict[str, Any] = {}
         if name in ("random_top_n", "deterministic_nearest_match", "randomized_matched_sampling"):

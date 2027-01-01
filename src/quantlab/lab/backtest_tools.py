@@ -28,24 +28,10 @@ from quantlab.lab.workspace import (
 )
 from quantlab.timeutil import now_iso
 
-_CONTROL_TRANSFORM_ALIASES = {
-    "cap": "log_market_cap",
-    "size": "log_market_cap",
-    "market_cap": "log_market_cap",
-    "float_cap": "log_float_market_cap",
-    "float_market_cap": "log_float_market_cap",
-    "industry": "industry",
-    "sector": "industry",
-    "liquidity": "amount_mean_20",
-    "amount": "amount_mean_20",
-    "liq": "amount_mean_20",
-}
-
 
 def _transform_control(token: str) -> str:
+    """Resolve a neutralization control via the shared factor-tools alias/field/factor map."""
     tok = str(token).strip()
-    if tok in _CONTROL_TRANSFORM_ALIASES:
-        return _CONTROL_TRANSFORM_ALIASES[tok]
     try:
         expr = _control_expr(tok)
     except ValueError as exc:
@@ -236,15 +222,34 @@ def _study_dir(store: Any, research_id: str) -> Path:
 
 
 def _ingest_report_experiments(store: Any, research_id: str, elapsed: float) -> dict[str, Any]:
-    """Ingest expanded experiment metrics from engine artifacts into lab experiment records."""
+    """Ingest expanded experiment metrics from engine artifacts into lab experiment records.
+
+    Ingestion failures are surfaced as explicit warnings/error (never silently swallowed).
+    """
     out_dir = _study_dir(store, research_id)
     exp_path = out_dir / "experiments.json"
     if not exp_path.exists():
-        return {"imported": 0, "experiment_ids": []}
+        return {
+            "imported": 0,
+            "experiment_ids": [],
+            "warnings": [f"experiment ingestion: {exp_path} not found; 0 experiment records ingested"],
+        }
     try:
-        return import_study_experiments(store, research_id)
+        res = import_study_experiments(store, research_id, elapsed_seconds=elapsed)
+        res.setdefault("warnings", [])
+        if res.get("errors"):
+            res.setdefault("warnings", []).append(
+                f"experiment ingestion completed with {len(res['errors'])} error(s): {'; '.join(res['errors'][:3])}"
+            )
+        return res
     except Exception as exc:  # noqa: BLE001
-        return {"imported": 0, "error": f"{type(exc).__name__}: {exc}"}
+        err = f"{type(exc).__name__}: {exc}"
+        return {
+            "imported": 0,
+            "experiment_ids": [],
+            "error": err,
+            "warnings": [f"experiment ingestion failed: {err}"],
+        }
 
 
 def run_backtest(
@@ -328,6 +333,24 @@ def run_backtest(
         question = spec["spec"].get("question")
     if not hypothesis:
         hypothesis = spec["spec"].get("hypothesis")
+    if dry_run:
+        # Side-effect-free plan: compile in memory only; no workspace/registry/config writes.
+        from quantlab.engine.compiler import compile_spec_v2
+        from quantlab.engine.spec_v2 import spec_hash as _spec_hash
+
+        plan = compile_spec_v2(spec, store=store)
+        return {
+            "research_id": rid,
+            "status": "DRY_RUN",
+            "plan_hash": plan["plan_hash"],
+            "spec_hash": _spec_hash(spec),
+            "n_nodes": len(plan["nodes"]),
+            "experiment_plan": plan["experiment_plan"]["stats"],
+            "data_version": _data_version(store),
+            "workspace": str(research_workspace_dir(store, rid)),
+            "side_effects": "none (dry-run does not create workspace, write config or register spec)",
+            "elapsed_seconds": round(time.perf_counter() - t0, 3),
+        }
     ws = research_workspace_dir(store, rid)
     init_workspace(store, rid, question=question, hypothesis=hypothesis, research_stage=spec["spec"].get("research_stage", "EXPLORATORY"))
     # Persist the exact spec inside the workspace (reproducibility).
@@ -342,22 +365,10 @@ def run_backtest(
         metrics["version"] = reg["version"]
         metrics["plan_hash"] = reg["plan_hash"]
         metrics["spec_hash"] = reg["spec_hash"]
-        if dry_run:
-            plan = ereg.compile_registered(store, reg["research_id"], reg["version"])
-            return {
-                "research_id": reg["research_id"],
-                "status": "DRY_RUN",
-                "plan_hash": plan["plan_hash"],
-                "n_nodes": len(plan["nodes"]),
-                "experiment_plan": plan["experiment_plan"]["stats"],
-                "config_path": str(cfg_path),
-                "workspace": str(ws),
-                "data_version": metrics["data_version"],
-                "elapsed_seconds": round(time.perf_counter() - t0, 3),
-            }
         res = ereg.run_registered(store, reg["research_id"], reg["version"], force=force)
     except Exception as exc:  # noqa: BLE001
-        # Record failed attempt in the workspace + run manifest (never hide failures).
+        # Record failed attempt in the workspace + run manifest (never hide failures),
+        # then re-raise the original exception so stable error codes are preserved.
         from quantlab.lab.experiment_tools import record_failed_experiment
 
         with contextlib.suppress(Exception):
@@ -376,7 +387,7 @@ def run_backtest(
                     "study_id": rid,
                 },
             )
-        raise RuntimeError(f"{type(exc).__name__}: {exc}") from exc
+        raise
     elapsed = float(res.get("elapsed_seconds") or round(time.perf_counter() - t0, 3))
     ingested = _ingest_report_experiments(store, rid, elapsed)
     out_dir = _study_dir(store, reg["research_id"])
@@ -411,6 +422,12 @@ def run_backtest(
         "acceptance_status": acceptance_status,
         "ingested_experiments": ingested.get("imported"),
         "experiment_ids": ingested.get("experiment_ids") or [],
+        "experiment_ingestion": {
+            "imported": ingested.get("imported"),
+            "error": ingested.get("error"),
+            "warnings": ingested.get("warnings") or [],
+        },
+        "warnings": ingested.get("warnings") or [],
         "artifacts": {
             "workspace": str(ws),
             "config": str(cfg_path),

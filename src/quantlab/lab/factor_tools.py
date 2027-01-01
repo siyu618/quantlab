@@ -19,12 +19,14 @@ from quantlab.engine import analytics as an
 from quantlab.engine.executor import _truncate_panel
 from quantlab.engine.expressions import (
     FIELDS,
+    _rank01_row,
     evaluate_dense,
     expression_deps,
     expression_hash,
     normalize_expression,
     parse_expression,
 )
+from quantlab.engine.spec_v2 import UNIVERSE_DEFAULTS
 from quantlab.experiments.low_liquidity_research import (
     execution_aware_forward_returns,
     load_research_panel,
@@ -33,7 +35,7 @@ from quantlab.timeutil import parse_date
 
 OVERLAY_REL = "research/phase3_5/remediation/float_shares_remediated.parquet"
 
-_CONTROL_ALIASES = {
+CONTROL_ALIASES = {
     "cap": "log_market_cap",
     "size": "log_market_cap",
     "market_cap": "log_market_cap",
@@ -45,21 +47,19 @@ _CONTROL_ALIASES = {
     "amount": 'existing_factor(factor="amount_mean_20")',
     "liq": 'existing_factor(factor="amount_mean_20")',
 }
+_CONTROL_ALIASES = CONTROL_ALIASES
+DEFAULT_UNIVERSE = {k: (list(v) if isinstance(v, list) else v) for k, v in UNIVERSE_DEFAULTS.items()}
 
-DEFAULT_UNIVERSE = {
-    "markets": ["SH", "SZ"],
-    "exclude_st": True,
-    "st_mode": "research",
-    "exclude_suspended": True,
-    "exclude_zero_volume": True,
-    "min_listing_days": 250,
-    "max_listing_days": 0,
-    "min_price": 0.0,
-    "min_avg_amount_20": 0.0,
-    "min_market_cap": 0.0,
-    "max_market_cap": 0.0,
-    "boards": [],
-}
+_SIGNAL_SPACING_DAYS = {"daily": 1, "biweekly": 10, "weekly": 5, "monthly": 21}
+
+
+def _overlap_aware_hac_lag(horizon: int, frequency: str, *, base_lag: int = 4) -> int:
+    """Newey-West lag at least the label overlap implied by horizon and signal spacing."""
+    import math
+
+    spacing = _SIGNAL_SPACING_DAYS.get(str(frequency).lower(), 5)
+    overlap_lag = int(math.ceil(max(int(horizon), 1) / spacing))
+    return max(int(base_lag), overlap_lag)
 
 
 def _control_expr(token: str) -> str:
@@ -198,14 +198,18 @@ def _turnover(
     }
 
 
-def _lookahead_check(panel: Any, ast: dict[str, Any], start: dt.date, end: dt.date) -> dict[str, Any]:
+def _lookahead_check(
+    panel: Any, ast: dict[str, Any], start: dt.date, end: dt.date,
+    eligibility: np.ndarray | None = None,
+) -> dict[str, Any]:
     rows = [i for i, d in enumerate(panel.calendar) if start <= d <= end]
     if len(rows) < 10:
         return {"passed": None, "reason": "window too short for truncation test", "tolerance": 1e-5}
     cutoff = rows[len(rows) // 2]
-    full = evaluate_dense(ast, panel)
+    full = evaluate_dense(ast, panel, eligibility=eligibility)
     trunc = _truncate_panel(panel, cutoff)
-    trunc_vals = evaluate_dense(ast, trunc)
+    trunc_elig = eligibility[:cutoff + 1] if eligibility is not None else None
+    trunc_vals = evaluate_dense(ast, trunc, eligibility=trunc_elig)
     n = cutoff + 1
     a = full[:n]
     b = trunc_vals[:n]
@@ -254,11 +258,11 @@ def evaluate_factor(
     expr, meta = build_expression(expression=expression, factor=factor, neutralization=neutralization)
     ast = meta["ast"]
     panel = _load_panel(store, start_d, end_d, warmup_days)
-    dense = evaluate_dense(ast, panel)
     un = dict(DEFAULT_UNIVERSE)
     if universe:
         un.update({k: v for k, v in universe.items() if v is not None})
     mask = an.eligible_mask(panel, un)
+    dense = evaluate_dense(ast, panel, eligibility=mask)
     window_rows = [i for i, d in enumerate(panel.calendar) if start_d <= d <= end_d]
     in_window = np.zeros(panel.n_days, dtype=bool)
     in_window[window_rows] = True
@@ -292,9 +296,15 @@ def evaluate_factor(
         if int(mask_dates.sum()) == 0:
             ic_by_horizon[str(h)] = {"n_dates": 0, "warning": "not enough forward window inside sample"}
             continue
+        hac_lag = _overlap_aware_hac_lag(h, frequency)
         res, _ = an.rank_ic_analysis(
-            feat_sig, fwd_sig, elig_sig, mask_dates, date_strs, min_names=min_names, hac_lag=4,
+            feat_sig, fwd_sig, elig_sig, mask_dates, date_strs, min_names=min_names, hac_lag=hac_lag,
         )
+        res["hac_lag_policy"] = {
+            "base_lag": 4, "overlap_aware_lag": hac_lag, "horizon_days": h,
+            "signal_spacing_days": _SIGNAL_SPACING_DAYS.get(str(frequency).lower(), 5),
+            "rule": "max(base_lag, ceil(horizon_days / signal_spacing_days))",
+        }
         ic_by_horizon[str(h)] = res
     primary_h = str(int(horizon))
     quant = {}
@@ -303,9 +313,23 @@ def evaluate_factor(
         fwd_sig = fwd_full[np.asarray(rows, dtype=np.int64)]
         mask_dates = an.label_valid_mask(panel, rows, int(horizon), end_d)
         q = an.quantiles(feat_sig, fwd_sig, elig_sig, mask_dates, n_groups=int(quantiles), min_names=max(int(min_names), 50))
-        quant = {k: q.get(k) for k in ("n_groups", "direction", "group_annualized_return", "group_mean_weekly_return", "group_1_minus_last", "monotonicity")}
+        quant = {
+            k: q.get(k)
+            for k in (
+                "n_groups", "direction", "group_annualized_return", "group_mean_weekly_return",
+                "group_cumulative_theoretical_return", "group_sharpe", "group_max_drawdown",
+                "group_1_minus_last", "monotonicity_spearman_mean", "monotonicity_positive_rate",
+                "n_obs_dates", "note",
+            )
+            if k in q
+        }
+        quant["monotonicity"] = {
+            "spearman_mean": q.get("monotonicity_spearman_mean"),
+            "positive_rate": q.get("monotonicity_positive_rate"),
+            "note": "cross-sectional Spearman correlation between group index and group mean forward return per date (Spearman mean; positive rate = share of dates > 0)",
+        }
     turnover = _turnover(dense, mask, rows, top_n=top_n, direction=direction)
-    lookahead = _lookahead_check(panel, ast, start_d, end_d) if check_lookahead else None
+    lookahead = _lookahead_check(panel, ast, start_d, end_d, eligibility=mask) if check_lookahead else None
     result = {
         "factor_id": factor,
         "expression": meta["expression"],
@@ -323,6 +347,13 @@ def evaluate_factor(
         "factor_stats": _finite_stats(dense[window_rows]),
         "ic": ic_by_horizon,
         "primary_ic": ic_by_horizon.get(primary_h),
+        "hac_lag_policy": {
+            "method": "Newey-West Bartlett HAC",
+            "base_lag": 4,
+            "signal_spacing_days": _SIGNAL_SPACING_DAYS.get(str(frequency).lower(), 5),
+            "rule": "lag = max(4, ceil(horizon_days / signal_spacing_days)) per horizon",
+            "lags": {str(h): _overlap_aware_hac_lag(h, frequency) for h in hs if h > 0},
+        },
         "quantiles": quant,
         "turnover": turnover,
         "lookahead": lookahead,
@@ -418,7 +449,7 @@ def correlate_factors(
     coverage: dict[str, Any] = {}
     for name, expr in items:
         ast = normalize_expression(parse_expression(expr))
-        dense = evaluate_dense(ast, panel)
+        dense = evaluate_dense(ast, panel, eligibility=mask)
         arrays[name] = dense
         finite = np.isfinite(dense) & mask
         n_ok = int((finite[rows] if rows else finite).sum())
@@ -442,8 +473,8 @@ def correlate_factors(
                 if np.std(x) <= 0 or np.std(y) <= 0:
                     continue
                 pear_vals.append(float(np.corrcoef(x, y)[0, 1]))
-                rx = np.argsort(np.argsort(x, kind="mergesort"), kind="mergesort").astype(np.float64)
-                ry = np.argsort(np.argsort(y, kind="mergesort"), kind="mergesort").astype(np.float64)
+                rx = _rank01_row(x)
+                ry = _rank01_row(y)
                 if np.std(rx) > 0 and np.std(ry) > 0:
                     rank_vals.append(float(np.corrcoef(rx, ry)[0, 1]))
             def _summ(vals: list[float]) -> dict[str, Any]:

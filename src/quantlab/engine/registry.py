@@ -531,16 +531,24 @@ def _record_reproduction_evidence(store: Any, research_id: str, result: dict[str
     root.mkdir(parents=True, exist_ok=True)
     mode = str(result.get("mode") or "unknown")
     safe = "".join(ch if (ch.isalnum() or ch in "_-") else "_" for ch in mode)[:60]
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%S%fZ")
     payload = {
         "schema": "quantlab.reproduction_record.v1",
         "research_id": research_id,
+        "source": "engine_registry",
+        "study_linked": True,
+        "provenance": {
+            "generator": "quantlab.engine.registry.reproduce_research",
+            "engine_verified": True,
+            "study_linked": True,
+        },
         "mode": result.get("mode"),
         "classification": result.get("classification"),
         "identical": bool(result.get("identical")),
         "recorded_at": _now(),
         "result": result,
     }
-    path = root / f"reproduce_{safe}.json"
+    path = root / f"reproduce_{safe}_{stamp}.json"
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
     tmp.replace(path)

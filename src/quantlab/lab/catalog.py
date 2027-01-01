@@ -181,8 +181,12 @@ def describe_dataset(store: Any, dataset: str) -> dict[str, Any]:
     return out
 
 
-def quality_report(store: Any) -> dict[str, Any]:
-    """Compact data quality/availability report (reuses existing audit collector, no writes)."""
+def quality_report(store: Any, *, full: bool = False) -> dict[str, Any]:
+    """Compact data quality/availability report (reuses existing audit collector, no writes).
+
+    Default output is capped/summarized for agent context (validation warning checks
+    are reduced to counts; samples are limited). Pass ``full=True`` for detail.
+    """
     report = collect_report(store)
     comp = {
         ds: (report.get("bars", {}).get("completeness", {}) or {}).get(ds)
@@ -201,9 +205,22 @@ def quality_report(store: Any) -> dict[str, Any]:
     for it in issues:
         sev = str(it.get("severity") or it.get("level") or "info")
         issue_by_severity[sev] = issue_by_severity.get(sev, 0) + 1
-    return {
+    validation_raw = report.get("validation") if isinstance(report.get("validation"), dict) else {}
+    warning_checks = validation_raw.get("warning_checks") or []
+    validation_compact: dict[str, Any] = {
+        k: validation_raw.get(k)
+        for k in ("validation_id", "created_at", "status", "errors", "warnings", "report_path")
+        if k in validation_raw
+    }
+    validation_compact["n_warning_checks"] = len(warning_checks)
+    if full:
+        validation_compact["warning_checks"] = warning_checks
+    gaps_limit = 50 if full else 8
+    issue_limit = 50 if full else 8
+    out = {
         "data_version": report.get("data_version"),
         "generated_at": report.get("generated_at"),
+        "detail_level": "full" if full else "compact",
         "scope": report.get("scope"),
         "completeness": comp,
         "quality": quality,
@@ -212,8 +229,8 @@ def quality_report(store: Any) -> dict[str, Any]:
         "suspensions": report.get("suspensions"),
         "limit_status": report.get("limit_status"),
         "delisted": report.get("delisted"),
-        "gaps": _compact_gaps(report.get("gaps") or [], limit=25),
-        "validation": report.get("validation"),
+        "gaps": _compact_gaps(report.get("gaps") or [], limit=gaps_limit),
+        "validation": validation_compact,
         "issues_summary": {
             "n_issues": len(issues),
             "by_severity": issue_by_severity,
@@ -221,12 +238,17 @@ def quality_report(store: Any) -> dict[str, Any]:
             "by_code": _issue_counts(issues, "code"),
             "sample": [
                 {"dataset": i.get("dataset"), "severity": i.get("severity"), "code": i.get("code"), "message": str(i.get("message") or "")[:240]}
-                for i in issues[:20]
+                for i in issues[:issue_limit]
             ],
         },
-        "reference": report.get("reference"),
+        "reference": report.get("reference") if full else {
+            k: (report.get("reference") or {}).get(k) for k in ("current_stocks", "delistings", "universe_current_plus_delisted") if k in (report.get("reference") or {})
+        },
         "disclaimer": report.get("disclaimer"),
     }
+    if not full:
+        out["detail_hint"] = "compact summary; use `quantlab data quality --full` or `quantlab data audit --no-report` for full details"
+    return out
 
 
 def _issue_counts(issues: list[dict[str, Any]], key: str) -> dict[str, int]:

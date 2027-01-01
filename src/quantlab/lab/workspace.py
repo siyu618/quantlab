@@ -243,8 +243,8 @@ def record_workspace_experiment(store: Any, research_id: str, record: dict[str, 
             f"completed/immutable experiment {eid!r} already exists with different content; "
             "create a new experiment_id (e.g. variant suffix) instead of overwriting"
         )
-    _write_json(path, record, overwrite=False)
-    # Best-effort mirror into the existing Phase 8.3 Run Manifest registry.
+    # Mirror into the existing Phase 8.3 Run Manifest registry; surface failures in record warnings.
+    mirror_error = None
     try:
         from quantlab.operations.run_manifest import record_run_manifest
 
@@ -275,8 +275,13 @@ def record_workspace_experiment(store: Any, research_id: str, record: dict[str, 
             warnings=record.get("warnings") or [],
             error_reason=record.get("error"),
         )
-    except Exception:  # noqa: BLE001
-        pass
+    except Exception as exc:  # noqa: BLE001
+        mirror_error = f"{type(exc).__name__}: {exc}"
+    if mirror_error:
+        record = dict(record)
+        record["run_manifest_mirror_error"] = mirror_error
+        record["warnings"] = [*(record.get("warnings") or []), f"run manifest mirror failed: {mirror_error}"]
+    _write_json(path, record, overwrite=False)
     ids = list(manifest.get("experiments") or [])
     if eid not in ids:
         ids.append(eid)

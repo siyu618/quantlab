@@ -148,16 +148,30 @@ def validate_research(
             warnings.append("report.json not found")
     repro = discover_reproduction_evidence(store, research_id, extra_paths=reproduce_evidence)
     best = repro.get("best")
-    if best:
-        rstat = "PASS" if repro.get("status") == "PASS" else "FAIL"
+    repro_status = repro.get("status")
+    if best and repro_status == "PASS":
         checks.append({
             "check_id": "reproduction_evidence",
-            "status": rstat,
-            "detail": f"{best['classification']} ({best.get('mode')}) from {best.get('path')}",
-            "evidence": {"classification": best["classification"], "mode": best.get("mode"), "evidence_count": repro.get("evidence_count")},
+            "status": "PASS",
+            "detail": f"{best['classification']} ({best.get('mode')}, provenance={best.get('provenance')}) from {best.get('path')}",
+            "evidence": {"classification": best["classification"], "mode": best.get("mode"), "provenance": best.get("provenance"), "genuine_evidence_count": repro.get("genuine_evidence_count"), "evidence_count": repro.get("evidence_count")},
         })
-        if rstat == "FAIL":
-            warnings.append(f"reproduction evidence classification is {best['classification']}")
+    elif best and repro_status == "FAIL":
+        checks.append({
+            "check_id": "reproduction_evidence",
+            "status": "FAIL",
+            "detail": f"{best['classification']} ({best.get('mode')}, provenance={best.get('provenance')}) from {best.get('path')}",
+            "evidence": {"classification": best["classification"], "mode": best.get("mode"), "provenance": best.get("provenance"), "diffs": best.get("diffs")},
+        })
+        warnings.append(f"reproduction evidence classification is {best['classification']}")
+    elif repro_status == "UNVERIFIED":
+        checks.append({
+            "check_id": "reproduction_evidence",
+            "status": "WARN",
+            "detail": "presence-only/unverified reproduction evidence found; not a recomputation (does not satisfy reproducibility PASS)",
+            "evidence": {"status": "UNVERIFIED", "reason": repro.get("reason"), "rejected": [{"path": r.get("path"), "classification": r.get("classification"), "mode": r.get("mode"), "provenance": r.get("provenance")} for r in (repro.get("rejected") or [])]},
+        })
+        warnings.append("reproduction evidence is presence-only/unverified; no genuine recomputation evidence")
     else:
         checks.append({
             "check_id": "reproduction_evidence",
@@ -165,9 +179,23 @@ def validate_research(
             "detail": "no reproduction evidence found yet (run `quantlab research reproduce --id <id> --mode cache_verification|full --json`)",
         })
         warnings.append("no reproduction evidence found; reproducibility remains unverified")
+    if strict and warnings:
+        errors.extend(f"strict validation: {w}" for w in warnings)
     status = "valid" if not errors else "invalid"
+    dv_validate = None
+    if registered:
+        try:
+            dv_validate = ereg.get_spec_record(store, research_id).get("data_version")
+        except Exception:  # noqa: BLE001
+            dv_validate = None
+    if not dv_validate and manifest:
+        dv_validate = manifest.get("data_version")
+    if not dv_validate:
+        rep_v = _load_report(store, research_id)
+        dv_validate = (rep_v or {}).get("data_version")
     return {
         "research_id": research_id,
+        "data_version": dv_validate,
         "valid": not errors,
         "status": status,
         "checks": checks,
@@ -221,8 +249,11 @@ def audit_research(
     # 1. look-ahead
     f = from_gate("look_ahead")
     if f is None:
+        ss = (report or {}).get("statistical_significance") or {}
         val = (report or {}).get("validation") or {}
-        lk = val.get("truncation_test") if isinstance(val, dict) else None
+        lk = ss.get("truncation_test") if isinstance(ss, dict) else None
+        if lk is None and isinstance(val, dict):
+            lk = val.get("truncation_test")
         if lk:
             passed = bool(lk.get("passed")) if isinstance(lk, dict) else bool(lk)
             f = _finding("lookahead", "PASS" if passed else "FAIL", "truncation test evidence", lk, critical=True)
@@ -294,7 +325,18 @@ def audit_research(
                 exps = json.loads(exp_path.read_text(encoding="utf-8")).get("experiments") or []
             except Exception:  # noqa: BLE001
                 exps = None
-        findings.append(_finding("failed_experiments_retained", "PASS" if has_key else "WARN", f"failed_experiments field present (n={len(failed) if isinstance(failed, list) else 'unknown'}); experiments retained={len(exps) if exps is not None else 'unknown'}", {"failed": failed, "n_experiments": len(exps) if exps is not None else None}, critical=False))
+        ws_exps_all = _workspace_experiments(store, research_id)
+        ws_failed = [r.get("experiment_id") for r in ws_exps_all if str(r.get("status")).upper() == "FAILED"]
+        findings.append(_finding(
+            "failed_experiments_retained", "PASS" if has_key else "WARN",
+            f"failed_experiments field present (report n={len(failed) if isinstance(failed, list) else 'unknown'}); "
+            f"experiments retained={len(exps) if exps is not None else 'unknown'}; workspace failed records={len(ws_failed)}",
+            {
+                "report_failed": failed, "n_experiments": len(exps) if exps is not None else None,
+                "workspace_failed_records": ws_failed, "workspace_experiment_records": len(ws_exps_all),
+            },
+            critical=False,
+        ))
     else:
         ws_exps = _workspace_experiments(store, research_id)
         n_failed = sum(1 for r in ws_exps if str(r.get("status")).upper() == "FAILED")
@@ -346,27 +388,46 @@ def audit_research(
     # 9. reproducibility evidence (ingest canonical + workspace/legacy reproduction records)
     repro = discover_reproduction_evidence(store, research_id, extra_paths=reproduce_evidence)
     best = repro.get("best")
-    if best:
+    repro_status = repro.get("status")
+    if best and repro_status in ("PASS", "FAIL"):
         bcls = str(best.get("classification") or "").upper()
-        if repro.get("status") == "PASS":
+        if repro_status == "PASS":
             f = _finding(
                 "reproducibility", "PASS",
-                f"reproduction evidence ingested: {bcls} (mode={best.get('mode')}); "
-                f"{repro.get('evidence_count')} record(s); evidence={best.get('path')}",
+                f"reproduction evidence ingested: {bcls} (mode={best.get('mode')}, provenance={best.get('provenance')}); "
+                f"{repro.get('genuine_evidence_count')} genuine record(s); latest evidence={best.get('path')}",
                 {
-                    "classification": bcls, "mode": best.get("mode"), "evidence_count": repro.get("evidence_count"),
+                    "classification": bcls, "mode": best.get("mode"), "provenance": best.get("provenance"),
+                    "genuine_evidence_count": repro.get("genuine_evidence_count"), "evidence_count": repro.get("evidence_count"),
+                    "latest_by_mode": repro.get("latest_by_mode"),
                     "records": [
-                        {"path": r.get("path"), "mode": r.get("mode"), "classification": r.get("classification"), "identical": r.get("identical")}
+                        {"path": r.get("path"), "mode": r.get("mode"), "classification": r.get("classification"), "identical": r.get("identical"), "provenance": r.get("provenance"), "recorded_at": r.get("recorded_at")}
                         for r in repro.get("records", [])
                     ],
+                    "history_failures": repro.get("history_failures") or [],
                 },
                 critical=False,
             )
         else:
             f = _finding(
                 "reproducibility", "FAIL",
-                f"reproduction evidence failed: {bcls} (mode={best.get('mode')}); evidence={best.get('path')}",
-                {"classification": bcls, "mode": best.get("mode"), "diffs": best.get("diffs"), "numeric_diffs": best.get("numeric_diffs")},
+                f"latest reproduction evidence failed: {bcls} (mode={best.get('mode')}, provenance={best.get('provenance')}); evidence={best.get('path')}",
+                {"classification": bcls, "mode": best.get("mode"), "provenance": best.get("provenance"), "diffs": best.get("diffs"), "numeric_diffs": best.get("numeric_diffs"), "history_failures": repro.get("history_failures") or []},
+                critical=False,
+            )
+    elif repro_status == "UNVERIFIED":
+        gate_f = from_gate("reproducibility")
+        if gate_f and gate_f["status"] == "PASS":
+            f = gate_f
+        else:
+            f = _finding(
+                "reproducibility", "INCONCLUSIVE",
+                "only presence-only/unverified reproduction evidence found; not a recomputation (does not satisfy reproducibility PASS). "
+                "Run `quantlab research reproduce --id <id> --mode cache_verification|full --json` for a registered study.",
+                {
+                    "status": "UNVERIFIED", "reason": repro.get("reason"),
+                    "rejected": [{"path": r.get("path"), "classification": r.get("classification"), "mode": r.get("mode"), "provenance": r.get("provenance")} for r in (repro.get("rejected") or [])],
+                },
                 critical=False,
             )
     else:
@@ -374,7 +435,7 @@ def audit_research(
         if f is None:
             repro_p = _report_path(store, research_id).parent.parent / "reproduce" / "cache_verification.json"
             if repro_p.exists():
-                f = _finding("reproducibility", "PASS", f"reproduce artifact present: {repro_p}", None, critical=False)
+                f = _finding("reproducibility", "INCONCLUSIVE", f"legacy reproduce artifact path present but provenance is unverified: {repro_p}", None, critical=False)
             else:
                 f = _finding("reproducibility", "INCONCLUSIVE", "plan/spec/data hashes recorded but no independent recompute evidence found (run `quantlab research reproduce --id <id> --mode cache_verification --json` or `--mode full`)", {"plan_hash": (report or {}).get("plan_hash"), "spec_hash": (report or {}).get("spec_hash")}, critical=False)
     findings.append(f)
@@ -398,8 +459,10 @@ def audit_research(
         counts[x["status"]] = counts.get(x["status"], 0) + 1
     status = "FAIL" if worst == "FAIL" else ("WARN" if worst == "WARN" else ("INCONCLUSIVE" if worst == "INCONCLUSIVE" else "PASS"))
     critical_fails = [x["check_id"] for x in findings if x["status"] == "FAIL" and x.get("critical")]
+    dv_audit = rv or registered_dv or (manifest or {}).get("data_version")
     return {
         "research_id": research_id,
+        "data_version": dv_audit,
         "status": status,
         "finding_counts": counts,
         "findings": findings,

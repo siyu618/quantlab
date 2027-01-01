@@ -79,6 +79,10 @@ def test_cli_discovery_data_and_doctor_envelopes(lab_cli):
     assert "benchmark_parameters" in pcaps and "neutralization_controls" in pcaps and "operator_names" in pcaps
     assert "every_n" in pcaps["rebalance_frequencies"]
     assert "csi500" in pcaps["benchmark_parameters"]
+    helpout = _cli(d, a, "lab", "backtest", "run", "--help")
+    assert helpout.exit_code == 0 and "Example:" in helpout.output
+    helpq = _cli(d, a, "lab", "quality", "audit", "--help")
+    assert helpq.exit_code == 0 and "Example:" in helpq.output
     od = _cli(d, a, "operator", "describe", "csi500", "--json")
     assert od.exit_code == 0, od.output
     pod = _parse(od)
@@ -211,6 +215,7 @@ def test_cli_lab_backtest_experiment_report_quality_flow(lab_cli):
     findings = {f["check_id"]: f["status"] for f in aud["audit"]["findings"]}
     assert findings["look_ahead"] == "PASS" and findings["data_version"] == "PASS"
     assert findings["forward_tuning"] == "PASS" and findings["synthetic_as_real"] == "PASS"
+    assert findings["survivorship"] in ("FAIL", "WARN")  # data gap stays honestly reported (typically FAIL)
     bias = _parse(_cli(d, a, "lab", "quality", "bias-check", "--id", rid, "--json"))
     assert bias["audit"]["findings"]
 
@@ -223,8 +228,11 @@ def test_cli_lab_backtest_experiment_report_quality_flow(lab_cli):
     }), encoding="utf-8")
     cr = _parse(_cli(d, a, "lab", "experiment", "create", "--research-id", rid, "--experiment-id", "cli_variant_1", "--name", "variant1", "--payload-file", str(payload_file), "--json"))
     assert cr["experiment"]["experiment_id"] == "cli_variant_1" and cr["success"] is True
+    assert cr["experiment"]["metrics"] == {"cumulative_return": 0.12, "sharpe": 0.6}
+    assert cr["experiment"]["conclusion"] == "synthetic test record"
     cmp = _parse(_cli(d, a, "lab", "experiment", "compare", exp_id, "cli_variant_1", "--json"))
     assert "strategy_parameters" in cmp["comparison"]["different_fields"]
+    assert "cumulative_return" in cmp["comparison"]["metric_diffs"]
     fail = _parse(_cli(d, a, "lab", "experiment", "fail", "--research-id", rid, "--name", "failed_attempt", "--error", "simulated failure", "--json"))
     failed_id = fail["experiment"]["experiment_id"]
     fl = _parse(_cli(d, a, "lab", "experiment", "list", "--research-id", rid, "--status", "FAILED", "--json"))
@@ -320,3 +328,125 @@ def test_acceptance_deliverables_sanitized_and_present():
     assert b["key_metrics"]["factor_rank_ic_weekly_h20"]["mean_rank_ic"] == pytest.approx(0.06556, abs=1e-4)
     c = json.loads((root / "acceptance_C_new_factor_research.json").read_text(encoding="utf-8"))
     assert c["research_id"] == "acceptance_C_amount_surprise20"
+
+
+def test_report_generate_output_formats_and_data_versions(lab_cli):
+    d, a = lab_cli["data_dir"], lab_cli["art_dir"]
+    rid = "cli_lab_low_vol_test"
+    base = lab_cli["base"]
+    # study exists from earlier flow test (same module-scoped fixture, definition order)
+    for ext, expected in ((".html", "<"), (".md", "#"), (".json", "{")):
+        outp = base / f"generated_report{ext}"
+        res = _cli(d, a, "lab", "report", "generate", "--id", rid, "--output", str(outp), "--json")
+        assert res.exit_code == 0, res.output
+        p = _parse(res)
+        text = outp.read_text(encoding="utf-8")
+        assert text.lstrip().startswith(expected), f"{ext} output wrong format"
+        assert p["report"]["output_format"] == ("markdown" if ext == ".md" else ext[1:])
+        assert p["report"]["artifacts"]["output_copy"] == str(outp)
+        assert p["data_version"] == lab_cli["dv"]
+        assert p["report"]["data_version"] == lab_cli["dv"]
+    bad = _cli(d, a, "lab", "report", "generate", "--id", rid, "--output", str(base / "out.txt"), "--json")
+    assert bad.exit_code == 1
+    insp_out = base / "inspect_envelope.json"
+    insp = _cli(d, a, "lab", "report", "inspect", "--id", rid, "--output", str(insp_out), "--json")
+    assert insp.exit_code == 0 and _parse(insp)["data_version"] == lab_cli["dv"]
+    envj = json.loads(insp_out.read_text(encoding="utf-8"))
+    assert envj["success"] is True and envj["run_id"] == rid and "report" in envj
+    aud_out = base / "audit_envelope.json"
+    aud = _cli(d, a, "lab", "quality", "audit", "--id", rid, "--output", str(aud_out), "--json")
+    pa = _parse(aud)
+    assert aud.exit_code == 0 and pa["data_version"] == lab_cli["dv"]
+    assert json.loads(aud_out.read_text(encoding="utf-8"))["success"] is True
+    val = _parse(_cli(d, a, "lab", "quality", "validate", "--id", rid, "--json"))
+    assert val["data_version"] == lab_cli["dv"]
+    manual_payload = base / "manual_payload.json"
+    manual_payload.write_text(json.dumps({
+        "factor_definition": "manual", "metrics": {"sharpe": 0.1},
+        "artifacts": [str(lab_cli["cfg"])], "conclusion": "manual record for presence-only test",
+    }), encoding="utf-8")
+    _parse(_cli(d, a, "lab", "experiment", "create", "--research-id", "cli_manual_no_study",
+                "--experiment-id", "manual1", "--name", "manual", "--payload-file", str(manual_payload), "--json"))
+    rep = _parse(_cli(d, a, "lab", "experiment", "reproduce", "manual1", "--json"))
+    # manual record without a registered study: presence-only, never IDENTICAL/PASS
+    assert rep["success"] is False and rep["errors"][0]["code"] == "E_REPRODUCTION_UNVERIFIED"
+    assert rep["reproduce"]["classification"] == "PRESENCE_ONLY"
+    assert rep["data_version"] == lab_cli["dv"]
+    assert not list((a / "research" / "cli_manual_no_study" / "metrics").glob("reproduce*"))
+    manual_aud = _parse(_cli(d, a, "lab", "quality", "audit", "--id", "cli_manual_no_study", "--json"))
+    manual_rep = next(f for f in manual_aud["audit"]["findings"] if f["check_id"] == "reproducibility")
+    assert manual_rep["status"] != "PASS"
+    exported = _parse(_cli(d, a, "lab", "report", "export", "--id", rid, "--format", "json", "--json"))
+    assert exported["data_version"] == lab_cli["dv"]
+
+
+def test_dry_run_is_side_effect_free_and_error_codes_preserved(lab_cli):
+    d, a, provider = lab_cli["data_dir"], lab_cli["art_dir"], lab_cli["provider"]
+    start, end = provider.dates[300].isoformat(), provider.dates[-1].isoformat()
+    dry = _parse(_cli(
+        d, a, "lab", "backtest", "run", "--expression", "rolling_std(daily_return, 5)",
+        "--research-id", "cli_dryrun_only", "--start", start, "--end", end,
+        "--benchmarks", '{"name":"random_top_n","top_n":5,"seed":1}', "--dry-run", "--json",
+    ))
+    assert dry["status"] == "DRY_RUN" and dry["success"] is True
+    assert "without --dry-run" in " ".join(dry["next_actions"])
+    assert not any("lab backtest results" in x for x in dry["next_actions"])
+    assert dry["backtest"]["side_effects"].startswith("none")
+    assert not (a / "research" / "cli_dryrun_only").exists()
+    from quantlab.engine import registry as ereg
+    assert ereg.get_spec_record(lab_cli["store"], "cli_dryrun_only") is None
+
+    # documented historical v2 example (pinned dv_2718f96460ed) reports stable E_DATA_VERSION_MISMATCH
+    repo_root = Path(__file__).resolve().parents[2]
+    old_cfg = repo_root / "configs" / "research" / "v2" / "example_low_vol.yaml"
+    mismatch = _cli(d, a, "lab", "backtest", "run", "--config", str(old_cfg), "--research-id", "cli_example_mismatch", "--dry-run", "--json")
+    assert mismatch.exit_code == 1
+    pm = _parse(mismatch)
+    assert pm["errors"][0]["code"] == "E_DATA_VERSION_MISMATCH"
+    assert not (a / "research" / "cli_example_mismatch").exists()
+
+    # immutable registration conflict preserves E_SPEC_IMMUTABLE
+    from quantlab.engine.spec_v2 import validate_spec_v2
+    from tests.phase41_helpers import mutation_spec
+    raw = mutation_spec(provider)
+    raw["spec"]["data"]["version"] = lab_cli["dv"]
+    raw["metadata"]["id"] = "cli_immutable_conflict"
+    ereg.register_spec(lab_cli["store"], validate_spec_v2(raw), status="REGISTERED")
+    conflict = _cli(
+        d, a, "lab", "backtest", "run", "--expression", "rolling_std(daily_return, 5)",
+        "--research-id", "cli_immutable_conflict", "--start", start, "--end", end, "--json",
+    )
+    assert conflict.exit_code == 1
+    pc = _parse(conflict)
+    assert pc["errors"][0]["code"] == "E_SPEC_IMMUTABLE", pc["errors"]
+
+
+def test_operator_benchmark_hints_data_quality_compact_and_readonly_metadata(lab_cli):
+    d, a, provider = lab_cli["data_dir"], lab_cli["art_dir"], lab_cli["provider"]
+    ex = _parse(_cli(d, a, "operator", "examples", "random_top_n", "--json"))
+    assert ex["benchmark"]["kind"] == "benchmark" and ex["next_actions"]
+    sr = _parse(_cli(d, a, "operator", "search", "random_top_n", "--json"))
+    assert sr["metrics"]["count"] == 0 and sr["matching_benchmarks"] == ["random_top_n"]
+    q = _parse(_cli(d, a, "data", "quality", "--json"))
+    assert q["quality"]["detail_level"] == "compact"
+    assert "warning_checks" not in q["quality"]["validation"] and "n_warning_checks" in q["quality"]["validation"]
+    qf = _parse(_cli(d, a, "data", "quality", "--full", "--json"))
+    assert qf["quality"]["detail_level"] == "full" and "warning_checks" in qf["quality"]["validation"]
+
+    # read-only commands must not mutate warehouse metadata files (bytes or mtime)
+    meta = d / "meta.sqlite"
+    duck = d / "quantlab.duckdb"
+    before = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in (meta, duck) if p.exists()}
+    assert before, "expected metadata files in seeded store"
+    cmds = [
+        ("data", "status", "--json"), ("data", "coverage", "--json"), ("data", "inspect", "--json"),
+        ("data", "audit", "--no-report", "--json"), ("data", "versions", "--json"),
+        ("data", "readiness", "--date", provider.dates[-1].isoformat(), "--json"),
+        ("research", "validate", "--config", str(lab_cli["cfg"]), "--json"),
+        ("research", "reproduce", "--id", "cli_lab_low_vol_test", "--mode", "cache_verification", "--json"),
+    ]
+    for cmd in cmds:
+        res = _cli(d, a, *cmd)
+        assert res.exit_code == 0, f"{cmd}: {res.output[:500]}"
+    after = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in (meta, duck) if p.exists()}
+    assert before == after, "read-only commands modified warehouse metadata bytes/mtime"

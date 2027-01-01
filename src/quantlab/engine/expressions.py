@@ -1294,9 +1294,13 @@ def _rolling_regression(
 
 # ---------------------------------------------------------------- evaluator
 class Evaluator:
-    def __init__(self, ctx: EvalContext, feature_arrays: dict[str, np.ndarray] | None = None):
+    def __init__(
+        self, ctx: EvalContext, feature_arrays: dict[str, np.ndarray] | None = None,
+        eligibility: np.ndarray | None = None,
+    ):
         self.ctx = ctx
         self.feature_arrays = feature_arrays or {}
+        self.eligibility = eligibility
         self._node_cache: dict[str, np.ndarray | float] = {}
         self.industry: np.ndarray | None = None
 
@@ -1489,14 +1493,14 @@ class Evaluator:
                 res = neutralize_arrays(
                     x, controls, panel=self.ctx.panel, include_industry=include_industry,
                     use_rank=bool(kw.get("rank", True)), min_names=int(kw.get("min_names", 50)),
-                    scale=float(kw.get("scale", 100.0)),
+                    scale=float(kw.get("scale", 100.0)), eligibility=self.eligibility,
                 )
                 return res.values
             if op == "industry_neutralize":
                 res = neutralize_arrays(
                     x, [], panel=self.ctx.panel, include_industry=True,
                     use_rank=bool(kw.get("rank", True)), min_names=int(kw.get("min_names", 50)),
-                    scale=float(kw.get("scale", 100.0)),
+                    scale=float(kw.get("scale", 100.0)), eligibility=self.eligibility,
                 )
                 return res.values
             if op == "market_cap_neutralize":
@@ -1505,7 +1509,7 @@ class Evaluator:
                 res = neutralize_arrays(
                     x, [cap], panel=self.ctx.panel, include_industry=False,
                     use_rank=bool(kw.get("rank", True)), min_names=int(kw.get("min_names", 50)),
-                    scale=float(kw.get("scale", 100.0)),
+                    scale=float(kw.get("scale", 100.0)), eligibility=self.eligibility,
                 )
                 return res.values
         raise ExpressionError(f"function {op!r} not implemented", code="E_UNSUPPORTED_CAPABILITY")
@@ -1513,16 +1517,19 @@ class Evaluator:
 
 def evaluate_dense(
     ast: dict[str, Any], panel: Any, *, feature_arrays: dict[str, np.ndarray] | None = None,
+    eligibility: np.ndarray | None = None,
 ) -> np.ndarray:
     """Evaluate AST on the full daily panel; returns float64 [n_days, n_syms].
 
     ``feature_arrays`` supplies already-evaluated arrays for ``feature_ref`` nodes
     (composed features are evaluated in dependency order and reopened here, so
     common subexpressions cost nothing extra and stay truncation-safe).
+    ``eligibility`` optionally restricts cross-sectional neutralization to the
+    universe-eligible mask [n_days, n_syms] (None keeps legacy all-finite behavior).
     """
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", RuntimeWarning)
-        ev = Evaluator(EvalContext(panel), feature_arrays=feature_arrays)
+        ev = Evaluator(EvalContext(panel), feature_arrays=feature_arrays, eligibility=eligibility)
         out = ev.eval(ast)
     return _as_array(out, panel.n_days, panel.n_syms)
 
@@ -1530,9 +1537,10 @@ def evaluate_dense(
 def evaluate_at_rows(
     ast: dict[str, Any], panel: Any, rows: np.ndarray | list[int],
     *, feature_arrays: dict[str, np.ndarray] | None = None,
+    eligibility: np.ndarray | None = None,
 ) -> np.ndarray:
     """Evaluate AST and sample the requested daily rows (signal dates)."""
-    dense = evaluate_dense(ast, panel, feature_arrays=feature_arrays)
+    dense = evaluate_dense(ast, panel, feature_arrays=feature_arrays, eligibility=eligibility)
     idx = np.asarray(rows, dtype=np.int64)
     return dense[idx]
 

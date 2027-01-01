@@ -92,6 +92,10 @@ class AppState:
         store.init()
         return store
 
+    def read_store(self) -> DataStore:
+        """Read-only store accessor: does not init schema, upsert gaps or refresh DuckDB."""
+        return DataStore(self.settings)
+
     def provider(self) -> AKShareProvider:
         return AKShareProvider(retry=self.retry, limiter=self.limiter)
 
@@ -414,7 +418,7 @@ def data_status(
 ) -> None:
     """Show warehouse coverage, data version, gaps and recent runs."""
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     status = collect_status(store, recent_runs=runs)
     if as_json:
         typer.echo(status_json(status))
@@ -924,7 +928,7 @@ def data_coverage(
 ) -> None:
     """Show warehouse coverage; optionally write Markdown/HTML reports."""
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     rep = collect_report(store)
     paths = None
     if report:
@@ -949,7 +953,7 @@ def data_readiness_cmd(
     from quantlab.paper.util import cst_now
 
     try:
-        store = _state(ctx).store()
+        store = _state(ctx).read_store()
         if date == "auto":
             from quantlab.paper.data import MarketData
 
@@ -985,7 +989,7 @@ def data_calendar_check_cmd(
     from quantlab.operations.readiness import validate_calendar
 
     try:
-        rep = validate_calendar(_state(ctx).store(), reference_year=year)
+        rep = validate_calendar(_state(ctx).read_store(), reference_year=year)
     except Exception as exc:  # noqa: BLE001
         _p35_error("data calendar-check", exc)
         return
@@ -1001,7 +1005,7 @@ def data_audit(
 ) -> None:
     """Run a full data-quality audit and write Markdown + HTML reports."""
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     rep = collect_report(store)
     paths = write_reports(store, rep, kind="data_audit", output_dir=output_dir) if write_report else None
     if as_json:
@@ -1026,7 +1030,7 @@ def data_versions(
 ) -> None:
     """List recorded data versions (restorable via `data restore --version`)."""
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     current = store.compute_data_version(record=False)
     versions = store.db.list_data_versions(limit=limit)
     for v in versions:
@@ -5125,7 +5129,7 @@ def research_validate_cmd(
     from quantlab.agent import spec as spec_mod
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     if _is_v2_spec_file(config):
         from quantlab.engine.compiler import compile_spec_v2
         from quantlab.engine.spec_v2 import load_spec_v2
@@ -5233,7 +5237,7 @@ def research_plan_cmd(
     from quantlab.agent import runner as study_runner
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     if _v2_registered(store, research_id):
         from quantlab.engine import registry as ereg
 
@@ -5447,7 +5451,7 @@ def research_reproduce_cmd(
     from quantlab.agent import runner as study_runner
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     if _v2_registered(store, research_id):
         from quantlab.engine import registry as ereg
 
@@ -5495,7 +5499,7 @@ def data_inspect_cmd(
     from quantlab.schemas import SPECS
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     dv = store.compute_data_version(record=False)
     datasets = {}
     for name in sorted(SPECS):
@@ -5996,21 +6000,12 @@ def operator_describe_cmd(
     """Describe one operator (schemas, params, deps, cache policy, resources, examples, availability)."""
     from quantlab.agent import envelope as env
     from quantlab.engine import operators as ops
-    from quantlab.engine.spec_v2 import SUPPORTED_BENCHMARKS
+    from quantlab.engine.spec_v2 import BENCHMARK_PARAMETERS, SUPPORTED_BENCHMARKS
 
-    benchmark_params = {
-        "theoretical_equal_weight": [],
-        "tradable_equal_weight": [],
-        "csi300": [], "csi500": [], "csi1000": [], "csi2000": [],
-        "random_top_n": ["top_n", "seed"],
-        "deterministic_nearest_match": ["match_variables", "target_feature", "max_distance", "top_n", "seed"],
-        "randomized_matched_sampling": ["match_variables", "target_feature", "max_distance", "top_n", "seed", "sampling", "n_candidates", "max_draws"],
-        "cash": ["annual_rate"],
-    }
     if name in SUPPORTED_BENCHMARKS:
         descriptor = {
             "name": name, "kind": "benchmark", "available": True,
-            "params": benchmark_params.get(name, []),
+            "params": list(BENCHMARK_PARAMETERS.get(name, ())),
             "description": "Benchmark/control configured under spec.benchmarks (not an expression/portfolio operator).",
             "usage": "uv run quantlab capabilities --json (see benchmark_parameters) and uv run quantlab research examples --json",
         }
@@ -6044,6 +6039,14 @@ def operator_search_cmd(
 
     items = ops.search_operators(query, category=category)
     payload = env.ok(f"{len(items)} match(es) for {query!r}", metrics={"count": len(items)}, operators=items)
+    if not items:
+        from quantlab.engine.spec_v2 import SUPPORTED_BENCHMARKS
+
+        matching_benchmarks = sorted(b for b in SUPPORTED_BENCHMARKS if query.lower() in b.lower())
+        if matching_benchmarks:
+            payload["matching_benchmarks"] = matching_benchmarks
+            payload["warnings"] = [f"{query!r} matches benchmark(s) {matching_benchmarks}: configure under spec.benchmarks, not operators"]
+            payload["next_actions"] = ["uv run quantlab capabilities --json", "uv run quantlab research examples --json"]
     if as_json:
         env.emit(payload, as_json=True)
     else:
@@ -6061,12 +6064,29 @@ def operator_examples_cmd(
     """Show operator usage examples."""
     from quantlab.agent import envelope as env
     from quantlab.engine import operators as ops
+    from quantlab.engine.spec_v2 import BENCHMARK_PARAMETERS, SUPPORTED_BENCHMARKS
 
+    if name in SUPPORTED_BENCHMARKS:
+        descriptor = {
+            "name": name, "kind": "benchmark", "available": True,
+            "params": list(BENCHMARK_PARAMETERS.get(name, ())),
+            "usage": "benchmarks are configured under spec.benchmarks, not expression operators; see capabilities --json and research examples --json",
+        }
+        env.emit(env.ok(
+            f"benchmark {name}: configure under spec.benchmarks (no operator examples)",
+            metrics={"count": 0, "kind": "benchmark"}, examples=[], benchmark=descriptor,
+            next_actions=["uv run quantlab capabilities --json", "uv run quantlab research examples --json"],
+        ), as_json=as_json)
+        return
     try:
         items = ops.operator_examples(name)
         env.emit(env.ok(f"{len(items)} example(s)", metrics={"count": len(items)}, examples=items), as_json=as_json)
     except Exception as exc:  # noqa: BLE001
-        env.emit(env.fail(env.ErrorCode.SPEC_NOT_FOUND, str(exc)), as_json=as_json)
+        env.emit(env.fail(
+            env.ErrorCode.SPEC_NOT_FOUND,
+            f"{exc}; benchmarks are configured under spec.benchmarks (see `quantlab capabilities --json`)",
+            next_actions=["uv run quantlab capabilities --json", "uv run quantlab operator search <name> --json"],
+        ), as_json=as_json)
 
 
 @app.command("capabilities")
@@ -6078,20 +6098,17 @@ def capabilities_cmd(
     from quantlab.agent import envelope as env
     from quantlab.engine import operators as ops
     from quantlab.engine.expressions import FIELDS
-    from quantlab.engine.spec_v2 import REBALANCE_FREQUENCIES, SUPPORTED_BENCHMARKS
-    from quantlab.lab.factor_tools import _CONTROL_ALIASES
+    from quantlab.engine.spec_v2 import (
+        BENCHMARK_PARAMETERS,
+        REBALANCE_FREQUENCIES,
+        SUPPORTED_BENCHMARKS,
+    )
+    from quantlab.lab.factor_tools import CONTROL_ALIASES
 
     registry = ops.get_registry()
     summary = registry.summary()
     unavailable = [o for o in ops.list_operators(available=False)]
-    benchmark_params = {
-        "theoretical_equal_weight": [], "tradable_equal_weight": [],
-        "csi300": [], "csi500": [], "csi1000": [], "csi2000": [],
-        "random_top_n": ["top_n", "seed"],
-        "deterministic_nearest_match": ["match_variables", "target_feature", "max_distance", "top_n", "seed"],
-        "randomized_matched_sampling": ["match_variables", "target_feature", "max_distance", "top_n", "seed", "sampling", "n_candidates", "max_draws"],
-        "cash": ["annual_rate"],
-    }
+    benchmark_params = {k: list(v) for k, v in BENCHMARK_PARAMETERS.items()}
     try:
         from quantlab.factors.registry import list_all_factors
 
@@ -6110,9 +6127,10 @@ def capabilities_cmd(
         field_names=sorted(FIELDS),
         supported_benchmarks=sorted(SUPPORTED_BENCHMARKS),
         benchmark_parameters={k: benchmark_params.get(k, []) for k in sorted(SUPPORTED_BENCHMARKS)},
+
         rebalance_frequencies=list(REBALANCE_FREQUENCIES),
         neutralization_controls={
-            "aliases": dict(sorted(_CONTROL_ALIASES.items())),
+            "aliases": dict(sorted(CONTROL_ALIASES.items())),
             "field_names": sorted(FIELDS),
             "registered_factor_ids_sample": registered_factor_ids[:20],
             "syntax_note": (

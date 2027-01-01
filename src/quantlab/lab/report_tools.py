@@ -36,14 +36,41 @@ def _load_report(store: Any, research_id: str) -> tuple[dict[str, Any], Path]:
 
 
 def generate_report(store: Any, research_id: str, *, output: str | Path | None = None) -> dict[str, Any]:
-    if ereg.get_spec_record(store, research_id) is None:
+    rec = ereg.get_spec_record(store, research_id)
+    if rec is None:
         raise KeyError(f"study {research_id!r} is not registered in the V2 engine registry")
-    res = ereg.regenerate_report(store, research_id, output=output)
+    res = ereg.regenerate_report(store, research_id)
+    artifacts = dict(res.get("artifacts") or {})
+    data_version = rec.get("data_version")
+    output_format = None
+    if output is not None:
+        outp = Path(output)
+        suffix = outp.suffix.lower()
+        if suffix in (".html", ".htm", ""):
+            output_format = "html"
+            key = "html"
+        elif suffix in (".md", ".markdown"):
+            output_format = "markdown"
+            key = "markdown"
+        elif suffix == ".json":
+            output_format = "json"
+            key = "json"
+        else:
+            raise ValueError(f"unsupported --output extension {suffix!r}; use .html, .md or .json")
+        src = artifacts.get(key)
+        if not src or not Path(src).exists():
+            raise FileNotFoundError(f"report {key} artifact not found after regeneration")
+        outp.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(src, outp)
+        artifacts["output_copy"] = str(outp)
+        artifacts["output_format"] = output_format
     return {
         "research_id": research_id,
         "status": "ok",
         "n_sections": res.get("n_sections"),
-        "artifacts": res.get("artifacts") or {},
+        "data_version": data_version,
+        "output_format": output_format,
+        "artifacts": artifacts,
     }
 
 
@@ -151,7 +178,10 @@ def export_report(
                 ]
             dest.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
             produced["json"] = str(dest)
-    return {"research_id": research_id, "formats": formats, "full_json": bool(full), "artifacts": produced}
+    return {
+        "research_id": research_id, "formats": formats, "full_json": bool(full),
+        "data_version": rep.get("data_version"), "artifacts": produced,
+    }
 
 
 __all__ = ["export_report", "generate_report", "inspect_report", "report_dir"]

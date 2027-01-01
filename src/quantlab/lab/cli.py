@@ -80,6 +80,8 @@ _ERROR_NEXT_ACTIONS: dict[str, list[str]] = {
     "E_ARTIFACT_MISSING": ["uv run quantlab lab backtest status --id <id> --json", "run the study first (`quantlab lab backtest run ...`)"],
     "E_SPEC_NOT_FOUND": ["uv run quantlab research list --scope study --json", "uv run quantlab lab experiment list --json"],
     "E_WORKFLOW_FAILED": ["inspect the study/experiment status and error detail", "uv run quantlab lab experiment list --status FAILED --json"],
+    "E_SPEC_IMMUTABLE": ["reuse the existing research_id/config or choose a new research_id", "uv run quantlab research list --scope study --json"],
+    "E_REPRODUCTION_UNVERIFIED": ["presence-only checks are not recomputation; link the experiment to a registered study", "uv run quantlab research reproduce --id <study_id> --mode cache_verification|full --json"],
     "E_WORKFLOW_BUDGET_EXCEEDED": ["reduce variations/periods in the spec budget", "see `uv run quantlab lab experiment list --json` for retained attempts"],
     "E_LOOKAHEAD_FAILED": ["rewrite the expression using trailing-only operations", "uv run quantlab capabilities --json"],
     "E_DOCTOR_FAILED": ["uv run quantlab doctor --json", "check --data-dir / QUANTLAB_DATA_DIR points to a populated warehouse"],
@@ -101,6 +103,61 @@ def _split(value: str | None) -> list[str]:
     if not value:
         return []
     return [x.strip() for x in str(value).split(",") if x.strip()]
+
+
+def _split_top_level(text: str, sep: str = ",") -> list[str]:
+    """Split on ``sep`` only at bracket/brace/quote depth 0 (safe for JSON objects)."""
+    out: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    quote: str | None = None
+    esc = False
+    for ch in text:
+        if quote:
+            buf.append(ch)
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == quote:
+                quote = None
+            continue
+        if ch in ("'", '"'):
+            quote = ch
+            buf.append(ch)
+        elif ch in "{[(":
+            depth += 1
+            buf.append(ch)
+        elif ch in "}])":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif ch == sep and depth == 0:
+            out.append("".join(buf).strip())
+            buf = []
+        else:
+            buf.append(ch)
+    if buf:
+        out.append("".join(buf).strip())
+    return [x for x in out if x]
+
+
+def _parse_benchmarks_arg(value: str | None) -> list[Any]:
+    """Parse --benchmarks: comma-separated names and/or JSON benchmark object(s)/array."""
+    if not value or not str(value).strip():
+        return []
+    text = str(value).strip()
+    if text.startswith("["):
+        data = json.loads(text)
+        if not isinstance(data, list):
+            raise ValueError("--benchmarks JSON array must be a list")
+        return data
+    out: list[Any] = []
+    for tok in _split_top_level(text, ","):
+        if tok.startswith("{") or tok.startswith("["):
+            out.append(json.loads(tok))
+        else:
+            out.append(tok)
+    return out
 
 
 def _json_arg(value: str | None, name: str) -> Any:
@@ -204,18 +261,29 @@ def _register_data_extensions(data_app: typer.Typer) -> None:
             _emit_error(exc, as_json=as_json, next_actions=["uv run quantlab data catalog --json"])
 
     @data_app.command("quality")
-    def data_quality_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--json")) -> None:
-        """Compact data quality/availability report (completeness, tri-state status, gaps, issues)."""
+    def data_quality_cmd(
+        ctx: typer.Context,
+        full: bool = typer.Option(False, "--full", help="Include full validation warning checks and larger samples."),
+        as_json: bool = typer.Option(False, "--json"),
+    ) -> None:
+        """Compact data quality/availability report (completeness, tri-state status, gaps, issues).
+
+        Example: quantlab data quality --json   (add --full for full validation warning checks)
+        """
         from quantlab.lab.catalog import quality_report
 
         try:
-            res = quality_report(_store(ctx))
+            res = quality_report(_store(ctx), full=full)
             payload = _ok(
                 f"data quality: data_version={res.get('data_version')}, gaps={res['gaps']['n_gaps']}, issues={res['issues_summary']['n_issues']}",
                 data_version=res.get("data_version"),
                 metrics={"n_gaps": res["gaps"]["n_gaps"], "n_issues": res["issues_summary"]["n_issues"], "by_severity": res["issues_summary"].get("by_severity")},
                 warnings=[f"{res['gaps']['n_gaps']} recorded data gaps; missing means UNKNOWN, never fabricated"],
-                next_actions=["uv run quantlab data describe --dataset st_status --json", "uv run quantlab data describe --dataset limit_status --json"],
+                next_actions=[
+                    "uv run quantlab data describe --dataset st_status --json",
+                    "uv run quantlab data describe --dataset limit_status --json",
+                    "uv run quantlab data quality --full --json" if not full else "uv run quantlab data audit --no-report --json",
+                ],
                 quality=res,
             )
             env.emit(payload, as_json=as_json)
@@ -245,7 +313,10 @@ def _register_factor_extensions(factor_app: typer.Typer) -> None:
         output: Path | None = typer.Option(None, "--output", "-o", help="Write full JSON result to path."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
-        """Evaluate any safe factor expression (IC/RankIC/ICIR/HAC/decay/quantiles/turnover/coverage/neutralisation)."""
+        """Evaluate any safe factor expression (IC/RankIC/ICIR/HAC/decay/quantiles/turnover/coverage/neutralisation).
+
+        Example: quantlab factor evaluate --expression 'rolling_std(daily_return, 20)' --start 2016-01-01 --end 2025-12-31 --check-lookahead --json
+        """
         from quantlab.lab.factor_tools import evaluate_factor
 
         try:
@@ -486,7 +557,10 @@ def _register_lab_apps(app: typer.Typer) -> None:
         config_out: Path | None = typer.Option(None, "--config-out", help="Write the resolved Spec V2 YAML here."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
-        """Run a generic V2 backtest (from spec YAML or expression) and ingest experiment records."""
+        """Run a generic V2 backtest (from spec YAML or expression) and ingest experiment records.
+
+        Example: quantlab lab backtest run --expression 'rolling_std(daily_return, 20)' --research-id my_study --json
+        """
         from quantlab.lab.backtest_tools import run_backtest
 
         try:
@@ -504,18 +578,28 @@ def _register_lab_apps(app: typer.Typer) -> None:
                 "force": force, "dry_run": dry_run, "config_out": config_out,
             }
             if benchmarks:
-                parsed: list[Any] = []
-                for tok in _split(benchmarks):
-                    if tok.startswith("{"):
-                        parsed.append(json.loads(tok))
-                    elif tok == "random_top_n":
+                parsed = []
+                for item in _parse_benchmarks_arg(benchmarks):
+                    if isinstance(item, str) and item == "random_top_n":
                         parsed.append({"name": "random_top_n", "top_n": top_n, "seed": seed})
                     else:
-                        parsed.append(tok)
+                        parsed.append(item)
                 params["benchmarks"] = parsed
             res = run_backtest(_store(ctx), **params)
             status = str(res.get("status") or "")
             ok_run = status in ("COMPLETED", "DRY_RUN")
+            if status == "DRY_RUN":
+                next_actions = [
+                    "re-run the same command without --dry-run to execute and register the study",
+                    "uv run quantlab research examples --json",
+                    "uv run quantlab capabilities --json",
+                ]
+            else:
+                next_actions = [
+                    f"uv run quantlab lab backtest results --id {res.get('research_id')} --json",
+                    f"uv run quantlab lab report inspect --id {res.get('research_id')} --json",
+                    f"uv run quantlab lab quality audit --id {res.get('research_id')} --json",
+                ]
             payload = _ok(
                 f"lab backtest {res.get('research_id')} {status} (n_experiments={res.get('n_experiments')}, elapsed={res.get('elapsed_seconds')}s)",
                 run_id=res.get("research_id"), data_version=res.get("data_version"),
@@ -528,14 +612,12 @@ def _register_lab_apps(app: typer.Typer) -> None:
                     "quality_gate": res.get("quality_gate_summary"),
                     "acceptance_status": res.get("acceptance_status"),
                     "ingested_experiments": res.get("ingested_experiments"),
+                    "experiment_ingestion": res.get("experiment_ingestion"),
+                    "side_effects": res.get("side_effects"),
                 },
                 artifacts=res.get("artifacts") or {},
-                warnings=["EXPLORATORY historical results; quality gate/data limitations apply"] if ok_run else [],
-                next_actions=[
-                    f"uv run quantlab lab backtest results --id {res.get('research_id')} --json",
-                    f"uv run quantlab lab report inspect --id {res.get('research_id')} --json",
-                    f"uv run quantlab lab quality audit --id {res.get('research_id')} --json",
-                ],
+                warnings=(["EXPLORATORY historical results; quality gate/data limitations apply"] if ok_run and status != "DRY_RUN" else []) + (res.get("warnings") or []),
+                next_actions=next_actions,
                 status=str(status or "FAILED"),
                 backtest=res,
             )
@@ -690,9 +772,9 @@ def _register_lab_apps(app: typer.Typer) -> None:
                 "validation_period": _maybe_json(validation_period),
                 "test_period": _maybe_json(test_period),
                 "execution_time_seconds": execution_time_seconds,
-                "metrics": _maybe_json(metrics) or {},
-                "warnings": _maybe_json(warnings) or [],
-                "artifacts": _maybe_json(artifacts) or [],
+                "metrics": _maybe_json(metrics),
+                "warnings": _maybe_json(warnings),
+                "artifacts": _maybe_json(artifacts),
                 "conclusion": conclusion, "factor_definition": _maybe_json(factor_definition),
                 "study_id": study_id,
             }.items():
@@ -831,18 +913,28 @@ def _register_lab_apps(app: typer.Typer) -> None:
             res = reproduce_experiment_record(_store(ctx), experiment_id, mode=mode)
             cls = res.get("classification")
             ok = cls in ("IDENTICAL", "NUMERICALLY_EQUIVALENT")
+            if ok:
+                actions = [f"uv run quantlab lab experiment show {experiment_id} --json"]
+            elif cls == "PRESENCE_ONLY":
+                actions = [
+                    "link experiment to a registered study (study_id) and run `uv run quantlab research reproduce --id <study_id> --mode cache_verification|full --json`",
+                    f"uv run quantlab lab experiment show {experiment_id} --json",
+                ]
+            else:
+                actions = [f"uv run quantlab lab experiment show {experiment_id} --json"]
             payload = _ok(
                 f"reproduce {experiment_id}: {cls}",
-                run_id=experiment_id, data_version=None,
-                metrics={"classification": cls, "identical": res.get("identical")},
+                run_id=experiment_id, data_version=res.get("dataset_version"),
+                metrics={"classification": cls, "identical": res.get("identical"), "verification_level": res.get("verification_level")},
                 warnings=[] if ok else [str(res.get("reason") or cls)],
-                next_actions=[f"uv run quantlab lab experiment show {experiment_id} --json"],
+                next_actions=actions,
                 status=str(cls),
                 reproduce=res,
             )
             if not ok:
                 payload["success"] = False
-                payload["errors"] = [{"code": env.ErrorCode.WORKFLOW_FAILED, "message": f"{cls}: {res.get('reason')}", "detail": res.get("diffs")}]
+                code = "E_REPRODUCTION_UNVERIFIED" if cls in ("PRESENCE_ONLY", "UNVERIFIED") else env.ErrorCode.WORKFLOW_FAILED
+                payload["errors"] = [{"code": code, "message": f"{cls}: {res.get('reason')}", "detail": res.get("diffs")}]
             env.emit(payload, as_json=as_json)
         except Exception as exc:  # noqa: BLE001
             _emit_error(exc, as_json=as_json, next_actions=["uv run quantlab lab experiment list --json"])
@@ -860,8 +952,9 @@ def _register_lab_apps(app: typer.Typer) -> None:
             res = import_study_experiments(_store(ctx), research_id)
             payload = _ok(
                 f"imported {res['imported']} experiment(s) from study {research_id}",
-                run_id=research_id, data_version=None,
-                metrics={"imported": res["imported"]},
+                run_id=research_id, data_version=res.get("data_version"),
+                metrics={"imported": res["imported"], "n_errors": len(res.get("errors") or [])},
+                warnings=res.get("warnings") or [],
                 artifacts={"workspace": res["workspace"]},
                 next_actions=[f"uv run quantlab lab experiment list --research-id {research_id} --json"],
                 import_result=res,
@@ -878,19 +971,23 @@ def _register_lab_apps(app: typer.Typer) -> None:
         output: Path | None = typer.Option(None, "--output", "-o"),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
-        """Regenerate deterministic report artifacts from saved study artifacts."""
+        """Regenerate deterministic report artifacts from saved study artifacts.
+
+        Example: quantlab lab report generate --id my_study --output report.html --json
+        """
         from quantlab.lab.report_tools import generate_report
 
         try:
             res = generate_report(_store(ctx), research_id, output=output)
             payload = _ok(
                 f"report regenerated for {research_id}",
-                run_id=research_id, metrics={"n_sections": res.get("n_sections")},
+                run_id=research_id, data_version=res.get("data_version"),
+                metrics={"n_sections": res.get("n_sections"), "output_format": res.get("output_format")},
                 artifacts=res.get("artifacts") or {},
                 next_actions=[f"uv run quantlab lab report inspect --id {research_id} --json"],
                 report=res,
             )
-            env.emit(payload, as_json=as_json, json_path=output)
+            env.emit(payload, as_json=as_json)
         except Exception as exc:  # noqa: BLE001
             _emit_error(exc, as_json=as_json, next_actions=[f"uv run quantlab lab backtest results --id {research_id} --json"])
 
@@ -916,7 +1013,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
                 next_actions=[f"uv run quantlab lab report export --id {research_id} --format all --json"],
                 report=res,
             )
-            env.emit(payload, as_json=as_json)
+            env.emit(payload, as_json=as_json, json_path=output)
         except Exception as exc:  # noqa: BLE001
             _emit_error(exc, as_json=as_json, next_actions=[f"uv run quantlab lab backtest results --id {research_id} --json"])
 
@@ -936,7 +1033,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
             res = export_report(_store(ctx), research_id, fmt=fmt, output=output, full=full)
             payload = _ok(
                 f"report export {research_id}: {res['formats']}",
-                run_id=research_id, metrics={"formats": res["formats"]},
+                run_id=research_id, data_version=res.get("data_version"), metrics={"formats": res["formats"]},
                 artifacts=res.get("artifacts") or {},
                 next_actions=[],
                 export=res,
@@ -962,7 +1059,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
             res = validate_research(_store(ctx), research_id, strict=strict, reproduce_evidence=reproduce_evidence)
             payload = _ok(
                 f"validate {research_id}: {res['status']} ({len(res['errors'])} error(s), {len(res['warnings'])} warning(s))",
-                run_id=research_id, metrics={"valid": res["valid"], "n_errors": len(res["errors"]), "n_warnings": len(res["warnings"])},
+                run_id=research_id, data_version=res.get("data_version"), metrics={"valid": res["valid"], "n_errors": len(res["errors"]), "n_warnings": len(res["warnings"]), "n_checks": len(res.get("checks") or [])},
                 warnings=res.get("warnings") or [],
                 next_actions=res.get("next_actions") or [],
                 validation=res,
@@ -983,14 +1080,17 @@ def _register_lab_apps(app: typer.Typer) -> None:
         output: Path | None = typer.Option(None, "--output", "-o", help="Write the JSON envelope to this path."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
-        """Evidence-based research audit: look-ahead, survivorship, data version, splits, multiplicity, failures, synthetic, forward tuning, reproducibility."""
+        """Evidence-based research audit: look-ahead, survivorship, data version, splits, multiplicity, failures, synthetic, forward tuning, reproducibility.
+
+        Example: quantlab lab quality audit --id my_study --json
+        """
         from quantlab.lab.quality_tools import audit_research
 
         try:
             res = audit_research(_store(ctx), research_id, strict=strict, reproduce_evidence=reproduce_evidence)
             payload = _ok(
                 f"audit {research_id}: {res['status']} ({res.get('finding_counts')})",
-                run_id=research_id, metrics={"status": res["status"], "counts": res.get("finding_counts"), "critical_failures": res.get("critical_failures")},
+                run_id=research_id, data_version=res.get("data_version"), metrics={"status": res["status"], "counts": res.get("finding_counts"), "critical_failures": res.get("critical_failures")},
                 warnings=res.get("warnings") or [],
                 next_actions=res.get("next_actions") or [],
                 status=str(res["status"]),
@@ -1022,7 +1122,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
             res = bias_check_research(_store(ctx), research_id, strict=strict, reproduce_evidence=reproduce_evidence)
             payload = _ok(
                 f"bias-check {research_id}: {res['status']} ({res.get('finding_counts')})",
-                run_id=research_id, metrics={"status": res["status"], "counts": res.get("finding_counts")},
+                run_id=research_id, data_version=res.get("data_version"), metrics={"status": res["status"], "counts": res.get("finding_counts")},
                 warnings=res.get("warnings") or [],
                 next_actions=res.get("next_actions") or [],
                 status=str(res["status"]),

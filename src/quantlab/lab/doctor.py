@@ -70,10 +70,17 @@ def run_doctor(settings: Any, *, require_real: bool = False) -> dict[str, Any]:
         checks.append(_check("recorded_gaps", "PASS" if gaps_count == 0 else "WARN", f"{gaps_count} recorded data gaps (see `quantlab data describe`/`data quality`)"))
         if gaps_count:
             warnings.append(f"{gaps_count} recorded data gaps; run `quantlab data describe --dataset stock_bars --json` for limitations")
-    if art_dir.resolve() == data_dir.resolve():
-        checks.append(_check("isolation", "FAIL", "artifacts_dir equals data_dir; research writes would overlap the read-only warehouse"))
+    art_r = art_dir.resolve()
+    data_r = data_dir.resolve()
+    if art_r == data_r or art_r.is_relative_to(data_r) or data_r.is_relative_to(art_r):
+        detail = (
+            "artifacts_dir equals data_dir; research writes would overlap the read-only warehouse"
+            if art_r == data_r
+            else f"artifacts_dir ({art_r}) and data_dir ({data_r}) overlap (nested); research writes must be separate"
+        )
+        checks.append(_check("isolation", "FAIL", detail))
     else:
-        checks.append(_check("isolation", "PASS", f"artifacts_dir={art_dir} separate from data_dir={data_dir}"))
+        checks.append(_check("isolation", "PASS", f"artifacts_dir={art_r} separate from data_dir={data_r}"))
     writable = _dir_writable(art_dir)
     checks.append(_check("artifacts_dir_writable", "PASS" if writable else "FAIL", str(art_dir)))
     if not writable:

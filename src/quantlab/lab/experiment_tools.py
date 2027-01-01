@@ -98,7 +98,7 @@ def create_experiment(
         "schema": "quantlab.research_experiment.v1",
         "research_id": research_id,
         "experiment_id": eid,
-        "experiment_name": raw.get("experiment_name") or name,
+        "experiment_name": raw.get("experiment_name") or raw.get("name") or name,
         "parent_experiment_id": raw.get("parent_experiment_id"),
         "question": raw.get("question") or manifest.get("question"),
         "hypothesis": raw.get("hypothesis") or manifest.get("hypothesis"),
@@ -132,7 +132,7 @@ def create_experiment(
         "immutable": True,
     }
     for key in REQUIRED_EXPERIMENT_FIELDS:
-        if record.get(key) in (None, "", [], {}) and key not in ("parent_experiment_id", "train_period", "validation_period", "random_seed", "warnings", "artifacts", "metrics", "conclusion", "execution_time_seconds"):
+        if record.get(key) in (None, "", [], {}):
             missing.append(key)
     if missing:
         warnings.append(f"unspecified fields: {missing}")
@@ -325,21 +325,28 @@ def reproduce_experiment_record(
             "experiment_id": experiment_id,
             "study_id": study_id,
             "research_id": study_id,
-            "mode": mode,
+            "mode": res.get("mode") or mode,
+            "requested_mode": mode,
             "classification": cls,
             "identical": bool(res.get("identical")),
+            "verification_level": "engine_reprobation",
+            "recomputation_performed": True,
+            "study_linked": True,
             "reason": res.get("reason"),
             "diffs": res.get("diffs") or [],
             "numeric_diffs": res.get("numeric_diffs") or [],
             "elapsed_seconds": res.get("elapsed_seconds"),
             "nodes_computed": res.get("nodes_computed"),
             "nodes_cached": res.get("nodes_cached"),
+            "reproduced_dir": res.get("reproduced_dir"),
+            "run_status": res.get("run_status") or res.get("status"),
             "tolerance": {"abs": abs_tol, "rel": rel_tol},
             "study_reproduce": {
                 k: res.get(k) for k in ("classification", "identical", "elapsed_seconds", "reason")
             },
             "record_metrics": rec.get("metrics") or {},
             "artifacts": rec.get("artifacts") or [],
+            "dataset_version": rec.get("dataset_version"),
         }
         wrote = write_workspace_reproduction_record(store, str(study_id), out)
         if wrote is not None:
@@ -352,31 +359,47 @@ def reproduce_experiment_record(
         p = a.get("path") if isinstance(a, dict) else str(a)
         if not p or not Path(str(p)).exists():
             missing.append(str(p))
-    cls = "MISSING_ARTIFACT" if missing or not arts else "IDENTICAL"
+    if missing or not arts:
+        cls = "MISSING_ARTIFACT"
+        reason = f"missing artifacts or no recorded artifacts: {missing or 'none recorded'}"
+    else:
+        cls = "PRESENCE_ONLY"
+        reason = (
+            "all recorded artifact paths exist, but this is a presence check only "
+            "(no engine recomputation); link the experiment to a registered study or supply "
+            "genuine recomputation evidence for reproducibility PASS"
+        )
     out = {
         "experiment_id": experiment_id,
         "study_id": study_id,
         "research_id": research_id,
-        "mode": mode,
+        "mode": "presence_only" if not registered else mode,
+        "requested_mode": mode,
         "classification": cls,
-        "identical": cls == "IDENTICAL",
-        "reason": (
-            "all recorded artifacts exist (cache presence check only; not a recomputation)"
-            if cls == "IDENTICAL"
-            else f"missing artifacts or no recorded artifacts: {missing or 'none recorded'}"
-        ),
+        "identical": False,
+        "verification_level": "presence_only",
+        "recomputation_performed": False,
+        "study_linked": bool(registered),
+        "reason": reason,
         "diffs": missing,
         "tolerance": {"abs": abs_tol, "rel": rel_tol},
         "record_metrics": rec.get("metrics") or {},
         "artifacts": arts,
+        "dataset_version": rec.get("dataset_version"),
     }
-    wrote = write_workspace_reproduction_record(store, research_id, out)
-    if wrote is not None:
-        out["reproduction_record"] = str(wrote)
+    # Presence-only checks are never persisted as reproduction evidence and never yield PASS.
     return out
 
 
-def import_study_experiments(store: Any, research_id: str) -> dict[str, Any]:
+def _auto_conclusion(entry: dict[str, Any], period_name: str) -> str:
+    metrics = entry.get("metrics") or {}
+    parts = [f"{k}={metrics[k]}" for k in ("cumulative_return", "annualized_return", "sharpe", "max_drawdown", "total_costs") if isinstance(metrics.get(k), (int, float))]
+    status = "ok" if entry.get("status") == "ok" else str(entry.get("status") or "FAILED")
+    detail = (", ".join(parts) if parts else "no headline metrics recorded")
+    return f"auto-ingested engine experiment '{entry.get('name')}' period={period_name} status={status}: {detail}"
+
+
+def import_study_experiments(store: Any, research_id: str, *, elapsed_seconds: float | None = None) -> dict[str, Any]:
     """Ingest an existing registered V2 study's experiments into lab workspace records.
 
     Read-only on existing study artifacts; writes only ``artifacts/research/<id>/experiments``.
@@ -401,15 +424,34 @@ def import_study_experiments(store: Any, research_id: str) -> dict[str, Any]:
         metadata={"imported_from_study": research_id},
     )
     period = (sp.get("experiments", {}).get("periods") or [{}])[0]
+    if elapsed_seconds is None and run_summary_p.exists():
+        try:
+            elapsed_seconds = json.loads(run_summary_p.read_text(encoding="utf-8")).get("elapsed_seconds")
+        except Exception:  # noqa: BLE001
+            elapsed_seconds = None
+    study_elapsed = float(elapsed_seconds) if isinstance(elapsed_seconds, (int, float)) else None
     created = []
-    baseline_id = None
-    for e in experiments:
-        eid = f"{research_id}__{e.get('name') or e.get('experiment_id')}"
-        eid = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in eid)
+    errors: list[str] = []
+    seen_ids: set[str] = set()
+    baseline_by_period: dict[str, str] = {}
+    for idx, e in enumerate(experiments):
+        name = str(e.get("name") or "experiment")
+        period_name = str(e.get("period") or "full")
+        raw_id = f"{research_id}__{name}"
+        if period_name and period_name not in ("full", "None", ""):
+            raw_id += f"__{period_name}"
+        eid = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in raw_id)
+        if eid in seen_ids:
+            suffix = e.get("experiment_id") or f"idx{idx}"
+            eid = f"{eid}__{suffix}"
+            eid = "".join(ch if ch.isalnum() or ch in "._-" else "_" for ch in str(eid))
+        while eid in seen_ids:
+            eid = f"{eid}__{idx}"
+        seen_ids.add(eid)
         payload = {
             "experiment_id": eid,
             "experiment_name": e.get("name"),
-            "parent_experiment_id": baseline_id if e.get("name") != "baseline" else None,
+            "parent_experiment_id": None,
             "question": sp.get("question"),
             "hypothesis": sp.get("hypothesis"),
             "factor_definition": {"features": sp.get("features"), "signals": sp.get("signals"), "transformations": sp.get("transformations")},
@@ -421,13 +463,18 @@ def import_study_experiments(store: Any, research_id: str) -> dict[str, Any]:
             "random_seed": sp.get("resources", {}).get("random_seed"),
             "train_period": None,
             "validation_period": {"walk_forward": sp.get("validation", {}).get("walk_forward")},
-            "test_period": {"start": period.get("start"), "end": period.get("end"), "name": period.get("name")},
-            "execution_time_seconds": None,
+            "test_period": {
+                "start": next((p.get("start") for p in (sp.get("experiments", {}).get("periods") or []) if p.get("name") == period_name), period.get("start")),
+                "end": next((p.get("end") for p in (sp.get("experiments", {}).get("periods") or []) if p.get("name") == period_name), period.get("end")),
+                "name": period_name,
+            },
+            "execution_time_seconds": study_elapsed,
             "status": "SUCCEEDED" if e.get("status") == "ok" else str(e.get("status") or "FAILED").upper(),
             "metrics": e.get("metrics") or {},
-            "warnings": [f"error: {e.get('error')}"] if e.get("error") else [],
+            "warnings": ([f"error: {e.get('error')}"] if e.get("error") else [])
+            + (["execution_time_seconds is the total study runtime shared across expanded experiments"] if study_elapsed is not None and len(experiments) > 1 else []),
             "artifacts": [str(out_dir / "report" / "report.json"), str(out_dir / "run_summary.json")],
-            "conclusion": None,
+            "conclusion": _auto_conclusion(e, period_name),
             "error": e.get("error"),
             "study_id": research_id,
             "research_stage": sp.get("research_stage"),
@@ -435,10 +482,15 @@ def import_study_experiments(store: Any, research_id: str) -> dict[str, Any]:
             "raw_metrics": {"yearly_returns": e.get("yearly_returns"), "active_plus": e.get("active_plus")},
         }
         if e.get("name") == "baseline":
-            baseline_id = eid
-        payload["parent_experiment_id"] = baseline_id if payload["parent_experiment_id"] is None and baseline_id and eid != baseline_id else None
-        created.append(create_experiment(store, research_id, payload=payload))
-    if run_summary_p.exists() and not created:
+            baseline_by_period[period_name] = eid
+        parent = baseline_by_period.get(period_name)
+        if payload["parent_experiment_id"] is None and parent is not None and eid != parent:
+            payload["parent_experiment_id"] = parent
+        try:
+            created.append(create_experiment(store, research_id, payload=payload))
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"{eid}: {type(exc).__name__}: {exc}")
+    if run_summary_p.exists() and not created and not errors:
         summary = json.loads(run_summary_p.read_text(encoding="utf-8"))
         created.append(create_experiment(store, research_id, name="study", payload={
             "experiment_id": f"{research_id}__study",
@@ -447,10 +499,14 @@ def import_study_experiments(store: Any, research_id: str) -> dict[str, Any]:
             "artifacts": [str(out_dir / "run_summary.json")],
             "status": "SUCCEEDED" if summary.get("status") == "COMPLETED" else str(summary.get("status")),
         }))
+    warnings = [f"experiment ingestion error(s): {'; '.join(errors[:5])}"] if errors else []
     return {
         "research_id": research_id,
+        "data_version": sp.get("data", {}).get("version"),
         "imported": len(created),
         "experiment_ids": [c["experiment_id"] for c in created],
+        "errors": errors,
+        "warnings": warnings,
         "workspace": str(research_workspace_dir(store, research_id)),
     }
 
