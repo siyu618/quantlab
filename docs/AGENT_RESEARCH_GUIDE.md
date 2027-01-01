@@ -103,9 +103,10 @@ summary, metrics, warnings, errors, artifacts, next_actions, ...}`; errors exit 
    uv run quantlab lab quality audit --id my_study --reproduce-evidence path/to/reproduce.json --json
    ```
    Reproduction results are persisted under
-   `artifacts/research/phase4_1/reproductions/<id>/reproduce_<mode>.json` and
-   auto-ingested by quality validate/audit (reproducibility becomes PASS for
-   IDENTICAL/NUMERICALLY_EQUIVALENT, FAIL for differing evidence).
+   append-only `artifacts/research/phase4_1/reproductions/<id>/reproduce_<mode>_<stamp>.json`
+   (workspace `metrics/` for study-linked lab reproduce) and auto-ingested by quality
+   validate/audit (latest genuine evidence decides PASS for IDENTICAL/NUMERICALLY_EQUIVALENT,
+   FAIL for differing evidence; presence-only is never PASS).
 8. **Reports**
    ```bash
    uv run quantlab lab report inspect --id my_study --json
@@ -151,12 +152,19 @@ Markdown and run the same CLI.
 Research writes are scoped to `artifacts/research/<research_id>/` (plus existing engine
 study artifacts under `artifacts/research/phase4_1/<id>/` and Run Manifest mirror).
 Formal `data/`, paper/forward DBs, frozen signals and completed experiments are not
-written by lab commands; read-only discovery/validation/reproduce commands use
-non-initializing store access (no gap upsert / DuckDB refresh). Historical note: before
-the acceptance-fixes commit, legacy `research validate/reproduce` and data status/audit
-commands called `DataStore.init()` and touched `data/meta.sqlite` gap `recorded_at` /
-`data/quantlab.duckdb` view mtimes (metadata only; `data_version`, parquet, paper/forward
-and frozen signals unchanged) — see `docs/PHASE8_4_1_CORRECTIONS.md`. **Directory isolation is NOT an OS-level security sandbox**:
+written by lab commands; documented read-only discovery/research commands (data status/
+coverage/inspect/audit/versions/readiness/query/catalog/describe/quality, universe
+list/show/stats/audit, research validate/reproduce/list/show/status/compare/review,
+artifact list/show/lineage/verify, factor evaluate/neutralize/correlate/compare/
+correlation/decay/quantile/extreme, memory read, benchmark audit, audit all) use
+non-initializing store access (no gap upsert / DuckDB refresh). Warehouse-writing
+commands (data sync/validate/restore, backtest/portfolio/research runs, paper/forward
+write commands) still initialize metadata as needed and are not claimed read-only.
+Historical note: before the review fixes, legacy commands called `DataStore.init()`
+and touched `data/meta.sqlite` gap `recorded_at` / `data/quantlab.duckdb` view mtimes
+(metadata only; `data_version`, parquet, paper/forward and frozen signals unchanged);
+production metadata was observed rewritten at 21:11 and 22:10 CST during review windows
+and is not reset — see `docs/PHASE8_4_1_CORRECTIONS.md`. **Directory isolation is NOT an OS-level security sandbox**:
 run only reviewed research code / controlled operators; no arbitrary network access; no
 broker/live orders/timers; never point `--artifacts-dir` at production artifacts when
 doing exploratory work.
@@ -168,6 +176,7 @@ doing exploratory work.
 | `E_INVALID_INPUT` | Bad argument/dataset/control/CLI value → `--help`, `capabilities --json`, `data catalog --json` |
 | `E_INVALID_EXPRESSION` / `E_UNSUPPORTED_CAPABILITY` | Bad/unsupported expression function or field → `capabilities --json`; benchmarks are configured under `spec.benchmarks` (see `benchmark_parameters`) |
 | `E_SPEC_IMMUTABLE` | Same research_id with different content → reuse existing study or choose a new research_id |
+| `E_EXPERIMENT_CONFLICT` | `lab experiment import-study` hit an existing immutable experiment record with different content → inspect `import_result.errors` / choose a new research_id or workspace |
 | `E_REPRODUCTION_UNVERIFIED` | Presence-only artifact check (not a recomputation) → link experiment to a registered study and run `research reproduce --mode cache_verification|full` |
 | `E_INVALID_SPEC` | Spec V2 schema/semantics error → `quantlab research validate --config <yaml> --json` |
 | `UNSUPPORTED_CAPABILITY` | Unknown/unavailable operator/benchmark → `operator list --json` (never fake) |

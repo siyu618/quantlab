@@ -88,12 +88,24 @@ through `AppState.store()` which called `DataStore.init()`: it upserted static g
 Verified on an isolated clone; production metadata mtimes changed at 21:11 CST during
 acceptance B reproduce. Scope: **metadata only** — `data_version` stayed
 `dv_3d1780008440`; parquet/objects/versions, paper/forward DBs, frozen signals and
-predictions were untouched. Fixed: `AppState.read_store()` (no init/upsert/refresh) is
-used by research validate/reproduce, data status/coverage/readiness/audit/versions and
-data inspect; tests assert seeded metadata bytes/mtime are unchanged after these
-commands. New lab commands already used non-initializing store access. Historical
-production metadata writes are disclosed here and were not "repaired" by rewriting
-production data.
+predictions were untouched. Round-2 scope fix: all documented read-only discovery/research commands now use
+`AppState.read_store()` (no init/upsert/refresh): data status/coverage/readiness/audit/
+versions/inspect/query (read-only DuckDB connection, no view refresh), universe
+list/show/stats/audit, research validate/reproduce/list/show/status/compare/review/
+compile/explain, artifact list/show/lineage/verify, factor evaluate/neutralize/correlate/
+describe/compare/correlation/decay/quantile/extreme, memory search/show/list/duplicates,
+benchmark audit, audit universe/factor/strategy/all, and read-only lab commands. Warehouse-
+writing commands (data sync/validate/restore, backtest/portfolio/research runs, paper/
+forward writes) still initialize metadata as needed and are **not** claimed read-only.
+Tests assert seeded metadata bytes/mtime are unchanged after these commands (including
+universe stats/show, data query, research list, artifact list). Historical production
+metadata writes are disclosed here and were not "repaired" by rewriting production data.
+Production `data/meta.sqlite`/`quantlab.duckdb` were observed rewritten again at
+2027-01-01T14:10:26Z (22:10 CST) during a concurrent review window, after the first
+disclosure (metadata-only; `data_version` remained `dv_3d1780008440`, data_versions/runs
+unchanged, parquet/objects/paper/forward/frozen untouched); this matched still-
+initializing legacy commands run against production before the round-2 switch, and was
+not caused by lab commands (verified read-only on clones).
 
 ## 6. Measurement / documentation precision corrections
 
@@ -126,15 +138,32 @@ production data.
 * `fields_missing` now lists every required experiment field whose value is null/empty
   (including optional-in-practice fields such as train/validation periods, conclusion,
   execution_time_seconds when absent).
-* Capability audit "existing commands unchanged" claim corrected: six pre-existing
+* Capability audit "existing commands unchanged" claim corrected: nine pre-existing
   source files were modified additively (`engine/spec_v2.py`, `engine/report.py`,
-  `engine/registry.py`, `agent/study_common.py`, `agent/tools.py`, `cli.py`), with the
-  intentional duplicate-benchmark rejection and report cost-component population
-  documented; no existing test file was modified/deleted.
+  `engine/registry.py`, `engine/expressions.py`, `agent/study_common.py`, `agent/tools.py`,
+  `cli.py`, `storage/store.py`, `storage/duckdb_store.py`), with the intentional
+  duplicate-benchmark rejection, report cost-component population, eligibility-masked
+  neutralization and read-only DuckDB helpers documented; no existing test file was
+  modified/deleted.
 * Expression `neutralize` now receives the PIT eligibility mask in `factor evaluate`
-  (matching the V2 executor path), fixing the small residual difference previously seen
-  between factor-evaluate joint neutralization (-0.0402) and V2 analytics (-0.0384);
-  `factor correlate` uses average-tie ranks (`_rank01_row`).
+  (matching the V2 executor path); full-sample joint neutralized RankIC moved -0.04025
+  (t -8.18) to -0.03994, narrowing the residual gap vs V2 -0.03842 (differences remain
+  due to V2 transform grid/min-names/control handling, so wording is "narrows" not
+  "fixes exactly"); `factor correlate` uses average-tie ranks (`_rank01_row`).
+* Provenance validation for reproduction evidence is structural (schema/source/provenance
+  fields), not cryptographic: files remain self-asserted JSON. Trust boundary is the
+  local artifacts directory/filesystem ownership; untrusted hand-written evidence should
+  be treated as a claim pending recomputation. Latest genuine evidence decides status;
+  older failures are retained in `history_failures`; records are append-only.
+* `lab experiment import-study` returns `success=false`, `status=partial_or_conflict`,
+  `E_EXPERIMENT_CONFLICT` and non-zero exit when conflict errors occur (partial imports
+  still list imported records).
+* Current-warehouse example config `configs/research/phase8_4_1/example_low_vol_current.yaml`
+  was manually dry-run-verified on the live warehouse (`DRY_RUN`, `side_effects: none`,
+  no workspace created) and Reviewer B round-2 executed it end-to-end to `COMPLETED`
+  (~55 s) on the real warehouse; offline CI tests parse its schema and cover synthetic-
+  version `--config` + historical-example `E_DATA_VERSION_MISMATCH`, because the
+  synthetic fixture lacks share_capital/float shares required by the exact example.
 * `operator examples`/`search` now resolve benchmark names with hints/next_actions;
   documented current-warehouse example config is
   `configs/research/phase8_4_1/example_low_vol_current.yaml` (the historical v2 example

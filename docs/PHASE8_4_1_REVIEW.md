@@ -29,8 +29,9 @@ Fresh independent acceptance sessions remain for the coordinator.
   FAIL/WARN/INCONCLUSIVE reporting.
 - Baseline study artifacts were not mutated; importing/auditing wrote only under
   `artifacts/research/<id>/` and `artifacts/run_manifests/`.
-- Full backend test run (post-review fixes): **698 collected → 696 passed, 2 skipped**;
-  `ruff check .` clean. Frontend untouched (no Vitest/Playwright/build rerun needed).
+- Full backend test run (round-2 review fixes): **699 collected → 697 passed, 2 skipped**
+  (12 unit + 9 integration tests in the two Phase 8.4.1 test files); `ruff check .`
+  clean. Frontend untouched (no Vitest/Playwright/build rerun needed).
 
 ## Issues found and fixed during self-review
 
@@ -118,3 +119,34 @@ Acceptance numbers in `docs/PHASE8_4_1_RESULTS.md` are copied from preserved A/B
 JSONs, not fabricated; acceptance sessions ran on `c93f117` and were not rerun. Four
 independent reviewers A–D are to be re-run by the coordinator on the new HEAD; not
 claimed complete here.
+
+
+## Round-2 independent review integration
+
+After review-fix commit `e018c64`: A round-2 **PASS** (0 P0/P1; minor P2 doc
+residuals), D round-2 **PASS** (0 P0/P1; P2 order-dependent tests, provenance trust
+boundary, doc counts), B round-2 **PASS** (minor P2 residuals: stale RESULTS cells,
+reproduce filename, data_version on `results --experiment`/`report inspect --section`,
+fields_missing empty warnings, current-example CI note), C round-2 **FIX REQUIRED**
+(1 residual P1: read-only-labelled legacy commands still called `state.store()->init()`
+and mutated `meta.sqlite`/`quantlab.duckdb`: universe stats/show, data query,
+research list/show/status/compare/review, artifact list/show/lineage/verify, factor
+compare/correlation/decay/quantile/extreme, memory read, benchmark audit, audit all).
+
+Round-2 fixes applied: switched all documented read-only discovery/research commands to
+`AppState.read_store()` (data query uses read-only DuckDB connection, no view refresh;
+no init/upsert/refresh), added integration assertions for universe stats/show,
+data query, research list and artifact list metadata byte/mtime invariance;
+disclosed the additional production metadata-only rewrite at 2027-01-01T14:10:26Z
+(not reset; data_version/parquet/paper/forward/frozen unchanged); narrowed read-only
+claims to documented read-only commands (warehouse-writing commands still initialize);
+`lab experiment import-study` conflicts now return `success=false`,
+`E_EXPERIMENT_CONFLICT`, non-zero exit; updated stale RESULTS cells (21,415 B, engine
+entries vs lab records, frozen-H1 conclusion, lookahead max diff, neutralize t -3.89),
+DESIGN unchanged claim and nine modified pre-existing source files, guide reproduce
+filename and data_version envelopes; `fields_missing` no longer flags empty `warnings`;
+made the two formerly order-dependent integration tests self-contained via a
+module-scoped study fixture; documented provenance as structural (self-asserted JSON,
+not cryptographic) with filesystem trust boundary; current-warehouse example config
+manually dry-run documented + schema parse test. C residual re-review and any final
+reviewer confirmation remain pending coordinator; not claimed here.

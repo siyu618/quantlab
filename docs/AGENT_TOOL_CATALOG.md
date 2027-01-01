@@ -34,7 +34,7 @@ Errors exit non-zero with `errors[0] = {code, message, detail}`.
 | `quantlab lab experiment show` | `EXPERIMENT_ID`, `--research-id`, `--output`, `--json` | `experiment` + `artifact_status[]` + `run_manifest` | `E_SPEC_NOT_FOUND` |
 | `quantlab lab experiment compare` | `EXP_A EXP_B`, `--json` | `comparison` (different_fields, field_diffs, metric_diffs) | `E_SPEC_NOT_FOUND` |
 | `quantlab lab experiment reproduce` | `EXPERIMENT_ID`, `--mode cache_verification\|report\|full`, `--json` | `reproduce` (study-linked: IDENTICAL/NUMERICALLY_EQUIVALENT/DIFFERENT/MISSING_ARTIFACT/INVALID/FAILED; non-study-linked: `PRESENCE_ONLY` never PASS and not persisted) + `reproduction_record` path for genuine study-linked evidence auto-ingested by quality validate/audit | `E_WORKFLOW_FAILED`, `E_REPRODUCTION_UNVERIFIED`, `E_SPEC_NOT_FOUND` |
-| `quantlab lab experiment import-study` | `--id <registered V2 study>`, `--json` | `import_result` (imported count, experiment_ids, workspace) | `E_SPEC_NOT_FOUND` |
+| `quantlab lab experiment import-study` | `--id <registered V2 study>`, `--json` | `import_result` (imported count, experiment_ids, errors/warnings, data_version, workspace); conflicts return `success=false`, `status=partial_or_conflict`, non-zero exit | `E_SPEC_NOT_FOUND`, `E_EXPERIMENT_CONFLICT` |
 | `quantlab lab report generate` | `--id`, `--output` (format by extension `.html/.md/.json`, written as that report format, never overwritten by envelope), `--json` | `report` (n_sections, output_format, artifacts incl. output_copy) | `E_SPEC_NOT_FOUND`, `E_ARTIFACT_MISSING`, `E_INVALID_INPUT` |
 | `quantlab lab report inspect` | `--id`, `--section [key]`, `--output`, `--json` | `report` (compact headline/summary/conclusion/hypotheses/quality_gate/acceptance/multiple_testing/failed_experiments/limitations/sections/artifacts) | `E_ARTIFACT_MISSING`, `E_INVALID_INPUT` |
 | `quantlab lab report export` | `--id`, `--format markdown\|html\|json\|all`, `--output`, `--full`, `--json` | `export` + `artifacts{format: path}` | `E_ARTIFACT_MISSING` |
@@ -74,7 +74,9 @@ Errors exit non-zero with `errors[0] = {code, message, detail}`.
   `existing_factor(factor="...")` in transformation/attribution controls (normalized to
   registered factor id).
 - `lab experiment create --payload-file` merges payload values with explicit CLI options
-  winning; `fields_missing` lists every required field with null/empty value.
+  winning; `fields_missing` lists every required field with null/empty value except
+  `warnings` (empty list is valid). `lab backtest results --experiment` and `lab report
+  inspect --section` envelopes carry `data_version`.
 - Legacy commands (`factor list`, `factor validate`, `data readiness`, `data status`)
   return their legacy JSON shapes (not the Phase-4 envelope); new lab/factor evaluate/
   data catalog commands use the envelope. Arbitrary-expression tools are `factor
@@ -82,5 +84,12 @@ Errors exit non-zero with `errors[0] = {code, message, detail}`.
   registered-factor/legacy caches. `quantlab experiment` is Phase 3.1; immutable lab
   experiment records are `quantlab lab experiment`.
 - `data quality` compact default ~19 KB on real warehouse; `--full` for full validation
-  warning checks. Read-only CLI paths use non-initializing store access (no metadata
-  writes). See `docs/PHASE8_4_1_CORRECTIONS.md`.
+  warning checks. Documented read-only discovery/research commands (data status/coverage/
+  inspect/audit/versions/readiness/query/catalog/describe/quality, universe list/show/
+  stats/audit, research validate/reproduce/list/show/status/compare/review, artifact
+  list/show/lineage/verify, factor evaluate/neutralize/correlate/compare/correlation/
+  decay/quantile/extreme, memory read, benchmark audit, audit all, read-only lab paths)
+  use non-initializing store access; warehouse-writing commands (sync/validate/restore,
+  backtest/portfolio/research runs, paper/forward writes) still initialize metadata and
+  are not claimed read-only. Historical metadata-only touch is disclosed in
+  `docs/PHASE8_4_1_CORRECTIONS.md`.

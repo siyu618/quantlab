@@ -20,7 +20,7 @@ No platform code or Skill was changed before the baseline was committed.
 - No low-volatility/reversal/factor-specific branches: all research flows use generic
   safe expressions, Spec V2 compiler/executor, and existing registries.
 - No production data/DB changes, no paper/forward writes, no broker, no timers.
-- Existing Phase 1–8.3.2 commands, artifacts, tests and backups remain unchanged.
+- Existing Phase 1–8.3.2 commands/artifacts/tests/backups remain backward compatible; nine pre-existing source files were modified additively (see `docs/PHASE8_4_1_CORRECTIONS.md`) with intentional stricter duplicate-benchmark rejection, report cost components, reproduction evidence records and read-only store access; no existing test file modified/deleted.
 
 ## Architecture (thin wrappers over existing engines)
 
@@ -103,7 +103,7 @@ experiment and returns the error.
 
 ## Experiment records
 
-Fields (all always present; `fields_missing` lists every required field whose value is null/empty; warnings also record unspecified fields):
+Fields (all always present; `fields_missing` lists every required field whose value is null/empty except `warnings`, since an empty warnings list is valid; warnings also record unspecified fields):
 `research_id, experiment_id, parent_experiment_id, question, hypothesis,
 factor_definition, dataset_version, universe_definition, code_version,
 strategy_parameters, transaction_cost_model, benchmark, random_seed, train_period,
@@ -145,8 +145,11 @@ Acceptance sessions A/B/C on `c93f117` surfaced defects that were fixed generica
   reproduce also writes `artifacts/research/<id>/metrics/reproduce_<mode>_<stamp>.json`.
   `lab quality validate|audit|bias-check` discover evidence from canonical, workspace,
   shallow legacy artifact JSON and optional `--reproduce-evidence` paths and validate
-  provenance (engine/study-linked output with genuine mode; presence-only or unproven
-  files are rejected as UNVERIFIED and never yield PASS). The latest genuine record
+  provenance structurally (engine/study-linked output with genuine mode; presence-only
+  or unproven files are rejected as UNVERIFIED and never yield PASS). Provenance is
+  self-asserted JSON metadata, not cryptographic signing: trust boundary is the local
+  artifacts directory/filesystem ownership; use only trusted research workspaces and
+  treat hand-editable evidence files as untrusted claims pending recomputation. The latest genuine record
   (explicit `recorded_at`, else file mtime; ties prefer full>cache>report) decides PASS/
   FAIL; older failures remain in `history_failures`. Non-study-linked
   `lab experiment reproduce` returns `PRESENCE_ONLY` (recomputation_performed=false) and
@@ -180,8 +183,15 @@ Acceptance sessions A/B/C on `c93f117` surfaced defects that were fixed generica
   objects/arrays with commas; `operator describe/examples/search` resolve benchmark names
   with hints; `_emit_error` maps stable error codes to recovery actions.
 - **Read-only access & data quality**: `AppState.read_store()` avoids `DataStore.init()`
-  (no gap upsert / DuckDB refresh) for research validate/reproduce, data status/coverage/
-  readiness/audit/versions/inspect; `data quality` defaults to compact (~19 KB real) with
+  (no gap upsert / DuckDB refresh) for documented read-only discovery/research paths:
+  data status/coverage/readiness/audit/versions/inspect/query/catalog/describe/quality,
+  universe list/show/stats/audit, research validate/reproduce/list/show/status/compare/
+  review/compile/explain, artifact list/show/lineage/verify, factor evaluate/neutralize/
+  correlate/describe/compare/correlation/decay/quantile/extreme, memory search/show/list/
+  duplicates, benchmark audit, audit universe/factor/strategy/all and read-only lab
+  commands. Warehouse-writing commands (data sync/validate/restore, backtest/portfolio/
+  research runs, paper/forward write commands) still initialize metadata as needed and
+  are not claimed read-only. `data quality` defaults to compact (~19 KB real) with
   `--full` for detail; `factor evaluate` passes the eligibility mask to expression
   neutralization, emits overlap-aware HAC lags (`max(4, ceil(horizon/spacing))`) and
   monotonicity fields, and `factor correlate` uses average-tie ranks.

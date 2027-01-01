@@ -56,7 +56,7 @@ Thin wrappers over existing engines/registries (details `docs/PHASE8_4_1_DESIGN.
 
 Post-acceptance generic fixes (driven by A/B/C findings; no task-specific logic):
 1. **Reproduction evidence ingestion**: `reproduce_research` now writes canonical
-   `artifacts/research/phase4_1/reproductions/<id>/reproduce_<mode>.json`; lab
+   `artifacts/research/phase4_1/reproductions/<id>/reproduce_<mode>_<stamp>.json`; lab
    `experiment reproduce` also writes a workspace record; `lab quality
    audit|validate|bias-check` auto-discovers canonical/workspace/legacy evidence (plus
    `--reproduce-evidence` explicit paths) and reports `PASS` for
@@ -225,7 +225,9 @@ Real warehouse smoke (data_dir `$HOME/quantlab/data`, worktree isolated artifact
   checks reduced to counts, 8 gap/issue samples) vs **194,600 B** with `--full`
   (previously 175,828 B default).
 - `quantlab factor neutralize --expression 'rolling_std(daily_return, 20)' --controls
-  cap,industry,liquidity --start 2024-01-01 --end 2024-12-31`: RankIC -0.0672 (t -3.81).
+  cap,industry,liquidity --start 2024-01-01 --end 2024-12-31`: measured at current HEAD
+  (with PIT eligibility mask) RankIC -0.0673 (t -3.89); pre-eligibility value -0.0672
+  (t -3.81) superseded.
 - `quantlab factor correlate ...`: mean rank correlation 0.814 across 52 dates (now
   supports `--output`).
 - `quantlab lab backtest run --expression 'rolling_std(daily_return, 20)'
@@ -257,8 +259,8 @@ Automated tests on final feature branch:
   freedom/stable error codes, report generate output formats, operator benchmark hints,
   compact data quality, read-only metadata non-mutation, documented Skill example
   execution, acceptance deliverables presence/sanitization.
-- Full backend suite and ruff: see `docs/PHASE8_4_1_REVIEW.md` §tests (final counts after
-  review fixes). Frontend untouched (no Web changes; Vitest/Playwright not rerun).
+- Full backend suite (round-2 fixes): **699 collected → 697 passed, 2 skipped**; ruff
+  clean. Frontend untouched (no Web changes; Vitest/Playwright not rerun).
 
 ## 6. Before vs After optimization candidate comparison (measured only)
 
@@ -273,10 +275,10 @@ checkpoint `c93f117` plus feature-branch smoke measurements where stated.
 | Agent tool descriptors (`tools list`) | 43 | 66 | +23 |
 | Top-level env doctor | absent (`No such command`) | `doctor --json` 11 checks / 0 fail / 1 warn | new |
 | Data catalog schema/coverage CLI | absent (`inspect` n_files only) | 19 datasets + schema/PK/ranges/gaps | new |
-| Arbitrary expression evaluate CLI | only via Spec V2 YAML; `factor analyze` output 281,546 B | `factor evaluate` output 15,460 B (2024 smoke) | ~18.2x smaller file |
+| Arbitrary expression evaluate CLI | only via Spec V2 YAML; `factor analyze` output 281,546 B | `factor evaluate` output 21,415 B (2024 smoke, current HEAD; envelope stdout 23,994 B) | ~13.2x smaller file |
 | Report JSON for 21-experiment baseline | 3,754,192 B | `lab report inspect` 14,466 B | ~259x smaller |
 | Compact experiment/report/reproduce records | study-level only | immutable experiment + reproduction + Run Manifest records | new |
-| Acceptance fresh-Agent completion | not measured before | A: 62 records; B: 34+1 failed; C: 2 records | all completed |
+| Acceptance fresh-Agent completion | not measured before | A: 62 engine entries / 21 lab records at c93f117; B: 34 ids+1 failed / 27 lab records; C: 2 / 2 | all completed; multi-period ingestion fixed at HEAD |
 | Acceptance human interventions | not measured | 0 / 0 / 0 | measured |
 | Acceptance token usage | not measured | UNKNOWN / UNKNOWN / UNKNOWN | never fabricated |
 | Acceptance elapsed_s | baseline engine 195.048 s (single study) | A 1,823 s; B 1,880 s; C 450 s | different scope (multi-study acceptance) |
@@ -292,7 +294,7 @@ checkpoint `c93f117` plus feature-branch smoke measurements where stated.
 | Expression hash | `766dd0f415bdf4aa` | `a21ccf111e79f215` | `eac5f8e244adf25a` |
 | Primary Rank IC (HAC t) | -0.0595 (-7.60) | +0.0656 (+6.75) h20 | -0.0331 (-7.93) h5 |
 | Neutralized Rank IC (t) | joint -0.0402 (-8.19) | cap+ind+liq +0.0509 (+6.43) | cap+ind -0.0308 (-8.23) |
-| Look-ahead truncation | PASS (max diff 0) | PASS (max diff 0) | PASS |
+| Look-ahead truncation | PASS (A artifact max diff 1.46e-13; tol 1e-5) | PASS (max diff 0) | PASS |
 | Main strategy cumulative | -35.89% | -87.14% | -98.66% |
 | Main strategy annualized | -4.51% | -19.16% | -36.07% |
 | Sharpe / max drawdown | -0.307 / -53.41% | -0.623 / -90.41% | -1.83 / -98.66% |
@@ -302,7 +304,7 @@ checkpoint `c93f117` plus feature-branch smoke measurements where stated.
 | Failed experiments retained | 1 spec-validation attempt | 1 frequency enum attempt | 0 |
 | Reproduce | cache IDENTICAL; full NUMERICALLY_EQUIVALENT | cache IDENTICAL; full NUMERICALLY_EQUIVALENT; report byte-identical | cache IDENTICAL |
 | Audit reproducibility after fix | PASS (NUMERICALLY_EQUIVALENT, full) | PASS (NUMERICALLY_EQUIVALENT, full) | PASS (IDENTICAL, cache) |
-| Conclusion | H1/H2 supported; H3 not supported | H1 supported; H2/H3/H4 rejected | H1 rejected; no robust premium |
+| Conclusion | Frozen H1 rule NOT supported/partial (strong IC + H2 residual; monotonicity fails); H3 not supported | H1 predictive supported; H2/H3/H4 rejected | H1 rejected; no robust premium |
 
 ### 6c. Optimization candidates from acceptance friction (status measured)
 
