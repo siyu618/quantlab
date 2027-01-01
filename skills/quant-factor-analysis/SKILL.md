@@ -39,15 +39,7 @@ EXPLORATORY; artifact paths.
 
 > **Phase 4.1**: factor expressions are declarative in Research Spec V2 (`features`: `rolling_std`, `rolling_corr`, `pct_change`, `neutralize`, ...) — no new Python per factor; inspect `quantlab operator describe <op> --json`; use `analytics.ic.<feature>.ic.rank_ic.hac_t` acceptance metrics; truncation test enforced.
 
-## Phase 8.4.1 agent-native quick path (also available)
+## Phase 8.4.1 agent-native quick path
 
-For a fresh agent or a new factor/strategy question, start at `skills/quantlab/SKILL.md`
-(router) and its `references/`. Reuse these generic commands before writing specs/scripts:
-`quantlab doctor --json`; `quantlab data catalog|describe|quality --json`;
-`quantlab factor evaluate|neutralize|correlate --json` (arbitrary safe expressions);
-`quantlab lab backtest run|status|results|compare --json`;
-`quantlab lab experiment create|fail|list|show|compare|reproduce|import-study --json`;
-`quantlab lab report generate|inspect|export --json`;
-`quantlab lab quality validate|audit|bias-check --json`;
-`quantlab lab workspace init|show --json`. See `docs/AGENT_RESEARCH_GUIDE.md` and
-`docs/AGENT_TOOL_CATALOG.md`. Existing Phase 3–8 commands/artifacts remain unchanged.
+Start at `skills/quantlab/SKILL.md` (router + references). Shared quick path and constraints:
+`skills/_shared/phase8_4_1_lab.md`. See `docs/AGENT_RESEARCH_GUIDE.md`.

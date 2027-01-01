@@ -10,11 +10,16 @@ IC/RankIC/ICIR/HAC/decay/quantiles/turnover/coverage; neutralization; factor cor
 **Discover tools:**
 ```bash
 uv run quantlab factor --help
-uv run quantlab factor list --json
+uv run quantlab factor list --json      # legacy JSON shape (no envelope); prefer capabilities for schemas
 uv run quantlab factor describe --factor volatility_20 --json
-uv run quantlab capabilities --json
+uv run quantlab capabilities --json     # operator_names, field_names, benchmark_parameters, control aliases
 uv run quantlab operator list --category cross_section --json
 ```
+
+Naming: use `factor evaluate|neutralize|correlate` for arbitrary safe expressions (this
+reference); legacy `factor analyze`, `factor correlation`, `factor quantile|decay|extreme`
+operate on registered-factor/legacy caches and return legacy JSON shapes. Random-expression
+benchmarks are configured via `spec.benchmarks`/`capabilities`, not `operator describe`.
 
 **Executed examples**
 ```bash
@@ -35,11 +40,16 @@ fields, registered factor ids, or `existing_factor(factor="...")` for registered
 **Steps**
 1. Validate expression (`factor validate` or rely on `factor evaluate` error).
 2. Evaluate with explicit `--start/--end`; read coverage/missing ratio, primary Rank IC
-   and HAC t, ICIR, decay horizons, quantile group returns/monotonicity, turnover.
+   and HAC t, ICIR, decay horizons, quantile group returns and monotonicity
+   (`quantiles.monotonicity_spearman_mean` / `monotonicity_positive_rate`), turnover.
+   HAC lags are overlap-aware: `hac_lag = max(4, ceil(horizon_days / signal_spacing_days))`
+   (see `hac_lag_policy`; weekly 5d primary remains lag 4). Long-horizon/daily t-values
+   require this caveat.
 3. Run `--check-lookahead` on the primary expression (truncation invariance).
 4. Neutralize with PIT controls (`cap`, `float_cap`, `industry`, `liquidity` or fields/
-   registered factors); if PIT controls are missing for a date those names are dropped
-   (never backfilled). Record the residual expression/hash and metrics.
+   registered factors); neutralization runs on the PIT-universe eligible cross-section
+   only; missing controls drop that stock-date (never backfilled). Record the residual
+   expression/hash and metrics.
 5. Correlate candidate factors before claiming incremental value.
 6. Save evidence: use `--output <path>` or note artifact paths; record all variants tried.
 

@@ -5,6 +5,12 @@ Branch: `siyu618/phase8-4-1-agent-native-research` (also branch
 All 2016–2025 research results are **EXPLORATORY** historical sample results, not an
 independent holdout or prospective validation; no 2026 live/forward tuning was used.
 
+> **Corrections addendum:** independent reviews A–D at `cf32e6a` returned FIX REQUIRED.
+> Corrected synthesis, count labels, HAC overlap sensitivity, frozen-H1 rule verdict,
+> protocol deviations, historical metadata-touch disclosure and measurement precision are
+> recorded in `docs/PHASE8_4_1_CORRECTIONS.md`; raw baseline/acceptance evidence files
+> under `docs/research/` were preserved unchanged.
+
 ## 1. Stage 1 baseline (executed before any platform/Skill change)
 
 Commits: protocol frozen `c7fe52a`, baseline evidence `16ce59e`, capabilities `c93f117`.
@@ -29,7 +35,7 @@ cached, plan_hash `1eb10da09b968c29`, spec_hash `31576e5c7d59b260`,
 | Random Top30 seed0 / matched random / high-vol control | -68.16% / -37.66% / -97.17% |
 | BH-FDR IC tests | 15/15 significant q<=0.05 (highly correlated variants) |
 | Quality gate / truncation test | FAIL (survivorship, delisting) / PASS (max diff 0) |
-| Conclusions | H1/H2 statistically supported; H3 NOT supported for frozen primary (net loss/underperformance, cost+turnover driven); longer windows better absolute but post-hoc, still below EW; all exploratory |
+| Conclusions | Under frozen H1 rule (IC + quantile monotonicity ≥2/3 windows): **H1 NOT supported / partial evidence** (IC negative & H2 residual robust, monotonicity fails in all 3 windows); H3 NOT supported for frozen primary (net loss/underperformance, cost+turnover driven); longer windows better absolute but post-hoc, still below EW; all exploratory. See corrections addendum. |
 
 Real baseline friction (18 items, classes A–G) is recorded in the baseline report and
 mapped to fixes in `docs/PHASE8_4_1_CAPABILITY_AUDIT.md`.
@@ -112,17 +118,23 @@ in the acceptance worktrees (not committed).
 
 | Session | Runtime | Model | Elapsed s | Tool calls | Failures | Auto recoveries | Human interventions | Source reads | Temp scripts | Token usage |
 |---|---|---|---:|---:|---:|---:|---:|---|---:|---|
-| A | Claude Code worker (Orca) | deepseek-reasoner (effort medium) | 1,823 | 112 | 10 | 4 | 0 | 0 | 2 files | UNKNOWN |
-| B | Claude Code worker (Orca) | deepseek-reasoner | 1,880 | 131 | 4 | 4 | 0 | 1 grep (engine source excerpts; no file opened) | 2 (spec/probe YAML + inline python) | UNKNOWN |
-| C | Codex CLI | JSON: UNKNOWN (dispatch config gpt-5.6-luna, high) | 450 | 20 | 2 (shell/jq wrapper only) | 1 | 0 | 0 platform source (skills/docs read) | 0 | UNKNOWN |
+| A | Claude Code worker (Orca) | deepseek-reasoner (effort medium) | 1,823 | 112 | 10 | 4 | 0 | 0 | 2 temp files (JSON summarizer + SVG chart) | UNKNOWN |
+| B | Claude Code worker (Orca) | deepseek-reasoner | 1,880 | 131 | 4 | 4 | 0 | 1 grep (engine source excerpts; no file opened) | 0 Python files; 4 probe YAML files + inline Python (JSON list has 2 descriptive entries) | UNKNOWN |
+| C | Codex CLI | JSON: UNKNOWN (coordinator dispatch config label: gpt-5.6-luna, high; not in artifact) | 450 | 20 | 2 (shell/jq wrapper only) | 1 | 0 | 0 platform source (skills/docs read) | 0 | UNKNOWN |
 
 ### A — Low volatility (`acceptance_a_low_vol`)
 
-- 62 immutable experiment records (17 main + 15 subperiods + 1 controls + 28
-  walkforward + 1 failed spec-validation attempt retained).
+- Raw acceptance JSON reports 62 engine expanded-experiment entries (17 main + 15
+  subperiods + 1 controls + 28 walkforward + 1 failed spec-validation attempt retained).
+  Actual lab workspace experiment record files on disk at `c93f117`: **21** (18 main
+  [17 succeeded + 1 failed], 1 controls, 1 subperiods, 1 walkforward) because multi-period
+  ingestion id collision at `c93f117` skipped later entries; fixed generically at HEAD
+  (unique ids incl. period/engine id; ingestion errors surfaced). Research metrics below
+  come from engine report/experiments JSON and are unaffected. See corrections addendum.
 - Primary factor `rolling_std(daily_return, 20)` hash `766dd0f415bdf4aa`: coverage
-  98.47%, weekly Rank IC **-0.0595** (HAC t **-7.60**, ICIR -0.342, 510 dates, positive
-  rate 37.1%), negative all years; decay peak 60d (-0.1168, t -9.61); 1d sign flip +.
+  98.47%, weekly Rank IC **-0.0595** (HAC t **-7.60**, lag 4, ICIR -0.342, 510 dates,
+  positive rate 37.1%), negative all years; decay peak 60d (-0.1168; lag-4 t -9.61;
+  overlap-aware lag-12 recompute **t -7.70** from preserved series), 1d sign flip +.
 - PIT neutralization: cap -0.0623 (t -8.54), float-cap -0.0622 (t -8.49), industry
   -0.0594 (t -7.71), liquidity -0.0409 (t -5.62), joint cap+industry+liquidity
   -0.0402 (t -8.19), joint+float-cap -0.0366 (t -7.80). H2 (explained by exposures)
@@ -138,9 +150,11 @@ in the acceptance worktrees (not committed).
   liquidity-matched -45.11%; joint-matched -57.30% (dedicated seeds 11/12/13); high-vol
   -97.17%. Low-vol beats matched-random partly via lower turnover/costs but loses to
   theoretical EW/CSI500.
-- Quality gate FAIL (survivorship, delisting; 11 WARN); EXPLORATORY; truncation PASS.
-  Reproduce: cache IDENTICAL (1.127 s), full NUMERICALLY_EQUIVALENT (367.838 s,
-  136 nodes, numeric_diffs=[]).
+- Quality gate FAIL (survivorship, delisting; 11 WARN); EXPLORATORY; truncation PASS
+  (preserved artifact max_abs_diff 1.4638e-13, tolerance 1e-5). Reproduce: cache
+  IDENTICAL (1.127 s), full NUMERICALLY_EQUIVALENT (367.838 s, 136 nodes,
+  numeric_diffs=[]). Under the frozen H1 monotonicity rule A's IC evidence is
+  partial (monotonicity positive rate 0.492; Q2/Q3 > Q1) — see corrections addendum.
 - Platform gaps reported: operator describe on benchmark names; factor correlate
   `--output`; control syntax rejected; matched-random name collision (3 seed0 entries
   collapsed to 1; recovered by dedicated controls seeds 11/12/13); sub-period CSI500
@@ -149,12 +163,16 @@ in the acceptance worktrees (not committed).
 
 ### B — Short-term reversal (`accept_b_reversal`)
 
-- 34 experiment ids + 1 recorded failed frequency attempt
-  (`attempt_every_5_frequency_ec5c7c13fe`): 24 main + 3 sub-period + 7 walk-forward.
-  A 35th attempt was a validation probe recovered before execution.
-- 20d reversal Rank IC weekly h20 **+0.0656** (HAC t **6.75**, ICIR 0.458, 507 dates,
-  positive rate 66.1%); h5 +0.0516 (t 7.78); neutralized cap+industry+liquidity 0.0509
-  (t 6.43), h5 0.0453 (t 7.78); peak around 10–20d; bootstrap t 6.71.
+- Raw JSON lists 34 experiment ids (24 main + 3 sub-period + 7 walk-forward, including
+  10 engine `exp_*` entries) + 1 recorded failed frequency attempt
+  (`attempt_every_5_frequency_ec5c7c13fe`); actual lab workspace experiment record files
+  on disk at `c93f117`: **27** (25 main [24 succeeded + 1 failed], 1 sub-period, 1
+  walk-forward); fixed at HEAD. A validation probe was recovered before execution.
+- 20d reversal Rank IC weekly h20 **+0.0656** (HAC t **6.75**, lag 4, ICIR 0.458, 507
+  dates, positive rate 66.1%); h5 +0.0516 (t 7.78); neutralized cap+industry+liquidity
+  0.0509 (t 6.43), h5 0.0453 (t 7.78); peak around 10–20d; bootstrap t 6.71. Daily-h20
+  lag-4 t 10.79 is overlap-inflated; overlap-aware lag-20 recompute is **7.09** (B
+  disclosed the caveat).
 - H2 tradable net edge **REJECTED**: baseline Top30 weekly **-87.14% cumulative,
   -19.16% ann, Sharpe -0.623, MDD -90.41%, costs 406,961 CNY (40.70% initial, ~6.8pp
   annualized drag), turnover 59.38x, 20,133 trades**; gross 0x -72.05% (-12.38% ann);
@@ -177,6 +195,7 @@ in the acceptance worktrees (not committed).
   (AS20; expression hash `eac5f8e244adf25a`; `factor_id=null`; canonical AST
   `add(divide(amount, rolling_mean(lag(amount, n=1), window=20)), -1)`; no existing
   factors used; task-specific platform code = false; platform source reads = 0).
+  Two lab workspace experiment records (primary + low-side control) match raw JSON 2 ids.
 - Coverage 98.47% (8,968,064 valid / 9,107,799 eligible stock-days, 2,430 dates,
   mean 3,286.21 names/date; missing 1.53%); look-ahead truncation PASS.
 - 5d Rank IC **-0.0331** (HAC t **-7.93**, ICIR -0.350); neutralized cap+industry
@@ -197,9 +216,14 @@ Real warehouse smoke (data_dir `$HOME/quantlab/data`, worktree isolated artifact
   data_version `dv_3d1780008440`.
 - `quantlab data catalog --json`: 19 datasets, 217 gaps, schema columns/PK/partitions.
 - `quantlab factor evaluate --expression 'rolling_std(daily_return, 20)' --start
-  2024-01-01 --end 2024-12-31 --decay-horizons 1,5 --check-lookahead --json`: 4.3 s,
-  coverage 0.9963, RankIC -0.0663 (HAC t -2.33, 51 weekly dates), truncation PASS
-  (max diff 2.46e-15); output file 15,460 bytes vs legacy `factor analyze` 281,546 bytes.
+  2024-01-01 --end 2024-12-31 --decay-horizons 1,5 --check-lookahead --output ...`:
+  measured at current HEAD 4.742 s engine (5.195 s wall), coverage 0.9963, RankIC
+  -0.0663 (HAC t -2.33, 51 weekly dates), look-ahead PASS max diff 2.46e-15; output
+  file **21,415 B** (envelope stdout 23,994 B) vs legacy `factor analyze` 281,546 B.
+  Earlier 15,460 B figure came from a pre-fix log without lookahead; superseded.
+- `quantlab data quality --json`: compact default **19,245 B** (validation warning
+  checks reduced to counts, 8 gap/issue samples) vs **194,600 B** with `--full`
+  (previously 175,828 B default).
 - `quantlab factor neutralize --expression 'rolling_std(daily_return, 20)' --controls
   cap,industry,liquidity --start 2024-01-01 --end 2024-12-31`: RankIC -0.0672 (t -3.81).
 - `quantlab factor correlate ...`: mean rank correlation 0.814 across 52 dates (now
@@ -215,20 +239,26 @@ Real warehouse smoke (data_dir `$HOME/quantlab/data`, worktree isolated artifact
   reproduces gate findings (26 checks); `lab report inspect` FAIL gate headline only.
 - Real smoke `lab backtest results`: cost policy present; new runs expose
   `total_commission`/`total_stamp_duty`/`total_transfer_fee`/`total_slippage_cost`;
-  old pre-fix artifacts keep null components with explicit note (no zero-fill).
+  old pre-fix artifacts keep null component fields (rows may have
+  `components_available`/`components_note` null; top-level `trading_cost_policy` explains
+  that null means not tracked/not applicable, no zero-fill).
 
 Automated tests on final feature branch:
-- `tests/unit/test_phase8_4_1_lab.py` (6 tests) and
-  `tests/integration/test_phase8_4_1_cli.py` (5 tests): envelopes, data version
-  consistency, factor correctness (negation sign flip, determinism, PIT
-  neutralization/data-gap warnings), look-ahead truncation, workspace isolation/
-  immutability, experiment CRUD/failure/reproduction evidence ingestion, matched-random
-  key collision/duplicate rejection, sub-period index benchmark results, cost
-  components, `every_n` rebalance, `--output`, benchmark `operator describe`,
-  documented Skill example execution, acceptance deliverables presence/sanitization.
-- Full backend suite: `689 tests collected` → **687 passed, 2 skipped** (previous
-  checkpoint 685/683 + 4 new acceptance-fix tests); `uv run ruff check .` clean.
-  Frontend untouched (no Web changes; Vitest/Playwright not rerun).
+- `tests/unit/test_phase8_4_1_lab.py` (11 tests) and
+  `tests/integration/test_phase8_4_1_cli.py` (9 tests) cover envelopes, data version
+  consistency, factor correctness (negation sign flip, determinism, PIT neutralization/
+  eligibility/data-gap warnings, monotonicity fields, HAC overlap-aware lags and
+  independent Newey-West/rank-IC numeric references), look-ahead PASS/FAIL, presence-only
+  reproduction never PASS, latest-evidence ranking/provenance, append-only reproduction,
+  multi-period/repeated-name ingestion unique ids and fields, payload-file roundtrip,
+  workspace isolation/immutability, experiment CRUD/failure/reproduction evidence,
+  matched-random collision/duplicate rejection, sub-period index benchmark results,
+  cost components, `every_n`, `--output`, benchmark JSON parsing/dry-run side-effect
+  freedom/stable error codes, report generate output formats, operator benchmark hints,
+  compact data quality, read-only metadata non-mutation, documented Skill example
+  execution, acceptance deliverables presence/sanitization.
+- Full backend suite and ruff: see `docs/PHASE8_4_1_REVIEW.md` §tests (final counts after
+  review fixes). Frontend untouched (no Web changes; Vitest/Playwright not rerun).
 
 ## 6. Before vs After optimization candidate comparison (measured only)
 
@@ -298,9 +328,10 @@ checkpoint `c93f117` plus feature-branch smoke measurements where stated.
    studies by composing these engines; C built an unregistered expression with zero
    platform source reads and zero task-specific platform code.
 2. **How much manual work was needed?** Human interventions were **0** in A, B and C.
-   Agents needed some recovery work: A 10 failures / 4 auto-recoveries / 2 temp
-   scripts; B 4 failures / 4 auto-recoveries / 2 temp spec/probe scripts + 1 grep;
-   C 2 shell/jq failures / 1 auto-recovery / 0 temp scripts. Token usage is UNKNOWN
+   Agents needed some recovery work: A 10 failures / 4 auto-recoveries / 2 temp scripts;
+   B 4 failures / 4 auto-recoveries / 0 Python temp files (4 probe YAML files + inline
+   Python; JSON list has 2 descriptive entries) + 1 grep; C 2 shell/jq failures /
+   1 auto-recovery / 0 temp scripts. Token usage is UNKNOWN
    in all three (not exposed by runtime).
 3. **Were there skill-only gaps?** Yes, discovered through real use and now fixed:
    benchmark names were not `operator describe` targets; control-expression syntax in
@@ -329,7 +360,9 @@ checkpoint `c93f117` plus feature-branch smoke measurements where stated.
    hash `eac5f8e244adf25a`), validated, evaluated, neutralized, backtested, controlled,
    audited and reproduced with no registered factor and no platform source changes.
    The result was a clear negative/null finding (H1 rejected; high-side -98.66%), which
-   is a valid research outcome.
+   is a valid research outcome. (For the baseline low-vol study, under the frozen H1
+   monotonicity rule the synthesis is "H1 NOT supported / partial evidence" even though
+   the negative IC and H2 residual evidence are robust; see corrections addendum.)
 7. **Was reproduction reproducible?** Yes at checkpoint `c93f117`: A cache IDENTICAL
    (1.127 s) and full NUMERICALLY_EQUIVALENT (367.838 s, 136 nodes, numeric_diffs=[]);
    B report regeneration byte-identical, cache IDENTICAL, full NUMERICALLY_EQUIVALENT
@@ -347,9 +380,10 @@ checkpoint `c93f117` plus feature-branch smoke measurements where stated.
    and synthetic-as-real.
 9. **Claude Code vs Codex experience?** Both completed real research. A/B (Claude Code,
    deepseek-reasoner) were exploratory and verbose: 112/131 tool calls, 1,823/1,880 s,
-   10/4 failures with 4/4 auto-recoveries, 0/1 source reads, 2 temp scripts each.
-   C (Codex CLI) was much more concise: 20 tool calls, 450 s, 2 wrapper-only failures,
-   1 auto-recovery, 0 platform source reads, 0 temp scripts, used Skills/docs only.
+   10/4 failures with 4/4 auto-recoveries, 0/1 source reads, 2 temp scripts (A) / 0
+   Python files + 4 probe YAML (B). C (Codex CLI) was much more concise: 20 tool calls,
+   450 s, 2 wrapper-only failures, 1 auto-recovery, 0 platform source reads, 0 temp
+   scripts, used Skills/docs only.
    Token usage is UNKNOWN for all; no claim of statistical performance superiority is
    made from n=1 per runtime.
 10. **Top 3 issues for Phase 8.4.2?**
@@ -374,3 +408,20 @@ checkpoint `c93f117` plus feature-branch smoke measurements where stated.
   by tests and read-only evidence discovery, not by rerunning A/B/C (numbers preserved).
 - Four independent reviewers A–D are to be run separately by the coordinator; not
   claimed here.
+
+
+## 9. Review follow-up (A–D at cf32e6a)
+
+Independent reviews A (quant correctness), B (agent UX), C (data/experiments), D
+(platform architecture) returned FIX REQUIRED (0 P0). All P1s and actionable P2s were
+fixed generically: presence-only reproduction is `PRESENCE_ONLY`/UNVERIFIED and never
+PASS (provenance-validated; latest genuine evidence decides; append-only records);
+multi-period/repeated-name experiment ingestion unique ids + surfaced errors/warnings;
+HAC overlap-aware lag; monotonicity fields; eligibility mask in expression neutralization;
+benchmark JSON parsing; report generate output formats; dry-run side-effect free; stable
+error codes; read-only CLI paths no longer call `init()`/upsert/refresh; compact data
+quality; payload-file merge; 0 stale example config; operator benchmark hints; audit
+fallback key; failed-record counts; mirror errors; docs/corrections. Remaining gaps and
+data limitations are unchanged (survivorship/delisting data gaps, OS sandbox/timeout
+limits, risk/style exposures, tradable EW flag). Four independent reviewers A–D are to
+be re-run by the coordinator on the new HEAD; not claimed complete here.

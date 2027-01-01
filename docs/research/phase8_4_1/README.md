@@ -19,4 +19,7 @@ the acceptance worktrees (git-ignored, not committed).
 
 Platform gaps confirmed by A/B/C were fixed generically after acceptance (see
 `docs/PHASE8_4_1_REVIEW.md` §Acceptance follow-up); acceptance numbers were preserved
-exactly and not regenerated.
+exactly and not regenerated. Acceptance record-count labels (engine entries vs lab
+workspace records on disk), HAC overlap sensitivity, frozen-H1 synthesis, protocol
+deviations and metadata-touch disclosure are corrected in
+`docs/PHASE8_4_1_CORRECTIONS.md`.

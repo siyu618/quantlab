@@ -35,13 +35,19 @@ uv run quantlab doctor --json
 uv run quantlab capabilities --json
 uv run quantlab tools list --json
 uv run quantlab data catalog --json
-uv run quantlab data quality --json
+uv run quantlab data quality --json          # compact summary; add --full for warning-check detail
 ```
 
 `doctor` reports data dir/version/datasets/gaps/isolation; `capabilities` reports
 operators (available/unavailable with reasons), fields, benchmarks, data gaps;
 `tools list|describe` maps agent tools to CLI commands and JSON contracts.
-Individual commands support `--help` and `--json`.
+Individual commands support `--help` and `--json`. New research commands emit the
+Phase-4 JSON envelope; legacy commands (`factor list`, `factor validate`, `factor
+analyze`, `factor correlation`, `data readiness`, `data status`) keep their legacy JSON
+shapes — wrap parsers defensively. For arbitrary expressions use `factor
+evaluate|neutralize|correlate`; legacy `factor analyze|correlation` operate on
+registered-factor/legacy caches. `quantlab experiment` is the Phase 3.1 pipeline;
+immutable lab experiment records are `quantlab lab experiment`.
 
 ## Minimal research loop (generic; adapt to the question)
 
@@ -89,6 +95,10 @@ the live list. Known platform gaps to check and disclose when relevant:
 - Never fabricate metrics, coverage, passing tests, reviews or data; negative/null results
   are valid outcomes and must be reported as observed.
 - Do not present synthetic TEST DATA as real market evidence (label `synthetic_test`).
+- Presence-only artifact checks (`lab experiment reproduce` on a non-study-linked record)
+  return `PRESENCE_ONLY` / `E_REPRODUCTION_UNVERIFIED` and are never reproducibility PASS;
+  only genuine engine/study-linked recomputation evidence yields PASS. Read-only research
+  commands use non-initializing store access; formal `data/` is never written by lab tools.
 
 ## Completion criteria
 

@@ -22,8 +22,11 @@ uv run quantlab data quality --json
    (never raw OHLCV rows).
 2. `data describe --dataset <name> --json` → one dataset: schema, coverage, gaps for
    that dataset, known limitations; bars datasets also include quality/completeness.
-3. `data quality --json` → completeness, quality counts, ST/suspension/limit/delisted
-   coverage, tri-state status, gaps/issues summary.
+3. `data quality --json` → compact completeness, quality counts, ST/suspension/limit/
+   delisted coverage, tri-state status, gaps/issues summary and validation counts (~19 KB
+   on real warehouse); use `--full` only when warning-check detail is needed.
+   Legacy `data status`/`data readiness` return legacy JSON shapes (not the Phase-4
+   envelope); `data catalog|describe|quality` return the envelope.
 4. Use `data readiness --date <YYYY-MM-DD> --json` for per-trading-day/dataset readiness
    and `data query --dataset <name> --limit N --format json` for small filtered samples.
 5. Record the data_version and gaps that matter for interpretation.

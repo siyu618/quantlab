@@ -516,7 +516,7 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
   audit + thin generic wrappers + composable Skills.
 * **Docs:** `docs/PHASE8_4_1_CAPABILITY_AUDIT.md`, `PHASE8_4_1_DESIGN.md`,
   `PHASE8_4_1_RESULTS.md`, `PHASE8_4_1_REVIEW.md` (self-review only; independent
-  acceptance A/B/C pending coordinator), `AGENT_RESEARCH_GUIDE.md`, `AGENT_TOOL_CATALOG.md`.
+  acceptance A/B/C integrated; independent reviews A–D at cf32e6a FIX REQUIRED, fixes applied, re-review pending coordinator), `AGENT_RESEARCH_GUIDE.md`, `AGENT_TOOL_CATALOG.md`.
 * **Code:** `src/quantlab/lab/` (`workspace`, `catalog`, `factor_tools`,
   `backtest_tools`, `experiment_tools`, `report_tools`, `quality_tools`, `doctor`, `cli`);
   CLI wiring in `src/quantlab/cli.py`; 23 additional descriptors in `agent/tools.py`.
@@ -553,5 +553,4 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
   and Spec V2 `rebalance: every_n` (`--rebalance-every-n`). Known gaps remain: real
   data gaps (gate FAIL survivorship/delisting), style/risk exposures & attribution
   collinearity, nav_series normalization vs headline, tradable EW FAIL flag, directory
-  isolation not OS sandbox, timeout/memory not hard-enforced. Four independent
-  reviewers A–D pending coordinator.
+  isolation not OS sandbox, timeout/memory not hard-enforced. Independent reviews A–D at cf32e6a returned FIX REQUIRED; fixes applied; re-review pending coordinator.

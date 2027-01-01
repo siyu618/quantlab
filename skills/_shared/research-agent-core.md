@@ -79,4 +79,7 @@ Generic commands (same JSON envelope everywhere, `--json`): `quantlab doctor`; `
 `quantlab factor evaluate|neutralize|correlate` (safe expressions/PIT controls); `quantlab lab backtest run|status|results|compare`;
 `quantlab lab experiment create|fail|list|show|compare|reproduce|import-study`; `quantlab lab report generate|inspect|export`;
 `quantlab lab quality validate|audit|bias-check`; `quantlab lab workspace init|show`. Workspace isolation is
-`artifacts/research/<research_id>/` and is directory isolation only (NOT an OS sandbox). See `docs/AGENT_RESEARCH_GUIDE.md`.
+`artifacts/research/<research_id>/` and is directory isolation only (NOT an OS sandbox). Presence-only
+reproduction is never PASS (genuine engine/study-linked evidence required); legacy commands
+(`factor list/validate`, `data readiness/status`) keep legacy JSON shapes; read-only paths avoid
+warehouse metadata writes. See `docs/AGENT_RESEARCH_GUIDE.md` and `docs/PHASE8_4_1_CORRECTIONS.md`.

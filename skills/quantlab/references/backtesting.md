@@ -22,8 +22,8 @@ uv run quantlab operator list --category portfolio --json
 uv run quantlab lab backtest run --expression 'rolling_std(daily_return, 20)' --research-id my_low_vol --question "Does low volatility pay?" --hypothesis "H1: low volatility earns higher risk-adjusted returns" --start 2016-01-01 --end 2025-12-31 --direction ascending --top-n 30 --rebalance weekly --neutralize cap,industry --benchmarks theoretical_equal_weight,csi500,random_top_n --min-listing-days 250 --json
 uv run quantlab lab backtest run --expression 'negate(pct_change(close, 20))' --research-id my_rev --rebalance every_n --rebalance-every-n 5 --json
 uv run quantlab lab backtest results --id my_low_vol --output artifacts/research/my_low_vol/reports/results.json --json
-uv run quantlab lab backtest run --config configs/research/v2/example_low_vol.yaml --research-id my_spec_study --json
-uv run quantlab lab backtest run --config <spec_v2.yaml> --dry-run --json
+uv run quantlab lab backtest run --config configs/research/phase8_4_1/example_low_vol_current.yaml --research-id my_spec_study --json
+uv run quantlab lab backtest run --config <spec_v2.yaml> --dry-run --json   # side-effect free (no workspace/config/registry write)
 uv run quantlab lab backtest status --id my_low_vol --json
 uv run quantlab lab backtest results --id my_low_vol --json
 uv run quantlab lab backtest results --id my_low_vol --experiment baseline --json
@@ -48,9 +48,15 @@ uv run quantlab lab backtest compare my_low_vol my_spec_study --json
 5. Compare variants with `lab backtest compare` / `lab experiment compare`.
 6. Report negative/null results honestly; all variants and failures remain recorded.
 
-**Input/output:** `--expression` or `--config`; JSON envelope with `run_id` (research_id),
-`data_version`, `metrics` (n_experiments/elapsed/headline/quality_gate), `artifacts`
-(workspace, config, report json/md/html), `next_actions`, plus `backtest` detail.
+**Input/output:** `--expression` or `--config`; `--benchmarks` accepts names and/or JSON
+objects/arrays (e.g. `'{"name":"random_top_n","top_n":5,"seed":1}'`); `--dry-run` returns
+`DRY_RUN` with `side_effects: none` and no workspace/registry/config writes. JSON envelope
+with `run_id` (research_id), `data_version`, `metrics` (n_experiments/elapsed/headline/
+quality_gate/experiment_ingestion), `artifacts` (workspace, config, report json/md/html),
+`next_actions`, plus `backtest` detail. The historical v2 example
+`configs/research/v2/example_low_vol.yaml` is pinned to `dv_2718f96460ed`; on a different
+warehouse it returns `E_DATA_VERSION_MISMATCH` (update `spec.data.version` or use
+`configs/research/phase8_4_1/example_low_vol_current.yaml`).
 
 **Common errors / recovery**
 - `E_INVALID_SPEC` / `UNSUPPORTED_CAPABILITY` → `research validate --config <yaml> --json`
@@ -59,8 +65,10 @@ uv run quantlab lab backtest compare my_low_vol my_spec_study --json
   remove duplicates. Distinct matched-random controls with same mode+seed are preserved
   with disambiguated report keys + collision warning. Rebalance enum includes `every_n`
   (`--rebalance-every-n`). Error envelopes include `next_actions`.
-- `E_DATA_VERSION_MISMATCH` → set `spec.data.version` to current `data_version` or restore
-  the matching data version; failed attempt is recorded.
+- `E_DATA_VERSION_MISMATCH` → set `spec.data.version` to current `data_version` (see
+  `quantlab doctor --json`) or restore the matching data version; failed attempt is recorded.
+- `E_SPEC_IMMUTABLE` → research_id already registered with different content; reuse or
+  choose a new research_id.
 - `E_WORKFLOW_BUDGET_EXCEEDED` → reduce experiments/variations; never delete failed attempts.
 - `E_ARTIFACT_MISSING` → run study first / check id via `lab backtest status`.
 

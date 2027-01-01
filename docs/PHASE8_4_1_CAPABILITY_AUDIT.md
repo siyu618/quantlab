@@ -38,7 +38,7 @@ P1 = major friction/ambiguity; P2 = convenience/discoverability.
 | Generic Skill entry/router | Many long Phase-specific `quant-*` skills; no short composable agent-native router (friction 15) | Poor for fresh agent | n/a | n/a | Yes after rewrite | n/a | n/a | n/a | Short router + 6 references + updated old skills | P0 | **Implemented** `skills/quantlab/SKILL.md` + `references/{data-discovery,factor-research,backtesting,experiment-management,research-validation,research-report}.md`; existing `quant-*` updated with pointers |
 | Example verification | Skills often untested in CI | n/a | n/a | n/a | n/a | n/a | n/a | n/a | Documented examples run in tests | P1 | **Implemented** `tests/integration/test_phase8_4_1_cli.py::test_skill_router_and_documented_examples_exist_and_run` runs documented smoke commands on synthetic TEST DATA |
 | Historical data gaps (ST/suspension/limit/delisted float/impact) | Partially recorded; 217 gaps in metadata | Medium | `data catalog/quality` exposes | Yes | Old docs | Yes | Versioned | Incomplete source | Cannot fix source gaps | P1 | **Remaining data gap**: disclosed via `data quality`/quality gate; never fabricated; new tools surface limitations explicitly |
-| Existing Phase 3–8 commands/artifacts | Broad platform | High if docs read | Preserved | Preserved | Preserved | Preserved | Preserved | Preserved | Backward compatibility | P0 | Unchanged; tests preserved (appended lab CLI only) |
+| Existing Phase 3–8 commands/artifacts | Broad platform | High if docs read | Preserved | Preserved | Preserved | Preserved | Preserved | Preserved | Backward compatibility | P0 | Preserved; six existing source files modified additively (`engine/spec_v2.py`, `engine/report.py`, `engine/registry.py`, `agent/study_common.py`, `agent/tools.py`, `cli.py`) with intentional duplicate-benchmark rejection, report cost components, reproduction evidence records, read-only store access; no existing test file modified/deleted; see `docs/PHASE8_4_1_CORRECTIONS.md` |
 
 ## Baseline-to-fix mapping (friction → implemented capability)
 
@@ -57,6 +57,18 @@ P1 = major friction/ambiguity; P2 = convenience/discoverability.
 
 - Directory isolation is **not** an OS-level security sandbox; research scripts are
   not prevented from arbitrary filesystem/network use outside the lab commands.
+- Review A–D at `cf32e6a` found and we fixed: presence-only reproduction mislabelled
+  PASS (now `PRESENCE_ONLY`/UNVERIFIED, provenance validated, latest genuine evidence
+  decides, append-only records); multi-period/repeated-name experiment ingestion id
+  collisions and swallowed errors (unique ids incl. period/engine id, surfaced errors/
+  warnings); fixed HAC lag 4 for overlapping horizons (now overlap/frequency-aware);
+  missing monotonicity fields; expression neutralization eligibility mask; JSON
+  `--benchmarks` parsing; report generate `--output` overwrite; dry-run side effects;
+  stable error-code loss; read-only legacy commands calling `store.init()` (now
+  `read_store`; historical metadata-only write disclosed); non-compact `data quality`;
+  payload-file merge; stale example config; audit lookahead fallback key; failed-record
+  counts; Run Manifest mirror errors; docs/measurement precision. See
+  `docs/PHASE8_4_1_CORRECTIONS.md`.
 - `timeout_seconds` / `memory_budget_mb` in Spec V2 are recorded/validated but not
   hard-enforced by the executor; only experiment/backtest counts are enforced.
 - Underlying source data gaps remain (ST SH/BJ unknown, suspension history missing,

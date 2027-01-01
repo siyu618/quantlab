@@ -990,12 +990,15 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   factor-research, backtesting, experiment-management, research-validation, research-report;
   existing `quant-*` skills updated with pointers.
 * **Docs:** `docs/PHASE8_4_1_CAPABILITY_AUDIT.md`, `PHASE8_4_1_DESIGN.md`,
-  `PHASE8_4_1_RESULTS.md`, `PHASE8_4_1_REVIEW.md` (self-review; independent acceptance
-  A/B/C pending coordinator), `AGENT_RESEARCH_GUIDE.md`, `AGENT_TOOL_CATALOG.md`.
+  `PHASE8_4_1_RESULTS.md`, `PHASE8_4_1_REVIEW.md`, `PHASE8_4_1_CORRECTIONS.md`
+  (independent acceptance A/B/C integrated; reviews A–D at cf32e6a FIX REQUIRED, fixes
+  applied, re-review pending coordinator), `AGENT_RESEARCH_GUIDE.md`,
+  `AGENT_TOOL_CATALOG.md`.
 * **Acceptance integration (post-8.4.1):** fresh independent Agent sessions A (low-vol),
   B (short-term reversal), C (unregistered AS20 factor) completed; sanitized evidence
-  under `docs/research/phase8_4_1/`. Measured A: 62 immutable records, vol20 RankIC
-  -0.0595 (t -7.60), portfolio -35.89% cum vs EW +56.93%; B: 34+1 failed records,
+  under `docs/research/phase8_4_1/`. Measured A: 62 engine experiment entries (21 lab
+  workspace records on disk at c93f117; multi-period ingestion fixed at HEAD), vol20 RankIC
+  -0.0595 (t -7.60), portfolio -35.89% cum vs EW +56.93%; B: 34 engine experiment ids + 1 failed attempt (27 lab records on disk at c93f117),
   reversal RankIC +0.0656 (t 6.75), H2 tradable edge rejected (-87.14% cum, costs
   406,961 CNY); C: unregistered expression `subtract(divide(amount, rolling_mean(lag(amount,1),20)),1)`,
   RankIC -0.0331 (t -7.93), high-side -98.66% (H1 rejected); all EXPLORATORY, quality

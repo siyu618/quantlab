@@ -29,7 +29,7 @@ Fresh independent acceptance sessions remain for the coordinator.
   FAIL/WARN/INCONCLUSIVE reporting.
 - Baseline study artifacts were not mutated; importing/auditing wrote only under
   `artifacts/research/<id>/` and `artifacts/run_manifests/`.
-- Full backend test run (post-acceptance fixes): 689 collected, 687 passed, 2 skipped;
+- Full backend test run (post-review fixes): **698 collected → 696 passed, 2 skipped**;
   `ruff check .` clean. Frontend untouched (no Vitest/Playwright/build rerun needed).
 
 ## Issues found and fixed during self-review
@@ -65,21 +65,21 @@ platform checkpoint `c93f117` and their sanitized deliverables are committed und
 `docs/research/phase8_4_1/` (research numbers preserved exactly; not rerun here):
 
 - **A (Claude Code, deepseek-reasoner, low volatility)** — completed `acceptance_a_low_vol`
-  with 62 immutable experiment records; RankIC -0.0595 (HAC t -7.60) survives PIT
+  with 62 engine expanded-experiment entries (21 lab workspace records on disk at c93f117; fixed multi-period ingestion at HEAD); RankIC -0.0595 (HAC t -7.60) survives PIT
   neutralization (joint -0.0402/t -8.19); tradable weekly Top30 net -35.89% cum
   (-4.51% ann, Sharpe -0.307, costs 297,758 CNY, turnover 35.55x) vs theoretical EW
   +56.93% and CSI500 -1.97%; quality gate FAIL survivorship/delisting; cache IDENTICAL
   and full NUMERICALLY_EQUIVALENT; 1 failed spec-validation attempt retained;
   112 tool calls / 1,823 s / 10 failures / 4 auto-recoveries / 0 human interventions /
-  0 source reads / 2 temp scripts / token usage UNKNOWN.
+  0 source reads / 2 temp files / token usage UNKNOWN.
 - **B (Claude Code, deepseek-reasoner, short-term reversal)** — completed
-  `accept_b_reversal` with 34 experiment ids + 1 retained failed frequency attempt;
+  `accept_b_reversal` with 34 engine experiment ids + 1 retained failed frequency attempt (27 lab workspace records on disk at c93f117);
   h20 Rank IC +0.0656 (HAC t 6.75); H2 tradable edge REJECTED (-87.14% cum, -19.16%
   ann, Sharpe -0.623, MDD -90.41%, costs 406,961 CNY, gross 0x -72.05%); worse than
   all 5 random seeds and 3 randomized matched controls; report regeneration byte-
   identical; cache IDENTICAL / full NUMERICALLY_EQUIVALENT; 131 tool calls /
   1,880 s / 4 failures / 4 auto-recoveries / 0 human interventions / 1 grep source
-  read / 2 temp scripts / token usage UNKNOWN.
+  read / 0 Python temp files (4 probe YAML + inline Python) / token usage UNKNOWN.
 - **C (Codex CLI, unregistered amount-surprise factor)** — completed
   `acceptance_C_amount_surprise20` with dynamically constructed expression
   `subtract(divide(amount, rolling_mean(lag(amount, 1), 20)), 1)` (hash
@@ -100,8 +100,21 @@ style/risk exposure and attribution collinearity; nav_series first-day normaliza
 headline cumulative; tradable EW benchmark FAIL flag; directory isolation is not an
 OS sandbox; timeout/memory budgets not hard-enforced.
 
-**Not claimed here:** independent reviewers A–D (four-reviewer review) are to be run
-separately by the coordinator and are still pending. Acceptance numbers in
-`docs/PHASE8_4_1_RESULTS.md` are copied from preserved A/B/C JSONs, not fabricated.
-Acceptance sessions ran on `c93f117`; post-acceptance fixes were verified by unit/CLI
-tests and read-only evidence discovery, not by rerunning A/B/C.
+**Independent reviews A–D at `cf32e6a`:** all four returned **FIX REQUIRED** (0 P0).
+A (quant correctness: 5 P1), B (agent UX: 3 P1), C (data/experiments: 2 P1), D (platform
+architecture: 1 P1) confirmed reuse/genericity/no-framework and acceptance-preservation
+but flagged generic defects. All P1s and actionable P2s were fixed in the follow-up
+commits: presence-only reproduction is `PRESENCE_ONLY`/unverified and never PASS
+(provenance-validated, latest genuine evidence decides, append-only records);
+multi-period/repeated-name experiment ingestion unique ids + surfaced ingestion
+errors/warnings; HAC overlap-aware lag; monotonicity fields; eligibility mask in
+expression neutralization; JSON `--benchmarks` parsing; report generate `--output`
+format handling; dry-run side-effect free; stable error codes preserved; read-only CLI
+paths no longer call `init()`/upsert/refresh (historical metadata-only write disclosed
+in `docs/PHASE8_4_1_CORRECTIONS.md`); compact `data quality`; payload-file merge; current
+warehouse example config; operator benchmark hints; audit lookahead fallback; failed
+record counts; Run Manifest mirror error surfacing; docs/corrections precision.
+Acceptance numbers in `docs/PHASE8_4_1_RESULTS.md` are copied from preserved A/B/C
+JSONs, not fabricated; acceptance sessions ran on `c93f117` and were not rerun. Four
+independent reviewers A–D are to be re-run by the coordinator on the new HEAD; not
+claimed complete here.

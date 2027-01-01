@@ -30,8 +30,10 @@ uv run quantlab lab report generate --id my_low_vol --json
 3. `lab report export --format markdown|html|json|all` writes to
    `artifacts/research/<id>/reports/` (or `--output`); default JSON is a compact summary,
    `--full` copies the complete report JSON.
-4. `lab report generate --id <id> --json` regenerates deterministic report artifacts from
-   saved artifacts (byte-identical regeneration; no backtest rerun).
+4. `lab report generate --id <id> [--output path.{html,md,json}] --json` regenerates
+   deterministic report artifacts from saved artifacts (byte-identical regeneration; no
+   backtest rerun); `--output` writes the requested format by extension (never overwritten
+   by the JSON envelope).
 
 **Input/output:** JSON envelope with `run_id`, `data_version`, `metrics`, `warnings`,
 `artifacts`, `next_actions` plus `report`/`export`.

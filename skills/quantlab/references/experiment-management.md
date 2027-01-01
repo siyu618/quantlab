@@ -41,14 +41,22 @@ ones are listed in `fields_missing`/warnings): `question`, `hypothesis`, `factor
    custom records or `experiment fail` when an attempt fails (retained for multiplicity).
 3. Compare parameter/data-version/factor-version/cost/benchmark diffs with
    `lab experiment compare`; metrics deltas are B − A.
-4. Reproduce: `cache_verification` (default), `report`, `full` for registered studies;
-   unlinked records can only verify recorded artifacts (never claim recomputation).
+4. Reproduce: `cache_verification` (default), `report`, `full` for registered studies
+   (genuine engine recomputation/cache comparison; evidence persisted append-only).
+   Unlinked/manual records return `PRESENCE_ONLY` (`E_REPRODUCTION_UNVERIFIED`) — a
+   presence check only, never persisted as evidence and never reproducibility PASS.
+   `--payload-file` fields are preserved unless explicitly overridden by CLI flags;
+   `fields_missing` lists every required field with null/empty value. Multi-period and
+   repeated-name experiments get unique ids including period/engine experiment id;
+   ingestion errors appear in `experiment_ingestion`/warnings (not swallowed).
 5. Never overwrite a completed experiment id with different content (`E_SPEC_IMMUTABLE`
    style error); create a new experiment id (e.g. suffix `_v2`).
 
 **Common errors / recovery**
 - `E_SPEC_NOT_FOUND` unknown experiment → `lab experiment list --json`.
-- Immutable conflict → new `experiment_id`; do not delete old attempts.
+- Immutable conflict → new `experiment_id` (`lab experiment create` maps conflict to
+  `E_INVALID_INPUT`; `lab backtest run` registration conflict preserves `E_SPEC_IMMUTABLE`);
+  do not delete old attempts.
 - `MISSING_ARTIFACT` → artifact paths expired/moved; re-run with `--force` or use study
   `research reproduce`; record classification honestly.
 

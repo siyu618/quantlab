@@ -103,7 +103,7 @@ experiment and returns the error.
 
 ## Experiment records
 
-Fields (all always present; unspecified listed in `warnings` / `fields_missing`):
+Fields (all always present; `fields_missing` lists every required field whose value is null/empty; warnings also record unspecified fields):
 `research_id, experiment_id, parent_experiment_id, question, hypothesis,
 factor_definition, dataset_version, universe_definition, code_version,
 strategy_parameters, transaction_cost_model, benchmark, random_seed, train_period,
@@ -140,13 +140,17 @@ recorded but not hard-enforced (known gap).
 Acceptance sessions A/B/C on `c93f117` surfaced defects that were fixed generically:
 
 - **Reproduction evidence** (`lab/reproduction_tools.py`): `reproduce_research` writes
-  `artifacts/research/phase4_1/reproductions/<id>/reproduce_<mode>.json` (schema
-  `quantlab.reproduction_record.v1`); lab experiment reproduce also writes
-  `artifacts/research/<id>/metrics/reproduce_<mode>.json`. `lab quality
-  validate|audit|bias-check` discover evidence from canonical, workspace, shallow
-  legacy artifact JSON files and optional `--reproduce-evidence` paths; failures
-  dominate cache successes (full DIFFERENT -> FAIL), else full recompute is preferred
-  over cache. No evidence -> INCONCLUSIVE.
+  append-only `artifacts/research/phase4_1/reproductions/<id>/reproduce_<mode>_<stamp>.json`
+  (schema `quantlab.reproduction_record.v1`, provenance `engine_registry`); lab study-linked
+  reproduce also writes `artifacts/research/<id>/metrics/reproduce_<mode>_<stamp>.json`.
+  `lab quality validate|audit|bias-check` discover evidence from canonical, workspace,
+  shallow legacy artifact JSON and optional `--reproduce-evidence` paths and validate
+  provenance (engine/study-linked output with genuine mode; presence-only or unproven
+  files are rejected as UNVERIFIED and never yield PASS). The latest genuine record
+  (explicit `recorded_at`, else file mtime; ties prefer full>cache>report) decides PASS/
+  FAIL; older failures remain in `history_failures`. Non-study-linked
+  `lab experiment reproduce` returns `PRESENCE_ONLY` (recomputation_performed=false) and
+  is not persisted as evidence. No genuine evidence -> INCONCLUSIVE/UNVERIFIED.
 - **Matched-random uniqueness**: `engine/report.py` disambiguates duplicate
   `matched_random` report keys deterministically (match_variables/top_n/target_feature
   suffix, then numeric suffix), records collisions in
@@ -168,6 +172,16 @@ Acceptance sessions A/B/C on `c93f117` surfaced defects that were fixed generica
   transformation/attribution controls; unknown control errors list allowed forms;
   `capabilities` exposes operator/field/benchmark/control/rebalance names.
 - **CLI**: `--output` added to factor correlate/neutralize and lab status/results/
-  experiment list/show/report inspect/quality validate/audit/bias-check; `operator
-  describe` returns a benchmark descriptor when given a benchmark name and actionable
-  error `next_actions`; `_emit_error` maps stable error codes to recovery actions.
+  experiment list/show/report inspect/quality validate/audit/bias-check; `report generate
+  --output` writes the requested format by extension (.html/.md/.json) and never
+  overwrites it with the JSON envelope; `lab backtest run --dry-run` compiles in memory
+  only (no workspace/config/registry side effects); errors preserve stable codes
+  (`E_SPEC_IMMUTABLE`, `E_DATA_VERSION_MISMATCH`, ...); `--benchmarks` parses JSON
+  objects/arrays with commas; `operator describe/examples/search` resolve benchmark names
+  with hints; `_emit_error` maps stable error codes to recovery actions.
+- **Read-only access & data quality**: `AppState.read_store()` avoids `DataStore.init()`
+  (no gap upsert / DuckDB refresh) for research validate/reproduce, data status/coverage/
+  readiness/audit/versions/inspect; `data quality` defaults to compact (~19 KB real) with
+  `--full` for detail; `factor evaluate` passes the eligibility mask to expression
+  neutralization, emits overlap-aware HAC lags (`max(4, ceil(horizon/spacing))`) and
+  monotonicity fields, and `factor correlate` uses average-tie ranks.

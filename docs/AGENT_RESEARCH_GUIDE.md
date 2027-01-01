@@ -26,7 +26,7 @@ summary, metrics, warnings, errors, artifacts, next_actions, ...}`; errors exit 
    ```bash
    uv run quantlab data catalog --json
    uv run quantlab data describe --dataset stock_bars --json
-   uv run quantlab data quality --json
+   uv run quantlab data quality --json          # compact (~19 KB real); --full for details
    ```
    Record `data_version`, coverage and limitations (ST SH/BJ unknown, suspension/limit
    history missing, delisted float estimates, PIT industry from 2015-01-30, price-index
@@ -67,9 +67,15 @@ summary, metrics, warnings, errors, artifacts, next_actions, ...}`; errors exit 
    (`--rebalance every_n --rebalance-every-n 5`). Exact duplicate benchmark definitions
    are rejected (`E_INVALID_SPEC`); distinct matched-random controls sharing mode+seed
    are auto-disambiguated in report keys with an explicit collision warning.
-   Or use a full Spec V2 YAML (`configs/research/v2/example_low_vol.yaml`):
-   `uv run quantlab lab backtest run --config configs/research/v2/example_low_vol.yaml --research-id my_spec --json`
-   (validate/compile/explain remains available via `research validate|compile|explain`).
+   Or use a full Spec V2 YAML (current-warehouse example:
+   `configs/research/phase8_4_1/example_low_vol_current.yaml`):
+   `uv run quantlab lab backtest run --config configs/research/phase8_4_1/example_low_vol_current.yaml --research-id my_spec --json`
+   (`configs/research/v2/example_low_vol.yaml` is a historical example pinned to
+   `dv_2718f96460ed`; on the current warehouse it returns `E_DATA_VERSION_MISMATCH` —
+   update `spec.data.version` to the current `quantlab doctor --json` data_version or use
+   the current example. Validate/compile/explain remain available via
+   `research validate|compile|explain`. `--dry-run` is side-effect free; JSON benchmark
+   objects are accepted by `--benchmarks`.)
    Long runs can use existing `uv run quantlab research run --study-id <id> --background --json`.
 5. **Status / results / compare**
    ```bash
@@ -145,7 +151,12 @@ Markdown and run the same CLI.
 Research writes are scoped to `artifacts/research/<research_id>/` (plus existing engine
 study artifacts under `artifacts/research/phase4_1/<id>/` and Run Manifest mirror).
 Formal `data/`, paper/forward DBs, frozen signals and completed experiments are not
-written by lab commands. **Directory isolation is NOT an OS-level security sandbox**:
+written by lab commands; read-only discovery/validation/reproduce commands use
+non-initializing store access (no gap upsert / DuckDB refresh). Historical note: before
+the acceptance-fixes commit, legacy `research validate/reproduce` and data status/audit
+commands called `DataStore.init()` and touched `data/meta.sqlite` gap `recorded_at` /
+`data/quantlab.duckdb` view mtimes (metadata only; `data_version`, parquet, paper/forward
+and frozen signals unchanged) — see `docs/PHASE8_4_1_CORRECTIONS.md`. **Directory isolation is NOT an OS-level security sandbox**:
 run only reviewed research code / controlled operators; no arbitrary network access; no
 broker/live orders/timers; never point `--artifacts-dir` at production artifacts when
 doing exploratory work.
@@ -154,7 +165,10 @@ doing exploratory work.
 
 | Error code | Meaning / recovery |
 |---|---|
-| `E_INVALID_INPUT` | Bad argument/expression/dataset/control → `--help`, `capabilities --json`, `data catalog --json` |
+| `E_INVALID_INPUT` | Bad argument/dataset/control/CLI value → `--help`, `capabilities --json`, `data catalog --json` |
+| `E_INVALID_EXPRESSION` / `E_UNSUPPORTED_CAPABILITY` | Bad/unsupported expression function or field → `capabilities --json`; benchmarks are configured under `spec.benchmarks` (see `benchmark_parameters`) |
+| `E_SPEC_IMMUTABLE` | Same research_id with different content → reuse existing study or choose a new research_id |
+| `E_REPRODUCTION_UNVERIFIED` | Presence-only artifact check (not a recomputation) → link experiment to a registered study and run `research reproduce --mode cache_verification|full` |
 | `E_INVALID_SPEC` | Spec V2 schema/semantics error → `quantlab research validate --config <yaml> --json` |
 | `UNSUPPORTED_CAPABILITY` | Unknown/unavailable operator/benchmark → `operator list --json` (never fake) |
 | `E_DATA_VERSION_MISMATCH` | Spec `data.version` ≠ warehouse → use current `data_version` or restore matching version |
@@ -167,7 +181,8 @@ doing exploratory work.
 
 ## 6. Completion checklist (run before reporting results)
 
-- [ ] `doctor --json` ok; data version and gaps recorded.
+- [ ] `doctor --json` ok; data version and gaps recorded (`data quality --json` compact; `--full` only when needed).
+- [ ] Legacy command outputs (`factor list/validate`, `data readiness`) use legacy JSON shapes, not the Phase-4 envelope; arbitrary-expression research uses `factor evaluate|neutralize|correlate`.
 - [ ] Hypothesis frozen in workspace `hypothesis.md`; research_stage EXPLORATORY (or
       documented prospective protocol).
 - [ ] Primary factor `--check-lookahead` passed; costs/benchmarks/controls included.

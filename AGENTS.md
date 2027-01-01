@@ -855,7 +855,7 @@ Commands: `quantlab doctor`; `data catalog|describe|quality`; `factor evaluate|n
 `lab report generate|inspect|export`; `lab quality validate|audit|bias-check` (all `--json`).
 Workspace isolation `artifacts/research/<research_id>/` is directory-only, NOT an OS sandbox;
 formal data/paper/forward DBs and completed experiments remain read-only. 2016–2025 remains
-EXPLORATORY; no fabricated independent acceptance (A/B/C pending coordinator).
+EXPLORATORY; independent acceptance A/B/C integrated under docs/research/phase8_4_1/; independent reviews A–D at cf32e6a FIX REQUIRED, fixes applied, re-review pending coordinator.
 Docs: `docs/PHASE8_4_1_{DESIGN,RESULTS,REVIEW}.md`, `docs/AGENT_RESEARCH_GUIDE.md`,
 `docs/AGENT_TOOL_CATALOG.md`.
 
@@ -871,5 +871,4 @@ and lab report/quality/results/status/experiment commands; benchmark descriptor 
 `operator describe`; `existing_factor(factor="...")` control normalization; Spec V2
 `rebalance: every_n`. Remaining gaps unchanged: data gaps (quality gate FAIL
 survivorship/delisting), style exposure/attribution collinearity, nav normalization,
-tradable EW flag, isolation not OS sandbox, timeout/memory not enforced. Reviewers A–D
-pending coordinator.
+tradable EW flag, isolation not OS sandbox, timeout/memory not enforced. Reviews A–D at cf32e6a returned FIX REQUIRED; fixes applied; re-review pending coordinator.

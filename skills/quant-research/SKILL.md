@@ -311,15 +311,7 @@ After a completed study:
 
 > **Phase 8:** read-only web workspace (`uv run quantlab web`, `quantlab web doctor`) exposes paper/forward/research/data/operations via FastAPI + React; see `skills/quant-web-workspace/SKILL.md` and `docs/WEB_WORKSPACE.md`.
 
-## Phase 8.4.1 agent-native quick path (also available)
+## Phase 8.4.1 agent-native quick path
 
-For a fresh agent or a new factor/strategy question, start at `skills/quantlab/SKILL.md`
-(router) and its `references/`. Reuse these generic commands before writing specs/scripts:
-`quantlab doctor --json`; `quantlab data catalog|describe|quality --json`;
-`quantlab factor evaluate|neutralize|correlate --json` (arbitrary safe expressions);
-`quantlab lab backtest run|status|results|compare --json`;
-`quantlab lab experiment create|fail|list|show|compare|reproduce|import-study --json`;
-`quantlab lab report generate|inspect|export --json`;
-`quantlab lab quality validate|audit|bias-check --json`;
-`quantlab lab workspace init|show --json`. See `docs/AGENT_RESEARCH_GUIDE.md` and
-`docs/AGENT_TOOL_CATALOG.md`. Existing Phase 3–8 commands/artifacts remain unchanged.
+Start at `skills/quantlab/SKILL.md` (router + references). Shared quick path and constraints:
+`skills/_shared/phase8_4_1_lab.md`. See `docs/AGENT_RESEARCH_GUIDE.md`.

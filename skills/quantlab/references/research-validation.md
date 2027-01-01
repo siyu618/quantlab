@@ -19,18 +19,24 @@ uv run quantlab research reproduce --id my_low_vol --mode full --json
 uv run quantlab lab quality validate --id my_low_vol --json
 uv run quantlab lab quality audit --id my_low_vol --json
 uv run quantlab lab quality audit --id my_low_vol --strict --json
-uv run quantlab lab quality audit --id my_low_vol --reproduce-evidence artifacts/research/my_low_vol/metrics/reproduce_full.json --output artifacts/research/my_low_vol/reports/audit.json --json
+uv run quantlab lab quality audit --id my_low_vol --reproduce-evidence artifacts/research/my_low_vol/metrics/reproduce_full_uncached_recompute_<stamp>.json --output artifacts/research/my_low_vol/reports/audit.json --json
 uv run quantlab lab quality bias-check --id my_low_vol --json
 uv run quantlab lab experiment reproduce <experiment_id> --json
 ```
 
-Reproduction evidence is written under
-`artifacts/research/phase4_1/reproductions/<id>/reproduce_<mode>.json` (and workspace
-`artifacts/research/<id>/metrics/` for lab experiment reproduce). `lab quality
-validate|audit|bias-check` auto-discover canonical/workspace/legacy evidence and accept
-extra `--reproduce-evidence PATH` paths; reproducibility becomes **PASS** for
-IDENTICAL/NUMERICALLY_EQUIVALENT or **FAIL** for differing evidence (FAIL dominates
-cache identity), instead of INCONCLUSIVE. All quality commands support `--output`.
+Genuine reproduction evidence is written append-only under
+`artifacts/research/phase4_1/reproductions/<id>/reproduce_<mode>_<stamp>.json` (and
+workspace `artifacts/research/<id>/metrics/` for study-linked lab experiment reproduce).
+`lab quality validate|audit|bias-check` auto-discover canonical/workspace/legacy evidence
+with provenance validation and accept extra `--reproduce-evidence PATH` paths; the latest
+genuine record decides **PASS** (IDENTICAL/NUMERICALLY_EQUIVALENT) or **FAIL**
+(DIFFERENT/FAILED/INVALID/MISSING; older failures kept in `history_failures`). Presence-only
+artifact checks (`PRESENCE_ONLY`, no engine/study-linked recompute) are **never PASS** and
+yield INCONCLUSIVE/UNVERIFIED; `lab experiment reproduce` on a non-study-linked record
+returns `E_REPRODUCTION_UNVERIFIED`. All quality commands support `--output`; `validate
+--strict` treats warnings as errors. Read-only commands do not initialize/mutate warehouse
+metadata (historical metadata-only touch before the fix disclosed in
+`docs/PHASE8_4_1_CORRECTIONS.md`).
 
 **Checks returned as findings (`check_id`, `status` PASS/WARN/FAIL/INCONCLUSIVE, `critical`, `detail`, `evidence`)**
 - `lookahead` — truncation/future-data invariance test.
@@ -41,9 +47,9 @@ cache identity), instead of INCONCLUSIVE. All quality commands support `--output
 - `failed_experiments_retained` — failed list/records exist; nothing hidden.
 - `synthetic_as_real` — synthetic TEST DATA detected and labelled (or real data).
 - `forward_tuning` — sample end ≤ 2025-12-31; no live 2026 forward tuning.
-- `reproducibility` — hashes/artifacts plus reproduction evidence (canonical/workspace/
-  legacy/`--reproduce-evidence`); PASS when IDENTICAL/NUMERICALLY_EQUIVALENT, FAIL when
-  evidence differs, INCONCLUSIVE only when no evidence exists.
+- `reproducibility` — hashes/artifacts plus provenance-validated genuine reproduction
+  evidence; PASS when latest genuine evidence is IDENTICAL/NUMERICALLY_EQUIVALENT, FAIL
+  when it differs, INCONCLUSIVE when missing or only presence-only/unverified.
 - `transaction_cost`, `benchmark_validity`, `delisting`, plus other V2 quality-gate checks.
 
 **Steps**
