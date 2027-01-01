@@ -431,3 +431,61 @@ A (quant) PASS at `e018c64`; B (Agent UX) PASS at `e018c64`; D (architecture) PA
 `e018c64`; C (data/experiments) PASS at `ebc1a3f` after all documented read-only commands
 were switched to non-initializing store access and residual P2s fixed. Raw acceptance/baseline
 files unchanged; `main` remains `376949b` (not merged, pending owner final review).
+
+
+## 10. Addendum — full (uncached) recomputation of acceptance C AS20 factor
+
+Before merge, the user required a **full recomputation** reproduction of the acceptance C
+AS20 factor (not cache IDENTICAL). Executed on platform HEAD `ad5b1de` + generic
+comparison fix (current branch), using current branch code in the feature worktree, with
+data dir `$HOME/quantlab/data` read-only and an **isolated temp copy** of the acceptance C
+artifacts (original acceptance worktree/evidence untouched; verified by SHA-256 before
+and after for `experiments.json`, `report/report.json`, and the lab baseline record).
+
+```bash
+TMP=/tmp/phase841_C_fullrepro_v2_20270101
+uv run quantlab --data-dir $HOME/quantlab/data --artifacts-dir "$TMP/artifacts" \
+  lab experiment reproduce acceptance_C_amount_surprise20__baseline --mode full --json
+```
+
+- **Isolation copy:** copied acceptance C workspace
+  `artifacts/research/acceptance_C_amount_surprise20` (+ low control) and the full
+  `artifacts/research/phase4_1/` tree (`engine.sqlite`, `lineage.sqlite`, `artifacts/`,
+  `reproductions/`, study dirs) into `/tmp/phase841_C_fullrepro_v2_20270101/artifacts`;
+  copied lineage artifact paths were rewritten to the temp copy (41 rows) so the copy is
+  self-contained; copied workspace experiment artifact paths also point into the copy.
+- **First full attempt at `ad5b1de`:** exit 1, `DIFFERENT`, `nodes_computed=27`,
+  elapsed 47.247 s. All 17 baseline metric keys matched exactly (`numeric_diffs=[]`);
+  the only diffs were 13 reproduced-only additive cost/order metric fields
+  (`total_commission`, `total_stamp_duty`, `total_transfer_fee`, `total_slippage_cost`,
+  `total_fees`, `buy_count`, `sell_count`, `order_count`, `rejected_order_count`,
+  `order_rejection_rate`, `total_traded_notional`, cost ratios) absent from the older
+  baseline record, compared as `None != value` by `engine/registry._compare_records`.
+  Root cause: generic additive-schema comparison bug (new metric keys treated as missing
+  baseline values). **Generic fix:** treat reproduced-only metric keys as
+  `additive_fields` (`exact=false`, `within=true`) while baseline-only missing keys remain
+  `DIFFERENT`; `additive_fields` is surfaced in the reproduce result. No cache hit was
+  forced and original acceptance evidence was not altered.
+- **Final result** (fresh isolated copy v2 after fix, exit 0):
+  **classification `NUMERICALLY_EQUIVALENT`**, `identical=false`, `mode=full_uncached_recompute`,
+  `verification_level=engine_reprobation`, `recomputation_performed=true`,
+  **`nodes_computed=27`**, `nodes_cached=null`, `run_status=COMPLETED`,
+  engine elapsed **45.764 s**, wall **46.72 s**, max RSS **13,932,134,400 B (~13,286.7 MiB)**;
+  `diffs=[]`, `numeric_diffs=[]`, `additive_fields` = 13 additive metric fields;
+  reproduced dir
+  `/tmp/phase841_C_fullrepro_v2_20270101/artifacts/research/phase4_1/reproductions/acceptance_C_amount_surprise20/full/research/phase4_1/acceptance_C_amount_surprise20`.
+- **Metric comparison vs original acceptance baseline** (all abs diff 0.0):
+  annualized_return **-0.3606504378**, cumulative_return **-0.9866105458**, final_nav
+  **13389.4542100068**, annualized_volatility 0.2299295843, Sharpe -1.8275194519, Sortino
+  -2.3467405752, Calmar -0.3655392182, max_drawdown -0.9866258388, total_costs
+  228673.7491299929, turnover_annualized 78.2449380915, trade_count 18462,
+  dividends_received 10211.90334, avg_cash_weight 0.4064308659, avg_position_count
+  20.4288065844, exposure 0.9938271605; 17/17 common baseline keys match exactly.
+- **Why NUMERICALLY_EQUIVALENT not byte-IDENTICAL:** reproduced records include the 13
+  additive cost/order metric fields introduced after acceptance and the report payload
+  changed additively (cost components/policy); all baseline numbers are exact.
+- Compact evidence JSON: `docs/research/phase8_4_1/acceptance_C_full_reproduction.json`
+  (contains command, copy/isolation details, original hashes, first-attempt root cause,
+  final metrics comparison; temp artifacts remain under `/tmp`, not committed).
+- Full backend suite after fix: 699 collected → 697 passed, 2 skipped; `ruff check .`
+  clean.

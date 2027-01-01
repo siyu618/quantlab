@@ -1,0 +1,150 @@
+{
+  "acceptance_session": "C",
+  "command": "TMP=/tmp/phase841_C_fullrepro_v2_20270101; uv run quantlab --data-dir $HOME/quantlab/data --artifacts-dir \"$TMP/artifacts\" lab experiment reproduce acceptance_C_amount_surprise20__baseline --mode full --json",
+  "data_version": "dv_3d1780008440",
+  "experiment_id": "acceptance_C_amount_surprise20__baseline",
+  "final_result": {
+    "additive_fields": [
+      "exp_291dd3615201.metrics.buy_count",
+      "exp_291dd3615201.metrics.order_count",
+      "exp_291dd3615201.metrics.order_rejection_rate",
+      "exp_291dd3615201.metrics.rejected_order_count",
+      "exp_291dd3615201.metrics.sell_count",
+      "exp_291dd3615201.metrics.total_commission",
+      "exp_291dd3615201.metrics.total_cost_ratio_of_avg_nav",
+      "exp_291dd3615201.metrics.total_cost_ratio_of_traded_notional",
+      "exp_291dd3615201.metrics.total_fees",
+      "exp_291dd3615201.metrics.total_slippage_cost",
+      "exp_291dd3615201.metrics.total_stamp_duty",
+      "exp_291dd3615201.metrics.total_traded_notional",
+      "exp_291dd3615201.metrics.total_transfer_fee"
+    ],
+    "classification": "NUMERICALLY_EQUIVALENT",
+    "common_baseline_key_mismatches": 0,
+    "common_baseline_keys": 17,
+    "diffs": [],
+    "elapsed_seconds": 45.764,
+    "identical": false,
+    "max_rss_bytes": 13932134400,
+    "max_rss_mib": 13286.7,
+    "metrics_comparison": {
+      "annualized_return": {
+        "abs_diff": 0.0,
+        "baseline": -0.3606504378,
+        "reproduced": -0.3606504378
+      },
+      "annualized_volatility": {
+        "abs_diff": 0.0,
+        "baseline": 0.2299295843,
+        "reproduced": 0.2299295843
+      },
+      "avg_cash_weight": {
+        "abs_diff": 0.0,
+        "baseline": 0.4064308659,
+        "reproduced": 0.4064308659
+      },
+      "avg_position_count": {
+        "abs_diff": 0.0,
+        "baseline": 20.4288065844,
+        "reproduced": 20.4288065844
+      },
+      "calmar": {
+        "abs_diff": 0.0,
+        "baseline": -0.3655392182,
+        "reproduced": -0.3655392182
+      },
+      "cumulative_return": {
+        "abs_diff": 0.0,
+        "baseline": -0.9866105458,
+        "reproduced": -0.9866105458
+      },
+      "dividends_received": {
+        "abs_diff": 0.0,
+        "baseline": 10211.90334,
+        "reproduced": 10211.90334
+      },
+      "exposure": {
+        "abs_diff": 0.0,
+        "baseline": 0.9938271605,
+        "reproduced": 0.9938271605
+      },
+      "final_nav": {
+        "abs_diff": 0.0,
+        "baseline": 13389.4542100068,
+        "reproduced": 13389.4542100068
+      },
+      "max_drawdown": {
+        "abs_diff": 0.0,
+        "baseline": -0.9866258388,
+        "reproduced": -0.9866258388
+      },
+      "sharpe": {
+        "abs_diff": 0.0,
+        "baseline": -1.8275194519,
+        "reproduced": -1.8275194519
+      },
+      "sortino": {
+        "abs_diff": 0.0,
+        "baseline": -2.3467405752,
+        "reproduced": -2.3467405752
+      },
+      "total_costs": {
+        "abs_diff": 0.0,
+        "baseline": 228673.7491299929,
+        "reproduced": 228673.7491299929
+      },
+      "trade_count": {
+        "abs_diff": 0,
+        "baseline": 18462,
+        "reproduced": 18462
+      },
+      "turnover_annualized": {
+        "abs_diff": 0.0,
+        "baseline": 78.2449380915,
+        "reproduced": 78.2449380915
+      }
+    },
+    "mode": "full_uncached_recompute",
+    "nodes_cached": null,
+    "nodes_computed": 27,
+    "note": "NUMERICALLY_EQUIVALENT because reproduced records include 13 additive metric fields and report payload changed additively (cost component fields/policy); all baseline metrics match exactly (abs_diff 0.0).",
+    "numeric_diffs": [],
+    "recomputation_performed": true,
+    "reproduced_dir": "/private/tmp/phase841_C_fullrepro_v2_20270101/artifacts/research/phase4_1/reproductions/acceptance_C_amount_surprise20/full/research/phase4_1/acceptance_C_amount_surprise20",
+    "reproduction_record": "/private/tmp/phase841_C_fullrepro_v2_20270101/artifacts/research/acceptance_C_amount_surprise20/metrics/reproduce_full_uncached_recompute_20270101T151229602578Z.json",
+    "run_status": "COMPLETED",
+    "verification_level": "engine_reprobation",
+    "wall_seconds": 46.72
+  },
+  "first_attempt_before_generic_fix": {
+    "classification": "DIFFERENT",
+    "elapsed_seconds": 47.247,
+    "fix": "registry._compare_records treats reproduced-only metric keys as additive_fields (exact=false, within=true) while baseline-only missing keys remain DIFFERENT; additive_fields propagated in reproduce result",
+    "nodes_computed": 27,
+    "root_cause": "13 reproduced-only additive cost/order metric keys were compared as missing baseline values (None != value) by _compare_records; full recompute metrics matched on all 17 baseline keys (numeric_diffs=[])"
+  },
+  "isolation": {
+    "copied_from": [
+      "acceptance_C worktree artifacts/research/acceptance_C_amount_surprise20",
+      "acceptance_C worktree artifacts/research/phase4_1 (incl. engine.sqlite, lineage.sqlite, artifacts/, reproductions/, acceptance_C dirs)"
+    ],
+    "copy_root": "/tmp/phase841_C_fullrepro_v2_20270101/artifacts",
+    "lineage_paths_rewritten_in_copy": 41,
+    "original_artifacts_untouched": true,
+    "original_hashes_before_after": {
+      "acceptance_C_amount_surprise20/experiments/acceptance_C_amount_surprise20__baseline.json": "71edf30994888d9bac63fbe470ac8fbad7447d884807fcc552ef8acec1b75114",
+      "phase4_1/acceptance_C_amount_surprise20/experiments.json": "a88cecb0d8d3d95c14aae20d6ce7c6fe6225f0628572efd4a8d0fdd6441c6822",
+      "phase4_1/acceptance_C_amount_surprise20/report/report.json": "e1d0fbde63e4ef81cce46a1a62bfb818ec89eab380f4346d1bf36fa01f26914e"
+    },
+    "original_hashes_unchanged": true
+  },
+  "platform_commit_before_fix": "ad5b1de",
+  "research_id": "acceptance_C_amount_surprise20",
+  "schema": "quantlab.acceptance_full_reproduction.v1",
+  "tests": {
+    "backend_collected": 699,
+    "backend_passed": 697,
+    "backend_skipped": 2,
+    "ruff": "clean"
+  }
+}

@@ -176,3 +176,24 @@ not caused by lab commands (verified read-only on clones).
   pipeline; `quantlab lab experiment` is the immutable lab experiment registry.
 * Smoke/log claims (e.g. earlier 15,460 B and unlogged 2.46e-15 in a pre-fix log) are
   superseded by the measurements above; no evidence file was fabricated or rewritten.
+
+
+## 7. Full recomputation addendum — acceptance C AS20 (pre-merge requirement)
+
+A full uncached recomputation reproduction of `acceptance_C_amount_surprise20__baseline`
+was executed on isolated copies of the acceptance C artifacts (original acceptance
+worktree/evidence untouched; SHA-256 before/after unchanged) with
+`lab experiment reproduce ... --mode full --json`. The first attempt returned `DIFFERENT`
+solely because `engine/registry._compare_records` treated 13 reproduced-only additive
+cost/order metric keys as missing baseline values (`None != value`); all 17 baseline
+metrics matched exactly (`numeric_diffs=[]`). Generic fix: reproduced-only metric keys are
+reported as `additive_fields` (`exact=false`, `within=true`), baseline-only missing keys
+remain `DIFFERENT`; unit test added. After the fix, a fresh isolated full recompute
+returned **`NUMERICALLY_EQUIVALENT`** with **`nodes_computed=27`**, `nodes_cached=null`,
+`run_status=COMPLETED`, `diffs=[]`, `numeric_diffs=[]`, 13 additive fields, engine elapsed
+45.764 s, wall 46.72 s, max RSS 13,932,134,400 B, and exact baseline metrics (annualized
+-0.3606504378, cumulative -0.9866105458, final_nav 13389.4542100068, all 17 common keys
+diff 0.0). Exact command, copy path, hashes and comparison are recorded in
+`docs/PHASE8_4_1_RESULTS.md` §10 and
+`docs/research/phase8_4_1/acceptance_C_full_reproduction.json`. No source acceptance
+artifact was modified and no cache hit was forced.
