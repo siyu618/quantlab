@@ -110,7 +110,7 @@ experiment archive, report, full recomputation reproduction). This was fixed gen
    reported in RESULTS). Full reproduction of a custom-factor study re-runs both the
    approved factor code and all backtest experiments in an isolated directory (synthetic
    runs take seconds; real full-market runs are longer, bounded by the factor timeout).
-8. **Independent acceptance A–D and reviews A–D pending coordinator.**
+8. **Independent acceptance A–D completed (reports in `docs/research/phase8_4_2/`; summary in RESULTS §9). Independent reviews A–D are recorded separately below; some optional full reproductions/liquidity variants were skipped and disclosed in the acceptance reports.**
 
 ## Self-review checklist
 
@@ -173,3 +173,25 @@ experiment archive, report, full recomputation reproduction). This was fixed gen
    (baseline cap+industry neutralization vs raw_unneutralized production distinct config
    hash/returns; nested portfolio/cost overrides distinct; baseline equals baseline-only
    study). Full regression 721 passed / 2 skipped, ruff clean; remaining gaps unchanged.
+
+## Independent acceptance A–D (completed; review record)
+
+Four fresh independent Orca workers (no development context) built custom factors from
+Skills/CLI and completed test → validation → factor run → portfolio backtest → report →
+reproduce on commit `e508243`. Full reports/JSON: `docs/research/phase8_4_2/acceptance_*.{md,json}`.
+Summary: A Amihud 20d (`amihud_illiq_20@1.0.0`, validation PASS with non-blocking exact
+`amihud_20` duplicate WARN, raw 5d RankIC +0.0352 t 4.78, liquidity-control residual −0.0301
+t −7.85 sign reversal, Top30 primary cum −38.50% vs EW +56.93%, liquidity variant −98.56%);
+B market-model residual vol (`mm_resid_vol@1.0.2/1.1.2`, validation PASS with `volatility_60`
+WARN rank 0.9571, 60d/120d h5 RankIC −0.0629/−0.0545, Top30 cum +127.24%/+162.86% vs EW
++56.93%, attribution large `volatility_20` exposure, 120d full/liquidity skipped); C
+downside/ordinary/upside beta (`beta_*@1.0.0`, validation PASS each, frozen hypothesis NOT
+SUPPORTED: h5 RankIC −0.00430/−0.01271/−0.01053 all |t|≤1.46, Top30 cum −72.90%/−60.07%/
+−43.85%, ordinary/upside full and liquidity skipped); D novel signed amount imbalance
+(`signed_amount_imbalance_20@1.0.1`, validation PASS, h20 RankIC −0.03734 t −5.66, H4
+tradability NOT SUPPORTED: primary −27.65%, raw −61.49%, liquidity −26.18%, costs 687,112).
+All quality gates FAIL on survivorship/delisting; all results EXPLORATORY; failed attempts,
+superseded versions and not-run items disclosed. Defects found and fixed on branch: test
+staging reference (`e508243`), non-blocking duplicate disclosure (`e508243`), immutable-spec
+preflight/no workspace mutation and generic transformation variation override (`5e78ce3`).
+Independent reviews A–D: PENDING coordinator launch after docs commit.

@@ -1,11 +1,12 @@
 # Phase 8.4.2 — Results (implementation stage)
 
 **Status: implementation complete (including the post-checkpoint generic portfolio backtest
-integration); independent acceptance A–D (fresh Claude Code / Codex agents) and independent
-reviews A–D are PENDING coordinator.** Nothing in this document
-claims acceptance or review outcomes. All factor flows verified here use **synthetic TEST
-DATA** fixtures (`synthetic_test` / `TEST_DATA`); no real-market factor performance result
-is reported in this implementation stage.
+integration and the P1 fixes from acceptance); independent acceptance A–D completed (see
+§9 and `docs/research/phase8_4_2/`); independent reviews A–D are PENDING.** Sections 1–8
+describe implementation/synthetic TEST DATA verification only (`synthetic_test` /
+`TEST_DATA`); §9 reports real 2016–2025 EXPLORATORY acceptance results and is the only
+section containing real-market factor performance, all of it non-formal and quality-gate
+FAIL.
 
 Branch: `siyu618/phase8-4-2-agent-generated-factors` (base `9b41591`, Phase 8.4.1 merged
 to main). No main merge, no production data/DB/paper/forward/scheduler/broker changes.
@@ -188,11 +189,11 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
 | Tests | 697 passed / 2 skipped; 59 Vitest; 28 Playwright | **721 passed / 2 skipped; 60 Vitest; 28 Playwright**; ruff clean |
 | Formal alpha/paper trading promotion | Forbidden/absent | Still forbidden/absent (custom factors are research assets only) |
 
-## 5. Ten final questions (implementation-stage answers; acceptance marked pending)
+## 5. Ten final questions (implementation-stage answers; final post-acceptance answers in §9)
 
 1. **Can a fresh Agent define and evaluate a new factor without editing QuantLab source?**
    Implemented and verified in synthetic tests (expression + Python SDK + CLI + Skills).
-   *Fresh-agent independent confirmation: PENDING acceptance A–D.*
+   *Fresh-agent independent confirmation: COMPLETED — see §9 (acceptance A–D reports in `docs/research/phase8_4_2/`).*
 2. **Are declarative and Python paths unified?** Yes for metadata contract, PIT slices,
    validation checks, evaluation analytics, portfolio backtest integration (both drive the
    generic Spec V2 engine via frozen values), immutable experiment records, reports and
@@ -246,8 +247,8 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
     backtest uses frozen values over the recorded period/data_version (a wider window or
     different data_version requires re-running the factor), and look-ahead invariance is
     verified at validation time + full-reproduction recompute rather than re-derived from an
-    AST inside the engine; (g) **independent acceptance A–D and independent reviews A–D
-    pending coordinator**; all 2016–2025 work remains EXPLORATORY.
+    AST inside the engine; (g) **independent acceptance A–D completed (see §9); independent
+    reviews A–D pending coordinator**; all 2016–2025 work remains EXPLORATORY.
 
 ## 6. Coordinator instructions — fresh independent acceptance A–D
 
@@ -495,3 +496,88 @@ Observed before fix (acceptance workspaces, read-only evidence):
 Verification after fixes: targeted Phase 8.4.2 tests pass (24 tests); full backend
 regression **721 passed / 2 skipped**, ruff clean. No acceptance workspace, production
 artifact or data was modified.
+
+## 9. Independent acceptance A–D (completed on commit `e508243`)
+
+Four fresh Orca workers (no development context, independent git worktrees detached at
+`e508243`, isolated `/tmp/ql_accept_842_{A,B,C,D}` artifacts, production `data/` read-only)
+built custom Python factors from Skills/CLI only, requested approval with exact hashes, and
+after coordinator review/approval executed the full flow: factor test, unified validation,
+weekly factor runs, portfolio backtests through the generic Spec V2 engine, reports,
+experiment archive and reproduction. None edited platform source or approved files.
+Full sanitized reports and JSON are stored in `docs/research/phase8_4_2/`.
+
+| Study | Factor / versions | Fresh-agent built from Skills/CLI | Factor test & validation | Real 2016–2025 result (EXPLORATORY) | Backtests (weekly Top30 low/expected side, costs) | Reproduction |
+|---|---|---|---|---|---|---|
+| A Amihud ILLIQ 20d | `amihud_illiq_20@1.0.0` (code `d45381c7…`) | yes; 0 platform source reads | test 9/9 PASS; validation PASS 17 PASS/2 WARN/0 FAIL (non-blocking duplicate of built-in `amihud_20` rank 1.0 + resource_limits) | 5d RankIC **+0.0352** (HAC t 4.78, IC +0.0110 t 2.83), h20 +0.0647 (t 5.08); theoretical G5−G1 +0.38%/wk; expression-equivalent cap+industry+liquidity residual RankIC **−0.0301** (t −7.85) sign reversal → frozen falsification met | primary `ql_accept_842_a` (5 exp): cum **−38.50%** ann −4.92% Sharpe −0.1335 MDD −63.38% costs 217,296 vs EW +56.93% / CSI500 −1.97% / random −68.16%; liquidity variant `ql_accept_842_a_liq`: **−98.56%** Sharpe −1.98; variants monthly −1.38%, cost_2x −55.24%, top20 −36.35%, top50 −25.95%; quality gate FAIL | factor IDENTICAL (9,842,253 vals, diff 0); cache IDENTICAL; full **NUMERICALLY_EQUIVALENT**, external factor IDENTICAL, 31 nodes, internal 62.6s, peak 12.18GB |
+| B Market-model residual vol 60/120d | `mm_resid_vol@1.0.2` (60d, code `5b8088df…`) + `1.1.2` (120d, code `3345c3d3…`) | yes; 0 `src/quantlab` reads | test 15/15 each PASS; validation 1.0.2 17 PASS/2 WARN/0 FAIL (duplicate `volatility_60` rank 0.9571 non-blocking + resource_limits), 1.1.2 18 PASS/1 WARN/0 FAIL; truncation/future 0.0; reference 1.39e-17 | 60d RankIC h5 **−0.0629** (t −9.30, ICIR −0.432) / h20 −0.0973 (t −8.92); 120d h5 −0.0545 (t −7.70) / h20 −0.0874 (t −7.57); h1/h2 positive reversal retained; 5-group monotone G1>…>G5 at h5/h20; turnover 21.5%/12.0%; 1-factor market-model proxy, not multifactor idio vol | 60d `ql_accept_842_b` (6 exp): cum **+127.24%** ann 8.89% Sharpe 0.509 MDD −41.46% costs 375,076 turnover 22.56× vs EW +56.93% (excess 2.17%, IR 0.229); 120d `ql_accept_842_b_bt120` (6 exp): cum **+162.86%** ann 10.54% Sharpe 0.566 MDD −37.53% costs 297,517 turnover 14.93× (excess 3.88%, IR 0.399); 2× cost 67.83%/113.00%, zero-cost 206.56%/224.32%; neutralized RankIC −0.0584 (t −10.30) / −0.0516 (t −8.72); attribution large `volatility_20` exposure 0.285/0.288; quality gate FAIL | factor IDENTICAL ×4 runs; cache IDENTICAL both; 60d full **NUMERICALLY_EQUIVALENT**, external factor IDENTICAL, values/metrics diff 0.0, 32 nodes, internal 58.4s, peak 13.45GB; 120d full NOT RUN (disclosed); liquidity variant NOT RUN (dry-run only) |
+| C Downside/ordinary/upside beta 120d | `beta_downside`, `beta_ordinary`, `beta_upside` `@1.0.0` (codes `3c78829b…`, `cd9e0dea…`, `13cd711b…`) | yes; 0 platform source reads | test 11/11 each PASS; validation 18 PASS/1 WARN/0 FAIL each (resource_limits); coverage 0.9916; reference max diff 6.66e-16/6.66e-16/8.88e-16; truncation/permutation/determinism 0.0; duplicate PASS max rank corr 0.7167/0.8655/0.6174 | **Frozen hypothesis NOT SUPPORTED** (retained, no flip): h5 RankIC downside **−0.00430** (t −0.54), ordinary −0.01271 (t −1.30), upside −0.01053 (t −1.46); h20 −0.00697/−0.01666/−0.01347 (|t|≤1.08); mean IC positive; theoretical low-beta G1 underperforms G5 (G1−G5 −0.188%/−0.137%/−0.051% per week, t −1.73/−1.01/−0.50); monotonicity slightly positive; cross-factor rank corr down~ord 0.743, down~up 0.338, ord~up 0.639; turnover 17.6/12.8/20.6% | studies `ql_accept_842_c_bt_{downside,ordinary,upside}` (6 exp each): baseline cum **−72.90%** (Sharpe −0.454, costs 149,593) / **−60.07%** (−0.388, 148,747) / **−43.85%** (−0.161, 175,426) vs EW +56.93%, CSI500 −1.97%, random −68.16%; neutralized signal RankIC −0.01044 (t −1.857) / −0.01689 (t −2.270) / −0.01098 (t −2.019); peaks 8.9/11.6/11.0GB; quality gate FAIL all three | factor IDENTICAL ×3 (values diff 0.0); cache IDENTICAL all 3; primary downside full **NUMERICALLY_EQUIVALENT**, external factor IDENTICAL, 32 nodes, 57.1s, peak 13.12GB; ordinary/upside full NOT RUN; liquidity variant skipped (disclosed) |
+| D Novel factor signed amount imbalance 20d | `signed_amount_imbalance_20@1.0.1` (code `eb91679e…`; superseded 1.0.0 test-assertion failures disclosed) | yes; 0 `src/quantlab` reads | test PASS (1.0.0 had 3 wrong test assertions, v1.0.1 test-only fix re-approved; formula unchanged); validation 18 PASS/1 WARN/0 FAIL (resource_limits); truncation/perturbation/permutation/determinism/reference max diff 0.0; duplicate max rank corr 0.7537 | primary h20 weekly RankIC **−0.03734** (HAC t −5.66, p 1.49e-8, ICIR −0.3596, n=507); h5 −0.02806 (t −6.61), h10 −0.03107 (t −5.78), h1 +0.00648 (t +1.32); Q1 cum 42.80 vs Q5 1.70, Q1−Q5 mean weekly +0.5747% (t 2.87), monotonicity imperfect (Q2 highest, Spearman −0.096); turnover 73.5%/rebalance; hypothesis H1 SUPPORTED, H3 neutralized RankIC −0.03478 (t −6.63), liquidity −0.03072 (t −6.09), **H4 tradability NOT SUPPORTED** | primary `ql_accept_842_d` (7 exp): cum **−27.65%** ann −3.30% vol 23.03% Sharpe −0.0296 MDD −66.68% costs 687,112 (87.1% avg NAV) trades 23,561 turnover 70.16× vs EW +56.93% / CSI500 −1.97% / random −68.16%; cost0 +79.67%, cost2 −74.69%, top20 −49.52%, top50 −10.24%, monthly −27.96%; liquidity study `ql_accept_842_d_liq`: −26.18% Sharpe −0.0057 costs 651,806; true raw study `ql_accept_842_d_raw`: **−61.49%** Sharpe −0.301 MDD −78.67% costs 497,827; failed immutable-spec attempt retained; quality gate FAIL | factor IDENTICAL; cache IDENTICAL primary/liq/raw (20/13/14 nodes); primary full **NUMERICALLY_EQUIVALENT**, external factor IDENTICAL, values diff 0.0, all 7 experiments metrics diff 0.0, 33 nodes, 110.3s, peak 9.57GB; liquidity full NUMERICALLY_EQUIVALENT, external IDENTICAL, 26 nodes, 50.8s, peak 12.16GB; raw full not run (disclosed) |
+
+**Common disclosures:** all 2016–2025 results are EXPLORATORY (not independent OOS; history
+previously viewed); no prospective validation, no broker/live trading, no formal alpha;
+quality gate FAIL on critical `survivorship` and non-critical `delisting` for every study
+(plus 10 warnings; `formal_alpha_allowed=false`, `exploratory_allowed=false`); legacy
+`factor neutralize/correlate/evaluate` do not accept custom research factors
+(`E_UNSUPPORTED_CAPABILITY`; neutralization exercised in the backtest engine and via
+expression-equivalent validation); data gaps (ST SZSE-only history, incomplete suspension/
+limit history, estimated delisted float overlay, PIT industry coverage from 2015-01-30,
+price-only CSI indices, model-conditional capacity) remain as documented; the container
+backend stayed UNAVAILABLE and all execution used the reviewed trusted local subprocess
+(not an OS sandbox). Platform defects discovered by acceptance and fixed on the branch:
+test-mode omitted approved `tests/reference.py` (fixed `e508243`); built-in duplicate
+blocked validation/backtest (now non-blocking WARN disclosure `e508243`); rejected
+immutable-spec rerun overwrote workspace `configs/spec_v2.yaml` (fixed in P1b commit with
+read-only preflight before writes); variation overrides for `transformations` were a no-op
+(fixed in P1b commit with effective per-experiment transformation evaluation and config
+hashes). Not-run items (B 120d full, B liquidity, C ordinary/upside full, C liquidity,
+D raw full) are explicitly disclosed in the reports; no result was fabricated.
+
+### Final answers to the ten questions after acceptance
+
+1. **Can a fresh Agent define and evaluate a new factor without source edits?** **Yes** —
+   four independent fresh agents built and evaluated Amihud 20d, market-model residual
+   volatility 60/120d, downside/ordinary/upside beta and a novel signed-amount-imbalance
+   factor using only Skills/CLI, with recorded approvals and no platform source edits.
+2. **Unified paths?** Yes — both declarative and Python paths share metadata contract, PIT
+   slices, validation, evaluation analytics, frozen-value backtest engine integration,
+   immutable experiments, reports and reproduction.
+3. **Is Agent Python sandboxed?** **No** on this host — trusted reviewed local subprocess
+   only; container backend UNAVAILABLE and never silently substituted.
+4. **Approval gating?** Verified in real acceptance: every approved version bound to exact
+   code/metadata/auxiliary hashes; test-only revisions (A/D/B/C histories) required new
+   immutable versions and coordinator approval; no auto-approval/bypass.
+5. **Look-ahead/PIT?** Factor code received only declared PIT fields up to end with no
+   labels; all acceptance validations passed 3-way truncation + future perturbation, symbol
+   permutation and determinism with max diffs 0.0–1e-16; limitations (checks cannot alone
+   prove no look-ahead) disclosed.
+6. **Honest lifecycle?** DRAFT→VALIDATED→RESEARCHED; RESEARCHED never means alpha. Two
+   frozen hypotheses were NOT SUPPORTED (C beta; D tradability H4), A's relation reversed
+   after liquidity control, B's short-horizon sign reversed; all retained without direction
+   flips or tuning. Built-in duplicates (A identical `amihud_20`; B 60d highly correlated
+   `volatility_60`) are non-blocking WARNs with evidence in validation/report/experiment
+   lineage.
+7. **Versions/reproducibility?** Confirmed on real 2016–2025 acceptance: immutable versions
+   and disclosure of superseded 1.0.0/1.1.0/1.0.1/1.1.1 histories; factor reproduce
+   IDENTICAL; cache verification IDENTICAL; full study reproduction NUMERICALLY_EQUIVALENT
+   with external-factor recomputation IDENTICAL for A, B 60d, C downside, D primary and D
+   liquidity; skipped full runs disclosed; rejected/immutable attempts retained as FAILED
+   records; variation override and preflight defects fixed in P1b.
+8. **Resource limits?** Factor executions stayed within 4 CPU/8GiB/900s profile (observed
+   peak ~0.9–1.2GB) with trusted-backend enforcement of wall/CPU/FSIZE/RSS-poll/lock/output
+   caps and process cleanup; full backtest engine peaks ~7.5–13.5GB (not capped at 8GiB);
+   filesystem/network isolation NOT enforced in trusted subprocess; container UNAVAILABLE.
+9. **Validation coverage?** 18-check unified validation exercised on real factors incl
+   reference comparison (independent reference, max diff ≤1e-15), truncation/future
+   perturbation, permutation, determinism, missing/constant/extremes, duplicate disclosure
+   and resource limits; advisory static scan is not a sandbox.
+10. **What remains open?** (a) OS-level container/VM sandbox unavailable — untrusted
+    arbitrary code cannot run; (b) trusted subprocess is not a sandbox; (c) no promotion to
+    paper/formal library; legacy factor neutralize/correlate/evaluate support only built-ins
+    (custom neutralization is via backtest engine/expressions); (d) some optional full
+    reproductions and liquidity variants were skipped under coordinator time/memory
+    serialization (disclosed per report); (e) acceptance required three test/approval
+    revisions (A/D duplicate policy/test staging; B version/test fixes; D test assertions)
+    showing Agents can write buggy tests — coordinator review and independent reference
+    checks remain essential; (f) all acceptance results are EXPLORATORY and quality gate
+    FAIL (survivorship/delisting); no research claim is formal alpha.

@@ -1,0 +1,358 @@
+{
+  "schema": "quantlab.acceptance_d.report.v1",
+  "acceptance": "Phase 8.4.2 Independent Acceptance D — Novel Agent-Generated Custom Factor",
+  "research_id": "ql_accept_842_d",
+  "factor_id": "signed_amount_imbalance_20",
+  "factor_version": "1.0.1",
+  "research_stage": "EXPLORATORY",
+  "model": "deepseek-reasoner",
+  "effort": "medium",
+  "worktree": "<acceptance-worktree>/phase8-4-2-accept-d-novel",
+  "worktree_commit": "e508243443004f8ce4f2bae09202089caf5faaae",
+  "worktree_dirty": false,
+  "commits_made": false,
+  "platform_source_modified": false,
+  "data_dir": "<QUANTLAB_DATA_DIR> (read-only)",
+  "artifacts_dir": "/tmp/ql_accept_842_D",
+  "data_version": "dv_3d1780008440",
+  "generated_utc": "2027-01-01T20:48:00Z",
+  "frozen_hypothesis": {
+    "path": "/tmp/ql_accept_842_D/hypothesis.md",
+    "sha256": "b72143b65b425fa97bed3b9a2ac2c145e3e5a86c64fa4a8b3da1c49db8386567",
+    "frozen_before_real_data_computation": true,
+    "economic_rationale": "A-share retail/attention-driven market: turnover concentrated on up days proxies crowded speculative buying/overreaction associated with subsequent multi-week underperformance; informed-accumulation alternative predicts continuation and is falsified if H1 holds.",
+    "formula": "SAI(t,s) = sum_{k in V(t)} sign(daily_return[k,s]) * amount[k,s] / sum_{k in V(t)} amount[k,s]; V(t) = trailing window rows [t-w+1,t] with finite daily_return and finite amount > 0; sign(r)=+1/0/-1 for r>0/=0/<0; row t itself must be valid; NaN if invalid current row, |V(t)| < min_observations, or denominator <= 0; zero-return amount remains in denominator; output in [-1,1].",
+    "parameters": {"window": 20, "min_observations": 15, "lookback": 20, "frequency": "daily", "direction": "lower_is_better"},
+    "required_fields": ["daily_return", "amount"],
+    "source_type": "AGENT_GENERATED",
+    "source_reference": "independent acceptance D / Claude Code",
+    "expected_sign": "negative 20-day forward Rank IC (lower_is_better); positive significant IC would falsify H1",
+    "hypotheses": {
+      "H1": "negative mean 20d forward Rank IC with HAC t <= -2 over 2016-2025",
+      "H2": "lowest-SAI quintile outperforms highest-SAI quintile (theoretical)",
+      "H3": "negative residual Rank IC after cap+industry neutralisation",
+      "H4": "weekly long-only Top30 lowest-SAI beats gross EW and CSI500 after A-share costs"
+    },
+    "evaluation_plan": "2016-01-01..2025-12-31 only (2026 untouched); weekly factor evaluation primary horizon 20, decay 1/5/10/20, 5 quantiles, top30, min_names 30, warmup 400; portfolio Top30 weekly max_weight 0.10 cap+industry neutralised, benchmarks EW/CSI500/random_top_n; robustness top_n {20,50}, rebalance {weekly,monthly}, cost_multiplier {0,2}; frozen parameter grid window {10,20,60} min_obs {8,15,45} (not executable via factor run CLI; disclosed)."
+  },
+  "data_coverage": {
+    "stock_bars": {"range": "2015-01-05..2026-12-31", "rows": 12070747, "symbols": 5842, "completeness_rate_pct": 97.6945, "missing_days": 284327, "missing_unclassified_days": 284238, "suspension_recorded_days": 89},
+    "validation_slice": {"days": 2708, "symbols": 5565, "range": "2014-11-14..2025-12-31", "eligible_stock_days": 9107799},
+    "factor_coverage": {"coverage_ratio": 0.9920699830991, "missing_ratio": 0.007930016900900005, "valid_factor_stock_days": 9035574, "mean_valid_names_per_date": 3300.063550036523, "n_window_dates": 2430, "date_coverage_ratio": 1.0},
+    "data_gaps_n": 217,
+    "known_gaps": [
+      "ST history legacy SZSE-only; SH/BJ unknown kept in research mode",
+      "historical limit prices / opening-auction volume / suspension completeness unavailable",
+      "PIT float shares for 2016+ delisted SH/SZ are turnover-implied estimated overlay; 253 delisted names lack PIT float shares",
+      "PIT industry CSRC snapshots start 2015-01-30",
+      "CSI indices are price indices (exclude dividends); theoretical EW vs tradable EW differ",
+      "2016-2025 history viewed in earlier phases -> EXPLORATORY; true prospective count 0"
+    ]
+  },
+  "factor_versions": {
+    "current": {
+      "version": "1.0.1",
+      "registered_at": "2027-01-01T19:16:58+00:00",
+      "code_hash": "eb91679eedc85b0caa49675ea1962825f73e40b9f40f18b7e0b8310f06765106",
+      "metadata_hash": "4b2caa9508f0361f3f104724c1d907aac9c642cd362482eadc2a39a3a3033629",
+      "content_hash": "1198b41a4509ad9df68413c0e85fcf1f4c1ca50c5c5854aea036dab9237cd03e",
+      "snapshot_metadata_json_sha256": "ca65d1a76fd2aa68330aa8d14acdd869580052365ce040b71f792a2580f2990f",
+      "tests_reference_sha256": "a067f21497186b0a7a3ea4290bffb7ac6b30b4788a340ce750a885b35a498623",
+      "tests_test_factor_sha256": "b8661fe351b7409ca365e8472f036e1fcaff8623ad59e437df9ae71e7eb90189",
+      "metadata_yaml_sha256": "4c3b8fb607bc22b4441e848ce929111121907ade711844d63e74c8c3a215abdf",
+      "change_from_v100": "test-assertion fixes in tests/test_factor.py + factor_version label updates only; compute logic and tests/reference.py unchanged",
+      "diff_file": "/tmp/ql_accept_842_D/diff_v100_to_v101.txt",
+      "diff_sha256": "70f98c36d25fe0009ce57acb8489ad088f5ee63b131033838ad290677660ea22",
+      "approval_id": "apr_5d86d7379d95742f",
+      "approver": "coordinator-quantlab",
+      "approved_at": "2027-01-01T19:17:27+00:00",
+      "review_hash": "a63980a33ad7baeeb9d3ea100c16f633bbb3b045033daa967e00dee274059579",
+      "review_file": "/tmp/ql_accept_842_D/coordinator_review_D_v2.txt",
+      "lifecycle": ["DRAFT", "VALIDATING", "VALIDATED", "RESEARCHED"],
+      "generated_code_lines": {"factor.py": 107, "tests/reference.py": 61, "tests/test_factor.py": 288, "total": 456}
+    },
+    "superseded_v100": {
+      "version": "1.0.0",
+      "code_hash": "0e2edd9879c7e886a9a184b78717b8cdb48bc28a551eac61d6f1455d3f7fa0fd",
+      "metadata_hash": "1107af1d9c0fc3a8fa7cdbda52ecfaccef3b8d0c061708675080b883a4c492e2",
+      "content_hash": "534839429d581e47f9a46fb92e3aa5e186013618c78e9d8ec04f998877b4084f",
+      "approval_id": "apr_d1b5a66151da2d06",
+      "approved_at": "2027-01-01T16:56:13+00:00",
+      "kept_immutable": true,
+      "validation_pre_fix_7954fea": {"status": "PASS", "summary": {"PASS": 18, "WARN": 1, "FAIL": 0}, "file": "/tmp/ql_accept_842_D/factor_validate.json"},
+      "validation_post_fix_e508243": {"status": "PASS", "summary": {"PASS": 18, "WARN": 1, "FAIL": 0}, "file": "/tmp/ql_accept_842_D/factor_validate_postfix.json"},
+      "factor_test_pre_fix_7954fea": {"status": "FAILED", "code": "E_FACTOR_TEST_FAILED", "execution_id": "exec_20270102011221_cb9717d9", "exit_code": 2, "cause": "platform defect: tests/reference.py not staged in test workdir -> ModuleNotFoundError; fixed in e508243"},
+      "factor_test_post_fix_e508243": {"status": "FAILED", "code": "E_FACTOR_TEST_FAILED", "execution_id": "exec_20270102031531_5cdf8d04", "exit_code": 1, "cause": "3 wrong assertions in approved v1.0.0 tests/test_factor.py (window boundary row 19 vs 14 with min_observations=15; S1 day4 arithmetic sign)", "details": "3 failed / 7 passed; factor logic and reference matched 0.0"},
+      "run_7954fea": {"run_id": "factor_signed_amount_imbalance_20_1.0.0_weekly_20270101T175650052409Z", "reproduce": "IDENTICAL", "files": ["/tmp/ql_accept_842_D/prefix_7954fea_factor_run_h20.json", "/tmp/ql_accept_842_D/prefix_7954fea_factor_reproduce.json"]}
+    }
+  },
+  "factor_test_validate_v101": {
+    "factor_test": {"passed": true, "factor_test_execution_id": "exec_20270102031743_4a6571e4", "wall_seconds": 0.6868, "peak_memory_mb": 77.88, "smoke_execution_id": "exec_20270102031745_9bce05a0", "smoke_status": "SUCCEEDED", "file": "/tmp/ql_accept_842_D/factor_test_v101.json"},
+    "factor_validate": {
+      "passed": true,
+      "summary": {"PASS": 18, "WARN": 1, "FAIL": 0, "SKIP": 0},
+      "warning_checks": ["resource_limits"],
+      "failed_checks": [],
+      "validated_at": "2027-01-01T19:18:34.247794Z",
+      "elapsed_seconds": 44.857,
+      "executions": ["exec_20270102031802_3f375f82", "exec_20270102031810_ebdf534f", "exec_20270102031810_93d03c06", "exec_20270102031811_563ce690", "exec_20270102031811_636227fb", "exec_20270102031812_54373847", "exec_20270102031813_23672f97", "exec_20270102031817_910395a1", "exec_20270102031833_cc9a22ee"],
+      "max_execution_peak_mb": 942.42,
+      "sum_execution_wall_seconds": 12.467,
+      "checks": {
+        "metadata_contract": "PASS", "dependency_code_version": "PASS", "input_fields": "PASS", "output_schema": "PASS", "time_index": "PASS", "nan_inf": "PASS", "coverage": "PASS", "constant_factor": "PASS", "extreme_values": "PASS", "repeat_determinism": "PASS", "symbol_alignment": "PASS", "missing_value_handling": "PASS", "window_boundary": "PASS", "truncation_check": "PASS (1493 rows <= 2020-12-28, max_abs_diff 0.0)", "future_data_perturbation": "PASS (max_abs_diff 0.0)", "duplicate_factor": "PASS (57 candidates, max |rank corr| 0.7536555466080329, policy NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE)", "reference_comparison": "PASS (100x10 sample, 680 compared, max_abs_diff 0.0)", "resource_limits": "WARN (trusted subprocess not an OS sandbox; filesystem/network not enforced)", "static_safety_scan": "PASS (advisory only)"
+      },
+      "file": "/tmp/ql_accept_842_D/factor_validate_v101.json"
+    },
+    "independent_reference": {"path": "research/ql_accept_842_d/tests/reference.py", "imports_factor_py": false, "implementation": "explicit nested loops over rows/symbols/window", "match_max_abs_diff": 0.0},
+    "workspace_tests": {"path": "research/ql_accept_842_d/tests/test_factor.py", "tests": 10, "coverage": ["metadata contract", "parameter validation", "template contract", "hand-checkable values", "min_observations boundary", "default window boundary", "bounds/no-Inf", "trailing-only future perturbation", "symbol permutation", "reference agreement"]}
+  },
+  "factor_metrics_v101": {
+    "run_id": "factor_signed_amount_imbalance_20_1.0.1_weekly_20270101T191912334428Z",
+    "experiment_id": "factor_signed_amount_imbalance_20_1.0.1_weekly_20270101T191912334428Z",
+    "frequency": "weekly",
+    "horizon_primary": 20,
+    "decay_horizons": [1, 5, 10, 20],
+    "quantiles": 5,
+    "top_n_turnover": 30,
+    "direction": "ascending",
+    "min_names": 30,
+    "start": "2016-01-01",
+    "end": "2025-12-31",
+    "elapsed_seconds": 20.286,
+    "execution_id": "exec_20270102031852_2d1f53e9",
+    "execution_wall_seconds": 5.2242,
+    "execution_peak_memory_mb": 986.23,
+    "ic_decay": {
+      "1": {"n_dates": 511, "mean_rank_ic": 0.0064835866632261575, "rank_ic_hac_t": 1.3200850505830557, "rank_ic_hac_p": 0.18680662339542486, "icir_weekly": 0.0595980957179379, "positive_rate": 0.5303326810176126, "mean_ic": 0.02327561184812994, "ic_hac_t": 4.999399913449968},
+      "5": {"n_dates": 510, "mean_rank_ic": -0.028060479473087492, "rank_ic_hac_t": -6.612472725470481, "rank_ic_hac_p": 3.7795322427314204e-11, "icir_weekly": -0.27521625740790573, "positive_rate": 0.37450980392156863, "mean_ic": -0.013381691283012927, "ic_hac_t": -3.370147743144752},
+      "10": {"n_dates": 509, "mean_rank_ic": -0.031072416266357844, "rank_ic_hac_t": -5.778034962795351, "rank_ic_hac_p": 7.557810599578829e-09, "icir_weekly": -0.3046546710605502, "positive_rate": 0.37721021611001965, "mean_ic": -0.01568304472720739, "ic_hac_t": -3.1608382720401154},
+      "20": {"n_dates": 507, "mean_rank_ic": -0.037336608353673834, "rank_ic_hac_t": -5.662715408961874, "rank_ic_hac_p": 1.4899615763397378e-08, "icir_weekly": -0.35959079945876343, "positive_rate": 0.3609467455621302, "mean_ic": -0.019688302031797084, "ic_hac_t": -3.2718290274756745, "ic_hac_p": 0.0010685417315396961}
+    },
+    "yearly_rank_ic_h20": {"2015": -0.12184907660991837, "2016": -0.017158491595433353, "2017": -0.033016977308108125, "2018": -0.04247259012242013, "2019": -0.050501494019010267, "2020": -0.017533003221354256, "2021": -0.030747738455220348, "2022": -0.07231465264309778, "2023": -0.021296701833643607, "2024": -0.03261945500386722, "2025": -0.05561633643309186},
+    "hac_policy": {"method": "Newey-West Bartlett", "base_lag": 4, "signal_spacing_days": 5, "lags": {"1": 4, "5": 4, "10": 4, "20": 4}},
+    "factor_stats": {"n": 9810917, "mean": 0.05120419873087476, "std": 0.2340174139602497, "p01": -0.5011786039221592, "p50": 0.056837907916762125, "p99": 0.5732853540791807},
+    "coverage": {"coverage_ratio": 0.9920699830991, "missing_ratio": 0.007930016900900005, "eligible_stock_days": 9107799, "valid_factor_stock_days": 9035574, "mean_valid_names_per_date": 3300.063550036523, "dates_with_min_names": 2430},
+    "turnover_top30": {"mean_one_way_turnover": 0.735359477124183, "mean_one_way_turnover_per_rebalance_pct": 73.5359477124183, "median_one_way_turnover": 0.7333333333333334, "n_rebalances": 511},
+    "theoretical_quantiles_5": {
+      "note": "frictionless equal-weight group portfolios, weekly, execution-aware next-open 5d forward returns; no costs/lots; NOT executable",
+      "direction": "ascending factor (group 1 = lowest factor value)",
+      "annualized_return": [0.47353056084819456, 0.49564994402678586, 0.45221631701756215, 0.40369403972515006, 0.10715014942462808],
+      "cumulative_theoretical_return": [42.80278137558973, 49.65147547061789, 37.00189848819333, 26.283899708780858, 1.6978239090443359],
+      "mean_weekly_return": [0.0099684855722121, 0.010261846350481149, 0.009639093053816033, 0.00895924529941184, 0.004221515532266587],
+      "sharpe": [1.006928474512831, 1.0372895677873772, 0.9864797007431317, 0.9221458947668962, 0.4510158825429611],
+      "max_drawdown": [-0.8670798239938794, -0.8644618109652913, -0.8699880490795471, -0.8741985625006535, -0.9038643407503263],
+      "group_1_minus_last": {"mean_weekly": 0.005746970039945513, "hac_t": 2.8714826433620257, "hac_p": 0.004085512171539518, "n": 507},
+      "monotonicity": {"spearman_mean": -0.09585798816568045, "positive_rate": 0.4260355029585799}
+    },
+    "neutralization_limitation": "legacy factor neutralize/correlate/evaluate reject custom research factors (E_UNSUPPORTED_CAPABILITY); neutralised analytics from backtest report signal_neutralized",
+    "file": "/tmp/ql_accept_842_D/factor_run_v101.json"
+  },
+  "backtests": {
+    "common": {
+      "start": "2016-01-01", "end": "2025-12-31", "data_version": "dv_3d1780008440",
+      "factor_run_id": "factor_signed_amount_imbalance_20_1.0.1_weekly_20270101T191912334428Z",
+      "factor_values_sha256": "2159e19288c646b90978292a84a6f333b4d7ca00612502ddec3fc35ee6fd0de8",
+      "direction": "ascending (lowest SAI)", "top_n": 30, "rebalance": "weekly", "max_weight": 0.10, "cash_buffer": 0.01,
+      "initial_capital": 1000000.0, "horizon": 20, "seed": 0,
+      "execution": "next_open, board lots, T+1, long-only, no leverage, delisted settle last close haircut 0",
+      "costs": "commission 0.0003 min 5 CNY; historical stamp duty & transfer fee; slippage 5 bps"
+    },
+    "primary": {
+      "study_id": "ql_accept_842_d",
+      "spec_hash": "419d55d85638f104", "plan_hash": "70de19b8a43f215a",
+      "elapsed_seconds_engine": 59.701, "cli_wall_seconds": 75.06, "peak_memory_mb": 12759.42,
+      "n_experiments": 7,
+      "neutralize": "cap,industry (log_market_cap, amount_mean_20, PIT industry)",
+      "benchmarks_requested": ["theoretical_equal_weight", "csi500", "random_top_n"],
+      "experiments": {
+        "baseline": {"experiment_id": "exp_eb4671a594db", "config_hash": "d6d1ddb467d8e71f", "cumulative_return": -0.276506655, "annualized_return": -0.0330080888, "annualized_volatility": 0.2303475144, "sharpe": -0.0296309461, "sortino": -0.0391817921, "calmar": -0.0494994268, "max_drawdown": -0.6668377996, "total_costs": 687112.0365049709, "turnover_annualized": 70.1610623295, "avg_position_count": 30.5267489712, "avg_cash_weight": 0.0305631365, "trade_count": 23561, "order_count": 24635, "order_rejection_rate": 0.043596509, "final_nav": 723493.3449650275, "dividends_received": 48207.96147},
+        "raw_unneutralized_variation_noop": {"experiment_id": "exp_46986b9866a1", "config_hash": "d6d1ddb467d8e71f", "note": "NO-OP: identical config_hash and identical metrics to baseline; transformations override did not apply; not a true unneutralized test", "cumulative_return": -0.276506655, "sharpe": -0.0296309461},
+        "portfolio_top_n_20": {"experiment_id": "exp_fb7f706aa491", "cumulative_return": -0.4952012281, "annualized_return": -0.0684369222, "annualized_volatility": 0.2361147869, "sharpe": -0.1813196738, "sortino": -0.2396250014, "calmar": -0.0957143766, "max_drawdown": -0.7150119413, "total_costs": 610392.6372199738, "turnover_annualized": 72.4665132416, "trade_count": 16201},
+        "portfolio_top_n_50": {"experiment_id": "exp_64dc956cbc46", "cumulative_return": -0.1024034105, "annualized_return": -0.0111410559, "annualized_volatility": 0.2258292693, "sharpe": 0.0642507858, "sortino": 0.0848927368, "calmar": -0.0182500768, "max_drawdown": -0.6104662496, "total_costs": 698583.3356349713, "turnover_annualized": 67.370903316, "trade_count": 37476},
+        "portfolio_rebalance_monthly": {"experiment_id": "exp_2f9feedcc8be", "cumulative_return": -0.2796164492, "annualized_return": -0.0334399581, "annualized_volatility": 0.2261505406, "sharpe": -0.0364930249, "sortino": -0.0484466769, "calmar": -0.0449669626, "max_drawdown": -0.743656145, "total_costs": 223894.6363099905, "turnover_annualized": 22.5226418918, "trade_count": 6888},
+        "costs_cost_multiplier_0_0": {"experiment_id": "exp_067f64fb8e28", "cumulative_return": 0.7966564525, "annualized_return": 0.0626468698, "annualized_volatility": 0.2337665116, "sharpe": 0.3776851092, "sortino": 0.509441141, "calmar": 0.1431177724, "max_drawdown": -0.4377294917, "total_costs": 0.0, "turnover_annualized": 71.9279487228, "trade_count": 24109},
+        "costs_cost_multiplier_2_0": {"experiment_id": "exp_2d73680c1191", "cumulative_return": -0.7469492534, "annualized_return": -0.1328176696, "annualized_volatility": 0.2243275933, "sharpe": -0.5219119151, "sortino": -0.6722084488, "calmar": -0.15676179, "max_drawdown": -0.8472579291, "total_costs": 963678.2297599807, "turnover_annualized": 67.9800845303, "trade_count": 22787}
+      },
+      "cost_breakdown_baseline": {"total_costs": 687112.0365049709, "commission": 171681.05, "stamp_duty": 239496.72, "transfer_fee": 8945.53, "slippage_cost": 266988.7365049709, "total_fees": 420123.3, "cost_ratio_of_avg_nav": 0.8705752483, "cost_ratio_of_traded_notional": 0.0012867804, "policy": "total_costs = commission + stamp_duty + transfer_fee + slippage; null means not tracked/not zero-filled"},
+      "benchmarks": {
+        "theoretical_equal_weight": {"cumulative_return": 0.5693095144910747, "annualized_return": 0.047841771900736685, "annualized_volatility": 0.24642195255781665, "sharpe": 0.3141382297414958, "max_drawdown": -0.4835141106830645, "total_costs": null},
+        "csi500": {"symbol": "000905", "cumulative_return": -0.019688756399108498, "annualized_return": -0.002060040170544286, "annualized_volatility": 0.2250654533464857, "sharpe": 0.10403237180963966, "max_drawdown": -0.4312645750039593, "total_costs": null},
+        "random_top_n": {"cumulative_return": -0.6816205076, "annualized_return": -0.1119169842, "annualized_volatility": 0.2312756195, "sharpe": -0.3963103053, "max_drawdown": -0.8077335222, "total_costs": 534620.4169999792}
+      },
+      "yearly_returns_baseline": {"2016": 0.148434526460004, "2017": -0.08353748258137017, "2018": -0.392883717986271, "2019": 0.07234854455960305, "2020": 0.036336080457648245, "2021": 0.11686003629716546, "2022": -0.1230265714563743, "2023": -0.005533430509511494, "2024": -0.04881101946579258, "2025": 0.09967143132078271},
+      "neutralized_factor_analytics": {
+        "signal": "signal_neutralized",
+        "rank_ic_mean": -0.03478414858953242, "rank_ic_hac_t": -6.6253915512876995, "rank_ic_hac_p": 3.463296316397191e-11, "icir_weekly": -0.4311518089890907, "n_dates": 506, "positive_rate": 0.33794466403162055,
+        "quantiles_10": {"group_cumulative_theoretical_return": [45.35324194520495, 68.65776065145755, 76.83657159749355, 77.92561018434026, 55.10221793952946, 47.023909502185404, 43.25941008840914, 32.08392587824154, 15.857007360673727, 0.06348250158499846], "group_1_minus_last": {"mean_weekly": 0.007740773217764482, "hac_t": 4.172036649032177, "hac_p": 3.0188906407380145e-05, "n": 506}, "monotonicity_spearman_mean": -0.11733141693616003, "monotonicity_positive_rate": 0.424901185770751}
+      },
+      "attribution_approx": {"mean_weekly_active_return": -0.0015869045964763935, "contributions_sum": {"log_market_cap": 0.2254125234303757, "amount_mean_20": 0.05793842273209382, "industry": -0.2968630608047432, "volatility_20": -0.3013147052969143, "market": 0.0, "specific": -0.49449452426377283}, "specific_share_of_active_sum": 0.6109989904575703, "note": "specific residual is unexplained, not alpha; approximate, not a risk-model attribution"},
+      "capacity_diagnostic": {"annualized_one_way_turnover_ratio": 676.5531010345816, "avg_daily_traded_notional": 219743.91433592798, "max_daily_traded_notional": 2139851.3194999998, "note": "model-conditional diagnostic; not real capacity"},
+      "quality_gate": {"overall_status": "FAIL", "formal_alpha_allowed": false, "exploratory_allowed": false, "critical_failures": ["survivorship"], "noncritical_failures": ["delisting"], "failed_checks": ["survivorship", "delisting"], "inconclusive_checks": ["reproducibility"], "warning_checks": ["selection", "data_snooping", "overfitting", "train_test_leakage", "pit_availability", "liquidity", "capacity", "missing_data", "holdout_used_check", "tradability"], "acceptance_status": "TEXTUAL_ONLY"},
+      "artifacts": {"result_json": "/tmp/ql_accept_842_D/backtest_primary.json", "results_json": "/tmp/ql_accept_842_D/backtest_results_primary.json", "report_json": "/tmp/ql_accept_842_D/research/phase4_1/ql_accept_842_d/report/report.json", "report_html": "/tmp/ql_accept_842_D/research/phase4_1/ql_accept_842_d/report/report.html", "report_markdown": "/tmp/ql_accept_842_D/research/phase4_1/ql_accept_842_d/report/report.md", "run_summary": "/tmp/ql_accept_842_D/research/phase4_1/ql_accept_842_d/run_summary.json", "experiments": "/tmp/ql_accept_842_D/research/phase4_1/ql_accept_842_d/experiments.json"}
+    },
+    "liquidity_variant": {
+      "study_id": "ql_accept_842_d_liq",
+      "spec_hash": "91b2484d8f6bdf52", "plan_hash": "542ef2a4fafecc2b",
+      "elapsed_seconds_engine": 40.64, "cli_wall_seconds": 42.663, "peak_memory_mb": 10756.23,
+      "n_experiments": 1,
+      "neutralize": "cap,industry,liquidity (log_market_cap, amount_mean_20, PIT industry)",
+      "benchmarks": ["theoretical_equal_weight", "csi500"],
+      "baseline": {"cumulative_return": -0.261798237, "annualized_return": -0.0309877499, "annualized_volatility": 0.2443153963, "sharpe": -0.0057140021, "sortino": -0.0075624926, "calmar": -0.0486826371, "max_drawdown": -0.6365257062, "total_costs": 651806.2665149722, "turnover_annualized": 70.1919617261, "avg_position_count": 30.3724279835, "avg_cash_weight": 0.0369020648, "trade_count": 23594},
+      "cost_breakdown": {"total_costs": 651806.2665149722, "commission": 163729.05, "stamp_duty": 225926.03, "transfer_fee": 8407.67, "slippage_cost": 253743.5165149722, "total_fees": 398062.75},
+      "neutralized_rank_ic": {"mean": -0.03072395455061428, "hac_t": -6.088195407320491, "hac_p": 1.141904570900465e-09, "icir_weekly": -0.40071465703195513, "n_dates": 506},
+      "yearly_returns": {"2016": 0.11066105472000287, "2017": -0.1720466560774181, "2018": -0.3905381643766924, "2019": 0.10905297209553222, "2020": 0.11566260401581197, "2021": 0.05832049127602623, "2022": -0.07339503488280474, "2023": 0.015845086200439562, "2024": -0.021372627390376153, "2025": 0.09194136220106519},
+      "quality_gate_status": "FAIL",
+      "artifacts": {"result_json": "/tmp/ql_accept_842_D/backtest_liquidity.json", "results_json": "/tmp/ql_accept_842_D/backtest_results_liq.json", "report_json": "/tmp/ql_accept_842_D/research/phase4_1/ql_accept_842_d_liq/report/report.json"}
+    },
+    "raw_unneutralized": {
+      "study_id": "ql_accept_842_d_raw",
+      "spec_hash": "14618c36f383d825", "plan_hash": "1feaa374c22ad68a",
+      "elapsed_seconds_engine": 35.484, "cli_wall_seconds": 955.4, "peak_memory_mb": 12016.66,
+      "n_experiments": 1,
+      "neutralize": "none",
+      "benchmarks": ["theoretical_equal_weight", "csi500", "random_top_n"],
+      "baseline": {"cumulative_return": -0.6149339189, "annualized_return": -0.0942288746, "annualized_volatility": 0.2356107925, "sharpe": -0.3010808019, "sortino": -0.3964334598, "calmar": -0.1197836119, "max_drawdown": -0.7866591522, "total_costs": 497827.4130599799, "turnover_annualized": 70.5078910695, "avg_position_count": 29.7884773663, "avg_cash_weight": 0.0693111292, "trade_count": 23193},
+      "cost_breakdown": {"total_costs": 497827.4130599799, "commission": 138665.28, "stamp_duty": 169331.41, "transfer_fee": 6459.44, "slippage_cost": 183371.28305998, "total_fees": 314456.1299999999, "cost_ratio_of_avg_nav": 0.922912434},
+      "raw_rank_ic": {"mean": -0.037169590720966046, "hac_t": -5.638043458551532, "hac_p": 1.7199310864413064e-08, "icir_weekly": -0.35786314641014577, "n_dates": 506},
+      "quantiles_10": {"group_1_minus_last": {"mean_weekly": 0.007936429618394497, "hac_t": 3.220925035855213, "hac_p": 0.0012777756589670286, "n": 506}, "group_cumulative_theoretical_return_q1": 46.90244295466918, "group_cumulative_theoretical_return_q10": 0.01913994365440508},
+      "yearly_returns": {"2016": 0.05180352970000346, "2017": -0.245221562979128, "2018": -0.393528933991414, "2019": 0.13615457535304043, "2020": -0.2797506568036724, "2021": -0.025267561521037485, "2022": -0.05020998374148977, "2023": -0.00839361988602072, "2024": -0.06688385291892385, "2025": 0.140939829420901},
+      "quality_gate_status": "FAIL",
+      "artifacts": {"result_json": "/tmp/ql_accept_842_D/backtest_raw.json", "results_json": "/tmp/ql_accept_842_D/backtest_results_raw.json", "report_json": "/tmp/ql_accept_842_D/research/phase4_1/ql_accept_842_d_raw/report/report.json"}
+    }
+  },
+  "platform_defects_and_failed_attempts": [
+    {"id": "reference_staging_omitted", "commit": "7954fea", "command": "factor test --research-id ql_accept_842_d --factor-id signed_amount_imbalance_20 --json", "error": "E_FACTOR_TEST_FAILED / exec_20270102011221_cb9717d9 exit 2 / ModuleNotFoundError: No module named 'reference'", "status": "fixed in platform commit e508243"},
+    {"id": "v100_test_assertion_errors", "commit": "e508243", "execution_id": "exec_20270102031531_5cdf8d04", "error": "E_FACTOR_TEST_FAILED; 3 failed / 7 passed: window boundary row 19 vs row 14 under min_observations=15; S1 day4 -50/250 vs +50/250", "status": "resolved via authorized immutable v1.0.1 test-assertion-only fix + re-approval"},
+    {"id": "spec_immutable_liquidity_attempt", "error": "E_SPEC_IMMUTABLE: research 'ql_accept_842_d' already registered with different content (v1); provide --parent-version and --reason...", "retained_record": "ql_accept_842_d_sai20_neutralize_51e9d929f8 FAILED", "side_effect_defect": "failed run overwrote working research/ql_accept_842_d/configs/spec_v2.yaml before rejection; immutable registry spec and run/report artifacts unaffected (cache+full reproduce baseline_report_unchanged true)", "resolution": "rerun under separate study id ql_accept_842_d_liq"},
+    {"id": "variation_transformations_override_noop", "study": "ql_accept_842_d", "variation": "raw_unneutralized overrides {transformations: []}", "observation": "same config_hash d6d1ddb467d8e71f and identical metrics to baseline; transform node signal_neutralized still used", "resolution": "not a true raw test; separate study ql_accept_842_d_raw executed"},
+    {"id": "legacy_factor_commands_custom_unsupported", "commands": ["factor neutralize --factor signed_amount_imbalance_20", "factor correlate --factors signed_amount_imbalance_20,reversal_20", "factor evaluate --factor signed_amount_imbalance_20"], "error": "E_UNSUPPORTED_CAPABILITY: unknown registered factor ... available 64 built-ins", "resolution": "neutralised analytics via backtest report; built-in correlations via factor inspect"},
+    {"id": "liq_full_reproduce_first_attempt_timeout", "observation": "first research reproduce --id ql_accept_842_d_liq --mode full recomputed factor (exec_20270102040144_5f6efaf1 SUCCEEDED) but engine rerun was killed by 30-min agent background timeout under host load ~10-14", "resolution": "retry completed in 86.65 s CLI / 50.76 s engine"}
+  ],
+  "reproducibility": {
+    "factor_reproduce_v101": {"classification": "IDENTICAL", "values_max_abs_diff": 0.0, "metrics_max_abs_diff": 0.0, "execution_id": "exec_20270102031928_c7e4ae80", "file": "/tmp/ql_accept_842_D/factor_reproduce_v101.json"},
+    "cache_verification": {
+      "ql_accept_842_d": {"classification": "IDENTICAL", "nodes_cached": 20, "nodes_computed": 0, "elapsed_seconds": 0.476, "external_factor_recomputation": false, "baseline_report_unchanged": true},
+      "ql_accept_842_d_liq": {"classification": "IDENTICAL", "nodes_cached": 13, "nodes_computed": 0, "elapsed_seconds": 0.222, "external_factor_recomputation": false, "baseline_report_unchanged": true},
+      "ql_accept_842_d_raw": {"classification": "IDENTICAL", "nodes_cached": 14, "nodes_computed": 0, "elapsed_seconds": 0.257, "external_factor_recomputation": false, "baseline_report_unchanged": true}
+    },
+    "full_reproduce_primary": {
+      "classification": "NUMERICALLY_EQUIVALENT", "identical": false, "mode": "full_uncached_recompute",
+      "elapsed_seconds": 110.257, "peak_memory_mb": 9568.2, "nodes_computed": 33, "diffs": [], "numeric_diffs": [], "additive_fields": [],
+      "baseline_report_unchanged": true,
+      "all_experiment_metrics_diff_gt_1e-12": 0,
+      "external_factor_reproduction": {"classification": "IDENTICAL", "recomputation_performed": true, "execution_id": "exec_20270102034049_0bcb92d9", "execution_wall_seconds": 3.4915, "execution_cpu_seconds": 3.1334, "execution_peak_memory_mb": 978.0, "values_max_abs_diff": 0.0, "metrics_max_abs_diff": 0.0, "values_n_mismatch": 0, "recomputed_values_sha256": "2159e19288c646b90978292a84a6f333b4d7ca00612502ddec3fc35ee6fd0de8"},
+      "reproduced_dir": "/tmp/ql_accept_842_D/research/phase4_1/reproductions/ql_accept_842_d/full/research/phase4_1/ql_accept_842_d",
+      "file": "/tmp/ql_accept_842_D/reproduce_full_primary.json"
+    },
+    "full_reproduce_liq": {
+      "classification": "NUMERICALLY_EQUIVALENT", "identical": false, "mode": "full_uncached_recompute",
+      "elapsed_seconds": 50.758, "peak_memory_mb": 12155.42, "nodes_computed": 26, "diffs": [], "numeric_diffs": [], "additive_fields": [],
+      "baseline_report_unchanged": true,
+      "cli_wall_seconds": 86.65,
+      "external_factor_reproduction": {"classification": "IDENTICAL", "recomputation_performed": true, "execution_id": "exec_20270102043355_cef0fae9", "execution_wall_seconds": 4.1831, "execution_cpu_seconds": 3.1828, "execution_peak_memory_mb": 986.81, "values_max_abs_diff": 0.0, "metrics_max_abs_diff": 0.0, "values_n_mismatch": 0},
+      "reproduced_dir": "/tmp/ql_accept_842_D/research/phase4_1/reproductions/ql_accept_842_d_liq/full/research/phase4_1/ql_accept_842_d_liq",
+      "file": "/tmp/ql_accept_842_D/reproduce_full_liq.json"
+    }
+  },
+  "quality_gate_and_audits": {
+    "quality_gate": {"overall_status": "FAIL", "critical_failures": ["survivorship"], "noncritical_failures": ["delisting"], "failed_checks": ["survivorship", "delisting"], "inconclusive_checks": ["reproducibility"], "warnings": ["selection", "data_snooping", "overfitting", "train_test_leakage", "pit_availability", "liquidity", "capacity", "missing_data", "holdout_used_check", "tradability"], "formal_alpha_allowed": false, "exploratory_allowed": false},
+    "quality_validate": {"valid": true, "errors": 0, "warnings": 1, "n_checks": 13},
+    "quality_audit": {"status": "FAIL", "counts": {"PASS": 13, "FAIL": 2, "INCONCLUSIVE": 1, "WARN": 10}, "critical_failures": ["survivorship"], "note": "reproducibility INCONCLUSIVE at audit time (before full reproduction evidence recorded)"},
+    "bias_check": {"status": "FAIL", "counts": {"PASS": 7, "FAIL": 2, "INCONCLUSIVE": 1, "WARN": 6}}
+  },
+  "hypothesis_verdicts": {
+    "H1": {"verdict": "SUPPORTED", "evidence": "mean Rank IC h20 -0.03734, HAC t -5.66; negative every year 2016-2025; h5 -0.02806 (t -6.61), h10 -0.03107 (t -5.78); h1 +0.00648 (t +1.32, ns)"},
+    "H2": {"verdict": "PARTIALLY_SUPPORTED", "evidence": "Q1 42.80x vs Q5 1.70x theoretical cumulative; Q1-Q5 mean weekly 0.5747% (HAC t 2.87); strict monotonicity imperfect (Q2 highest, Spearman -0.096)"},
+    "H3": {"verdict": "SUPPORTED", "evidence": "cap+industry neutralized Rank IC -0.03478 (t -6.63); cap+industry+liquidity -0.03072 (t -6.09)"},
+    "H4": {"verdict": "NOT_SUPPORTED", "evidence": "Top30 weekly baseline cum -27.65% (Sharpe -0.030, costs 687,112 CNY, turnover 70.16x) vs EW +56.93% and CSI500 -1.97%; 0x costs +79.67% shows edge consumed by costs; raw -61.49%; liquidity -26.18%"}
+  },
+  "conclusion": "Novel, valid, reproducible research factor with genuine negative cross-sectional predictive content (H1/H3 supported; H2 partial), but H4 rejected: long-only Top30 lowest-SAI portfolio loses money after realistic A-share costs on EXPLORATORY 2016-2025 data; quality gate FAIL (survivorship/delisting), no alpha claim.",
+  "run_metrics": {
+    "model": "deepseek-reasoner",
+    "effort": "medium",
+    "elapsed": {
+      "phase1_seconds": 184,
+      "phase1_start_utc": "2027-01-01T16:36:47Z",
+      "phase1_end_utc": "2027-01-01T16:39:51Z",
+      "phase2_start_utc": "2027-01-01T17:12:12Z",
+      "phase2_end_utc_approx": "2027-01-01T20:48:00Z",
+      "validation_pre_fix_wall_seconds": 960.0,
+      "validation_postfix_v100_wall_seconds": 36.9,
+      "validation_v101_wall_seconds": 46.0,
+      "factor_run_v101_cli_wall_seconds": 37.4,
+      "factor_reproduce_v101_wall_seconds": 32.2,
+      "backtest_primary_wall_seconds": 75.1,
+      "backtest_liquidity_wall_seconds": 42.7,
+      "backtest_raw_cli_wall_seconds": 955.4,
+      "full_reproduce_primary_engine_seconds": 110.257,
+      "full_reproduce_liq_cli_wall_seconds": 86.65,
+      "note": "Phase 2 wall ~3h30m dominated by host CPU/IO contention (load avg 9-14) and two coordinator approval/platform-fix waits"
+    },
+    "tool_calls_estimate": "not instrumented; approximately 100-120 Bash/file tool calls across Phase 1+2",
+    "source_reads": {
+      "src_quantlab_reads": 0,
+      "files_read": [
+        "skills/quantlab/SKILL.md",
+        "skills/custom-factor-development/SKILL.md",
+        "skills/custom-factor-development/references/sdk.md",
+        "skills/custom-factor-development/references/workflow.md",
+        "skills/custom-factor-development/examples/example_trailing_zscore.py",
+        "skills/factor-validation/SKILL.md",
+        "skills/factor-validation/references/checks.md",
+        "skills/research-execution/SKILL.md",
+        "skills/research-execution/references/approval_and_limits.md",
+        "docs/RESEARCH_SPEC_V2.md (lines 55-140 excerpt)",
+        "configs/research/v2/example_low_vol.yaml",
+        "workspace-generated templates/artifacts and CLI JSON/help"
+      ]
+    },
+    "human_interventions": [
+      "coordinator approval apr_d1b5a66151da2d06 for v1.0.0 (2027-01-01T16:56:13Z)",
+      "coordinator approval apr_5d86d7379d95742f for v1.0.1 (2027-01-01T19:17:27Z)",
+      "coordinator authorized v1.0.1 test-assertion-only fix",
+      "coordinator platform fix commit e508243 (factor test reference staging + duplicate WARN policy)",
+      "coordinator authorized sequential backtests/reproductions/raw/liquidity variants; no self-approval"
+    ],
+    "failures_and_fixes": 6,
+    "code_lines": {"factor_py": 107, "reference_py": 61, "test_factor_py": 288, "total": 456},
+    "cpu_peak_memory": {
+      "validation_v101_max_execution_peak_mb": 942.42,
+      "validation_v101_sum_execution_wall_seconds": 12.467,
+      "factor_run_v101_exec_peak_mb": 986.23,
+      "factor_reproduce_exec_peak_mb": 989.98,
+      "full_repro_external_factor_peak_mb": {"primary": 978.0, "liq": 986.81},
+      "backtest_peak_mb": {"primary": 12759.42, "liq": 10756.23, "raw": 12016.66},
+      "full_repro_peak_mb": {"primary": 9568.2, "liq": 12155.42}
+    },
+    "disk": {"artifacts_dir": "/tmp/ql_accept_842_D", "size": "1.7G", "files": 648, "research_dir": "1.6G", "workspace_ql_accept_842_d": "1.2G", "phase4_1": "465M"}
+  },
+  "artifact_hashes": {
+    "/tmp/ql_accept_842_D/hypothesis.md": "b72143b65b425fa97bed3b9a2ac2c145e3e5a86c64fa4a8b3da1c49db8386567",
+    "/tmp/ql_accept_842_D/approval_request_D.json": "f00d9699565929596c053225f46f28db853d990ccd6358398ba9ed8b058754f8",
+    "/tmp/ql_accept_842_D/approval_request_D_v2.json": "f09cc116c7f3b4dbdfe3236185e7ca011248d105758e5c1e4fbc0033122ab2b0",
+    "/tmp/ql_accept_842_D/diff_v100_to_v101.txt": "70f98c36d25fe0009ce57acb8489ad088f5ee63b131033838ad290677660ea22",
+    "/tmp/ql_accept_842_D/factor_test_v101.json": "1794ceef7789230048fc4c53521a756f34ea0685900719e706404aeb6f3f324e",
+    "/tmp/ql_accept_842_D/factor_validate_v101.json": "d6c3119cb9a1dc804942f0fcaa5866ed6396ffe5723b077aa8d16e55b152f8e3",
+    "/tmp/ql_accept_842_D/factor_run_v101.json": "35fd2e066d290ed629018beebfc7bbc66b96657830fed5c72f22a30e0dab88cc",
+    "/tmp/ql_accept_842_D/factor_reproduce_v101.json": "e131fd2ae6b9b286f7bb08dac6b6cf1728f59c3d686ddafc3d36aeed8dad0fbc",
+    "/tmp/ql_accept_842_D/factor_inspect_v101.json": "f97faede18159f6098adc9310b4e3ed0d9638344c0d9aa9d249b2f51cdbfe9a9",
+    "/tmp/ql_accept_842_D/backtest_primary.json": "3a2277d82a477a6a693eea896561208426baa619a3b003e9caab3e919e0f8fb5",
+    "/tmp/ql_accept_842_D/backtest_liquidity.json": "382c177ce0ced3469e844d0e33f2dfaba297c37c37264e15bccd4de260b614ee",
+    "/tmp/ql_accept_842_D/backtest_raw.json": "d50e49ec992e26a945c8d24cab0ff80ac0de2ba80799b83c4b6aab764b4d546e",
+    "/tmp/ql_accept_842_D/backtest_results_primary.json": "a163232dc3abd1f11871295a872168f600aa770358a665182174b2aaa03626ce",
+    "/tmp/ql_accept_842_D/backtest_results_liq.json": "2a26d53f430964f60e127922e14c55e2e4c114aa6d7eefededb76083fbe8ac12",
+    "/tmp/ql_accept_842_D/backtest_results_raw.json": "4fa855fa123746bab7c8d351c0aceba6b600632922ef8e78cc67c1c34ea69a3d",
+    "/tmp/ql_accept_842_D/reproduce_full_primary.json": "85477a024b26bd3782c58bd80281f05d2f2f03776d2b753b08e1e6beabcba738",
+    "/tmp/ql_accept_842_D/reproduce_full_liq.json": "914de1369abaa0f9c7222209ada47e890b0b349a77f4dfa03e7cd6b6bbdbaf23",
+    "/tmp/ql_accept_842_D/factor_test.json": "7c77130e6000f1fcf5d62d7acaa7eae4f8fdba11dc0f05273a036e5ef235dc60",
+    "/tmp/ql_accept_842_D/factor_test_postfix.json": "da020d4ccfabc00ab32fa37b5bbe84d8c1a4fa33a752c296f1b61198ea12c369",
+    "/tmp/ql_accept_842_D/factor_validate.json": "42c90561ba7d185ab94238e5dc718d4d5e643ed3bb219b9c76e8420c5e31ae44",
+    "/tmp/ql_accept_842_D/factor_validate_postfix.json": "b90ca8b50cd8d6a0a7161a8a806378fade6a926a1ef01f902a57fe46b1d5eed5"
+  },
+  "report_paths": {
+    "tmp_markdown": "/tmp/ql_accept_842_D/final/acceptance_D_novel.md",
+    "tmp_json": "/tmp/ql_accept_842_D/final/acceptance_D_novel.json",
+    "worktree_markdown": "docs/research/phase8_4_2/acceptance_D_novel.md",
+    "worktree_json": "docs/research/phase8_4_2/acceptance_D_novel.json"
+  }
+}
