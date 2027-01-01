@@ -408,8 +408,9 @@ checkpoint `c93f117` plus feature-branch smoke measurements where stated.
   hard-enforced; experiment/backtest count budgets are enforced.
 - Acceptance evidence is from checkpoint `c93f117`; post-acceptance fixes were verified
   by tests and read-only evidence discovery, not by rerunning A/B/C (numbers preserved).
-- Four independent reviewers A–D are to be run separately by the coordinator; not
-  claimed here.
+- Independent reviewers A–D completed: A/B/D PASS at `e018c64`, C PASS at `ebc1a3f`; final
+  docs-only sign-off commit `20a44d8`; full suite at `ebc1a3f` 699 collected → 697 passed,
+  2 skipped, ruff clean. Branch not merged to main (awaiting owner final review).
 
 
 ## 9. Review follow-up (A–D at cf32e6a)
@@ -425,5 +426,8 @@ error codes; read-only CLI paths no longer call `init()`/upsert/refresh; compact
 quality; payload-file merge; 0 stale example config; operator benchmark hints; audit
 fallback key; failed-record counts; mirror errors; docs/corrections. Remaining gaps and
 data limitations are unchanged (survivorship/delisting data gaps, OS sandbox/timeout
-limits, risk/style exposures, tradable EW flag). Four independent reviewers A–D are to
-be re-run by the coordinator on the new HEAD; not claimed complete here.
+limits, risk/style exposures, tradable EW flag). Round-2/3 independent reviews completed:
+A (quant) PASS at `e018c64`; B (Agent UX) PASS at `e018c64`; D (architecture) PASS at
+`e018c64`; C (data/experiments) PASS at `ebc1a3f` after all documented read-only commands
+were switched to non-initializing store access and residual P2s fixed. Raw acceptance/baseline
+files unchanged; `main` remains `376949b` (not merged, pending owner final review).
