@@ -145,6 +145,19 @@ the engine in an isolated directory and never overwrites the baseline; `--mode
 cache_verification` hash-verifies frozen lineage and uses engine caches. Tampering, period/
 data_version/alignment mismatches and unvalidated factors are rejected with stable codes.
 
+**Variation override semantics (generic):** `apply_overrides` replaces list-valued groups
+(such as `transformations: []`) and nested mappings; when transformations/features are
+replaced or removed without an explicit `signals` override, signals bound to removed
+transformation outputs are remapped back to the transformation input feature. The executor
+evaluates the effective spec's features/transformations for that experiment (cached per
+effective spec/universe), experiment cache keys include transformations and feature
+signatures, and `config_hash` combines the portfolio config hash with effective signals/
+transformations/features (`portfolio_config_hash`/`effective_spec_hash` also recorded in
+report experiment entries and immutable lab experiment records). **Immutable-spec safety:**
+`lab backtest run` performs a read-only registration preflight before workspace/config/
+registry writes; rejected conflicting runs record only a FAILED experiment and leave the
+prior working config and study artifacts untouched.
+
 ## Lifecycle
 
 `DRAFT → VALIDATING → VALIDATED → RESEARCHED` (+ explicit `REJECTED` / `ARCHIVED`).

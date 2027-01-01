@@ -26,6 +26,13 @@
      --start <start> --end <end> --top-n 30 --rebalance weekly --max-weight 0.10
      --neutralize cap,industry --benchmarks theoretical_equal_weight,csi500,random_top_n
      --robustness '[{"parameter":"portfolio.top_n","values":[20,50]}]' --no-attribution --json`
+    Generic `--variations` overrides accept nested mappings and list replacement (e.g.
+    `{"name":"raw_unneutralized","overrides":{"transformations":[]}}` removes
+    neutralization for that variant; nested portfolio/cost overrides such as
+    `{"portfolio":{"top_n":20,"rebalance":"monthly"},"costs":{"cost_multiplier":2.0}}` work
+    too). A rejected rerun under the same `research_id` with a changed spec fails with
+    `E_SPEC_IMMUTABLE` before modifying the workspace working config or study artifacts
+    (only a FAILED experiment record is appended).
     (drop `--no-attribution` to include attribution when available). The engine applies
     PIT universe filters, neutralization, next-open/lots/T+1 execution, costs, benchmarks
     (EW, CSI500 index, random control, optional matched-random), robustness/variation

@@ -142,6 +142,11 @@ def experiment_cache_key(eff_spec: dict[str, Any], period: dict[str, Any], signa
         "execution": sp["execution"],
         "costs": sp["costs"],
         "signals": signals_eff,
+        "transformations": sp["transformations"],
+        "features": {
+            name: (meta.get("expression_hash") or meta.get("expression"))
+            for name, meta in sorted(sp["features"].items())
+        },
         "random_seed": sp["resources"]["random_seed"] if seed is None else seed,
     }
     import hashlib

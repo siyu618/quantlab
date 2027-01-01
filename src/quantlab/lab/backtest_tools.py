@@ -390,6 +390,7 @@ def run_backtest(
             commission_rate=commission_rate, min_commission=min_commission,
             slippage_bps=slippage_bps, cost_multiplier=cost_multiplier, seed=seed,
             neutralize=neutralize, benchmarks=benchmarks,
+            robustness=robustness, variations=variations,
             min_listing_days=min_listing_days, st_mode=st_mode,
             walk_forward=walk_forward, attribution=attribution,
         )
@@ -441,29 +442,23 @@ def run_backtest(
             "side_effects": "none (dry-run does not create workspace, write config or register spec)",
             "elapsed_seconds": round(time.perf_counter() - t0, 3),
         }
-    ws = research_workspace_dir(store, rid)
-    init_workspace(store, rid, question=question, hypothesis=hypothesis, research_stage=spec["spec"].get("research_stage", "EXPLORATORY"))
-    # Persist the exact spec inside the workspace (reproducibility).
-    cfg_path = Path(config_out) if config_out else ws / "configs" / "spec_v2.yaml"
-    cfg_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg_path.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
-    cfg_path = cfg_path.resolve()
-    metrics: dict[str, Any] = {"data_version": _data_version(store), "spec_hash": None, "plan_hash": None}
-    try:
-        reg = ereg.register_spec(store, spec, status="REGISTERED", spec_path=str(cfg_path))
-        metrics["research_id"] = reg["research_id"]
-        metrics["version"] = reg["version"]
-        metrics["plan_hash"] = reg["plan_hash"]
-        metrics["spec_hash"] = reg["spec_hash"]
-        res = ereg.run_registered(store, reg["research_id"], reg["version"], force=force)
-    except Exception as exc:  # noqa: BLE001
-        # Record failed attempt in the workspace + run manifest (never hide failures),
-        # then re-raise the original exception so stable error codes are preserved.
+    cfg_path = Path(config_out) if config_out else research_workspace_dir(store, rid) / "configs" / "spec_v2.yaml"
+
+    def _record_rejected_run(exc: Exception) -> None:
+        """Record a failed/rejected attempt in the workspace experiment archive.
+
+        Never writes or modifies the working config or study artifacts: the
+        previous working spec_v2.yaml (if any) and all registered/run artifacts
+        stay untouched; only the failed experiment record + run manifest mirror
+        are appended.
+        """
         from quantlab.lab.experiment_tools import record_failed_experiment
 
+        code = getattr(exc, "code", None)
+        err_text = f"{type(exc).__name__}: {exc}" + (f" [code={code}]" if code else "")
         with contextlib.suppress(Exception):
             record_failed_experiment(
-                store, rid, name=name or rid, error=f"{type(exc).__name__}: {exc}",
+                store, rid, name=name or rid, error=err_text,
                 payload={
                     "question": question, "hypothesis": hypothesis,
                     "factor_definition": (
@@ -485,10 +480,37 @@ def run_backtest(
                     "transaction_cost_model": spec["spec"].get("costs"),
                     "benchmark": spec["spec"].get("benchmarks"),
                     "test_period": {"start": spec["spec"]["data"]["start"], "end": spec["spec"]["data"]["end"]},
-                    "artifacts": [str(cfg_path)],
+                    "artifacts": [str(cfg_path)] if cfg_path.exists() else [],
                     "study_id": rid,
                 },
             )
+
+    # Fail BEFORE writing/modifying workspace config or registry when the spec is
+    # immutable/conflicting (same research_id, different content).  Preflight is
+    # read-only: on rejection only the failed experiment record is appended.
+    try:
+        ereg.preflight_register_spec(store, spec)
+    except Exception as exc:  # noqa: BLE001
+        _record_rejected_run(exc)
+        raise
+    ws = research_workspace_dir(store, rid)
+    init_workspace(store, rid, question=question, hypothesis=hypothesis, research_stage=spec["spec"].get("research_stage", "EXPLORATORY"))
+    # Persist the exact spec inside the workspace (reproducibility).
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    cfg_path.write_text(yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8")
+    cfg_path = cfg_path.resolve()
+    metrics: dict[str, Any] = {"data_version": _data_version(store), "spec_hash": None, "plan_hash": None}
+    try:
+        reg = ereg.register_spec(store, spec, status="REGISTERED", spec_path=str(cfg_path))
+        metrics["research_id"] = reg["research_id"]
+        metrics["version"] = reg["version"]
+        metrics["plan_hash"] = reg["plan_hash"]
+        metrics["spec_hash"] = reg["spec_hash"]
+        res = ereg.run_registered(store, reg["research_id"], reg["version"], force=force)
+    except Exception as exc:  # noqa: BLE001
+        # Record failed attempt in the workspace + run manifest (never hide failures),
+        # then re-raise the original exception so stable error codes are preserved.
+        _record_rejected_run(exc)
         raise
     elapsed = float(res.get("elapsed_seconds") or round(time.perf_counter() - t0, 3))
     ingested = _ingest_report_experiments(store, rid, elapsed)

@@ -98,6 +98,9 @@ def apply_overrides(spec: dict[str, Any], overrides: dict[str, Any]) -> dict[str
                 ov[key] = val
     errors: list[str] = []
     sp = out["spec"]
+    overridden_keys = set(ov.keys())
+    old_transforms = copy.deepcopy(spec["spec"].get("transformations") or [])
+    old_transform_by_output = {t.get("output"): t for t in old_transforms if isinstance(t, dict)}
     allowed_groups = ("data", "universe", "portfolio", "execution", "costs", "resources", "validation", "attribution", "reporting")
     for key in list(ov):
         if key not in allowed_groups + ("features", "transformations", "signals", "benchmarks", "statistics", "quality_gates", "experiments"):
@@ -158,7 +161,7 @@ def apply_overrides(spec: dict[str, Any], overrides: dict[str, Any]) -> dict[str
         sigs = ov.pop("signals")
         if not isinstance(sigs, dict):
             raise sv2.ResearchSpecV2Error("signals override must be a mapping", errors=["signals override must be a mapping"])
-        cur = {k: {"feature": v["feature"], "direction": v["direction"]} for k, v in sp["signals"].items()}
+        cur = {k: {"feature": v["feature"], "direction": v["direction"]} for k, v in sp["signals"].items() if not v.get("alias_of")}
         for name, val in sigs.items():
             if val is None:
                 cur.pop(name, None)
@@ -172,6 +175,37 @@ def apply_overrides(spec: dict[str, Any], overrides: dict[str, Any]) -> dict[str
         for t in sp["transformations"]:
             available[t["output"]] = {"name": t["output"]}
         sp["signals"] = sv2._norm_signals(cur, available, errors)
+    elif not errors and ("transformations" in overridden_keys or "features" in overridden_keys):
+        # Generic override semantics: if transformations/features are replaced or removed and the
+        # caller did not explicitly override signals, remap signals that referenced outputs of
+        # removed transformations back to that transformation's input feature (recursively).
+        # e.g. neutralization baseline + override {"transformations": []} -> raw signal feature.
+        new_available = set(sp["features"]) | {t["output"] for t in sp["transformations"]}
+        cur_signals: dict[str, Any] = {}
+        for name, v in sp["signals"].items():
+            if v.get("alias_of"):
+                continue
+            item: dict[str, Any] = {"feature": v["feature"], "direction": v.get("direction", "ascending")}
+            if v.get("description") is not None:
+                item["description"] = v.get("description")
+            cur_signals[name] = item
+        remap_errors: list[str] = []
+        for name, item in cur_signals.items():
+            feat = item["feature"]
+            cur = feat
+            seen: set[str] = set()
+            while cur not in new_available and cur in old_transform_by_output and cur not in seen:
+                seen.add(cur)
+                cur = old_transform_by_output[cur].get("input")
+            if cur not in new_available:
+                remap_errors.append(
+                    f"signal {name!r}: feature {feat!r} is not defined after override and is not a removed transformation output"
+                )
+            else:
+                item["feature"] = cur
+        if remap_errors:
+            raise sv2.ResearchSpecV2Error("; ".join(remap_errors), errors=remap_errors)
+        sp["signals"] = sv2._norm_signals(cur_signals, new_available, errors)
     if "experiments" in ov:
         merged_exp = _deep_merge(sp.get("experiments", {}), ov.pop("experiments"))
         sp["experiments"] = sv2._norm_experiments(merged_exp, sp["features"], sp["portfolio"], sp["data"], sp["resources"], errors)

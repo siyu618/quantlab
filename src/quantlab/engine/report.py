@@ -357,7 +357,12 @@ def build_payload(
             "experiments": [
                 {"experiment_id": e["experiment_id"], "name": e["name"], "source": e["source"], "parameter": e.get("parameter"), "value": e.get("value"), "period": e["period"],
                  "universe_signature": (results.get("experiment_universes") or {}).get(e["experiment_id"], {}).get("universe_signature"),
-                 "reference_universe": (results.get("experiment_universes") or {}).get(e["experiment_id"], {}).get("reference_universe")}
+                 "reference_universe": (results.get("experiment_universes") or {}).get(e["experiment_id"], {}).get("reference_universe"),
+                 "config_hash": ((by_id.get(e["experiment_id"]) or {}).get((e.get("period") or {}).get("name", primary_period)) or {}).get("config_hash"),
+                 "portfolio_config_hash": ((by_id.get(e["experiment_id"]) or {}).get((e.get("period") or {}).get("name", primary_period)) or {}).get("portfolio_config_hash"),
+                 "effective_spec_hash": ((by_id.get(e["experiment_id"]) or {}).get((e.get("period") or {}).get("name", primary_period)) or {}).get("effective_spec_hash") or e.get("spec_hash"),
+                 "effective_signal_feature": ((by_id.get(e["experiment_id"]) or {}).get((e.get("period") or {}).get("name", primary_period)) or {}).get("effective_signal_feature"),
+                 "effective_transformations": ((by_id.get(e["experiment_id"]) or {}).get((e.get("period") or {}).get("name", primary_period)) or {}).get("effective_transformations")}
                 for e in exp_plan.get("experiments", [])
             ],
             "unrun": exp_plan.get("unrun", []),

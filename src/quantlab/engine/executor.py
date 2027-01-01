@@ -256,6 +256,7 @@ class ResearchExecutor:
         self.node_index = {n["node_id"]: n for n in plan["nodes"]}
         self.expansion = plan["experiment_plan"]
         self._effective_specs: dict[str, dict[str, Any]] = {}
+        self._effective_signal_cache: dict[str, dict[str, Any]] = {}
         self._panel: Any | None = None
         self._eval_ctx: EvalContext | None = None
         self._batch_ctx: BatchContext | None = None
@@ -1061,6 +1062,120 @@ class ResearchExecutor:
                 return np.asarray(self._transform_arrays[feature][idx], dtype=np.float64)
         raise ExecutorError(f"signal feature {feature!r} not computed", code="E_INVALID_SPEC")
 
+    @staticmethod
+    def _feature_meta_signature(meta: dict[str, Any]) -> dict[str, Any]:
+        ext = extf.external_meta_from_spec_feature(meta)
+        return {
+            "expression_hash": meta.get("expression_hash"),
+            "expression": meta.get("expression"),
+            "source": meta.get("source"),
+            "external_ref_hash": extf.external_ref_hash(ext) if ext else None,
+        }
+
+    def _eff_arrays_equivalent(self, sp: dict[str, Any]) -> bool:
+        base_feats = {n: self._feature_meta_signature(m) for n, m in self.sp["features"].items()}
+        eff_feats = {n: self._feature_meta_signature(m) for n, m in sp["features"].items()}
+        if base_feats != eff_feats:
+            return False
+        return json.dumps(sp["transformations"], sort_keys=True, default=str) == json.dumps(self.sp["transformations"], sort_keys=True, default=str)
+
+    def _effective_signal_arrays(self, eff_spec: dict[str, Any], universe: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Compute feature/transformation arrays for a variation-overridden effective spec.
+
+        Base feature/transformation nodes are compiled once for the plan; when an
+        experiment variation overrides ``features``/``transformations`` (e.g.
+        ``{"transformations": []}`` for an unneutralized variant), the effective
+        spec's own transformation list must drive that experiment's signal.
+        """
+        sp = eff_spec["spec"]
+        self._ensure_grid()
+        grid_rows = self._grid_rows
+        assert grid_rows is not None
+        un = universe if universe is not None else sp["universe"]
+        key_payload = {
+            "features": {n: self._feature_meta_signature(m) for n, m in sorted(sp["features"].items())},
+            "transformations": sp["transformations"],
+            "universe": self._universe_signature(un),
+        }
+        cache_key_value = hashlib.sha256(json.dumps(key_payload, sort_keys=True, default=str).encode()).hexdigest()[:16]
+        if cache_key_value in self._effective_signal_cache:
+            return self._effective_signal_cache[cache_key_value]
+        panel = self.ensure_panel()
+        self.ensure_features()
+        if self._eff_arrays_equivalent(sp):
+            feature_full = {n: self._feature_arrays[n] for n in sp["features"] if n in self._feature_arrays}
+        else:
+            from quantlab.engine.expressions import evaluate_dense, feature_dependency_order
+
+            order = feature_dependency_order({n: m["ast"] for n, m in sp["features"].items()})
+            feature_full: dict[str, np.ndarray] = {}
+            for fname in order:
+                meta = sp["features"][fname]
+                ext = extf.external_meta_from_spec_feature(meta)
+                if ext is not None:
+                    dense_ext, _ = extf.load_external_dense(
+                        ext, panel, start_date=self.sp["data"]["start"], end_date=self.sp["data"]["end"],
+                    )
+                    feature_full[fname] = np.asarray(dense_ext, dtype=np.float32)
+                else:
+                    base_meta = self.sp["features"].get(fname)
+                    if (
+                        base_meta is not None and fname in self._feature_arrays
+                        and base_meta.get("expression_hash") == meta.get("expression_hash")
+                        and base_meta.get("source") == meta.get("source")
+                    ):
+                        feature_full[fname] = self._feature_arrays[fname]
+                    else:
+                        dense = evaluate_dense(meta["ast"], panel, feature_arrays=feature_full)
+                        feature_full[fname] = np.asarray(dense, dtype=np.float32)
+        transforms_grid: dict[str, np.ndarray] = {}
+        stats_by_output: dict[str, Any] = {}
+        for t in sp["transformations"]:
+            input_name = t["input"]
+            if input_name in feature_full:
+                input_grid = feature_full[input_name][grid_rows].astype(np.float64)
+            elif input_name in transforms_grid:
+                input_grid = transforms_grid[input_name].astype(np.float64)
+            else:
+                raise ExecutorError(
+                    f"effective transformation input {input_name!r} is not computed", code="E_INVALID_SPEC"
+                )
+            ref_univ, mode = self._transform_reference_universe(t, un)
+            res, stats = self._apply_transform(t, input_grid, grid_rows, universe=ref_univ)
+            transforms_grid[t["output"]] = res.astype(np.float32)
+            stats_by_output[t["output"]] = {
+                **stats,
+                "reference_universe_mode": mode,
+                "reference_universe_signature": self._universe_signature(ref_univ),
+                "effective_override": True,
+            }
+        out = {"feature_full": feature_full, "transforms_grid": transforms_grid, "stats": stats_by_output}
+        self._effective_signal_cache[cache_key_value] = out
+        return out
+
+    def _effective_config_hash(self, eff_spec: dict[str, Any], cfg: Any) -> str:
+        sp = eff_spec["spec"]
+        used: set[str] = set()
+        for s in sp["signals"].values():
+            if not s.get("alias_of"):
+                used.add(str(s["feature"]))
+        for t in sp["transformations"]:
+            used.add(str(t["input"]))
+            for c in t.get("controls") or []:
+                if c in sp["features"]:
+                    used.add(str(c))
+        for c in (sp.get("attribution") or {}).get("style_controls") or []:
+            if c in sp["features"]:
+                used.add(str(c))
+        feat_defs = {n: self._feature_meta_signature(sp["features"][n]) for n in sorted(used) if n in sp["features"]}
+        payload = {
+            "portfolio_config_hash": cfg.config_hash(),
+            "signals": {k: {"feature": v["feature"], "direction": v["direction"]} for k, v in sp["signals"].items() if not v.get("alias_of")},
+            "transformations": sp["transformations"],
+            "features_used": feat_defs,
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
     def _override_panel(self, eff_spec: dict[str, Any], period: dict[str, Any]) -> tuple[pl.DataFrame, list[dict[str, Any]], str]:
         panel = self.ensure_panel()
         ctx = self.eval_ctx()
@@ -1086,15 +1201,39 @@ class ResearchExecutor:
             "effective_universe_signature": un_sig,
             "base_universe_signature": self._base_universe_sig,
             "effective_differs_from_base": bool(un_sig != self._base_universe_sig),
+            "effective_transformations": sp["transformations"],
+            "effective_signal_feature": feat,
         }
-        if feat in self._transform_by_output:
-            _, aid_t, stats_t = self._get_transform_grid(feat, un)
-            self._last_experiment_transform_info["transform"] = {
-                "output": feat, "artifact_id": aid_t, **stats_t,
-            }
+        use_effective_arrays = not self._eff_arrays_equivalent(sp)
+        effective_arrays = None
+        if use_effective_arrays:
+            effective_arrays = self._effective_signal_arrays(eff_spec, un)
+            self._last_experiment_transform_info["effective_arrays_computed"] = True
+            if feat in effective_arrays["stats"]:
+                self._last_experiment_transform_info["transform"] = {
+                    "output": feat, **effective_arrays["stats"][feat],
+                }
+        else:
+            self._last_experiment_transform_info["effective_arrays_computed"] = False
+            if feat in self._transform_by_output:
+                _, aid_t, stats_t = self._get_transform_grid(feat, un)
+                self._last_experiment_transform_info["transform"] = {
+                    "output": feat, "artifact_id": aid_t, **stats_t,
+                }
         if not rows:
             return pl.DataFrame(schema={"date": pl.Date, "symbol": pl.String, "factor_value": pl.Float64}), schedule, feat
-        mat = self._signal_matrix_at_rows(feat, rows, universe=un)
+        if effective_arrays is not None:
+            if feat in effective_arrays["feature_full"]:
+                mat = np.asarray(effective_arrays["feature_full"][feat][np.asarray(rows, dtype=np.int64)], dtype=np.float64)
+            elif feat in effective_arrays["transforms_grid"]:
+                idx = [self._grid_index[int(r)] for r in rows]
+                mat = np.asarray(effective_arrays["transforms_grid"][feat][idx], dtype=np.float64)
+            else:
+                raise ExecutorError(
+                    f"signal feature {feat!r} is not defined after effective spec overrides", code="E_INVALID_SPEC"
+                )
+        else:
+            mat = self._signal_matrix_at_rows(feat, rows, universe=un)
         if cap_mask_dense is not None:
             mat = np.where(cap_mask_dense[np.asarray(rows, dtype=np.int64)], mat, np.nan)
         syms_arr = np.asarray(panel.symbols, dtype=object)
@@ -1217,8 +1356,11 @@ class ResearchExecutor:
             node = self._node(f"experiment.{eid}")
             eff = self._experiment_effective_spec(exp)
             period = exp["period"]
+            cfg = None
+            eff_config_hash = None
             try:
                 cfg = build_portfolio_config(eff, period)
+                eff_config_hash = self._effective_config_hash(eff, cfg)
                 override_panel, schedule, feat = self._override_panel(eff, period)
                 rec = self._run_single_backtest(cfg, override_panel=override_panel, run_id=f"{eid}_{period['name']}", extra={
                     "experiment_id": eid, "experiment_name": exp["name"], "source": exp["source"],
@@ -1226,6 +1368,11 @@ class ResearchExecutor:
                     "signal_override_id": feat, "spot_count": len(schedule),
                     "portfolio_config": cfg.to_dict(),
                     "transform_reference": self._last_experiment_transform_info,
+                    "config_hash": eff_config_hash,
+                    "portfolio_config_hash": cfg.config_hash(),
+                    "effective_spec_hash": exp.get("spec_hash"),
+                    "effective_transformations": eff["spec"]["transformations"],
+                    "effective_signal_feature": feat,
                 })
                 rec["universe"] = self._universe_diagnostics(
                     eff["spec"]["universe"],
@@ -1244,6 +1391,12 @@ class ResearchExecutor:
                     "run_id": f"{eid}_{period['name']}", "experiment_id": eid, "experiment_name": exp["name"],
                     "source": exp["source"], "period_name": period["name"], "status": "error",
                     "error": f"{type(exc).__name__}: {exc}", "metrics": {}, "plan_cache_key": node["cache_key"],
+                    "overrides": exp.get("overrides"),
+                    "config_hash": eff_config_hash or (cfg.config_hash() if cfg is not None else None),
+                    "portfolio_config_hash": cfg.config_hash() if cfg is not None else None,
+                    "effective_spec_hash": exp.get("spec_hash"),
+                    "effective_transformations": eff["spec"].get("transformations"),
+                    "effective_signal_feature": (eff["spec"].get("signals", {}).get("primary") or {}).get("feature"),
                 }
             extra_inputs = list((rec.get("artifact_refs_lineage") or {}).values())
             aid = self._store_node_json(node["node_id"], rec, metadata={"experiment_id": eid, "period": period["name"]}, extra_inputs=extra_inputs, cache=(rec.get("status") == "ok"))
@@ -2700,6 +2853,11 @@ class ResearchExecutor:
                     "period": per["name"], "status": rec.get("status"),
                     "metrics": rec.get("metrics"), "active_plus": rec.get("active_plus"),
                     "yearly_returns": rec.get("yearly_returns"), "config_hash": rec.get("config_hash"),
+                    "portfolio_config_hash": rec.get("portfolio_config_hash"),
+                    "effective_spec_hash": rec.get("effective_spec_hash") or exp.get("spec_hash"),
+                    "effective_transformations": rec.get("effective_transformations"),
+                    "effective_signal_feature": rec.get("effective_signal_feature"),
+                    "overrides": rec.get("overrides") if rec.get("overrides") is not None else exp.get("overrides"),
                     "universe_signature": (rec.get("universe") or {}).get("universe_signature"),
                     "reference_universe": (rec.get("universe") or {}).get("reference_universe"),
                     "universe_size_summary": (rec.get("universe") or {}).get("universe_size_summary"),

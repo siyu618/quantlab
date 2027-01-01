@@ -53,6 +53,11 @@ _ALLOWED_PAYLOAD_KEYS = set(REQUIRED_EXPERIMENT_FIELDS) | {
     "factor_run_id",
     "factor_validation_warnings",
     "factor_duplicate_factor_evidence",
+    "overrides",
+    "effective_transformations",
+    "effective_signal_feature",
+    "portfolio_config_hash",
+    "effective_spec_hash",
 }
 
 
@@ -129,6 +134,11 @@ def create_experiment(
         "factor_run_id": raw.get("factor_run_id"),
         "factor_validation_warnings": list(raw.get("factor_validation_warnings") or []),
         "factor_duplicate_factor_evidence": raw.get("factor_duplicate_factor_evidence"),
+        "overrides": raw.get("overrides"),
+        "effective_transformations": raw.get("effective_transformations"),
+        "effective_signal_feature": raw.get("effective_signal_feature"),
+        "portfolio_config_hash": raw.get("portfolio_config_hash"),
+        "effective_spec_hash": raw.get("effective_spec_hash"),
         "dataset_version": dv,
         "universe_definition": raw.get("universe_definition"),
         "code_version": raw.get("code_version") or _code_version(),
@@ -262,6 +272,12 @@ def _compact(rec: dict[str, Any]) -> dict[str, Any]:
         "factor_definition_type": rec.get("factor_definition_type"),
         "factor_validation_warnings": rec.get("factor_validation_warnings") or [],
         "factor_duplicate_factor_evidence": rec.get("factor_duplicate_factor_evidence"),
+        "config_hash": rec.get("config_hash"),
+        "portfolio_config_hash": rec.get("portfolio_config_hash"),
+        "effective_spec_hash": rec.get("effective_spec_hash"),
+        "overrides": rec.get("overrides"),
+        "effective_transformations": rec.get("effective_transformations"),
+        "effective_signal_feature": rec.get("effective_signal_feature"),
         "dataset_version": rec.get("dataset_version"),
         "factor_definition": rec.get("factor_definition"),
         "benchmark": rec.get("benchmark"),
@@ -556,6 +572,11 @@ def import_study_experiments(store: Any, research_id: str, *, elapsed_seconds: f
             "study_id": research_id,
             "research_stage": sp.get("research_stage"),
             "config_hash": e.get("config_hash"),
+            "portfolio_config_hash": e.get("portfolio_config_hash"),
+            "effective_spec_hash": e.get("effective_spec_hash"),
+            "overrides": e.get("overrides"),
+            "effective_transformations": e.get("effective_transformations"),
+            "effective_signal_feature": e.get("effective_signal_feature"),
             "raw_metrics": {"yearly_returns": e.get("yearly_returns"), "active_plus": e.get("active_plus")},
         }
         if e.get("name") == "baseline":

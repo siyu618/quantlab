@@ -8,14 +8,19 @@ experiment/study reproduction (cache + full factor-and-engine recomputation).
 
 from __future__ import annotations
 
+import datetime as dt
 import json
 import shutil
 from pathlib import Path
 
 import numpy as np
+import polars as pl
 import pytest
+import yaml
 
+from quantlab import schemas
 from quantlab.config import Settings
+from quantlab.data.sync import SyncOptions, run_sync
 from quantlab.engine import external_factors as extf
 from quantlab.engine import registry as ereg
 from quantlab.lab.backtest_tools import run_backtest
@@ -37,8 +42,9 @@ from quantlab.lab.factor_validation import validate_factor
 from quantlab.lab.research_data import load_panel
 from quantlab.lab.research_execution import approvals_path, record_approval
 from quantlab.lab.workspace import research_workspace_dir
+from quantlab.providers.base import FetchResult, SourceCall
 from quantlab.storage.store import DataStore
-from tests.phase41_helpers import seed_mutation_store
+from tests.phase41_helpers import MutationSyntheticProvider, seed_mutation_store
 
 FACTOR_CODE = '''from __future__ import annotations
 
@@ -141,12 +147,50 @@ EXPECTED_ROBUSTNESS = [
 ]
 
 
+class _ShareCapitalSyntheticProvider(MutationSyntheticProvider):
+    """Synthetic TEST DATA share_capital dataset (points per symbol) for cap neutralization tests."""
+
+    def get_share_capital(self, symbol: str, start_date: dt.date, end_date: dt.date) -> FetchResult:
+        row = {
+            "symbol": symbol,
+            "effective_date": dt.date(2010, 1, 4),
+            "announcement_date": dt.date(2010, 1, 4),
+            "available_date": dt.date(2010, 1, 4),
+            "total_shares": 1.0e9,
+            "float_shares": 8.0e8,
+            "free_float_shares": None,
+            "change_reason": "synthetic_test",
+            "source": "synthetic_test:share_capital",
+            "retrieved_at": "2026-01-01T00:00:00Z",
+            "is_estimated": True,
+        }
+        df = schemas.normalize_frame(pl.DataFrame([row]), schemas.SPECS["share_capital"])
+        call = SourceCall(
+            dataset="share_capital", function="synthetic_test", params={"symbol": symbol},
+            fetched_at="2026-01-01T00:00:00+00:00", status="ok", rows=1, latency_s=0.001,
+        )
+        return FetchResult(dataset="share_capital", standard=df, calls=[call])
+
+
+def _seed_synthetic_share_capital(store: DataStore, prov: MutationSyntheticProvider) -> None:
+    sc_prov = _ShareCapitalSyntheticProvider()
+    run_sync(
+        store, sc_prov,
+        SyncOptions(
+            datasets=["share_capital"], stock_symbols=list(prov.symbols),
+            start=prov.dates[0], end=prov.dates[-1],
+        ),
+        today_fn=lambda: prov.today,
+    )
+
+
 @pytest.fixture(scope="module")
 def bt_env(tmp_path_factory):
     base = tmp_path_factory.mktemp("p842bt")
     store = DataStore(Settings(data_dir=base / "data", artifacts_dir=base / "artifacts"))
     store.init()
     prov = seed_mutation_store(store)
+    _seed_synthetic_share_capital(store, prov)
     rid = "unit_custom_bt"
     start, end = prov.dates[-160].isoformat(), prov.dates[-1].isoformat()
     create_workspace(store, rid, question="Synthetic TEST DATA backtest question?", hypothesis="H1 synthetic relation")
@@ -506,4 +550,179 @@ def test_builtin_duplicate_factor_is_nonblocking_and_recorded_in_backtest_lineag
         assert r["factor_duplicate_factor_evidence"]["status"] == "WARN"
         assert "momentum_20" in r["factor_duplicate_factor_evidence"]["matched_factors"]
         assert r["factor_definition"]["external_factor_provenance"][0]["duplicate_factor_evidence"]["blocking"] is False
+
+def test_rejected_immutable_spec_does_not_mutate_working_config_or_artifacts(bt_env):
+    """Defect 1 regression: a conflicting second lab backtest on the same research_id fails
+    with E_SPEC_IMMUTABLE BEFORE writing/modifying the workspace config, registry spec or study
+    artifacts; the rejected attempt is still recorded as a failed experiment."""
+    store = bt_env["store"]
+    start, end = bt_env["start"], bt_env["end"]
+    rid = "unit_immutable_conflict"
+    kwargs = dict(
+        start=start, end=end, horizon=5, top_n=5, rebalance="weekly", max_weight=0.25,
+        min_listing_days=250, warmup_days=400, neutralize=["industry"], attribution=False,
+    )
+    first = run_backtest(store, expression="rolling_std(daily_return, 5)", research_id=rid, **kwargs)
+    assert first["status"] == "COMPLETED", first.get("error")
+    ws = research_workspace_dir(store, rid)
+    cfg_path = ws / "configs" / "spec_v2.yaml"
+    cfg_bytes = cfg_path.read_bytes()
+    study_out = Path(store.settings.artifacts_dir) / "research" / "phase4_1" / rid
+    report_json = study_out / "report" / "report.json"
+    report_bytes = report_json.read_bytes()
+    experiments_json_bytes = (study_out / "experiments.json").read_bytes()
+    run_summary_bytes = (study_out / "run_summary.json").read_bytes()
+    rec_before = ereg.get_spec_record(store, rid)
+    assert rec_before is not None
+    recs_before = [r for r in list_experiment_records(store, research_id=rid) if r.get("study_id") == rid]
+    assert len(recs_before) == 1
+    cfg_stat_before = cfg_path.stat()
+
+    # second run, same research_id, changed spec (different expression) -> immutable conflict
+    with pytest.raises(ereg.RegistryError) as ei:
+        run_backtest(store, expression="rolling_mean(amount, 3)", research_id=rid, **kwargs)
+    assert ei.value.code == "E_SPEC_IMMUTABLE"
+
+    # working config and all study artifacts/registry stayed untouched
+    assert cfg_path.read_bytes() == cfg_bytes
+    assert cfg_path.stat().st_ino == cfg_stat_before.st_ino
+    assert report_json.read_bytes() == report_bytes
+    assert (study_out / "experiments.json").read_bytes() == experiments_json_bytes
+    assert (study_out / "run_summary.json").read_bytes() == run_summary_bytes
+    rec_after = ereg.get_spec_record(store, rid)
+    assert rec_after is not None
+    assert rec_after["version"] == rec_before["version"] == 1
+    assert rec_after["spec_hash_stored"] == rec_before["spec_hash_stored"]
+    assert rec_after["plan_hash"] == rec_before["plan_hash"]
+    # changed spec is NOT present in the working config
+    saved = yaml.safe_load(cfg_path.read_text(encoding="utf-8"))
+    expr_saved = saved["spec"]["features"]["signal"]["expression"]
+    assert expr_saved.startswith("rolling_std(daily_return") and "rolling_mean" not in expr_saved
+    # rejected attempt is recorded as a FAILED experiment without touching the completed record
+    recs_after = [r for r in list_experiment_records(store, research_id=rid) if r.get("study_id") == rid]
+    assert len(recs_after) == 2
+    failed = [r for r in recs_after if r.get("status") == "FAILED"]
+    assert len(failed) == 1
+    assert "E_SPEC_IMMUTABLE" in (failed[0].get("error") or "")
+    assert failed[0]["experiment_id"] != recs_before[0]["experiment_id"]
+    # completed baseline experiment record remains intact
+    completed = next(r for r in recs_after if r["experiment_id"] == recs_before[0]["experiment_id"])
+    assert completed["status"] == "SUCCEEDED"
+    assert completed["metrics"] == recs_before[0]["metrics"]
+
+
+def test_transformations_override_variation_removes_neutralization_generically(bt_env):
+    """Defect 2 regression: variation overrides transformations=[] replace the transformation
+    list for that expanded experiment (config_hash/plan/signal differ; truly unneutralized),
+    nested mapping/list overrides work, and the baseline is unchanged."""
+    store = bt_env["store"]
+    start, end = bt_env["start"], bt_env["end"]
+    kwargs = dict(
+        start=start, end=end, horizon=5, top_n=5, rebalance="weekly", max_weight=0.25,
+        min_listing_days=250, warmup_days=400, neutralize=["cap", "industry"], attribution=False,
+    )
+    variations = [
+        {"name": "raw_unneutralized", "overrides": {"transformations": []}},
+        {
+            "name": "top_n_4_monthly_2x_cost",
+            "overrides": {
+                "portfolio": {"top_n": 4, "rebalance": "monthly"},
+                "costs": {"cost_multiplier": 2.0},
+            },
+        },
+    ]
+    var_rid = "unit_var_neutral"
+    bt = run_backtest(
+        store, expression="rolling_std(daily_return, 5)", research_id=var_rid,
+        variations=variations, **kwargs,
+    )
+    assert bt["status"] == "COMPLETED", bt.get("error")
+    assert bt["n_experiments"] == 3 and bt["ingested_experiments"] == 3
+
+    # baseline-only study with the identical base spec (no variations) for baseline invariance
+    base_rid = "unit_var_neutral_base"
+    base_only = run_backtest(
+        store, expression="rolling_std(daily_return, 5)", research_id=base_rid, **kwargs,
+    )
+    assert base_only["status"] == "COMPLETED" and base_only["n_experiments"] == 1
+
+    def _rows(rid: str) -> dict[str, dict]:
+        p = Path(store.settings.artifacts_dir) / "research" / "phase4_1" / rid / "experiments.json"
+        data = json.loads(p.read_text(encoding="utf-8"))
+        return {r["name"]: r for r in data["experiments"]}
+
+    rows = _rows(var_rid)
+    base_rows = _rows(base_rid)
+    assert set(rows) == {"baseline", "raw_unneutralized", "top_n_4_monthly_2x_cost"}
+    baseline = rows["baseline"]
+    raw = rows["raw_unneutralized"]
+    nested = rows["top_n_4_monthly_2x_cost"]
+    base_only_row = base_rows["baseline"]
+    assert baseline["status"] == raw["status"] == nested["status"] == "ok"
+    # baseline unchanged by the presence of variations
+    assert baseline["config_hash"] == base_only_row["config_hash"]
+    assert baseline["metrics"] == base_only_row["metrics"]
+    # baseline transformations are cap+industry neutralization
+    assert len(baseline["effective_transformations"]) == 1
+    t0 = baseline["effective_transformations"][0]
+    assert t0["op"] == "neutralize" and t0["include_industry"] is True
+    assert t0["controls"] == ["log_market_cap"]
+    assert baseline["effective_signal_feature"] == "signal_neutralized"
+    # raw_unneutralized: transformations list truly replaced by []; signal falls back to raw factor
+    assert raw["effective_transformations"] == []
+    assert raw["effective_signal_feature"] == "signal"
+    assert raw["config_hash"] != baseline["config_hash"]
+    assert raw["config_hash"] != base_only_row["config_hash"]
+    assert raw["effective_spec_hash"] != baseline["effective_spec_hash"]
+    # portfolio config unchanged for raw (only transformations differ), but effective config hash differs
+    assert raw["portfolio_config_hash"] == baseline["portfolio_config_hash"]
+    # behavior really differs (not a no-op / cache reuse)
+    assert raw["metrics"]["cumulative_return"] != baseline["metrics"]["cumulative_return"]
+    assert raw["metrics"]["sharpe"] != baseline["metrics"]["sharpe"]
+    assert raw["metrics"] != baseline["metrics"]
+    # nested mapping + list overrides work and produce a distinct config/plan/metrics
+    assert nested["config_hash"] not in (baseline["config_hash"], raw["config_hash"])
+    assert nested["portfolio_config_hash"] != baseline["portfolio_config_hash"]
+    assert len(nested["effective_transformations"]) == 1  # inherits baseline transformations
+    assert nested["metrics"] != baseline["metrics"]
+    assert nested["overrides"]["portfolio"] == {"top_n": 4, "rebalance": "monthly"}
+    assert nested["overrides"]["costs"] == {"cost_multiplier": 2.0}
+
+    # report records variation config hashes / effective transformations / signals correctly
+    report = json.loads(Path(bt["artifacts"]["report_json"]).read_text(encoding="utf-8"))
+    rep_exps = {e["name"]: e for e in report["experiment_design"]["experiments"]}
+    assert rep_exps["baseline"]["config_hash"] == baseline["config_hash"]
+    assert rep_exps["raw_unneutralized"]["config_hash"] == raw["config_hash"]
+    assert rep_exps["raw_unneutralized"]["config_hash"] != rep_exps["baseline"]["config_hash"]
+    assert rep_exps["raw_unneutralized"]["effective_transformations"] == []
+    assert rep_exps["raw_unneutralized"]["effective_signal_feature"] == "signal"
+    assert rep_exps["raw_unneutralized"]["portfolio_config_hash"] == baseline["portfolio_config_hash"]
+    assert rep_exps["top_n_4_monthly_2x_cost"]["config_hash"] == nested["config_hash"]
+    assert rep_exps["baseline"]["effective_transformations"] == baseline["effective_transformations"]
+    assert len(report["robustness"]["table"]["rows"]) == 3
+    # baseline report headline metrics equal baseline-only study headline metrics
+    base_report = json.loads(Path(base_only["artifacts"]["report_json"]).read_text(encoding="utf-8"))
+    for k in ("cumulative_return", "sharpe", "annualized_return", "total_costs"):
+        assert report["headline_metrics"][k] == base_report["headline_metrics"][k]
+
+    # immutable lab experiment records carry variation config hash + effective lineage
+    lab_records = {
+        r["experiment_name"]: r
+        for r in list_experiment_records(store, research_id=var_rid)
+        if r.get("study_id") == var_rid
+    }
+    assert set(lab_records) == {"baseline", "raw_unneutralized", "top_n_4_monthly_2x_cost"}
+    assert lab_records["baseline"]["config_hash"] == baseline["config_hash"]
+    assert lab_records["raw_unneutralized"]["config_hash"] == raw["config_hash"]
+    assert lab_records["raw_unneutralized"]["effective_transformations"] == []
+    assert lab_records["raw_unneutralized"]["effective_signal_feature"] == "signal"
+    assert lab_records["raw_unneutralized"]["overrides"] == {"transformations": []}
+    assert lab_records["top_n_4_monthly_2x_cost"]["config_hash"] == nested["config_hash"]
+    assert lab_records["top_n_4_monthly_2x_cost"]["overrides"]["costs"] == {"cost_multiplier": 2.0}
+    # saved workspace config keeps baseline transformations and records the variations
+    saved_spec = yaml.safe_load(Path(bt["artifacts"]["config"]).read_text(encoding="utf-8"))
+    assert len(saved_spec["spec"]["transformations"]) == 1
+    assert saved_spec["spec"]["transformations"][0]["include_industry"] is True
+    v0 = saved_spec["spec"]["experiments"]["variations"][0]
+    assert v0["name"] == "raw_unneutralized" and v0["overrides"] == {"transformations": []}
 

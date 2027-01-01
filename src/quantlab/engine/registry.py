@@ -131,6 +131,75 @@ def _row_to_spec(row: sqlite3.Row) -> dict[str, Any]:
     return spec
 
 
+def _preflight_register(
+    store: Any,
+    spec: dict[str, Any],
+    *,
+    parent_version: int | None = None,
+    change_reason: str | None = None,
+) -> dict[str, Any]:
+    """Validate/compile a spec and determine the registration action WITHOUT writes."""
+    norm = sv2.validate_spec_v2(spec)
+    research_id = norm["metadata"]["id"]
+    spec_hash = sv2.spec_hash(norm)
+    plan = compile_spec_v2(norm)
+    plan_hash = plan["plan_hash"]
+    con = _db(store)
+    try:
+        existing = [dict(r) for r in con.execute("SELECT * FROM research_versions WHERE research_id = ? ORDER BY version", (research_id,)).fetchall()]
+    finally:
+        con.close()
+    if not existing:
+        version = int(norm["metadata"]["version"])
+        if version != 1:
+            raise RegistryError("new research must start at metadata.version=1", code="E_INVALID_SPEC")
+        return {"action": "create", "norm": norm, "research_id": research_id, "version": version, "spec_hash": spec_hash, "plan_hash": plan_hash, "latest": None}
+    latest = existing[-1]
+    if latest["spec_hash"] == spec_hash:
+        action = "update_plan" if latest["plan_hash"] != plan_hash else "idempotent"
+        return {"action": action, "norm": norm, "research_id": research_id, "version": int(latest["version"]), "spec_hash": spec_hash, "plan_hash": plan_hash, "latest": latest}
+    if parent_version is None or not change_reason:
+        raise RegistryError(
+            f"research {research_id!r} already registered with different content (v{latest['version']}); provide --parent-version and --reason to create a new immutable version",
+            code="E_SPEC_IMMUTABLE",
+        )
+    if int(parent_version) != int(latest["version"]):
+        raise RegistryError(f"parent_version must equal latest version {latest['version']}", code="E_SPEC_VERSION_CONFLICT")
+    new_version = int(latest["version"]) + 1
+    if int(norm["metadata"]["version"]) != new_version:
+        norm["metadata"]["version"] = new_version
+        plan = compile_spec_v2(norm)
+        plan_hash = plan["plan_hash"]
+        spec_hash = sv2.spec_hash(norm)
+    return {"action": "new_version", "norm": norm, "research_id": research_id, "version": new_version, "spec_hash": spec_hash, "plan_hash": plan_hash, "latest": latest}
+
+
+def preflight_register_spec(
+    store: Any,
+    spec: dict[str, Any],
+    *,
+    parent_version: int | None = None,
+    change_reason: str | None = None,
+) -> dict[str, Any]:
+    """Read-only registration preflight.
+
+    Validates/compiles the spec and raises ``E_SPEC_IMMUTABLE`` (or related
+    errors) BEFORE any registry row or working config file is written.  Returns
+    a side-effect-free summary of the action registration would take.
+    """
+    pre = _preflight_register(store, spec, parent_version=parent_version, change_reason=change_reason)
+    return {
+        "research_id": pre["research_id"],
+        "action": pre["action"],
+        "would_create": pre["action"] in ("create", "new_version"),
+        "idempotent": pre["action"] in ("idempotent", "update_plan"),
+        "version": pre["version"],
+        "spec_hash": pre["spec_hash"],
+        "plan_hash": pre["plan_hash"],
+        "immutable_conflict": False,
+    }
+
+
 def register_spec(
     store: Any,
     spec: dict[str, Any],
@@ -142,20 +211,40 @@ def register_spec(
 ) -> dict[str, Any]:
     if status not in ("DRAFT", "REGISTERED"):
         raise RegistryError(f"register status must be DRAFT or REGISTERED (got {status!r})", code="E_INVALID_SPEC")
-    norm = sv2.validate_spec_v2(spec)
-    research_id = norm["metadata"]["id"]
-    spec_hash = sv2.spec_hash(norm)
-    # compile (no store) to validate capabilities and obtain plan hash
-    plan = compile_spec_v2(norm)
-    plan_hash = plan["plan_hash"]
-    con = _db(store)
-    existing = [dict(r) for r in con.execute("SELECT * FROM research_versions WHERE research_id = ? ORDER BY version", (research_id,)).fetchall()]
+    pre = _preflight_register(store, spec, parent_version=parent_version, change_reason=change_reason)
+    action = pre["action"]
+    research_id = pre["research_id"]
+    norm = pre["norm"]
+    version = pre["version"]
+    spec_hash = pre["spec_hash"]
+    plan_hash = pre["plan_hash"]
+    latest = pre["latest"]
     now = _now()
-    if not existing:
-        version = int(norm["metadata"]["version"])
-        if version != 1:
-            con.close()
-            raise RegistryError("new research must start at metadata.version=1", code="E_INVALID_SPEC")
+    con = _db(store)
+    try:
+        if action == "create":
+            con.execute(
+                """INSERT INTO research_versions (research_id, version, status, name, research_stage, spec_json,
+                   spec_hash, plan_hash, data_version, parent_version, change_reason, created_at, updated_at,
+                   registered_at, git_commit, runtime_env_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (
+                    research_id, version, status, norm["metadata"]["name"], norm["spec"]["research_stage"],
+                    json.dumps(norm, ensure_ascii=False, sort_keys=True, default=str), spec_hash, plan_hash,
+                    norm["spec"]["data"]["version"], None, change_reason, now, now,
+                    now if status == "REGISTERED" else None, _git_commit(),
+                    json.dumps(_runtime_env(), sort_keys=True),
+                ),
+            )
+            con.commit()
+            return {"research_id": research_id, "version": version, "status": status, "plan_hash": plan_hash, "spec_hash": spec_hash, "created": True, "immutable": status == "REGISTERED", "config_path": spec_path}
+        if action == "update_plan":
+            con.execute("UPDATE research_versions SET plan_hash=?, updated_at=? WHERE research_id=? AND version=?", (plan_hash, now, research_id, int(latest["version"])))
+            con.commit()
+            return {"research_id": research_id, "version": int(latest["version"]), "status": latest["status"], "plan_hash": plan_hash, "spec_hash": spec_hash, "created": False, "immutable": latest["status"] == "REGISTERED", "config_path": spec_path}
+        if action == "idempotent":
+            return {"research_id": research_id, "version": int(latest["version"]), "status": latest["status"], "plan_hash": plan_hash, "spec_hash": spec_hash, "created": False, "immutable": latest["status"] == "REGISTERED", "config_path": spec_path}
+        # action == "new_version"
         con.execute(
             """INSERT INTO research_versions (research_id, version, status, name, research_stage, spec_json,
                spec_hash, plan_hash, data_version, parent_version, change_reason, created_at, updated_at,
@@ -164,52 +253,15 @@ def register_spec(
             (
                 research_id, version, status, norm["metadata"]["name"], norm["spec"]["research_stage"],
                 json.dumps(norm, ensure_ascii=False, sort_keys=True, default=str), spec_hash, plan_hash,
-                norm["spec"]["data"]["version"], None, change_reason, now, now,
+                norm["spec"]["data"]["version"], int(parent_version), change_reason, now, now,
                 now if status == "REGISTERED" else None, _git_commit(),
                 json.dumps(_runtime_env(), sort_keys=True),
             ),
         )
         con.commit()
+        return {"research_id": research_id, "version": version, "status": status, "plan_hash": plan_hash, "spec_hash": spec_hash, "created": True, "immutable": status == "REGISTERED", "parent_version": int(parent_version), "change_reason": change_reason}
+    finally:
         con.close()
-        return {"research_id": research_id, "version": version, "status": status, "plan_hash": plan_hash, "spec_hash": spec_hash, "created": True, "immutable": status == "REGISTERED", "config_path": spec_path}
-    latest = existing[-1]
-    if latest["spec_hash"] == spec_hash:
-        if latest["plan_hash"] != plan_hash:
-            con.execute("UPDATE research_versions SET plan_hash=?, updated_at=? WHERE research_id=? AND version=?", (plan_hash, now, research_id, int(latest["version"])))
-            con.commit()
-        con.close()
-        return {"research_id": research_id, "version": int(latest["version"]), "status": latest["status"], "plan_hash": plan_hash, "spec_hash": spec_hash, "created": False, "immutable": latest["status"] == "REGISTERED", "config_path": spec_path}
-    if parent_version is None or not change_reason:
-        con.close()
-        raise RegistryError(
-            f"research {research_id!r} already registered with different content (v{latest['version']}); provide --parent-version and --reason to create a new immutable version",
-            code="E_SPEC_IMMUTABLE",
-        )
-    if int(parent_version) != int(latest["version"]):
-        con.close()
-        raise RegistryError(f"parent_version must equal latest version {latest['version']}", code="E_SPEC_VERSION_CONFLICT")
-    new_version = int(latest["version"]) + 1
-    if int(norm["metadata"]["version"]) != new_version:
-        norm["metadata"]["version"] = new_version
-        plan = compile_spec_v2(norm)
-        plan_hash = plan["plan_hash"]
-        spec_hash = sv2.spec_hash(norm)
-    con.execute(
-        """INSERT INTO research_versions (research_id, version, status, name, research_stage, spec_json,
-           spec_hash, plan_hash, data_version, parent_version, change_reason, created_at, updated_at,
-           registered_at, git_commit, runtime_env_json)
-           VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
-        (
-            research_id, new_version, status, norm["metadata"]["name"], norm["spec"]["research_stage"],
-            json.dumps(norm, ensure_ascii=False, sort_keys=True, default=str), spec_hash, plan_hash,
-            norm["spec"]["data"]["version"], int(parent_version), change_reason, now, now,
-            now if status == "REGISTERED" else None, _git_commit(),
-            json.dumps(_runtime_env(), sort_keys=True),
-        ),
-    )
-    con.commit()
-    con.close()
-    return {"research_id": research_id, "version": new_version, "status": status, "plan_hash": plan_hash, "spec_hash": spec_hash, "created": True, "immutable": status == "REGISTERED", "parent_version": int(parent_version), "change_reason": change_reason}
 
 
 def get_spec_record(store: Any, research_id: str, version: int | None = None) -> dict[str, Any] | None:
@@ -793,6 +845,7 @@ __all__ = [
     "list_runs",
     "record_run",
     "regenerate_report",
+    "preflight_register_spec",
     "register_spec",
     "reproduce_research",
     "research_status",

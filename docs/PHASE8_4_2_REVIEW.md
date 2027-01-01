@@ -147,7 +147,29 @@ experiment archive, report, full recomputation reproduction). This was fixed gen
    and `duplicate_factor_evidence` retained in `validation.json` and propagated to backtest
    feature/spec lineage, report provenance and experiment records. Regression tests added
    (unit duplicate validation, inline CLI, web display, and duplicate-replica backtest with
-   lineage). Docs/Skills updated consistently. Full regression 719 passed / 2 skipped, ruff
+   lineage). Docs/Skills updated consistently. Full regression 721 passed / 2 skipped, ruff
    clean; remaining gaps from the section above are unchanged (container backend still
    UNAVAILABLE; no paper-trading/formal-library promotion; frozen-value period/data_version
    coverage; independent acceptance/review decisions remain with the coordinator).
+
+### P1 fixes from independent acceptance D evidence (round 2)
+
+3. **Immutable-spec preflight before writes** — a conflicting second `lab backtest run` on an
+   existing `research_id` returned `E_SPEC_IMMUTABLE` after overwriting the workspace working
+   `configs/spec_v2.yaml`. Fixed via read-only `engine.registry.preflight_register_spec`
+   called before workspace init/config/registry writes; rejected attempts record only a
+   FAILED experiment (error includes `[code=E_SPEC_IMMUTABLE]`) and leave working config,
+   registry version/spec/plan hashes, report and study artifacts byte-identical. Test:
+   `test_rejected_immutable_spec_does_not_mutate_working_config_or_artifacts`.
+4. **Generic variation override application (transformations list / nested mappings)** —
+   `{"overrides":{"transformations":[]}}` previously left signals bound to the removed
+   transformation output and the executor used base-plan transform arrays, so config hash and
+   metrics matched baseline. Fixed generically: signal remapping to transformation input
+   features on removal, effective feature/transformation evaluation per experiment (cached),
+   experiment cache keys including transformations/feature signatures, effective
+   `config_hash` + `portfolio_config_hash` + `effective_spec_hash` and effective
+   transformations/signal/overrides recorded in report and immutable lab experiment
+   lineage. Test: `test_transformations_override_variation_removes_neutralization_generically`
+   (baseline cap+industry neutralization vs raw_unneutralized production distinct config
+   hash/returns; nested portfolio/cost overrides distinct; baseline equals baseline-only
+   study). Full regression 721 passed / 2 skipped, ruff clean; remaining gaps unchanged.

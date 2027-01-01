@@ -103,9 +103,9 @@ started.
 
 | Check | Command | Observed |
 |---|---|---|
-| Backend full regression | `uv run pytest -q` | **719 passed, 2 skipped, 0 failed** (Phase 8.4.1 baseline 697 passed / 2 skipped + 22 new tests: 13 unit custom-factor, 3 unit custom-factor backtest integration, 4 CLI integration, 2 web; see §8 P1 fixes) |
+| Backend full regression | `uv run pytest -q` | **721 passed, 2 skipped, 0 failed** (Phase 8.4.1 baseline 697 passed / 2 skipped + 24 new tests: 13 unit custom-factor, 5 unit custom-factor backtest integration, 4 CLI integration, 2 web; see §8 P1 fixes) |
 | New unit tests | `uv run pytest tests/unit/test_phase8_4_2_custom_factors.py -q` | 12 passed |
-| New custom-factor backtest integration | `uv run pytest tests/unit/test_phase8_4_2_backtest_integration.py -q` | 3 passed |
+| New custom-factor backtest integration | `uv run pytest tests/unit/test_phase8_4_2_backtest_integration.py -q` | 5 passed |
 | New unit custom-factor tests | `uv run pytest tests/unit/test_phase8_4_2_custom_factors.py -q` | 13 passed |
 | New CLI integration | `uv run pytest tests/integration/test_phase8_4_2_cli.py -q` | 4 passed |
 | New web API tests | `uv run pytest tests/unit/test_phase8_4_2_web.py -q` | 2 passed |
@@ -185,7 +185,7 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
 | Custom factor reproduction | Factor values/metrics reproduce only | Factor reproduce + study cache verification + study full reproduction (approved factor code recomputed via controlled backend, then engine rerun in isolated dir; baseline untouched) |
 | Agent discovery/tools | 66 tool descriptors (8.4.1) | 80 descriptors (+14) and capabilities map; 3 new Skills + references + executed example |
 | Web | Factor Library/Detail built-in/legacy only | Read-only custom research factor rows/detail panel (definition/version/validation/runs/resources/reproduction/failure reason); GET-only preserved |
-| Tests | 697 passed / 2 skipped; 59 Vitest; 28 Playwright | **719 passed / 2 skipped; 60 Vitest; 28 Playwright**; ruff clean |
+| Tests | 697 passed / 2 skipped; 59 Vitest; 28 Playwright | **721 passed / 2 skipped; 60 Vitest; 28 Playwright**; ruff clean |
 | Formal alpha/paper trading promotion | Forbidden/absent | Still forbidden/absent (custom factors are research assets only) |
 
 ## 5. Ten final questions (implementation-stage answers; acceptance marked pending)
@@ -402,7 +402,7 @@ a duplicate engine or task-specific code:
 - **Synthetic evidence:** see §3 bullet "Custom-factor portfolio backtest" and
   `tests/unit/test_phase8_4_2_backtest_integration.py`,
   `tests/integration/test_phase8_4_2_cli.py::test_cli_python_custom_factor_portfolio_backtest_report_reproduce`.
-  Measured full regression after the fix: **719 passed / 2 skipped** backend, ruff clean;
+  Measured full regression after the fix: **721 passed / 2 skipped** backend, ruff clean;
   frontend unchanged (60 Vitest / 28 Playwright from prior checkpoint remain valid; no
   frontend files touched by this fix).
 - **Remaining honest limits after fix:** custom factors still never auto-enter paper
@@ -453,5 +453,45 @@ Observed before fix (acceptance workspaces, read-only evidence):
    (expression replica of `momentum_20` validates PASS with duplicate WARN, runs and
    backtests successfully with lineage preserved).
 
-Verification after fixes: targeted tests pass; full backend regression **719 passed / 2
-skipped**, ruff clean. No acceptance workspace, production artifact or data was modified.
+3. **Rejected immutable backtest run mutated the workspace working config.** Acceptance D
+   attempted a second `lab backtest run --custom-factor` under the same `research_id` with a
+   changed spec; it returned `E_SPEC_IMMUTABLE` but had already overwritten
+   `artifacts/research/<rid>/configs/spec_v2.yaml` (registry spec stayed intact).
+   **Fix:** `engine.registry.preflight_register_spec` performs read-only
+   validate/compile/immutability checks, and `lab backtest run` calls it BEFORE
+   `init_workspace`, working-config writes or registry writes. On `E_SPEC_IMMUTABLE` (or
+   any preflight rejection) the failed attempt is recorded in the experiment archive
+   (`FAILED`, error includes `[code=E_SPEC_IMMUTABLE]`, artifacts list only the existing
+   prior config) while the working config bytes/inode, registry version/spec/plan hashes,
+   report and study artifacts remain untouched. Regression test:
+   `test_rejected_immutable_spec_does_not_mutate_working_config_or_artifacts`.
+4. **Variation overrides for `transformations` were a no-op.** Acceptance D variation
+   `{"name":"raw_unneutralized","overrides":{"transformations":[]}}` produced the same
+   config hash and identical metrics as baseline. Root cause: (a) `apply_overrides`
+   replaced `spec.transformations` but left signals pointing at the removed transformation
+   output; (b) the executor's experiment signal matrix always used base-plan
+   feature/transform arrays (ignoring the effective spec's transformations); (c) experiment
+   cache keys omitted transformations and experiment `config_hash` covered only the
+   portfolio config, so neutralized/unneutralized variants looked identical.
+   **Fix (generic):** `apply_overrides` now remaps signals whose feature was an output of a
+   removed transformation back to that transformation's input feature (recursively) when
+   signals are not explicitly overridden (so `transformations: []` yields the raw signal);
+   the executor computes and caches effective feature/transformation arrays for variations
+   whose effective `features`/`transformations` differ from the base plan and uses them for
+   that experiment's signal; `experiment_cache_key` includes effective transformations and
+   feature signatures; experiment `config_hash` now combines the portfolio config hash with
+   effective signals/transformations/features used (with `portfolio_config_hash` and
+   `effective_spec_hash` also recorded); report `experiment_design.experiments` and
+   immutable lab experiment records carry variation `config_hash`, `effective_spec_hash`,
+   `effective_transformations`, `effective_signal_feature` and `overrides`. Existing
+   `top_n`/`rebalance`/`cost_multiplier`/neutralize-list variations continue to work;
+   baseline runs are unchanged by the presence of variations. Regression test:
+   `test_transformations_override_variation_removes_neutralization_generically` (baseline
+   `--neutralize cap,industry` + `raw_unneutralized` gives a distinct config hash/plan and
+   different cumulative return/Sharpe, nested portfolio/cost override remains distinct,
+   baseline matches a baseline-only study, report/lab lineage records the variation config
+   hashes and effective transformations).
+
+Verification after fixes: targeted Phase 8.4.2 tests pass (24 tests); full backend
+regression **721 passed / 2 skipped**, ruff clean. No acceptance workspace, production
+artifact or data was modified.
