@@ -1,0 +1,469 @@
+{
+  "research_id": "accept_b_reversal",
+  "study_ids": [
+    "accept_b_reversal",
+    "accept_b_reversal_subperiods",
+    "accept_b_reversal_walkforward"
+  ],
+  "experiment_ids": [
+    "accept_b_reversal__baseline",
+    "accept_b_reversal__freq_daily",
+    "accept_b_reversal__freq_biweekly",
+    "accept_b_reversal__freq_monthly",
+    "accept_b_reversal__freq_quarterly",
+    "accept_b_reversal__cost_0x",
+    "accept_b_reversal__cost_0_5x",
+    "accept_b_reversal__cost_2x",
+    "accept_b_reversal__cost_3x",
+    "accept_b_reversal__top10",
+    "accept_b_reversal__top50",
+    "accept_b_reversal__top100",
+    "accept_b_reversal__lookback_5",
+    "accept_b_reversal__lookback_10",
+    "accept_b_reversal__lookback_60",
+    "accept_b_reversal__rev20_cap_ind",
+    "accept_b_reversal__rev20_cap_ind_liq",
+    "accept_b_reversal__low_vol_top30",
+    "accept_b_reversal__high_vol_top30",
+    "accept_b_reversal__liq20m",
+    "accept_b_reversal__liq50m",
+    "accept_b_reversal__freq_daily_cost0",
+    "accept_b_reversal__freq_biweekly_cost0",
+    "accept_b_reversal__freq_monthly_cost0",
+    "exp_c65fef2921dc",
+    "exp_9a5be78952ed",
+    "exp_028d98576ee5",
+    "exp_2e6dcea5654a",
+    "exp_6ac2609b3cfc",
+    "exp_5b9f480a1668",
+    "exp_1a628151a87c",
+    "exp_351a0848620c",
+    "exp_c550ea856acd",
+    "exp_23cadb7c0c21"
+  ],
+  "failed_experiment_ids": ["attempt_every_5_frequency_ec5c7c13fe"],
+  "data_version": "dv_3d1780008440",
+  "code_version": "0.1.0+c93f117a394e",
+  "research_stage": "EXPLORATORY",
+  "period": {
+    "requested": "2016-01-01..2025-12-31",
+    "actual_trading_panel": "2016-01-04..2025-12-31",
+    "n_trading_days": 2430,
+    "warmup_start": "2014-11-27",
+    "markets": ["SH", "SZ"],
+    "n_symbols_loaded": 5565,
+    "mean_eligible_names_per_day": 3748.0654,
+    "min_eligible_names_per_day": 2302,
+    "max_eligible_names_per_day": 4963,
+    "universe_signature": "6a33a6b24cda63c5",
+    "plan_hashes": {
+      "main": "0c9c6dc7110ce279",
+      "subperiods": "2897f3be9ac92fdc",
+      "walkforward": "a04dd32c0fcbae35"
+    },
+    "spec_hashes": {
+      "main": "aa4d07cacc72a687",
+      "subperiods": "dd08b993214fd0ba",
+      "walkforward": "b3dada0c4b0f6bc6"
+    }
+  },
+  "protocol": {
+    "frozen_before_execution": true,
+    "frozen_at_utc": "2027-01-01T12:51:10Z",
+    "protocol_path": "artifacts/research/accept_b_reversal/protocol.md",
+    "hypothesis_path": "artifacts/research/accept_b_reversal/hypothesis.md"
+  },
+  "factor_definition": {
+    "primary_expression": "negate(pct_change(close, 20))",
+    "formula": "-(adj_close_t / adj_close_{t-20} - 1)",
+    "expression_hash": "a21ccf111e79f215",
+    "lookback_trading_days": 20,
+    "adjusted_field": "close (total-return adjusted; raw prices only for execution)",
+    "direction": "descending (highest factor = largest past 20d decline selected)",
+    "coverage": {
+      "coverage_ratio": 0.993110410100179,
+      "missing_ratio": 0.006889589899821025,
+      "valid_factor_stock_days": 9045050,
+      "eligible_stock_days": 9107799,
+      "dates_with_min_names": 2430,
+      "weekly_ic_mean_names": 3709.8579881656806,
+      "neutralized_coverage_ratio": 0.9841969503279552
+    }
+  },
+  "key_metrics": {
+    "factor_rank_ic_weekly_h20": {
+      "mean_rank_ic": 0.06555933180038477,
+      "hac_t": 6.746676823872234,
+      "icir_weekly": 0.45750730861075434,
+      "positive_rate": 0.6607495069033531,
+      "n_dates": 507,
+      "mean_ic_pearson": 0.04903233200974099,
+      "pearson_hac_t": 5.672264153991234,
+      "bootstrap_rank_ic_t": 6.71349762809895,
+      "bootstrap_p_two_sided": 0.0,
+      "lookahead_passed": true,
+      "lookahead_max_abs_diff": 0.0
+    },
+    "factor_rank_ic_weekly_h5": {
+      "mean_rank_ic": 0.05163457262677408,
+      "hac_t": 7.777500682710859,
+      "icir_weekly": 0.34952921647926305,
+      "positive_rate": 0.6176470588235294,
+      "n_dates": 510
+    },
+    "factor_rank_ic_daily_h20_overlap_caveat": {
+      "mean_rank_ic": 0.0653770035970892,
+      "hac_t": 10.794183539340313,
+      "icir_weekly": 0.45545496631004573,
+      "positive_rate": 0.6659751037344398,
+      "n_dates": 2410,
+      "caveat": "20d forward returns overlap across daily dates; platform HAC lag 4 understates overlap autocorrelation; descriptive only"
+    },
+    "neutralized_cap_industry_liquidity": {
+      "expression": "neutralize(negate(pct_change(close, 20)), log_market_cap, industry, existing_factor(factor=\"amount_mean_20\"))",
+      "h20_weekly": {
+        "mean_rank_ic": 0.05086779478407758,
+        "hac_t": 6.431287187921311,
+        "icir_weekly": 0.4258222607217157,
+        "positive_rate": 0.6686390532544378,
+        "n_dates": 507
+      },
+      "h5_weekly": {
+        "mean_rank_ic": 0.04525597761960097,
+        "hac_t": 7.783766707905984,
+        "icir_weekly": 0.3587784697091665,
+        "positive_rate": 0.6294117647058823,
+        "n_dates": 510
+      },
+      "coverage_ratio": 0.9841969503279552,
+      "pit_note": "PIT controls; missing control rows dropped per date, never backfilled; PIT industry snapshots start 2015-01-30; float_cap not separately neutralized because delisted float shares are estimated overlay"
+    },
+    "factor_decay_rank_ic": {
+      "h1": {"mean": -0.006376947378156821, "hac_t": -0.9671219814150352},
+      "h2": {"mean": 0.026341565992769066, "hac_t": 4.179406275804017},
+      "h5": {"mean": 0.05163457262677408, "hac_t": 7.777500682710859},
+      "h10": {"mean": 0.059179361971917165, "hac_t": 7.2340152818453305},
+      "h20": {"mean": 0.06555933180038477, "hac_t": 6.746676823872234},
+      "h40": {"mean": 0.05883695348853829, "hac_t": 5.819216614714986},
+      "h60": {"mean": 0.052196471243370755, "hac_t": 5.450847677581297}
+    },
+    "factor_turnover": {
+      "mean_one_way_turnover_weekly_top30": 0.6514379084967321,
+      "median_one_way_turnover_weekly_top30": 0.6666666666666667,
+      "n_rebalances": 511,
+      "mean_one_way_turnover_daily_top30": 0.3289693975572939,
+      "n_dates_daily": 2430
+    },
+    "strategy_baseline_full": {
+      "cumulative_return": -0.8713702006,
+      "annualized_return": -0.1915830246,
+      "annualized_volatility": 0.2785166417,
+      "sharpe": -0.6231619098,
+      "sortino": -0.8254034015,
+      "max_drawdown": -0.9041002719,
+      "calmar": -0.2119046201,
+      "final_nav": 128629.7993550136,
+      "total_costs_cny": 406960.6701149845,
+      "total_costs_pct_initial_capital": 40.6961,
+      "turnover_annualized_x": 59.3843527409,
+      "trade_count": 20133,
+      "dividends_received_cny": 16233.11947,
+      "avg_position_count": 29.0806584362,
+      "avg_cash_weight": 0.1059312764,
+      "excess_annualized_vs_ew": -0.250267236807943,
+      "tracking_error_vs_ew": 0.15719412778791744,
+      "information_ratio_vs_ew": -1.592090241090924,
+      "hit_rate_vs_ew": 0.42404281597365173,
+      "yearly_returns": {
+        "2016": -0.021998157499997673,
+        "2017": -0.12733478704054368,
+        "2018": -0.2972972222217414,
+        "2019": 0.06812996856717368,
+        "2020": -0.38882820886188896,
+        "2021": -0.14739809916930846,
+        "2022": -0.25877536916702304,
+        "2023": -0.24039883099339898,
+        "2024": -0.2590918027267607,
+        "2025": -0.07626155170132776
+      },
+      "monthly_summary_from_nav": {
+        "n_months": 120,
+        "positive_months": 44,
+        "negative_months": 76,
+        "mean_monthly_return": -0.012097095175562551,
+        "median_monthly_return": -0.01812942866603806,
+        "best_month": "2019-02 +37.97%",
+        "worst_month": "2024-05 -27.57%"
+      },
+      "quality_gate_status": "FAIL",
+      "quality_gate_failed_checks": ["survivorship", "delisting"],
+      "quality_gate_formal_alpha_allowed": false,
+      "quality_gate_exploratory_allowed": false,
+      "platform_acceptance_status": "ACCEPTED (single metric criterion RankIC HAC t >= 2 only; textual criteria recorded; not a tradable or formal-alpha claim)",
+      "acceptance_observed_rank_ic_hac_t": 6.746693709573073
+    },
+    "theoretical_long_short": {
+      "executable": false,
+      "note": "frictionless equal-weight theoretical quantile portfolios, no costs/lots/shorting",
+      "quintiles_h20_weekly": {
+        "group_mean_forward_returns": [-0.0004272201607445589, 0.008893141971170995, 0.011128918754199338, 0.011946918512218085, 0.011460758500612622],
+        "group1_minus_group5_mean_weekly": -0.011887978661357181,
+        "group1_minus_group5_hac_t": -4.089154991171177,
+        "group1_minus_group5_p_approx": 4.3294750235789436e-05,
+        "group_annualized_return": [-0.1389357287521562, 0.4135977416623935, 0.5825066952109452, 0.6304651557642043, 0.5488317603268615]
+      },
+      "quintiles_h5_weekly": {
+        "group_mean_forward_returns": [-0.0010713925234763426, 0.0023414768201657317, 0.0027913421951262876, 0.002748547348990399, 0.002996433347388851],
+        "group1_minus_group5_mean_weekly": -0.004067825870865194,
+        "group1_minus_group5_hac_t": -4.1831832261819235
+      },
+      "deciles_h20_weekly": {
+        "group_mean_weekly_return": [-0.005115, 0.004253, 0.007927, 0.009861, 0.010874, 0.011384, 0.011957, 0.011937, 0.011812, 0.011108],
+        "group1_minus_group10_mean_weekly": -0.01622280155664263,
+        "group1_minus_group10_hac_t": -4.545887476996691,
+        "monotonicity_positive_rate": 0.591715976331361,
+        "monotonicity_spearman_mean": 0.11256948180025103,
+        "note": "broad decile theoretical return positive at top; narrow Top30 long-only gross is negative (non-linear extreme tail)"
+      }
+    },
+    "factor_correlations_mean_pearson_rank": {
+      "momentum_20": [-1.0, -1.0],
+      "reversal_10": [0.693, 0.627],
+      "reversal_5": [0.485, 0.413],
+      "reversal_60": [0.561, 0.486],
+      "volatility_20": [-0.313, -0.182],
+      "turnover_mean_20": [-0.225, -0.115],
+      "amount_mean_20": [-0.143, -0.126],
+      "log_market_cap": [-0.073, -0.064],
+      "log_float_market_cap": [-0.069, -0.062]
+    }
+  },
+  "frequency_comparison": {
+    "supported_enum": ["daily", "weekly", "biweekly", "monthly", "quarterly", "semiannual", "annual"],
+    "unsupported_request": "every_5 / every_n_trading_days rejected E_INVALID_SPEC; rebalance_every_n exists in normalized config but enum does not expose arbitrary N-trading-day schedule",
+    "daily": {"net_cum": -0.9862, "net_ann": -0.3588, "sharpe": -1.661, "max_drawdown": -0.9862, "costs_cny": 698869.1, "turnover_annualized_x": 140.36, "gross_cum": -0.7846, "gross_ann": -0.1472},
+    "weekly_baseline": {"net_cum": -0.8714, "net_ann": -0.1916, "sharpe": -0.623, "max_drawdown": -0.9041, "costs_cny": 406960.7, "turnover_annualized_x": 59.38, "gross_cum": -0.7205, "gross_ann": -0.1238},
+    "biweekly": {"net_cum": -0.8469, "net_ann": -0.1769, "sharpe": -0.572, "max_drawdown": -0.8961, "costs_cny": 246562.8, "turnover_annualized_x": 36.04, "gross_cum": -0.7563, "gross_ann": -0.1362},
+    "monthly": {"net_cum": -0.7029, "net_ann": -0.1183, "sharpe": -0.302, "max_drawdown": -0.8341, "costs_cny": 126957.1, "turnover_annualized_x": 20.69, "gross_cum": -0.5844, "gross_ann": -0.087},
+    "quarterly": {"net_cum": -0.664, "net_ann": -0.1069, "sharpe": -0.291, "max_drawdown": -0.8489, "costs_cny": 39488.7, "turnover_annualized_x": 7.08, "gross_cum": null, "gross_ann": null},
+    "cost_savings_vs_weekly": {"daily": -0.717, "biweekly": 0.394, "monthly": 0.688, "quarterly": 0.903},
+    "tradeoff_conclusion": "turnover and costs fall monotonically as frequency slows and net return improves monotonically (daily -98.62% to quarterly -66.40%), but every frequency remains negative net and gross (cost0x); slower rebalance does not create a positive edge"
+  },
+  "cost_sensitivity": {
+    "cost_0x": {"cum": -0.7205, "ann": -0.1238, "sharpe": -0.309, "max_drawdown": -0.84, "costs_cny": 0, "turnover_x": 60.43},
+    "cost_0_5x": {"cum": -0.7988, "ann": -0.1532, "sharpe": -0.442, "max_drawdown": -0.8719, "costs_cny": 227711.4, "turnover_x": 59.81},
+    "cost_1x_baseline": {"cum": -0.8714, "ann": -0.1916, "sharpe": -0.623, "max_drawdown": -0.9041, "costs_cny": 406960.7, "turnover_x": 59.38},
+    "cost_2x": {"cum": -0.9593, "ann": -0.2826, "sharpe": -1.134, "max_drawdown": -0.9621, "costs_cny": 650126.8, "turnover_x": 58.68},
+    "cost_3x": {"cum": -0.9875, "ann": -0.3655, "sharpe": -1.727, "max_drawdown": -0.988, "costs_cny": 791481.2, "turnover_x": 58.68},
+    "aggregate_cost_drag": "gross cost_0x -72.05% cum (-12.38% ann) -> net -87.14% cum (-19.16% ann); ~6.8pp annualized drag; costs 40.70% of initial capital",
+    "breakdown_gap": "platform report trading_cost commission/slippage/stamp_duty/transfer_fee fields are null; only aggregate total_costs and turnover reported (disclosed, no fabricated breakdown)"
+  },
+  "controls": {
+    "theoretical_equal_weight": {"cum": 0.5693095144910747, "ann": 0.047841771900736685, "vol": 0.24642195255781665, "sharpe": 0.3141382297414958, "max_drawdown": -0.4835141106830645, "costs_cny": 0, "return_type": "gross fractional-share EW, zero costs/lots, weekly open rebalance", "cross_validation_status": "PASS", "cross_validation_cum_diff": 0.010830057430939899},
+    "csi500": {"cum": -0.019688756399108498, "ann": -0.002060040170544286, "vol": 0.2250654533464857, "sharpe": 0.10403237180963966, "max_drawdown": -0.4312645750039593, "return_type": "price_index_000905_excludes_dividends"},
+    "random_top_n": {
+      "seed0": {"cum": -0.6816205076, "ann": -0.1119169842, "sharpe": -0.3963103053, "max_drawdown": -0.8077335222, "costs_cny": 534620.417, "turnover_x": 94.8534},
+      "seed1": {"cum": -0.5844274159, "ann": -0.0870389069, "sharpe": -0.2661704089, "max_drawdown": -0.7598858617, "costs_cny": 606273.1974, "turnover_x": 95.825},
+      "seed2": {"cum": -0.1974792728, "ann": -0.0225562813, "sharpe": 0.0251834464, "max_drawdown": -0.6462715545, "costs_cny": 731750.6068, "turnover_x": 96.6803},
+      "seed3": {"cum": -0.5154835534, "ann": -0.0723901997, "sharpe": -0.1985589754, "max_drawdown": -0.7326580535, "costs_cny": 571371.0509, "turnover_x": 94.6579},
+      "seed4": {"cum": -0.6278562312, "ann": -0.0974295411, "sharpe": -0.316988301, "max_drawdown": -0.7610795821, "costs_cny": 530710.4261, "turnover_x": 95.2669},
+      "strategy_worse_than_all_5_seeds": true
+    },
+    "matched_random": {
+      "match_variables": ["market_cap", "industry", "amount_mean_20"],
+      "target_feature": "rev_20",
+      "max_distance": 0.25,
+      "top_n": 30,
+      "deterministic_nearest_match": {"cum": -0.8271240969, "ann": -0.1664143293, "sharpe": -0.5636131983, "max_drawdown": -0.8919667357, "costs_cny": 376318.4548, "turnover_x": 77.1725, "match_rate": 0.9845401174168298, "unmatched": 237, "mean_match_error": 0.047391841297184406, "industry_mismatch": 33, "effective_independent_draws": 0},
+      "randomized_seed0": {"cum": -0.6968234634, "ann": -0.1164117891, "sharpe": -0.3582372541, "max_drawdown": -0.8287439204, "costs_cny": 497363.8104, "turnover_x": 90.6269, "match_rate": 0.9848662752772341, "unmatched": 232, "mean_match_error": 0.1579788807105407, "effective_draws": 14782},
+      "randomized_seed1": {"cum": -0.7164209646, "ann": -0.1225138322, "sharpe": -0.3834688689, "max_drawdown": -0.8003100889, "costs_cny": 515219.0917, "turnover_x": 90.7200, "match_rate": 0.9850619699934768, "unmatched": 229, "mean_match_error": 0.1574164281339544, "effective_draws": 14778},
+      "randomized_seed2": {"cum": -0.8198697049, "ann": -0.1628532607, "sharpe": -0.598101751, "max_drawdown": -0.8703410278, "costs_cny": 479520.1229, "turnover_x": 89.7666, "match_rate": 0.9850619699934768, "unmatched": 229, "mean_match_error": 0.15695088574331453, "effective_draws": 14778},
+      "strategy_worse_than_all_3_randomized_seeds": true,
+      "matching_limit": "approximate nearest matching; deterministic mode has 0 effective independent draws; unmatched/industry mismatch disclosed"
+    },
+    "volatility_controls": {
+      "low_vol_top30": {"cum": -0.3589, "ann": -0.0451, "vol": 0.1248, "sharpe": -0.307, "max_drawdown": -0.5341, "costs_cny": 297757.5, "turnover_x": 35.55},
+      "high_vol_top30": {"cum": -0.9717, "ann": -0.3091, "vol": 0.2517, "sharpe": -1.341, "max_drawdown": -0.9746, "costs_cny": 108316.5, "turnover_x": 35.22},
+      "vol20_rank_ic_mean": -0.08474891926816973,
+      "vol20_rank_ic_hac_t": -6.64618
+    }
+  },
+  "robustness": {
+    "lookbacks": {
+      "rev_5": {"cum": -0.9922, "ann": -0.3956, "sharpe": -2.276, "max_drawdown": -0.9922, "costs_cny": 243848.1, "turnover_x": 81.56},
+      "rev_10": {"cum": -0.981, "ann": -0.3371, "sharpe": -1.596, "max_drawdown": -0.9814, "costs_cny": 282544.1, "turnover_x": 70.78},
+      "rev_20_baseline": {"cum": -0.8714, "ann": -0.1916, "sharpe": -0.623, "max_drawdown": -0.9041, "costs_cny": 406960.7, "turnover_x": 59.38},
+      "rev_60": {"cum": -0.7209, "ann": -0.1239, "sharpe": -0.304, "max_drawdown": -0.8681, "costs_cny": 348508.1, "turnover_x": 41.85},
+      "conclusion": "all negative; shorter lookbacks worse"
+    },
+    "holding_counts": {
+      "top10": {"cum": -0.9937, "ann": -0.409, "sharpe": -1.586, "max_drawdown": -0.9949, "costs_cny": 265055.1},
+      "top30": {"cum": -0.8714, "ann": -0.1916, "sharpe": -0.623, "max_drawdown": -0.9041, "costs_cny": 406960.7},
+      "top50": {"cum": -0.7125, "ann": -0.1213, "sharpe": -0.361, "max_drawdown": -0.8037, "costs_cny": 463324.3},
+      "top100": {"cum": -0.4443, "ann": -0.0591, "sharpe": -0.125, "max_drawdown": -0.7106, "costs_cny": 615343.6},
+      "conclusion": "narrower concentration monotonically worse; all negative"
+    },
+    "neutralization_strategies": {
+      "rev20_cap_ind": {"cum": -0.7108, "ann": -0.1207, "sharpe": -0.358, "max_drawdown": -0.8378, "costs_cny": 489879.7},
+      "rev20_cap_ind_liq": {"cum": -0.7385, "ann": -0.1299, "sharpe": -0.372, "max_drawdown": -0.8507, "costs_cny": 418340.4},
+      "conclusion": "less negative than raw but still negative; residual IC positive (0.0509, t 6.43 h20; 0.0453, t 7.78 h5)"
+    },
+    "liquidity_floors": {
+      "liq20m": {"cum": -0.779, "ann": -0.1449, "sharpe": -0.4, "max_drawdown": -0.8503, "costs_cny": 439473.1},
+      "liq50m": {"cum": -0.7286, "ann": -0.1265, "sharpe": -0.328, "max_drawdown": -0.8304, "costs_cny": 432768.3},
+      "conclusion": "more liquid names slightly less negative; all negative"
+    },
+    "subperiods": {
+      "p2016_2019": {"period": "2016-01-01..2019-12-31", "cum": -0.3594056446, "ann": -0.1087302382, "sharpe": -0.2283418905, "max_drawdown": -0.5154562094, "vol": 0.3021475272, "costs_cny": 266605.94, "turnover_x": 61.56, "ew_cum": -0.292019929969765, "random_seed0_cum": -0.6334},
+      "p2020_2022": {"period": "2020-01-01..2022-12-31", "cum": -0.6277, "ann": -0.2897, "sharpe": -1.161, "max_drawdown": -0.6753, "vol": 0.2643, "costs_cny": 135473.0, "turnover_x": 58.78, "ew_cum": 0.389, "random_seed0_cum": -0.1789},
+      "p2023_2025": {"period": "2023-01-01..2025-12-31", "cum": -0.4658, "ann": -0.1953, "sharpe": -0.525, "max_drawdown": -0.6371, "vol": 0.3174, "costs_cny": 140714.0, "turnover_x": 66.54, "ew_cum": 0.5851, "random_seed0_cum": 0.2095},
+      "conclusion": "all three sub-periods negative; underperforms EW in all three; beats random seed0 only in 2016-2019"
+    },
+    "walk_forward_fixed_rule_historical_time_sample_oos": {
+      "label": "EXPLORATORY historical time-sample OOS; fixed rule, no parameter re-fitting; 3-year lead-in, non-overlapping yearly test windows 2019-2025",
+      "windows": [
+        {"window": "wf_0", "period": "2019-01-01..2019-12-31", "cum": 0.0577, "ann": 0.0596, "sharpe": 0.348, "max_drawdown": -0.3576, "costs_cny": 93097.0, "ew_cum": 0.2869, "random_seed0_cum": 0.032},
+        {"window": "wf_1", "period": "2020-01-01..2020-12-31", "cum": -0.384, "ann": -0.3949, "sharpe": -1.586, "max_drawdown": -0.4283, "costs_cny": 59653.0, "ew_cum": 0.1817, "random_seed0_cum": -0.0104},
+        {"window": "wf_2", "period": "2021-01-01..2021-12-31", "cum": -0.0466, "ann": -0.0482, "sharpe": -0.06, "max_drawdown": -0.2134, "costs_cny": 76300.0, "ew_cum": 0.2797, "random_seed0_cum": 0.0303},
+        {"window": "wf_3", "period": "2022-01-01..2022-12-31", "cum": -0.2656, "ann": -0.2749, "sharpe": -1.003, "max_drawdown": -0.3405, "costs_cny": 66966.0, "ew_cum": -0.0864, "random_seed0_cum": -0.1909},
+        {"window": "wf_4", "period": "2023-01-01..2023-12-31", "cum": -0.2699, "ann": -0.2793, "sharpe": -1.54, "max_drawdown": -0.3743, "costs_cny": 61146.0, "ew_cum": 0.083, "random_seed0_cum": -0.0909},
+        {"window": "wf_5", "period": "2024-01-01..2024-12-31", "cum": -0.2752, "ann": -0.2848, "sharpe": -0.548, "max_drawdown": -0.5134, "costs_cny": 55967.0, "ew_cum": 0.0509, "random_seed0_cum": 0.0528},
+        {"window": "wf_6", "period": "2025-01-01..2025-12-31", "cum": 0.0697, "ann": 0.0724, "sharpe": 0.392, "max_drawdown": -0.278, "costs_cny": 75145.0, "ew_cum": 0.3926, "random_seed0_cum": 0.2532}
+      ],
+      "positive_windows": "2/7",
+      "underperforms_ew_windows": "7/7",
+      "loses_to_random_seed0_windows": "6/7",
+      "conclusion": "no positive walk-forward edge; historical time-sample OOS exploratory only"
+    },
+    "capacity_model_conditional": {
+      "baseline_avg_daily_traded_notional_cny": 116618.05,
+      "baseline_max_daily_traded_notional_cny": 1709024.61,
+      "turnover_annualized_x": 59.3844,
+      "annualized_one_way_turnover_ratio_full_period": 572.6348,
+      "note": "model-conditional diagnostic; not real capacity; no calibrated impact/auction volume"
+    }
+  },
+  "significance_and_multiple_testing": {
+    "hac_t_primary": 6.746676823872234,
+    "bootstrap_rank_ic": {"block": 8, "n_boot": 500, "boot_se": 0.00976532381501461, "t": 6.71349762809895, "p_two_sided": 0.0},
+    "bh_fdr_alpha": 0.05,
+    "bh_fdr_n_tests": 12,
+    "bh_fdr_n_finite": 7,
+    "bh_fdr_n_significant": 7,
+    "bh_fdr_labels_finite": ["rank_ic:rev20_cap_ind:full", "rank_ic:rev20_cap_ind_liq:full", "rank_ic:rev_10:full", "rank_ic:rev_20:full", "rank_ic:rev_5:full", "rank_ic:rev_60:full", "rank_ic:vol_20:full"],
+    "bh_fdr_q_values_finite": [3.419486915845482e-14, 2.1043833342559992e-11, 4.25570689799315e-12, 2.6469160196995745e-11, 3.779025240883508e-11, 1.6882761544323444e-07, 3.779025240883508e-11],
+    "multiple_testing_caveat": "BH-FDR covers platform factor IC family only; ~24 main strategy variants + subperiods + walk-forward variants were also explored; all exploratory and not claimed as independent alpha"
+  },
+  "conclusion": {
+    "H1_statistical_predictive": "SUPPORTED in broad cross-section: reversal_20 Rank IC positive (0.0656, HAC t 6.75 at 20d weekly), survives PIT cap/industry/liquidity neutralization (0.0509, t 6.43), peak around 10-20d, positive frictionless quantile spreads.",
+    "H2_tradable_net_edge": "REJECTED: baseline Top30 weekly cumulative -87.14% (ann -19.16%, Sharpe -0.623, MDD -90.41%) vs theoretical EW +56.93% and CSI500 -1.97%; gross 0x costs already -72.05%; costs 406,961 CNY (40.70% initial capital, ~6.8pp annualized drag).",
+    "H3_controls": "REJECTED: strategy worse than all 5 random_top_n seeds and all 3 randomized matched-random seeds; low-vol Top30 -35.89% best control, high-vol -97.17%; reversal Top30 behaves like extreme-tail/high-turnover portfolio.",
+    "H4_robustness": "NOT SUPPORTED for positive edge: all lookbacks/holding counts/cost multipliers/neutralized/liquidity/subperiods/walk-forward negative net; holding-count monotonicity (Top10 -99.4% to Top100 -44.4%) and positive broad deciles vs negative extreme Top30 show severe extreme-tail/non-linearity; 5/7 walk-forward windows negative, underperform EW 7/7.",
+    "frequency_cost_tradeoff": "slower rebalance cuts turnover and costs monotonically (daily 140.4x/698.9k -> quarterly 7.1x/39.5k) and improves net (-98.62% -> -66.40%), but all frequencies remain negative net and gross; no profitable frequency.",
+    "overall": "Short-term reversal exists statistically in the broad cross-section but is not a tradable long-only Top30 strategy in 2016-2025 A-shares under the tested execution/cost model; quality gate FAIL (survivorship/delisting data gaps); no formal Alpha or prospective validation claimed.",
+    "uncertainty": "EXPLORATORY viewed 2016-2025 history; no true holdout; survivorship/delisting data gaps; ST SH/BJ unknown; historical limit/suspension incomplete; delisted float estimated; PIT industry early coverage limited; aggregate-only cost reporting; model-conditional capacity; theoretical long-short not executable; multiple exploratory variants; true prospective shadow records = 0."
+  },
+  "warnings": [
+    "2016-2025 (and 2019-07..2025-12) history already viewed in earlier phases; EXPLORATORY only, not true out-of-sample or independent holdout.",
+    "Quality gate FAIL: critical survivorship failure, non-critical delisting failure; formal_alpha_allowed=false, exploratory_allowed=false.",
+    "Audit: PASS 13 / FAIL 2 / INCONCLUSIVE 1 / WARN 10 (look_ahead PASS; survivorship FAIL; delisting FAIL; reproducibility INCONCLUSIVE in embedded gate despite external recompute evidence).",
+    "ST history legacy SZSE only; SH/BJ ST UNKNOWN kept in research mode and flagged; historical suspension history incomplete; limit_status only recent ~14 days -> theoretical limit-price model used for 2016-2025.",
+    "float shares for 2016+ delisted SH/SZ names are Tencent turnover-implied estimates (overlay, never official); PIT CSRC industry snapshots start 2015-01-30 with limited early coverage.",
+    "historical limit prices, opening-auction volume, delisting announcement dates and calibrated market impact unavailable; capacity numbers model-conditional.",
+    "CSI500 (000905) is a price index excluding dividends; theoretical EW is gross fractional-share with zero costs/lots.",
+    "Itemized cost breakdown null in report artifact; aggregate total_costs and cost_multiplier sensitivity used.",
+    "Deterministic matched-random control has 0 effective independent draws and 237 unmatched; randomized matched match errors ~0.157; industry mismatch 33.",
+    "Factor daily-h20 IC HAC t uses lag 4 with overlapping 20d labels -> inflated; not primary evidence.",
+    "Attribution style controls include momentum_20 and reversal_20 (exact -1 correlation) -> collinear approximate contributions.",
+    "true prospective shadow record count = 0; no broker/live orders, no timers installed; no platform/production changes; no git commit."
+  ],
+  "reproduction_commands": [
+    "export QUANTLAB_DATA_DIR=<read-only warehouse path>",
+    "export QUANTLAB_ARTIFACTS_DIR=\"$PWD/artifacts\"",
+    "uv run quantlab doctor --json",
+    "uv run quantlab factor evaluate --expression 'negate(pct_change(close, 20))' --start 2016-01-01 --end 2025-12-31 --horizon 20 --decay-horizons 1,2,5,10,20,40,60 --quantiles 5 --frequency weekly --top-n 30 --direction descending --check-lookahead --output artifacts/research/accept_b_reversal/metrics/factor_eval_rev20_h20_weekly.json --json",
+    "uv run quantlab factor evaluate --expression 'negate(pct_change(close, 20))' --start 2016-01-01 --end 2025-12-31 --horizon 5 --decay-horizons 1,2,5,10,20,40,60 --quantiles 5 --frequency weekly --top-n 30 --direction descending --check-lookahead --output artifacts/research/accept_b_reversal/metrics/factor_eval_rev20_h5_weekly.json --json",
+    "uv run quantlab factor evaluate --expression 'negate(pct_change(close, 20))' --start 2016-01-01 --end 2025-12-31 --horizon 20 --decay-horizons 1,2,5,10,20,40,60 --quantiles 5 --frequency daily --top-n 30 --direction descending --check-lookahead --output artifacts/research/accept_b_reversal/metrics/factor_eval_rev20_h20_daily.json --json",
+    "uv run quantlab factor neutralize --expression 'negate(pct_change(close, 20))' --controls cap,industry,liquidity --start 2016-01-01 --end 2025-12-31 --horizon 20 --frequency weekly --min-names 30 --evaluate --check-lookahead --json > artifacts/research/accept_b_reversal/metrics/factor_neutralize_h20_weekly_cap_ind_liq.json",
+    "uv run quantlab factor neutralize --expression 'negate(pct_change(close, 20))' --controls cap,industry,liquidity --start 2016-01-01 --end 2025-12-31 --horizon 5 --frequency weekly --min-names 30 --evaluate --check-lookahead --json > artifacts/research/accept_b_reversal/metrics/factor_neutralize_h5_weekly_cap_ind_liq.json",
+    "uv run quantlab factor correlate --factors reversal_20,reversal_5,reversal_10,reversal_60,momentum_20,volatility_20,amount_mean_20,turnover_mean_20,log_market_cap,log_float_market_cap --start 2016-01-01 --end 2025-12-31 --frequency weekly --min-names 30 --json > artifacts/research/accept_b_reversal/metrics/factor_correlate_reversal.json",
+    "uv run quantlab factor evaluate --expression 'negate(pct_change(close, 20))' --start 2016-01-01 --end 2025-12-31 --horizon 20 --decay-horizons none --quantiles 20 --frequency weekly --top-n 30 --direction descending --output artifacts/research/accept_b_reversal/metrics/factor_eval_rev20_q20_exploratory.json --json",
+    "uv run quantlab research validate --config artifacts/research/accept_b_reversal/configs/accept_b_reversal_main.yaml --json",
+    "uv run quantlab lab backtest run --config artifacts/research/accept_b_reversal/configs/accept_b_reversal_main.yaml --research-id accept_b_reversal --json",
+    "uv run quantlab lab backtest run --config artifacts/research/accept_b_reversal/configs/accept_b_reversal_subperiods.yaml --research-id accept_b_reversal_subperiods --json",
+    "uv run quantlab lab backtest run --config artifacts/research/accept_b_reversal/configs/accept_b_reversal_walkforward.yaml --research-id accept_b_reversal_walkforward --json",
+    "uv run quantlab lab backtest results --id accept_b_reversal --json",
+    "uv run quantlab lab report inspect --id accept_b_reversal --json",
+    "uv run quantlab lab report export --id accept_b_reversal --format all --json",
+    "uv run quantlab lab report generate --id accept_b_reversal --json",
+    "uv run quantlab lab quality validate --id accept_b_reversal --json",
+    "uv run quantlab lab quality audit --id accept_b_reversal --json",
+    "uv run quantlab lab quality bias-check --id accept_b_reversal --json",
+    "uv run quantlab lab experiment reproduce accept_b_reversal__baseline --mode cache_verification --json",
+    "uv run quantlab research reproduce --id accept_b_reversal --mode cache_verification --json",
+    "uv run quantlab research reproduce --id accept_b_reversal --mode full --json"
+  ],
+  "artifacts": {
+    "workspace": "artifacts/research/accept_b_reversal/",
+    "protocol": "artifacts/research/accept_b_reversal/protocol.md",
+    "hypothesis": "artifacts/research/accept_b_reversal/hypothesis.md",
+    "manifest": "artifacts/research/accept_b_reversal/manifest.json",
+    "main_config": "artifacts/research/accept_b_reversal/configs/accept_b_reversal_main.yaml",
+    "subperiods_config": "artifacts/research/accept_b_reversal/configs/accept_b_reversal_subperiods.yaml",
+    "walkforward_config": "artifacts/research/accept_b_reversal/configs/accept_b_reversal_walkforward.yaml",
+    "resolved_spec": "artifacts/research/accept_b_reversal/configs/spec_v2.yaml",
+    "factor_metrics_dir": "artifacts/research/accept_b_reversal/metrics/",
+    "experiments_dir": "artifacts/research/accept_b_reversal/experiments/",
+    "exported_report": "artifacts/research/accept_b_reversal/reports/report.md",
+    "exported_report_html": "artifacts/research/accept_b_reversal/reports/report.html",
+    "exported_report_summary_json": "artifacts/research/accept_b_reversal/reports/report.summary.json",
+    "full_report_json": "artifacts/research/phase4_1/accept_b_reversal/report/report.json",
+    "full_report_md": "artifacts/research/phase4_1/accept_b_reversal/report/report.md",
+    "full_report_html": "artifacts/research/phase4_1/accept_b_reversal/report/report.html",
+    "subperiods_report": "artifacts/research/phase4_1/accept_b_reversal_subperiods/report/report.json",
+    "walkforward_report": "artifacts/research/phase4_1/accept_b_reversal_walkforward/report/report.json",
+    "reproductions": "artifacts/research/phase4_1/reproductions/accept_b_reversal/",
+    "deliverable_md": "docs/research/phase8_4_1/acceptance_B_short_term_reversal.md",
+    "deliverable_json": "docs/research/phase8_4_1/acceptance_B_short_term_reversal.json"
+  },
+  "run_metrics": {
+    "agent_runtime": "Claude Code (Orca multi-agent IDE worker)",
+    "model": "deepseek-reasoner (configured model; no runtime override)",
+    "elapsed_s": 1880,
+    "tool_calls": 131,
+    "failures": [
+      "E_INVALID_SPEC: spec.portfolio.rebalance must be one of ['daily','weekly','biweekly','monthly','quarterly','semiannual','annual']; every_5/every_n_trading_days capability probes rejected; recorded failed experiment attempt_every_5_frequency_ec5c7c13fe",
+      "E_INVALID_SPEC: walk-forward probe config unused feature definitions/transformations; corrected before execution (recovered, no experiment lost)",
+      "sha256sum command unavailable on macOS; switched to shasum -a 256 for hash verification (recovered)",
+      "report trading_cost itemized commission/slippage/stamp_duty/transfer_fee fields null (capability/reporting gap, disclosed)"
+    ],
+    "auto_recoveries": [
+      "Fixed walk-forward probe validation error by removing unused features/transformations and validated again.",
+      "Set validation_months=0 (from 6) in walk-forward config before execution to obtain pre-registered non-overlapping 1-year test windows (validated plan: 7 windows).",
+      "Switched report hash verification from unavailable sha256sum to shasum -a 256; confirmed byte-identical regeneration.",
+      "Used generic Spec V2 config path for every-N frequencies after enum rejection; recorded unsupported schedule as failed experiment rather than substituting fabricated schedules."
+    ],
+    "human_interventions": 0,
+    "source_reads": [
+      "One grep command over src/quantlab/engine/{compiler,spec_v2,executor}.py and src/quantlab/portfolio/{config,engine}.py for rebalance_every_n handling (returned matching line numbers/key excerpts only; no source file opened via Read; no source modified)."
+    ],
+    "temp_scripts": [
+      "No temporary Python files created; multiple inline Python heredoc commands summarized platform JSON artifacts and generated temporary probe YAML/spec files under artifacts/tmp_acceptB/ (generated_spec.yaml, test_rebal_daily_n2.yaml, wf_probe.yaml, wf_v0.yaml).",
+      "No platform/production source, skills, tests, data, or DBs modified."
+    ],
+    "token_usage": "UNKNOWN (not exposed by runtime)",
+    "completion_estimate": "COMPLETED — factor analyses, 24 main experiments + 1 failed attempt, 3 sub-period experiments, 7 walk-forward experiments, reports/audits, reproducibility checks and deliverables all executed.",
+    "reproducibility_check": {
+      "report_regeneration_byte_identical": true,
+      "report_sha256": {
+        "report.json": "1a17887f09d281097312cdd45c7966153a7ef458b07c28395a75bf690137d7d5",
+        "report.md": "372394b5b9f87b3905a92695eabac6242aa5d9f663290a25fabe35b107c67bf4",
+        "report.html": "1657d7fc06de8e7f8154fa064a84cebdce9a0fd6788e45131ea8f6b2fb814abb"
+      },
+      "experiment_reproduce_baseline_cache_verification": "IDENTICAL",
+      "research_reproduce_cache_verification": "IDENTICAL",
+      "research_reproduce_full": "NUMERICALLY_EQUIVALENT (full_uncached_recompute, nodes_computed=98, numeric_diffs=[], elapsed_s=596.5)",
+      "quality_audit_embedded_reproducibility_finding": "INCONCLUSIVE (external recompute evidence supplied separately; not hidden)"
+    }
+  }
+}

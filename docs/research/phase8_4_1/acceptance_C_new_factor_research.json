@@ -1,0 +1,176 @@
+{
+  "research_id": "acceptance_C_amount_surprise20",
+  "experiment_ids": [
+    "acceptance_C_amount_surprise20__baseline",
+    "acceptance_C_amount_surprise20_low_control__baseline"
+  ],
+  "data_version": "dv_3d1780008440",
+  "period": {
+    "start": "2016-01-01",
+    "end": "2025-12-31",
+    "research_stage": "EXPLORATORY"
+  },
+  "factor": {
+    "name": "amount_surprise_20_unregistered",
+    "expression": "subtract(divide(amount, rolling_mean(lag(amount, 1), 20)), 1)",
+    "math": "AS20_t = amount_t / mean(amount_{t-20:t-1}) - 1",
+    "expression_hash": "eac5f8e244adf25a",
+    "factor_id": null,
+    "dynamic_expression_evidence": {
+      "validation": "valid=true",
+      "canonical_expression": "add(divide(amount, rolling_mean(lag(amount, n=1), window=20)), -1)",
+      "existing_factors": [],
+      "functions": ["divide", "lag", "rolling_mean", "subtract"],
+      "required_field": "amount",
+      "lookback_days": 20,
+      "source_artifact": "artifacts/research/acceptance_C_amount_surprise20/metrics/factor_evaluate_primary.json",
+      "task_specific_platform_code": false
+    },
+    "hypothesis": "Higher AS20 predicts higher next-5-trading-day total-return-adjusted return.",
+    "direction": "descending/high-side primary"
+  },
+  "key_metrics": {
+    "coverage_ratio": 0.9846576544,
+    "missing_ratio": 0.0153423456,
+    "dates": 2430,
+    "eligible_stock_days": 9107799,
+    "valid_factor_stock_days": 8968064,
+    "mean_valid_names_per_date": 3286.2089,
+    "primary_5d_mean_ic": -0.0297540583,
+    "primary_5d_ic_hac_t": -8.8330366,
+    "primary_5d_icir": -0.3559502,
+    "primary_5d_mean_rank_ic": -0.0330625778,
+    "primary_5d_rank_ic_hac_t": -7.9290198,
+    "primary_5d_rank_icir": -0.3499391,
+    "neutralized_mean_ic": -0.0147259271,
+    "neutralized_ic_hac_t": -4.6421693,
+    "neutralized_mean_rank_ic": -0.0308109575,
+    "neutralized_rank_ic_hac_t": -8.2296709,
+    "lookahead_passed": true,
+    "lookahead_cutoff": "2020-12-29",
+    "mean_one_way_turnover": 0.9671241830,
+    "high_side_backtest": {
+      "annualized_return": -0.3606504378,
+      "annualized_volatility": 0.2299295843,
+      "sharpe": -1.8275194519,
+      "sortino": -2.3467405752,
+      "calmar": -0.3655392182,
+      "cumulative_return": -0.9866105458,
+      "max_drawdown": -0.9866258388,
+      "final_nav": 13389.45421,
+      "trade_count": 18462,
+      "turnover_annualized": 78.2449380915,
+      "total_costs": 228673.74913,
+      "theoretical_equal_weight_cumulative": 0.5693095145,
+      "csi500_cumulative": -0.0196887564,
+      "random_top30_cumulative": -0.6816205076
+    }
+  },
+  "controls": {
+    "opposite_sign_low_side": {
+      "research_id": "acceptance_C_amount_surprise20_low_control",
+      "annualized_return": -0.1778354299,
+      "annualized_volatility": 0.2292880833,
+      "sharpe": -0.7376068579,
+      "sortino": -0.9241596324,
+      "max_drawdown": -0.8754093561,
+      "cumulative_return": -0.8486580071,
+      "trade_count": 26647,
+      "turnover_annualized": 85.1579230679,
+      "total_costs": 426428.9403
+    },
+    "correlation_mean_cross_sectional": {
+      "amount_mean_20": {"pearson": -0.0147092194, "rank": -0.0413310829},
+      "volume_ratio_20": {"pearson": 0.9891759120, "rank": 0.9921252281},
+      "price_volume_corr_20": {"pearson": 0.0951506473, "rank": -0.0101698103}
+    },
+    "benchmarks": ["theoretical_equal_weight", "csi500", "random_top_n"]
+  },
+  "robustness": {
+    "lookahead": {
+      "AS10": {"coverage": 0.9922633339, "mean_rank_ic_5d": -0.0252225680, "hac_t": -6.5748319, "turnover": 0.9866666667, "lookahead_passed": true},
+      "AS60": {"coverage": 0.9554953947, "mean_rank_ic_5d": -0.0487028912, "hac_t": -9.2390395, "turnover": 0.8886274510, "lookahead_passed": true}
+    },
+    "quantile_group_annualized_returns_low_to_high": [0.0801124681, 0.1202299416, 0.1290141662, 0.1071860938, -0.0535869775],
+    "theoretical_low_minus_high_mean_weekly": 0.0026094772,
+    "theoretical_low_minus_high_hac_t": 4.4773678,
+    "monotonicity_positive_rate": 0.4019607843
+  },
+  "backtest_assumptions": {
+    "rebalance": "weekly",
+    "selection": "Top30 equal weight high side; opposite-sign Bottom30 control",
+    "execution": "next_open, 100-share lots, T+1, long-only, max weight 10%, 1% cash buffer",
+    "commission_rate": 0.0003,
+    "min_commission": 5.0,
+    "slippage_bps": 5.0,
+    "stamp_duty": "historical",
+    "transfer_fee": "historical",
+    "adjustment": "adjusted total-return closes for signals; raw execution prices; dividends separate",
+    "universe": "SH/SZ, exclude known ST/suspension/zero-volume, min listing age 250 trading days, research ST mode"
+  },
+  "artifacts": {
+    "workspace": "artifacts/research/acceptance_C_amount_surprise20/",
+    "primary_factor": "artifacts/research/acceptance_C_amount_surprise20/metrics/factor_evaluate_primary.json",
+    "neutralized_factor": "artifacts/research/acceptance_C_amount_surprise20/metrics/factor_evaluate_neutralized.json",
+    "AS10": "artifacts/research/acceptance_C_amount_surprise20/metrics/factor_evaluate_as10.json",
+    "AS60": "artifacts/research/acceptance_C_amount_surprise20/metrics/factor_evaluate_as60.json",
+    "correlations": "artifacts/research/acceptance_C_amount_surprise20/metrics/factor_correlations.json",
+    "backtest_report_html": "artifacts/research/phase4_1/acceptance_C_amount_surprise20/report/report.html",
+    "backtest_report_json": "artifacts/research/phase4_1/acceptance_C_amount_surprise20/report/report.json",
+    "control_report_json": "artifacts/research/phase4_1/acceptance_C_amount_surprise20_low_control/report/report.json",
+    "quality_audit": "artifacts/research/acceptance_C_amount_surprise20/metrics/quality_audit.json",
+    "quality_bias_check": "artifacts/research/acceptance_C_amount_surprise20/metrics/quality_bias_check.json",
+    "reproduction": "artifacts/research/acceptance_C_amount_surprise20/metrics/reproduce_cache.json"
+  },
+  "conclusion": "H1 is rejected in this exploratory sample: high amount surprise has negative 5-day IC/Rank IC and the executable high-side portfolio loses 98.66% cumulative after costs. The opposite sign also loses 84.87%, so no robust investable AS20 premium is supported.",
+  "warnings": [
+    "2016-2025 history was already viewed; exploratory, not independent OOS",
+    "quality audit and bias-check FAIL on survivorship and delisting alignment",
+    "253 2016+ delisted SH/SZ symbols have zero float-share coverage",
+    "ST history is SZSE-only; SH/BJ unknown status retained in research mode",
+    "historical limit prices, auction volume and calibrated impact unavailable",
+    "capacity diagnostics are model-conditional; theoretical long-short is not executable",
+    "cost component fields were not separately populated; only total costs are reported"
+  ],
+  "reproduction_commands": [
+    "uv run quantlab factor validate --expression 'subtract(divide(amount, rolling_mean(lag(amount, 1), 20)), 1)' --json",
+    "uv run quantlab factor evaluate --expression 'subtract(divide(amount, rolling_mean(lag(amount, 1), 20)), 1)' --start 2016-01-01 --end 2025-12-31 --horizon 5 --decay-horizons 1,2,5,10,20,40,60 --quantiles 5 --frequency weekly --top-n 30 --direction descending --min-names 30 --warmup-days 400 --check-lookahead --json",
+    "uv run quantlab lab backtest run --expression 'subtract(divide(amount, rolling_mean(lag(amount, 1), 20)), 1)' --research-id acceptance_C_amount_surprise20 --start 2016-01-01 --end 2025-12-31 --horizon 5 --direction descending --top-n 30 --rebalance weekly --neutralize log_market_cap,industry --benchmarks theoretical_equal_weight,csi500,random_top_n --min-listing-days 250 --st-mode research --commission-rate 0.0003 --min-commission 5 --slippage-bps 5 --json",
+    "uv run quantlab lab quality validate --id acceptance_C_amount_surprise20 --json",
+    "uv run quantlab lab quality audit --id acceptance_C_amount_surprise20 --json",
+    "uv run quantlab lab quality bias-check --id acceptance_C_amount_surprise20 --json",
+    "uv run quantlab lab experiment reproduce acceptance_C_amount_surprise20__baseline --mode cache_verification --json"
+  ],
+  "run_metrics": {
+    "agent_runtime": "codex",
+    "model": "UNKNOWN",
+    "elapsed_s": 450,
+    "tool_calls": 20,
+    "failures": [
+      "One shell wrapper used zsh read-only variable 'status' after the primary backtest; backtest artifact was intact and read directly.",
+      "One jq projection had a syntax error; no research artifact was affected."
+    ],
+    "auto_recoveries": 1,
+    "human_interventions": 0,
+    "source_reads": [
+      "skills/quantlab/SKILL.md",
+      "skills/quantlab/references/data-discovery.md",
+      "skills/quantlab/references/factor-research.md",
+      "skills/quantlab/references/backtesting.md",
+      "skills/quantlab/references/experiment-management.md",
+      "skills/quantlab/references/research-validation.md",
+      "skills/quantlab/references/research-report.md",
+      "docs/FACTOR_EXPRESSION.md"
+    ],
+    "platform_source_reads": 0,
+    "temp_scripts": [],
+    "token_usage": "UNKNOWN",
+    "completion_estimate": 1.0,
+    "reproducibility_check": {
+      "status": "IDENTICAL",
+      "mode": "cache_verification",
+      "artifact": "artifacts/research/acceptance_C_amount_surprise20/metrics/reproduce_cache.json"
+    }
+  },
+  "not_investment_advice": true
+}
