@@ -238,7 +238,12 @@ def _update_manifest(store: Any, research_id: str, updates: dict[str, Any]) -> N
 
 
 def _record_fingerprint(record: dict[str, Any]) -> str:
-    volatile = {"created_at", "started_at", "finished_at", "updated_at", "fields_missing"}
+    # wall-clock/volatile run metrics are excluded from content identity so an idempotent
+    # rerun of an identical study reuses the existing immutable experiment record cleanly.
+    volatile = {
+        "created_at", "started_at", "finished_at", "updated_at", "fields_missing",
+        "execution_time_seconds",
+    }
     core = {k: v for k, v in record.items() if k not in volatile}
     return json.dumps(core, ensure_ascii=False, sort_keys=True, default=str)
 

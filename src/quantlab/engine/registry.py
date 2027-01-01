@@ -745,18 +745,30 @@ def _reproduce_research_impl(store: Any, research_id: str, version: int | None =
                 "external_factor_reproduction": {"classification": "FAILED", "error": err},
                 "reproduced_dir": str(repro_root), "diffs": [err], "numeric_diffs": [],
             }
-        if external_repro and external_repro.get("classification") in ("DIFFERENT", "FAILED"):
+        if external_repro and external_repro.get("classification") not in ("IDENTICAL", "NUMERICALLY_EQUIVALENT"):
+            ext_cls = str(external_repro.get("classification") or "FAILED")
             return {
                 "research_id": research_id, "mode": "full_uncached_recompute",
-                "classification": external_repro["classification"], "identical": False,
-                "reason": external_repro.get("reason") or "external factor recomputation differ/failed",
+                "classification": ext_cls, "identical": False,
+                "reason": external_repro.get("reason") or "external factor recomputation differ/failed/missing",
                 "external_factor_reproduction": external_repro, "reproduced_dir": str(repro_root),
                 "diffs": [external_repro.get("reason") or "external factor recomputation differ"],
                 "numeric_diffs": [],
             }
     # metadata id same; compile fresh with isolated store
-    plan = compile_spec_v2(spec_to_run, store=iso_store, lineage=None)
-    run = execute_plan(iso_store, plan, force=True)
+    try:
+        plan = compile_spec_v2(spec_to_run, store=iso_store, lineage=None)
+        run = execute_plan(iso_store, plan, force=True)
+    except Exception as exc:  # noqa: BLE001
+        err = f"{type(exc).__name__}: {exc}"
+        code = getattr(exc, "code", None)
+        return {
+            "research_id": research_id, "mode": "full_uncached_recompute", "classification": "FAILED",
+            "identical": False, "reason": f"full reproduction failed during compile/execute: {err}",
+            "error_code": code,
+            "external_factor_reproduction": external_repro,
+            "reproduced_dir": str(repro_root), "diffs": [err], "numeric_diffs": [],
+        }
     iso_out = repro_root / "research" / "phase4_1" / research_id
     repro_records = {}
     repro_report = None

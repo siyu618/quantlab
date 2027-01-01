@@ -25,7 +25,10 @@ from quantlab.engine import external_factors as extf
 from quantlab.engine import registry as ereg
 from quantlab.lab.backtest_tools import run_backtest
 from quantlab.lab.custom_factor import FactorAssetError, resolve_version, version_dir
-from quantlab.lab.custom_factor_backtest import resolve_external_factor_for_backtest
+from quantlab.lab.custom_factor_backtest import (
+    prepare_full_reproduction,
+    resolve_external_factor_for_backtest,
+)
 from quantlab.lab.custom_factor_tools import (
     create_workspace,
     init_factor,
@@ -420,6 +423,16 @@ def test_backtest_preflight_rejects_unvalidated_missing_tampered_and_pit_violati
         extf.verify_external_artifacts(ext, data_version=dv, start=start, end=later)
     assert e_cov.value.code == "E_EXTERNAL_FACTOR_COVERAGE"
 
+    # validation period must cover the backtest window
+    earlier = bt_env["prov"].dates[-170].isoformat()
+    with pytest.raises(FactorAssetError) as e_period:
+        resolve_external_factor_for_backtest(
+            store, factor_research_id=rid, factor_id="bt_illiq", factor_version="1.0.0",
+            factor_run_id=bt_env["factor_run"]["run_id"], start=earlier, end=end, data_version=dv,
+        )
+    assert e_period.value.code == "E_FACTOR_NOT_VALIDATED"
+    assert (e_period.value.detail or {}).get("reason") == "validation_period_does_not_cover_backtest_window"
+
     # tampered frozen values / meta / validation evidence detected via hash verification
     tmp = Path(bt_env["store"].settings.data_dir).parent / "tamper_copies"
     tmp.mkdir(parents=True, exist_ok=True)
@@ -459,6 +472,13 @@ def test_backtest_preflight_rejects_unvalidated_missing_tampered_and_pit_violati
     backup = approvals_file.read_bytes()
     try:
         approvals_file.write_text("[]\n", encoding="utf-8")
+        # current approval is required for python factors at backtest resolution too
+        with pytest.raises(FactorAssetError) as e_appr:
+            resolve_external_factor_for_backtest(
+                store, factor_research_id=rid, factor_id="bt_illiq", factor_version="1.0.0",
+                factor_run_id=bt_env["factor_run"]["run_id"], start=start, end=end, data_version=dv,
+            )
+        assert e_appr.value.code == "E_APPROVAL_REQUIRED"
         full = ereg.reproduce_research(store, rid, mode="full")
         assert full["classification"] == "FAILED"
         assert full["external_factor_reproduction"]["classification"] == "FAILED"
@@ -508,7 +528,9 @@ def test_builtin_duplicate_factor_is_nonblocking_and_recorded_in_backtest_lineag
     assert any("duplicate_factor" in w for w in val["warnings"])
     rec = resolve_version(store, rid, fid)
     assert rec["validation_status"] == "PASS" and rec["lifecycle_status"] == "VALIDATED"
-    val_disk = json.loads((version_dir(store, rid, fid, "1.0.0") / "validation.json").read_text(encoding="utf-8"))
+    val_json_path = version_dir(store, rid, fid, "1.0.0") / "validation.json"
+    val_json_bytes = val_json_path.read_bytes()
+    val_disk = json.loads(val_json_path.read_text(encoding="utf-8"))
     assert val_disk["status"] == "PASS" and val_disk["failed_checks"] == []
     assert val_disk["duplicate_factor_evidence"]["blocking"] is False
     assert any("duplicate_factor" in w for w in val_disk["warnings"])
@@ -550,6 +572,38 @@ def test_builtin_duplicate_factor_is_nonblocking_and_recorded_in_backtest_lineag
         assert r["factor_duplicate_factor_evidence"]["status"] == "WARN"
         assert "momentum_20" in r["factor_duplicate_factor_evidence"]["matched_factors"]
         assert r["factor_definition"]["external_factor_provenance"][0]["duplicate_factor_evidence"]["blocking"] is False
+
+    # idempotent rerun of the identical registered study reuses immutable experiment records cleanly
+    bt_rerun = run_backtest(
+        store, custom_factor=True, factor_id=fid, factor_research_id=rid, research_id=rid,
+        start=start, end=end, horizon=5, top_n=5, rebalance="weekly", max_weight=0.25,
+        min_listing_days=250, warmup_days=400, attribution=False,
+    )
+    assert bt_rerun["status"] == "COMPLETED", bt_rerun.get("error")
+    assert bt_rerun["ingested_experiments"] == 1
+    ingestion = bt_rerun.get("experiment_ingestion") or {}
+    assert not (ingestion.get("errors") or [])
+    assert not any("already exists with different content" in str(w) for w in (bt_rerun.get("warnings") or []))
+    assert not any("already exists with different content" in str(w) for w in (bt_rerun.get("warnings") or []))
+
+    # re-validating the same immutable version writes a NEW immutable record; validation.json bytes are pinned
+    val_again = validate_factor(
+        store, research_id=rid, factor_id=fid, start=start, end=end,
+        warmup_days=120, horizon=5, frequency="weekly",
+    )
+    assert val_again["status"] == "PASS" and val_again["persisted"] is True
+    assert val_json_path.read_bytes() == val_json_bytes
+    meta_after = json.loads((version_dir(store, rid, fid, "1.0.0") / "metadata.json").read_text(encoding="utf-8"))
+    assert meta_after["validation_status"] == "PASS"
+    assert len(meta_after["validation_history"]) == 2
+    assert meta_after["latest_validation_record"] != "validation.json"
+    # completed study still verifies and reproduces (cache + full) after re-validation
+    cache2 = ereg.reproduce_research(store, rid, mode="cache_verification")
+    assert cache2["classification"] == "IDENTICAL", cache2
+    full2 = ereg.reproduce_research(store, rid, mode="full")
+    assert full2["classification"] in ("IDENTICAL", "NUMERICALLY_EQUIVALENT"), full2
+    assert "safe expression engine" in full2["external_factor_reproduction"]["method"]
+
 
 def test_rejected_immutable_spec_does_not_mutate_working_config_or_artifacts(bt_env):
     """Defect 1 regression: a conflicting second lab backtest on the same research_id fails
@@ -726,3 +780,87 @@ def test_transformations_override_variation_removes_neutralization_generically(b
     v0 = saved_spec["spec"]["experiments"]["variations"][0]
     assert v0["name"] == "raw_unneutralized" and v0["overrides"] == {"transformations": []}
 
+
+
+def test_factor_reproduce_manifest_tamper_and_missing_external_artifact(bt_env, tmp_path):
+    """D-P2-4: factor reproduce verifies saved parquet sha vs meta.values_sha256 and window metadata;
+    D-P2-3: missing frozen artifact is MISSING_ARTIFACT (never NUMERICALLY_EQUIVALENT), no uncaught CompileError."""
+    store = bt_env["store"]
+    rid, fid = bt_env["rid"], bt_env["fid"]
+    run_id = bt_env["factor_run"]["run_id"]
+    meta_path = Path(bt_env["factor_run"]["artifacts"]["values_meta"])
+    orig_meta_bytes = meta_path.read_bytes()
+    try:
+        meta = json.loads(orig_meta_bytes)
+        meta["values_sha256"] = "0" * 64
+        meta_path.write_text(json.dumps(meta), encoding="utf-8")
+        rp_bad = reproduce_factor(store, rid, fid, run_id=run_id, record_reproduction=False)
+        assert rp_bad["classification"] == "DIFFERENT"
+        issues = rp_bad["values_comparison"]["manifest_issues"]
+        assert any(i["issue"] == "saved_values_sha256_mismatch" for i in issues)
+        meta2 = json.loads(orig_meta_bytes)
+        meta2["window_start_row"] = int(meta2["window_start_row"]) + 1
+        meta_path.write_text(json.dumps(meta2), encoding="utf-8")
+        rp_bad2 = reproduce_factor(store, rid, fid, run_id=run_id, record_reproduction=False)
+        assert rp_bad2["classification"] == "DIFFERENT"
+        assert any(i["issue"] == "window_start_row_mismatch" for i in rp_bad2["values_comparison"]["manifest_issues"])
+    finally:
+        meta_path.write_bytes(orig_meta_bytes)
+    # restored manifest reproduces IDENTICAL again
+    rp_ok = reproduce_factor(store, rid, fid, run_id=run_id, record_reproduction=False)
+    assert rp_ok["classification"] == "IDENTICAL"
+
+    # missing frozen values artifact -> structured MISSING_ARTIFACT (never NUMERICALLY_EQUIVALENT)
+    values_path = Path(bt_env["factor_run"]["artifacts"]["values_parquet"])
+    backup = values_path.with_suffix(".parquet.bak")
+    values_path.rename(backup)
+    try:
+        rec = ereg.get_spec_record(store, rid)
+        prep = prepare_full_reproduction(store, rec["spec"], tmp_path / "missing_repro")
+        report = prep["report"]
+        assert report["classification"] == "MISSING_ARTIFACT"
+        assert report["features"][0]["classification"] == "MISSING_ARTIFACT"
+        assert report["classification"] != "NUMERICALLY_EQUIVALENT"
+        full_missing = ereg.reproduce_research(store, rid, mode="full")
+        assert full_missing["classification"] == "MISSING_ARTIFACT", full_missing
+    finally:
+        backup.rename(values_path)
+
+
+def test_prepare_full_reproduction_classification_priority(monkeypatch, tmp_path):
+    """FAILED/APPROVAL_REQUIRED are never downgraded by DIFFERENT; MISSING_ARTIFACT never becomes NUMERICALLY_EQUIVALENT."""
+    from quantlab.lab import custom_factor_backtest as cfb
+
+    def _spec():
+        def ext(fid, run):
+            return {"external_factor": {
+                "research_id": "r", "factor_id": fid, "factor_version": "1.0.0",
+                "factor_run_id": run, "definition_type": "python",
+            }}
+        return {"spec": {"features": {"a": ext("fa", "run_a"), "b": ext("fb", "run_b")}}}
+
+    def _run(responses):
+        calls = {"n": 0}
+
+        def fake_reproduce(store, research_id, factor_id, **kwargs):
+            calls["n"] += 1
+            return responses[factor_id]
+        monkeypatch.setattr(cfb, "reproduce_factor", fake_reproduce)
+        return prepare_full_reproduction(object(), _spec(), tmp_path / f"repro_{calls['n']}")["report"]
+
+    r = _run({
+        "fa": {"classification": "DIFFERENT", "identical": False, "values_comparison": {}, "warnings": []},
+        "fb": {"classification": "FAILED", "identical": False, "values_comparison": {}, "warnings": []},
+    })
+    assert r["classification"] == "FAILED"
+    r = _run({
+        "fa": {"classification": "FAILED", "identical": False, "values_comparison": {}, "warnings": []},
+        "fb": {"classification": "DIFFERENT", "identical": False, "values_comparison": {}, "warnings": []},
+    })
+    assert r["classification"] == "FAILED"
+    r = _run({
+        "fa": {"classification": "MISSING_ARTIFACT", "identical": False, "values_comparison": {}, "warnings": []},
+        "fb": {"classification": "IDENTICAL", "identical": True, "values_comparison": {}, "warnings": []},
+    })
+    assert r["classification"] == "MISSING_ARTIFACT"
+    assert r["classification"] != "NUMERICALLY_EQUIVALENT"

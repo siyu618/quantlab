@@ -207,9 +207,16 @@ def _section_body(sec_id: str, payload: dict[str, Any]) -> str:
         if fa.get("quantiles"):
             for k, q in sorted(fa["quantiles"].items()):
                 parts.append(f"<h4>Quantiles — {_esc(k)}</h4>")
-                rows = [[i + 1, _num(v, 5), _pct(c, 2), _num(a, 4), _num(s, 3), _pct(m, 2)] for i, (v, c, a, s, m) in enumerate(zip(q.get("group_mean_weekly_return", []), q.get("group_cumulative_theoretical_return", []), q.get("group_annualized_return", []), q.get("group_sharpe", []), q.get("group_max_drawdown", []), strict=False))]
-                parts.append(_table(rows, ["Group", "Mean wk", "Cum (theo)", "Ann", "Sharpe", "MDD"]))
+                mean_vals = q.get("group_mean_period_return")
+                if mean_vals is None:
+                    mean_vals = q.get("group_mean_weekly_return", [])
+                rows = [[i + 1, _num(v, 5), _pct(c, 2), _num(a, 4), _num(s, 3), _pct(m, 2)] for i, (v, c, a, s, m) in enumerate(zip(mean_vals, q.get("group_cumulative_theoretical_return", []), q.get("group_annualized_return", []), q.get("group_sharpe", []), q.get("group_max_drawdown", []), strict=False))]
+                parts.append(_table(rows, ["Group", "Mean period", "Cum (theo)", "Ann", "Sharpe", "MDD"]))
                 parts.append(f"<p class='muted'>Monotonicity Spearman: {_esc(_num(q.get('monotonicity_spearman_mean'), 3))}; group1-minus-last HAC t: {_esc(_num((q.get('group_1_minus_last') or {}).get('hac_t'), 2))}</p>")
+                if q.get("note"):
+                    parts.append(f"<p class='muted'>{_esc(str(q.get('note')))}</p>")
+                if q.get("overlap_warning"):
+                    parts.append(f"<p class='muted'><strong>Warning:</strong> {_esc(str(q.get('overlap_warning')))}</p>")
         if fa.get("double_sort"):
             ds = fa["double_sort"]
             parts.append("<h4>Double sort (low-amount × small-cap)</h4>" + _pre_json(ds))

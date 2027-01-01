@@ -378,6 +378,10 @@ def build_payload(
             "dates": nav_dates,
             "series": excess_series,
             "table": {"headers": ["Experiment", "Excess ann vs EW", "Tracking error", "IR", "Hit rate"], "rows": excess_rows},
+            "definition": (
+                "Excess ann vs EW = 252 * mean(daily strategy return - daily EW return): arithmetic annualized "
+                "mean daily active return, NOT the difference of annualized (CAGR) returns."
+            ),
         },
         "max_drawdown": mdd,
         "yearly_returns": yearly,

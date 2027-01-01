@@ -1,0 +1,20 @@
+# Minimal sandbox image for the IsolatedContainerBackend (Phase 8.4.2).
+# NOT prebuilt or live-verified on the development host; build from the repo root:
+#   docker build -t quantlab-research-sandbox:latest -f docker/Dockerfile.research .
+# The container is started with --read-only --network none --user 65534:65534
+# and only read-only /input and /code plus writable /output mounts.
+FROM python:3.11-slim
+
+ENV PYTHONHASHSEED=0 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    OMP_NUM_THREADS=1 \
+    OPENBLAS_NUM_THREADS=1 \
+    MKL_NUM_THREADS=1 \
+    NUMEXPR_NUM_THREADS=1 \
+    VECLIB_MAXIMUM_THREADS=1 \
+    PYTHONPATH=/opt/quantlab/src
+
+RUN pip install --no-cache-dir numpy polars
+
+COPY . /opt/quantlab
+WORKDIR /tmp

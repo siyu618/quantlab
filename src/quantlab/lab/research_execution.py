@@ -237,6 +237,19 @@ def record_approval(
             "registered snapshot content hash mismatch (artifact modified?); re-register a new version",
             code="E_FACTOR_CONTENT_MISMATCH",
         )
+    # Workspace tests/reference files must match the immutable registered version snapshot;
+    # otherwise the reviewer would approve files that differ from what the version records.
+    from quantlab.lab.custom_factor import auxiliary_snapshot_mismatches
+
+    mismatches = auxiliary_snapshot_mismatches(store, research_id, factor_id, ver)
+    if mismatches:
+        detail = ", ".join(f"{m['file']} ({m['reason']})" for m in mismatches)
+        raise ExecutionError(
+            f"auxiliary file(s) differ from registered version snapshot: {detail}; restore the snapshot "
+            f"(`quantlab factor restore --version {ver}`) or register the changed tests/reference as a new version first",
+            code="E_FACTOR_CONTENT_MISMATCH",
+            detail={"mismatches": mismatches, "factor_version": ver},
+        )
     aux: dict[str, str] = {}
     for rel, path in _aux_files_for(store, research_id, factor_id).items():
         aux[rel] = _file_sha256(path)
@@ -359,7 +372,7 @@ _CONTAINER_INSTRUCTIONS = [
     "Docker Desktop: start the Docker daemon (Docker.app) so ~/.docker/run/docker.sock responds, then verify `docker info`.",
     "Podman: `podman machine init && podman machine start` (Apple virtualization), then verify `podman info`.",
     "Alternative: install Lima/Colima (`limactl`/`colima`) and start a VM; verify the runtime socket is reachable.",
-    "Build a sandbox image with Python 3.11 + numpy + polars + quantlab, e.g. `docker build -t quantlab-research-sandbox:latest -f docker/Dockerfile.research .` (image not shipped in this repo).",
+    "Build a sandbox image with Python 3.11 + numpy + polars + quantlab: `docker build -t quantlab-research-sandbox:latest -f docker/Dockerfile.research .` (minimal Dockerfile shipped in docker/Dockerfile.research; image itself is not prebuilt). Approval is still required for Python code on every backend in this phase.",
     "Set QUANTLAB_CONTAINER_RUNTIME=docker|podman and QUANTLAB_CONTAINER_IMAGE=quantlab-research-sandbox:latest, then re-run `quantlab research execution backends --json`.",
     "This platform never starts GUI apps or installs system services automatically.",
 ]
@@ -458,12 +471,15 @@ def backend_status(*, force: bool = False) -> dict[str, Any]:
                     "network isolation",
                     "CPU affinity/hard CPU quota",
                     "hard multi-process restriction",
+                    "tmp quota (tmp_mb is a container tmpfs limit only; trusted backend has no directory quota)",
                 ],
                 "limits_profile": DEFAULT_FACTOR_LIMITS,
             },
             BACKEND_CONTAINER: {
                 "available": container["available"],
                 "isolation_claim": ISOLATION_CONTAINER if container["available"] else ISOLATION_UNAVAILABLE,
+                "requires_approval": True,
+                "auto_approval": False,
                 "reason": container["reason"],
                 "runtime": container["runtime"],
                 "runtime_version": container["runtime_version"],
@@ -473,9 +489,11 @@ def backend_status(*, force: bool = False) -> dict[str, Any]:
                 "image_evidence": container["image_evidence"],
                 "install_instructions": container["install_instructions"],
                 "description": (
-                    "Intended backend for untrusted Agent-generated Python: no network, read-only input/code, "
-                    "writable output only, non-root user, CPU/memory/pids limits. Reported available only after "
-                    "a live runtime probe."
+                    "Intended backend for untrusted Agent-generated Python once a runtime is verified: no network, "
+                    "read-only input/code mounts, writable output only, non-root user, CPU/memory/pids limits. "
+                    "Reported available only after a live runtime probe. In this phase explicit review approval is "
+                    "still required for Python code on every backend (fail-closed policy; unapproved requests return "
+                    "APPROVAL_REQUIRED before backend selection)."
                 ),
             },
         },
@@ -774,22 +792,19 @@ def _run_monitored(
     }
 
 
-def _container_command(
+def _container_base_args(
     runtime: str,
     image: str,
     *,
-    code_mount_name: str,
-    work_dir: Path,
-    input_dir: Path,
-    output_dir: Path,
     limits: dict[str, Any],
-    mode: str,
-    extra_mounts: list[tuple[Path, str]] | None = None,
+    container_name: str | None = None,
 ) -> list[str]:
-    """Build a hardened container command (tested structurally; requires live runtime to run)."""
+    """Shared hardened container flags (no network, read-only root, non-root, dropped caps, limits)."""
     exe = shutil.which(runtime) or runtime
-    cmd = [
-        exe, "run", "--rm",
+    cmd = [exe, "run", "--rm"]
+    if container_name:
+        cmd += ["--name", str(container_name)]
+    cmd += [
         "--network", "none",
         "--read-only",
         "--cap-drop", "ALL",
@@ -799,20 +814,67 @@ def _container_command(
         "--memory", f"{int(limits.get('memory_mb', 8192))}m",
         "--pids-limit", "256",
         "--tmpfs", f"/tmp:rw,noexec,nosuid,size={int(limits.get('tmp_mb', 512))}m",
+    ]
+    return cmd
+
+
+def _container_command(
+    runtime: str,
+    image: str,
+    *,
+    code_dir: Path | str,
+    code_name: str,
+    work_dir: Path | str,
+    input_dir: Path | str,
+    output_dir: Path | str,
+    limits: dict[str, Any],
+    mode: str,
+    extra_mounts: list[tuple[Path, str]] | None = None,
+    container_name: str | None = None,
+) -> list[str]:
+    """Build a hardened factor/reference container command.
+
+    The host ``code_dir`` is bind-mounted read-only at ``/code`` and the runner
+    receives ``--code /code/<code_name>`` so the host and container paths agree.
+    """
+    cmd = _container_base_args(runtime, image, limits=limits, container_name=container_name)
+    cmd += [
         "-v", f"{input_dir}:/input:ro",
         "-v", f"{output_dir}:/output:rw",
-        "-v", f"{code_mount_name}:/code:ro",
+        "-v", f"{code_dir}:/code:ro",
         "-w", "/tmp",
-        image,
-        "python", "-s", "-m", "quantlab.lab.custom_factor_runner",
-        "--input", "/input", "--code", f"/code/{Path(code_mount_name).name}",
-        "--output", "/output", "--mode", mode,
     ]
     if extra_mounts:
-        insert_at = 2  # after "<runtime> run"
         for host, target in extra_mounts:
-            cmd[insert_at:insert_at] = ["-v", f"{host}:{target}:ro"]
-            insert_at += 2
+            cmd += ["-v", f"{host}:{target}:ro"]
+    cmd += [
+        image,
+        "python", "-s", "-m", "quantlab.lab.custom_factor_runner",
+        "--input", "/input", "--code", f"/code/{code_name}",
+        "--output", "/output", "--mode", mode,
+    ]
+    return cmd
+
+
+def _container_test_command(
+    runtime: str,
+    image: str,
+    *,
+    work_dir: Path | str,
+    test_name: str,
+    limits: dict[str, Any],
+    container_name: str | None = None,
+) -> list[str]:
+    """Hardened pytest-mode container command (same flags as factor mode + PYTHONPATH=/work)."""
+    cmd = _container_base_args(runtime, image, limits=limits, container_name=container_name)
+    cmd += [
+        "-e", "PYTHONPATH=/work",
+        "-e", "PYTHONDONTWRITEBYTECODE=1",
+        "-v", f"{work_dir}:/work:ro",
+        "-w", "/tmp",
+        image,
+        "python", "-s", "-m", "pytest", "-q", "-p", "no:cacheprovider", f"/work/{test_name}",
+    ]
     return cmd
 
 
@@ -922,6 +984,19 @@ def execute_code(
         if reference_path is not None:
             aux_paths[f"tests/{reference_path.name}"] = reference_path
     aux_hashes = {rel: _file_sha256(path) for rel, path in aux_paths.items()}
+    # Workspace tests/reference must match the immutable registered version snapshot;
+    # otherwise execution fails with E_FACTOR_CONTENT_MISMATCH (restore or register a new version).
+    from quantlab.lab.custom_factor import auxiliary_snapshot_mismatches
+
+    aux_mismatches = auxiliary_snapshot_mismatches(store, research_id, factor_id, version)
+    if aux_mismatches:
+        detail_txt = ", ".join(f"{m['file']} ({m['reason']})" for m in aux_mismatches)
+        raise ExecutionError(
+            f"auxiliary file(s) differ from registered version snapshot: {detail_txt}; restore the snapshot "
+            f"(`quantlab factor restore --version {version}`) or register the changed tests/reference as a new version",
+            code="E_FACTOR_CONTENT_MISMATCH",
+            detail={"mismatches": aux_mismatches, "factor_version": version},
+        )
     approval, reason = find_approval(
         store,
         research_id=research_id,
@@ -1014,37 +1089,7 @@ def execute_code(
         _write_json(record_path, rec)
         return rec
 
-    # Write bounded PIT input slice (never labels)
-    ctx = dict(context)
-    ctx["expected_metadata"] = {
-        "factor_id": version_record.get("factor_id"),
-        "factor_name": version_record.get("factor_name"),
-        "factor_version": version,
-        "description": version_record.get("description"),
-        "mathematical_definition": version_record.get("mathematical_definition"),
-        "required_fields": version_record.get("required_fields"),
-        "lookback": version_record.get("lookback"),
-        "frequency": version_record.get("frequency"),
-        "parameters": version_record.get("parameters"),
-        "direction": version_record.get("direction"),
-        "source_type": version_record.get("source_type"),
-        "source_reference": version_record.get("source_reference") or "",
-        "author_type": version_record.get("author_type") or "agent",
-        **({} if version_record.get("definition_type") == "python" else {"expression": version_record.get("expression")}),
-    }
-    if extra_context:
-        ctx.update(extra_context)
-    slice_info = write_input_slice(
-        input_dir,
-        sl=sl,
-        field_names=field_names,
-        parameters=parameters,
-        context=ctx,
-        window_start_row=window_start_row,
-        max_output_bytes=int(lim["max_output_bytes"]),
-    )
-
-    # Prepare work dir code copies
+    # Prepare work dir code copies (small; no PIT market data) before acquiring the lock
     code_copy: Path
     if mode == "factor":
         code_copy = work_dir / "factor.py"
@@ -1081,47 +1126,98 @@ def execute_code(
             "--input", str(input_dir), "--code", str(code_copy),
             "--output", str(output_dir), "--mode", mode,
         ]
+    container_name: str | None = None
     if selected == BACKEND_CONTAINER:
         image = str(container_info.get("image"))
         runtime = str(container_info.get("runtime"))
+        container_name = f"quantlab_research_{exec_id}"
+        # container user 65534 needs read access to ro mounts and write access to /output
+        with contextlib.suppress(OSError):
+            os.chmod(output_dir, 0o777)
+            os.chmod(input_dir, 0o755)
+            os.chmod(work_dir, 0o755)
         if mode == "test":
-            # container test mode not implemented as a single runner; mount work dir auxiliary
-            cmd = [runtime, "run", "--rm", "--network", "none", "--read-only", "--user", "65534:65534",
-                   "--cpus", str(lim["cpu_cores"]), "--memory", f"{lim['memory_mb']}m", "--pids-limit", "256",
-                   "--tmpfs", f"/tmp:rw,noexec,nosuid,size={lim['tmp_mb']}m",
-                   "-e", "PYTHONPATH=/work", "-e", "PYTHONDONTWRITEBYTECODE=1",
-                   "-v", f"{work_dir}:/work:ro", "-w", "/tmp", image,
-                   "python", "-s", "-m", "pytest", "-q", "-p", "no:cacheprovider", f"/work/{code_copy.name}"]
+            cmd = _container_test_command(
+                runtime, image, work_dir=work_dir, test_name=code_copy.name,
+                limits=lim, container_name=container_name,
+            )
         else:
             cmd = _container_command(
-                runtime, image,
-                code_mount_name=str(code_copy),
+                runtime, image, code_dir=work_dir, code_name=code_copy.name,
                 work_dir=work_dir, input_dir=input_dir, output_dir=output_dir,
-                limits=lim, mode=mode,
+                limits=lim, mode=mode, container_name=container_name,
             )
+
+    # Write bounded PIT input slice (never labels) INSIDE the execution lock:
+    # a busy rejection (E_EXECUTION_BUSY) must never leave PIT input arrays on disk,
+    # and every exit path cleans up input/*.npy unless keep_input is requested.
+    ctx = dict(context)
+    ctx["expected_metadata"] = {
+        "factor_id": version_record.get("factor_id"),
+        "factor_name": version_record.get("factor_name"),
+        "factor_version": version,
+        "description": version_record.get("description"),
+        "mathematical_definition": version_record.get("mathematical_definition"),
+        "required_fields": version_record.get("required_fields"),
+        "lookback": version_record.get("lookback"),
+        "frequency": version_record.get("frequency"),
+        "parameters": version_record.get("parameters"),
+        "direction": version_record.get("direction"),
+        "source_type": version_record.get("source_type"),
+        "source_reference": version_record.get("source_reference") or "",
+        "author_type": version_record.get("author_type") or "agent",
+        **({} if version_record.get("definition_type") == "python" else {"expression": version_record.get("expression")}),
+    }
+    if extra_context:
+        ctx.update(extra_context)
 
     base_record.update(
         {
             "backend": selected,
             "isolation_claim": ISOLATION_TRUSTED if selected == BACKEND_TRUSTED else ISOLATION_CONTAINER,
             "available": True,
-            "input_slice": {k: v for k, v in slice_info.items() if k != "fields"},
+            "input_slice": None,
             "fields_requested": sorted(field_names),
             "labels_included": False,
+            "container_name": container_name,
             "limits_enforced": (
                 ["wall_timeout", "RLIMIT_CPU", "RLIMIT_FSIZE", "rss_poll_kill_approximate", "concurrency_lock", "sanitized_env", "process_group_cleanup"]
                 if selected == BACKEND_TRUSTED
                 else ["container:cpus", "container:memory", "container:pids", "container:no_network", "container:read_only_mounts", "container:non_root", "wall_timeout"]
             ),
             "limits_not_enforced": (
-                ["filesystem_isolation", "network_isolation"] if selected == BACKEND_TRUSTED else []
+                ["filesystem_isolation", "network_isolation", "tmp_quota_not_enforced"] if selected == BACKEND_TRUSTED else []
             ),
             "warnings": [TRUSTED_WARNING] if selected == BACKEND_TRUSTED else [CONTAINER_WARNING],
         }
     )
     record_base_for_monitor = {k: v for k, v in base_record.items() if k != "record_path"}
+
+    def _cleanup_input() -> bool:
+        for f in list(input_dir.glob("*.npy")):
+            with contextlib.suppress(OSError):
+                f.unlink()
+        return not list(input_dir.glob("*.npy"))
+
+    run: dict[str, Any] | None = None
     try:
         with _ExecutionLock(_artifacts_root(store) / "research" / ".execution.lock"):
+            slice_info = write_input_slice(
+                input_dir,
+                sl=sl,
+                field_names=field_names,
+                parameters=parameters,
+                context=ctx,
+                window_start_row=window_start_row,
+                max_output_bytes=int(lim["max_output_bytes"]),
+            )
+            if selected == BACKEND_CONTAINER:
+                with contextlib.suppress(OSError):
+                    for f in input_dir.iterdir():
+                        if f.is_file():
+                            os.chmod(f, 0o644)
+            base_record["input_slice"] = {k: v for k, v in slice_info.items() if k != "fields"}
+            record_base_for_monitor["input_slice"] = base_record["input_slice"]
             run = _run_monitored(
                 cmd,
                 cwd=work_dir,
@@ -1129,25 +1225,34 @@ def execute_code(
                 work_dir=work_dir,
                 limits=lim,
                 cancel_flag=cancel_flag,
-                record_path=record_path if selected == BACKEND_TRUSTED else None,
+                record_path=record_path,
                 record_base=record_base_for_monitor,
             )
     except ExecutionError as exc:
+        cleaned = _cleanup_input() if not keep_input else False
         rec = dict(base_record)
         rec.update(
             {
                 "status": "BUSY" if exc.code == "E_EXECUTION_BUSY" else "FAILED",
-                "isolation_claim": ISOLATION_TRUSTED if selected == BACKEND_TRUSTED else ISOLATION_UNAVAILABLE,
+                "isolation_claim": ISOLATION_TRUSTED if selected == BACKEND_TRUSTED else (
+                    ISOLATION_CONTAINER if container_info.get("available") else ISOLATION_UNAVAILABLE
+                ),
                 "available": True,
                 "finished_at": now_iso(),
                 "error": str(exc),
                 "error_code": exc.code,
+                "input_artifacts_cleaned": cleaned,
             }
         )
         _write_json(record_path, rec)
         if exc.code == "E_EXECUTION_BUSY":
             raise
         return rec
+    except BaseException:
+        if not keep_input:
+            _cleanup_input()
+        raise
+    assert run is not None
 
     values, stats, err = _load_result_values(output_dir) if mode != "test" else (None, None, None)
     status = run["status"]
@@ -1212,10 +1317,7 @@ def execute_code(
         rec["error"] = f"process exited with code {run['exit_code']}"
         rec["error_code"] = "E_FACTOR_EXECUTION_FAILED"
     if not keep_input:
-        for f in input_dir.glob("*.npy"):
-            with contextlib.suppress(OSError):
-                f.unlink()
-        rec["input_artifacts_cleaned"] = True
+        rec["input_artifacts_cleaned"] = _cleanup_input()
     # Keep record path fields out of the persisted record body copy
     persisted = dict(rec)
     persisted["record_path"] = str(record_path)
@@ -1322,6 +1424,15 @@ def cancel_execution(store: Any, execution_id: str, *, research_id: str | None =
         except Exception:  # noqa: BLE001
             with contextlib.suppress(Exception):
                 os.kill(pid, signal.SIGTERM)
+                killed = True
+    # container executions: also ask the runtime to stop the named container
+    container_name = rec.get("container_name")
+    if rec.get("backend") == BACKEND_CONTAINER and container_name:
+        runtime = os.environ.get("QUANTLAB_CONTAINER_RUNTIME", "").strip().lower() or "docker"
+        exe = shutil.which(runtime)
+        if exe:
+            with contextlib.suppress(Exception):
+                subprocess.run([exe, "kill", str(container_name)], capture_output=True, text=True, timeout=3.0, check=False)
                 killed = True
     deadline = time.time() + 3.0
     updated = rec

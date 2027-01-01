@@ -448,6 +448,23 @@ def init_factor(
     if definition_type == "python" and not (tdir / "reference.py").exists():
         (tdir / "reference.py").write_text(REFERENCE_TEMPLATE, encoding="utf-8")
         created.append("tests/reference.py")
+    if definition_type == "expression":
+        next_actions = [
+            f"edit {paths['metadata']} (expression + metadata)",
+            f"uv run quantlab factor register --research-id {research_id} --factor-id {factor_id} --json",
+            f"uv run quantlab factor validate --research-id {research_id} --factor-id {factor_id} --version {meta['factor_version']} --json",
+        ]
+        warning = (
+            "Factor files are DRAFT workspace files; expression factors run in the safe expression engine "
+            "and need no approval (an optional tests/reference.py requires approval before it is executed)."
+        )
+    else:
+        next_actions = [
+            f"edit {paths['python']}, {paths['metadata']} and tests/reference.py (reference is optional; tests/test_factor.py recommended)",
+            f"uv run quantlab factor register --research-id {research_id} --factor-id {factor_id} --json",
+            _approve_action(research_id, factor_id, meta["factor_version"]) + "  # after review",
+        ]
+        warning = "Factor files are DRAFT workspace files; Python execution requires explicit recorded review approval."
     return {
         "research_id": research_id,
         "factor_id": factor_id,
@@ -456,12 +473,8 @@ def init_factor(
         "factor_dir": str(fdir),
         "metadata": meta,
         "created_files": created,
-        "next_actions": [
-            f"edit {paths['python'] if definition_type == 'python' else paths['metadata']} and tests/reference.py",
-            f"uv run quantlab factor register --research-id {research_id} --factor-id {factor_id} --json",
-            _approve_action(research_id, factor_id, meta["factor_version"]) + "  # after review",
-        ],
-        "warning": "Factor files are DRAFT workspace files; Python execution requires explicit recorded review approval.",
+        "next_actions": next_actions,
+        "warning": warning,
     }
 
 
@@ -641,9 +654,32 @@ def run_factor_test(
             "executions": [],
             "next_actions": [f"uv run quantlab factor validate --research-id {research_id} --factor-id {factor_id} --version {ver} --json"],
         }
-    # Python: check approval
+    # Python: workspace tests/reference must match the registered version snapshot
+    from quantlab.lab.custom_factor import auxiliary_snapshot_mismatches
     from quantlab.lab.research_execution import _aux_files_for, find_approval
 
+    aux_mismatch = auxiliary_snapshot_mismatches(store, research_id, factor_id, ver)
+    if aux_mismatch:
+        files = [m["file"] for m in aux_mismatch]
+        return {
+            "research_id": research_id,
+            "factor_id": factor_id,
+            "factor_version": ver,
+            "status": "APPROVAL_REQUIRED",
+            "passed": False,
+            "static_checks": static_checks,
+            "executions": [],
+            "reason": (
+                f"auxiliary file(s) differ from registered version snapshot: {files}; restore the snapshot with "
+                f"`factor restore --version {ver}` or register the changed tests/reference as a new version and re-approve"
+            ),
+            "auxiliary_snapshot_mismatches": aux_mismatch,
+            "next_actions": [
+                f"uv run quantlab factor restore --research-id {research_id} --factor-id {factor_id} --version {ver} --json",
+                _approve_action(research_id, factor_id, ver),
+            ],
+            "warning": "Python factor execution requires workspace tests/reference to match the registered version snapshot and explicit approval.",
+        }
     aux_files = _aux_files_for(store, research_id, factor_id)
     aux_hashes = {rel: sha256_bytes(p.read_bytes()) for rel, p in aux_files.items()}
     approval, approve_reason = find_approval(
@@ -682,33 +718,79 @@ def run_factor_test(
     }
     executions = []
     test_exec = None
-    if test_file is not None:
-        test_exec = execute_code(
+    content_mismatch: dict[str, Any] | None = None
+    try:
+        if test_file is not None:
+            test_exec = execute_code(
+                store, research_id=research_id, factor_id=factor_id, version_record=rec,
+                kind="factor_test", mode="test", sl=sl, field_names=list(rec.get("required_fields") or []),
+                parameters=params, context=ctx, window_start_row=0, backend=backend, limits=limits,
+                keep_input=False,
+            )
+            executions.append(_compact_run(test_exec))
+        smoke_exec = execute_code(
             store, research_id=research_id, factor_id=factor_id, version_record=rec,
-            kind="factor_test", mode="test", sl=sl, field_names=list(rec.get("required_fields") or []),
-            parameters=params, context=ctx, window_start_row=0, backend=backend, limits=limits,
-            keep_input=False,
+            kind="factor_test_smoke", mode="factor", sl=sl,
+            field_names=list(rec.get("required_fields") or []), parameters=params, context=ctx,
+            window_start_row=0, backend=backend, limits=limits, keep_input=False,
         )
-        executions.append(_compact_run(test_exec))
-    smoke_exec = execute_code(
-        store, research_id=research_id, factor_id=factor_id, version_record=rec,
-        kind="factor_test_smoke", mode="factor", sl=sl,
-        field_names=list(rec.get("required_fields") or []), parameters=params, context=ctx,
-        window_start_row=0, backend=backend, limits=limits, keep_input=False,
-    )
-    executions.append(_compact_run(smoke_exec))
+        executions.append(_compact_run(smoke_exec))
+    except ExecutionError as exc:
+        if exc.code == "E_FACTOR_CONTENT_MISMATCH":
+            content_mismatch = {"code": exc.code, "error": str(exc)}
+            smoke_exec = {"status": "APPROVAL_REQUIRED", "reason": str(exc), "error": str(exc), "error_code": exc.code}
+            executions.append({"status": "APPROVAL_REQUIRED", "error_code": exc.code, "error": str(exc)})
+        elif exc.code == "E_EXECUTION_BUSY":
+            raise
+        else:
+            smoke_exec = {"status": "FAILED", "reason": str(exc), "error": str(exc), "error_code": exc.code}
+            executions.append({"status": "FAILED", "error_code": exc.code, "error": str(exc)})
     ok_test = test_exec is None or test_exec.get("status") == "SUCCEEDED"
     ok_smoke = smoke_exec.get("status") == "SUCCEEDED"
-    status = "PASS" if ok_test and ok_smoke else (
-        "APPROVAL_REQUIRED" if any(e.get("status") == "APPROVAL_REQUIRED" for e in executions) else (
-            "UNAVAILABLE" if any(e.get("status") == "UNAVAILABLE" for e in executions) else "FAIL"
+    if content_mismatch is not None:
+        status = "APPROVAL_REQUIRED"
+    else:
+        status = "PASS" if ok_test and ok_smoke else (
+            "APPROVAL_REQUIRED" if any(e.get("status") == "APPROVAL_REQUIRED" for e in executions) else (
+                "UNAVAILABLE" if any(e.get("status") == "UNAVAILABLE" for e in executions) else "FAIL"
+            )
         )
-    )
-    next_actions = []
+    next_actions: list[str] = []
     if status == "PASS":
         next_actions = [f"uv run quantlab factor validate --research-id {research_id} --factor-id {factor_id} --version {ver} --json"]
+    elif status == "APPROVAL_REQUIRED":
+        next_actions = [
+            _approve_action(research_id, factor_id, ver),
+            f"uv run quantlab factor restore --research-id {research_id} --factor-id {factor_id} --version {ver} --json  # if workspace tests/reference differ from the snapshot",
+        ]
+    elif status == "UNAVAILABLE":
+        next_actions = [
+            "uv run quantlab research execution backends --json",
+            f"uv run quantlab factor test --research-id {research_id} --factor-id {factor_id} --version {ver} --backend trusted_subprocess --json  # approved reviewed code only",
+        ]
     elif status == "FAIL":
-        next_actions = ["fix the failing workspace test/smoke execution, bump factor_version, register and re-approve"]
+        failed_ids = [
+            str(e.get("execution_id")) for e in executions
+            if e.get("status") not in (None, "SUCCEEDED") and e.get("execution_id")
+        ]
+        next_actions = [
+            *([f"uv run quantlab research execution status --run-id {eid} --json" for eid in failed_ids[:2]]),
+            "fix the failing workspace test/smoke execution, bump factor_version, register and re-approve",
+        ]
+    diagnostics: list[dict[str, Any]] = []
+    for raw in (test_exec, smoke_exec):
+        if isinstance(raw, dict) and raw.get("status") not in (None, "SUCCEEDED"):
+            diagnostics.append({
+                "kind": raw.get("kind"),
+                "mode": raw.get("mode"),
+                "execution_id": raw.get("execution_id"),
+                "status": raw.get("status"),
+                "error": raw.get("error") or raw.get("reason"),
+                "error_code": raw.get("error_code"),
+                "stdout_tail": str(raw.get("stdout") or "")[-2000:],
+                "stderr_tail": str(raw.get("stderr") or "")[-2000:],
+                "record_path": raw.get("record_path"),
+            })
     return {
         "research_id": research_id,
         "factor_id": factor_id,
@@ -720,6 +802,8 @@ def run_factor_test(
         "test_execution": _compact_run(test_exec) if test_exec else None,
         "smoke_execution": _compact_run(smoke_exec),
         "executions": executions,
+        "reason": (content_mismatch or {}).get("error") if content_mismatch else None,
+        "failure_diagnostics": diagnostics,
         "next_actions": next_actions,
         "warning": "Reviewed trusted local subprocess (or container if available): see execution isolation_claim; NOT an OS sandbox when trusted_subprocess.",
     }
@@ -974,12 +1058,6 @@ def run_custom_factor(
                 code_hash=str(rec.get("code_hash")), data_version=loaded.data_version,
                 **lineage_kwargs,
             )
-    if output_path is not None:
-        p = Path(output_path)
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
-        result["artifact_path"] = str(p)
-
     # Metrics summary for experiment record
     primary = result.get("primary_ic") or {}
     rank_ic = primary.get("rank_ic") or {} if isinstance(primary, dict) else {}
@@ -998,7 +1076,6 @@ def run_custom_factor(
     }
     ws_dir = research_workspace_dir(store, research_id)
     result_path = ws_dir / "metrics" / f"factor_{factor_id}_{ver}_{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%S%fZ')}.json"
-    _json_write(result_path, result)
     artifacts_list: list[dict[str, Any]] = [{"kind": "factor_run_result", "path": str(result_path)}]
     if values_info:
         artifacts_list.append({"kind": "factor_values", "path": values_info["values_path"]})
@@ -1112,6 +1189,15 @@ def run_custom_factor(
         ),
         f"uv run quantlab lab experiment show {exp_rec['experiment_id']} --json",
     ]
+    # Persist the final self-describing result (with run/experiment linkage, artifacts,
+    # lifecycle status, warnings and next_actions) AFTER the experiment record exists.
+    _json_write(result_path, result)
+    if output_path is not None:
+        p = Path(output_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(result, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
+        result["artifact_path"] = str(p)
+        _json_write(result_path, result)
     return result
 
 
@@ -1304,6 +1390,40 @@ def reproduce_factor(
     classification = None
     if values_info and Path(str(values_info.get("values_path"))).exists() and Path(str(values_info.get("values_meta_path"))).exists():
         saved_dense, saved_meta = _load_values_dense(values_info["values_path"], values_info["values_meta_path"])
+        # Verify the saved values manifest before comparing content: the parquet sha must
+        # match meta.values_sha256, the saved window_start_row must match the lineage-derived
+        # window, and identity fields must match the registered version. A manifest mismatch
+        # can never be classified IDENTICAL.
+        manifest_issues: list[dict[str, Any]] = []
+        saved_pq_actual_sha = hashlib.sha256(Path(str(values_info["values_path"])).read_bytes()).hexdigest()
+        recorded_values_sha = saved_meta.get("values_sha256")
+        if recorded_values_sha and recorded_values_sha != saved_pq_actual_sha:
+            manifest_issues.append({
+                "issue": "saved_values_sha256_mismatch",
+                "recorded_values_sha256": recorded_values_sha,
+                "actual_values_sha256": saved_pq_actual_sha,
+            })
+        expected_ws_row = int(window_start_from_panel(loaded, 0, start_d))
+        saved_ws_row = int(saved_meta.get("window_start_row") or 0)
+        if saved_ws_row != expected_ws_row:
+            manifest_issues.append({
+                "issue": "window_start_row_mismatch",
+                "saved_window_start_row": saved_ws_row,
+                "expected_window_start_row": expected_ws_row,
+            })
+        for field_name, expected_val in (
+            ("factor_id", factor_id),
+            ("factor_version", ver),
+            ("code_hash", rec.get("code_hash")),
+            ("content_hash", rec.get("content_hash")),
+        ):
+            if saved_meta.get(field_name) not in (None, expected_val):
+                manifest_issues.append({
+                    "issue": "saved_meta_identity_mismatch",
+                    "field": field_name,
+                    "saved": saved_meta.get(field_name),
+                    "expected": expected_val,
+                })
         # align recomputed dense to saved grid
         new_dense = np.full_like(saved_dense, np.nan)
         cal_index = {d: i for i, d in enumerate(rec_values_calendar)}
@@ -1320,7 +1440,7 @@ def reproduce_factor(
                     new_dense[r, c] = dense_full[rr, cc]
         from quantlab.lab.factor_validation import compare_arrays
 
-        ws_row = int(saved_meta.get("window_start_row") or 0)
+        ws_row = saved_ws_row
         saved_cmp = saved_dense[ws_row:]
         new_cmp = new_dense[ws_row:]
         cal_cmp = saved_cal[ws_row:]
@@ -1340,8 +1460,21 @@ def reproduce_factor(
             "samples": (close.get("samples") or [])[:5],
             "tolerance": {"atol": 1e-8, "rtol": 1e-7},
             "saved_values_path": values_info["values_path"],
+            "saved_values_sha256_actual": saved_pq_actual_sha,
+            "recorded_values_sha256": recorded_values_sha,
+            "saved_window_start_row": saved_ws_row,
+            "expected_window_start_row": expected_ws_row,
+            "manifest_issues": manifest_issues,
+            "manifest_valid": not manifest_issues,
         }
-        if exact.get("passed") and metrics_max_diff <= 1e-12:
+        if manifest_issues:
+            classification = "DIFFERENT"
+            warnings.append(
+                "saved values manifest verification failed ("
+                + "; ".join(str(m.get("issue")) for m in manifest_issues)
+                + "); reproduction classified DIFFERENT, not IDENTICAL"
+            )
+        elif exact.get("passed") and metrics_max_diff <= 1e-12:
             classification = "IDENTICAL"
         elif close.get("passed") and metrics_max_diff <= 1e-7:
             classification = "NUMERICALLY_EQUIVALENT"
@@ -1391,6 +1524,7 @@ def reproduce_factor(
         "research_id": research_id,
         "factor_id": factor_id,
         "factor_version": ver,
+        "definition_type": rec.get("definition_type"),
         "run_id": run_entry.get("run_id"),
         "experiment_id": run_entry.get("experiment_id"),
         "classification": classification,

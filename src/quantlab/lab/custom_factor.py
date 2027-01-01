@@ -32,6 +32,7 @@ import datetime as dt
 import difflib
 import hashlib
 import json
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -359,28 +360,25 @@ def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
 
-_HASH_EXCLUDE = {
-    "created_at",
-    "updated_at",
-    "validation_status",
-    "lifecycle_status",
-    "approved",
-    "approval",
-    "registered_at",
-    "research_id",
-    "hypothesis",
-    "source_reference",
-    "author_type",
+# Cosmetic / descriptive-only fields excluded from ``metadata_hash``:
+# ``created_at``, ``updated_at``, ``validation_status``, ``lifecycle_status``,
+# ``approved``, ``approval``, ``registered_at``, ``research_id``, ``hypothesis``,
+# ``factor_name``, ``description``, ``mathematical_definition`` (prose only).
+# Execution/identity-relevant fields INCLUDED: ``factor_id``, ``factor_version``,
+# ``definition_type``, ``required_fields``, ``lookback``, ``frequency``,
+# ``parameters``, ``expression``, ``direction``, ``source_type``,
+# ``source_reference``, ``author_type`` (changing any of these requires a new
+# registered version and invalidates approval).
+_COSMETIC_METADATA_FIELDS = (
     "factor_name",
     "description",
     "mathematical_definition",
-    "direction",
-    "source_type",
-}
+    "hypothesis",
+)
 
 
 def metadata_hash(meta: dict[str, Any]) -> str:
-    """Hash of the *execution-relevant* metadata (identity, fields, lookback, params, expression)."""
+    """Hash of the *execution-relevant* metadata (identity, fields, params, direction, source/author)."""
     m = normalize_metadata(meta)
     core = {
         k: m.get(k)
@@ -393,6 +391,10 @@ def metadata_hash(meta: dict[str, Any]) -> str:
             "frequency",
             "parameters",
             "expression",
+            "direction",
+            "source_type",
+            "source_reference",
+            "author_type",
         )
     }
     return sha256_text(canonical_json(core))
@@ -514,7 +516,25 @@ def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def parse_version_key(version: Any) -> tuple[Any, ...]:
+    """Semantic-ish numeric version sort key (1.10.0 > 1.9.0 > 1.2.0; prerelease text sorted after numbers)."""
+    parts = re.findall(r"\d+|[A-Za-z]+", str(version or ""))
+    key: list[tuple[int, int, str]] = []
+    for part in parts:
+        if part.isdigit():
+            key.append((1, int(part), ""))
+        else:
+            key.append((0, 0, part.lower()))
+    return (tuple(key), str(version or ""))
+
+
 def list_versions(store: Any, research_id: str, factor_id: str) -> list[dict[str, Any]]:
+    """Registered versions sorted ascending by parsed version tuple (registered_at tiebreak).
+
+    ``resolve_version(..., version=None)`` returns the last record, i.e. the
+    numerically highest version (e.g. ``1.10.0`` over ``1.9.0``), never a
+    lexicographic directory-name mis-ordering.
+    """
     vd = versions_dir(store, research_id, factor_id)
     if not vd.exists():
         return []
@@ -528,6 +548,7 @@ def list_versions(store: Any, research_id: str, factor_id: str) -> list[dict[str
                     out.append(rec)
             except Exception:  # noqa: BLE001
                 continue
+    out.sort(key=lambda r: (parse_version_key(r.get("factor_version")), str(r.get("registered_at") or "")))
     return out
 
 
@@ -585,6 +606,8 @@ def append_lifecycle(
     *,
     reason: str | None = None,
     actor: str = "quantlab",
+    at: str | None = None,
+    force: bool = False,
 ) -> dict[str, Any]:
     if status not in LIFECYCLE_STATES:
         raise FactorAssetError(f"invalid lifecycle status {status!r}; allowed: {LIFECYCLE_STATES}")
@@ -596,9 +619,9 @@ def append_lifecycle(
     if not isinstance(events, list):
         events = []
     last = events[-1]["status"] if events else None
-    if last == status:
+    if last == status and not force:
         return {"status": status, "events": events, "changed": False}
-    events.append({"status": status, "at": now_iso(), "reason": reason, "actor": actor})
+    events.append({"status": status, "at": at or now_iso(), "reason": reason, "actor": actor})
     _write_json_atomic(path, events)
     rec_path = vd / "metadata.json"
     rec = _read_json(rec_path)
@@ -792,6 +815,212 @@ def read_version_file(store: Any, research_id: str, factor_id: str, version: str
         return None
 
 
+# ---------------------------------------------------------------------------
+# Auxiliary file snapshot binding (workspace tests/reference <-> registered version)
+# ---------------------------------------------------------------------------
+def workspace_auxiliary_files(store: Any, research_id: str, factor_id: str) -> dict[str, Path]:
+    """Workspace auxiliary code files belonging to this factor, keyed as ``tests/<name>``."""
+    out: dict[str, Path] = {}
+    t = factor_test_file(store, research_id, factor_id)
+    if t is not None:
+        out[f"tests/{t.name}"] = t
+    r = factor_reference_file(store, research_id, factor_id)
+    if r is not None:
+        out[f"tests/{r.name}"] = r
+    return out
+
+
+def version_auxiliary_files(store: Any, research_id: str, factor_id: str, version: str) -> dict[str, Path]:
+    """Auxiliary files snapshotted in ``versions/<version>/tests/`` during registration."""
+    td = version_dir(store, research_id, factor_id, version) / "tests"
+    out: dict[str, Path] = {}
+    if td.is_dir():
+        for p in sorted(td.iterdir()):
+            if p.is_file():
+                out[f"tests/{p.name}"] = p
+    return out
+
+
+def auxiliary_snapshot_mismatches(store: Any, research_id: str, factor_id: str, version: str) -> list[dict[str, Any]]:
+    """Compare current workspace tests/reference files with the immutable version snapshot.
+
+    Workspace auxiliary files are bound to the version snapshot at approval and
+    execution: any difference (changed, added or removed file vs the snapshot)
+    is reported as a mismatch so approval/execution can fail with
+    ``E_FACTOR_CONTENT_MISMATCH`` instead of silently running unregistered tests.
+    """
+    ws = workspace_auxiliary_files(store, research_id, factor_id)
+    snap = version_auxiliary_files(store, research_id, factor_id, version)
+    out: list[dict[str, Any]] = []
+    for rel in sorted(set(ws) | set(snap)):
+        w = ws.get(rel)
+        sp = snap.get(rel)
+        if w is None and sp is not None:
+            out.append({
+                "file": rel, "reason": "missing_in_workspace",
+                "workspace_sha256": None,
+                "snapshot_sha256": sha256_bytes(sp.read_bytes()),
+            })
+        elif w is not None and sp is None:
+            out.append({
+                "file": rel, "reason": "not_in_registered_version_snapshot",
+                "workspace_sha256": sha256_bytes(w.read_bytes()),
+                "snapshot_sha256": None,
+            })
+        else:
+            assert w is not None and sp is not None
+            wh, sh = sha256_bytes(w.read_bytes()), sha256_bytes(sp.read_bytes())
+            if wh != sh:
+                out.append({
+                    "file": rel, "reason": "content_differs_from_registered_version_snapshot",
+                    "workspace_sha256": wh, "snapshot_sha256": sh,
+                })
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Immutable validation evidence (append-only records; validation.json never overwritten)
+# ---------------------------------------------------------------------------
+def validation_records_dir(store: Any, research_id: str, factor_id: str, version: str) -> Path:
+    return version_dir(store, research_id, factor_id, version) / "validation_records"
+
+
+def write_validation_record(
+    store: Any, research_id: str, factor_id: str, version: str, payload: dict[str, Any]
+) -> dict[str, Any]:
+    """Append an immutable execution validation record.
+
+    Writes ``validation_records/<validated_at stamp>_<sha12>.json`` (content-addressed;
+    never overwrites an existing file) and writes ``validation.json`` ONLY if it does
+    not already exist (legacy/first-record path, immutable once written).  Re-running
+    validation therefore never changes bytes pinned by completed study specs.
+    """
+    body = (json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n").encode("utf-8")
+    sha = hashlib.sha256(body).hexdigest()
+    vd = version_dir(store, research_id, factor_id, version)
+    if not vd.exists():
+        raise FactorAssetError(f"version directory not found: {vd}", code="E_FACTOR_VERSION_NOT_FOUND")
+    rdir = validation_records_dir(store, research_id, factor_id, version)
+    rdir.mkdir(parents=True, exist_ok=True)
+    stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    base = f"val_{stamp}_{sha[:12]}"
+    p = rdir / f"{base}.json"
+    n = 0
+    while p.exists():
+        existing = p.read_bytes()
+        if existing == body:
+            break
+        n += 1
+        p = rdir / f"{base}_{n}.json"
+    if not p.exists():
+        tmp = p.with_suffix(p.suffix + f".{os.getpid()}.tmp")
+        tmp.write_bytes(body)
+        tmp.replace(p)
+    record_rel = f"validation_records/{p.name}"
+    legacy_path = vd / "validation.json"
+    legacy_written = False
+    if not legacy_path.exists():
+        tmp = legacy_path.with_suffix(".json.tmp")
+        tmp.write_bytes(body)
+        tmp.replace(legacy_path)
+        legacy_written = True
+    return {
+        "record_path": str(p),
+        "record_rel_path": record_rel,
+        "record_sha256": sha,
+        "legacy_path": str(legacy_path) if legacy_path.exists() else None,
+        "legacy_sha256": sha256_bytes(legacy_path.read_bytes()) if legacy_path.exists() else None,
+        "legacy_written": legacy_written,
+    }
+
+
+def latest_validation_record(store: Any, research_id: str, factor_id: str, version: str) -> dict[str, Any] | None:
+    """Return the latest executed validation record (payload, path, sha256)."""
+    vd = version_dir(store, research_id, factor_id, version)
+    mp = vd / "metadata.json"
+    meta: dict[str, Any] = {}
+    if mp.exists():
+        try:
+            meta = _read_json(mp) or {}
+        except Exception:  # noqa: BLE001
+            meta = {}
+    rel = meta.get("latest_validation_record")
+    cand: Path | None = None
+    if rel:
+        cand = (vd / str(rel)).resolve()
+        try:
+            cand.relative_to(vd.resolve())
+        except ValueError:
+            cand = None
+    if cand is None or not cand.is_file():
+        legacy = vd / "validation.json"
+        cand = legacy if legacy.is_file() else None
+    if cand is None:
+        return None
+    try:
+        payload = _read_json(cand)
+    except Exception:  # noqa: BLE001
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return {
+        "payload": payload,
+        "path": str(cand),
+        "sha256": sha256_bytes(cand.read_bytes()),
+        "from_latest_pointer": bool(rel and cand.name != "validation.json"),
+    }
+
+
+def update_validation_state(
+    store: Any,
+    research_id: str,
+    factor_id: str,
+    version: str,
+    *,
+    record_rel_path: str,
+    record_sha256: str,
+    status: str,
+    passed: bool,
+    validated_at: str,
+    start: str | None,
+    end: str | None,
+) -> None:
+    """Update metadata latest-validation pointer + append-only history (never erases history)."""
+    vd = version_dir(store, research_id, factor_id, version)
+    mp = vd / "metadata.json"
+    if not mp.exists():
+        return
+    try:
+        rec = _read_json(mp)
+    except Exception:  # noqa: BLE001
+        return
+    history = rec.get("validation_history")
+    if not isinstance(history, list):
+        history = []
+    entry = {
+        "record": record_rel_path,
+        "sha256": record_sha256,
+        "status": status,
+        "passed": bool(passed),
+        "validated_at": validated_at,
+        "start": start,
+        "end": end,
+    }
+    legacy_path = vd / "validation.json"
+    if legacy_path.exists() and "legacy_validation_sha256" not in rec:
+        rec["legacy_validation_sha256"] = sha256_bytes(legacy_path.read_bytes())
+    history.append(entry)
+    rec["validation_status"] = status
+    rec["validation_passed"] = bool(passed)
+    rec["latest_validation_record"] = record_rel_path
+    rec["latest_validation_sha256"] = record_sha256
+    rec["latest_validated_at"] = validated_at
+    rec["validation_period"] = {"start": start, "end": end}
+    rec["validation_history"] = history
+    rec["updated_at"] = now_iso()
+    _write_json_atomic(mp, rec)
+
+
 def diff_versions(
     store: Any, research_id: str, factor_id: str, from_version: str, to_version: str
 ) -> dict[str, Any]:
@@ -858,7 +1087,23 @@ def restore_version(store: Any, research_id: str, factor_id: str, version: str) 
         meta["expression"] = rec.get("expression")
     paths["metadata"].write_text(yaml.safe_dump(meta, sort_keys=False, allow_unicode=True), encoding="utf-8")
     restored.append("metadata.yaml")
-    return {"factor_id": factor_id, "restored_version": version, "restored_files": restored, "content_hash": rec.get("content_hash")}
+    # restore snapshotted workspace auxiliary files (tests/test_factor.py, tests/reference.py)
+    # into the workspace tests/ directory (workspace only; versions/runs/experiments untouched).
+    snap_tests = vd / "tests"
+    if snap_tests.is_dir():
+        tdir = factor_tests_dir(store, research_id)
+        tdir.mkdir(parents=True, exist_ok=True)
+        for sp in sorted(snap_tests.iterdir()):
+            if sp.is_file():
+                (tdir / sp.name).write_bytes(sp.read_bytes())
+                restored.append(f"tests/{sp.name}")
+    return {
+        "factor_id": factor_id,
+        "restored_version": version,
+        "restored_files": restored,
+        "workspace_tests_restored": [f for f in restored if f.startswith("tests/")],
+        "content_hash": rec.get("content_hash"),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -955,7 +1200,8 @@ def inspect_factor(
         )
     rec = resolve_version(store, research_id, factor_id, version)
     ver = rec["factor_version"]
-    validation = read_version_file(store, research_id, factor_id, ver, "validation.json")
+    latest_val = latest_validation_record(store, research_id, factor_id, ver)
+    validation = latest_val["payload"] if latest_val else None
     reproductions = read_version_file(store, research_id, factor_id, ver, "reproductions.json") or []
     runs = read_version_file(store, research_id, factor_id, ver, "runs.json") or []
     events = lifecycle_events(store, research_id, factor_id, ver)
@@ -992,7 +1238,13 @@ def inspect_factor(
             "status": rec.get("validation_status"),
             "passed": None if not isinstance(validation, dict) else validation.get("passed"),
             "summary": None if not isinstance(validation, dict) else validation.get("summary"),
-            "artifact": str(version_dir(store, research_id, factor_id, ver) / "validation.json") if validation is not None else None,
+            "artifact": latest_val["path"] if latest_val else None,
+            "artifact_sha256": latest_val["sha256"] if latest_val else None,
+            "latest_record": rec.get("latest_validation_record"),
+            "validation_period": rec.get("validation_period"),
+            "history": rec.get("validation_history") or [],
+            "validation_json": str(version_dir(store, research_id, factor_id, ver) / "validation.json")
+            if (version_dir(store, research_id, factor_id, ver) / "validation.json").exists() else None,
         },
         "reproduction": {
             "latest": reproductions[-1] if reproductions else None,
@@ -1052,6 +1304,7 @@ __all__ = [
     "SUPPORTED_FIELDS",
     "SUPPORTED_FREQUENCIES",
     "append_lifecycle",
+    "auxiliary_snapshot_mismatches",
     "builtin_factor_ids",
     "canonical_json",
     "diff_versions",
@@ -1062,10 +1315,12 @@ __all__ = [
     "factor_working_files",
     "find_factor_assets",
     "inspect_factor",
+    "latest_validation_record",
     "lifecycle_events",
     "list_versions",
     "load_working_metadata",
     "metadata_hash",
+    "parse_version_key",
     "normalize_metadata",
     "record_version_run",
     "register_factor",
@@ -1074,8 +1329,13 @@ __all__ = [
     "sha256_bytes",
     "sha256_text",
     "validate_factor_metadata",
+    "update_validation_state",
+    "validation_records_dir",
+    "version_auxiliary_files",
     "version_dir",
     "versions_dir",
+    "workspace_auxiliary_files",
     "working_matches_version",
+    "write_validation_record",
     "write_version_file",
 ]

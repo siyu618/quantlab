@@ -243,6 +243,19 @@ def test_cli_custom_factor_end_to_end(cli_env):
     checks = {c["check_id"]: c for c in pv1["factor_validation"]["checks"]}
     assert checks["truncation_check"]["status"] == "PASS"
     assert checks["reference_comparison"]["status"] == "PASS"
+    val_json = a / "research" / rid / "factors" / "cli_illiq" / "versions" / "1.0.0" / "validation.json"
+    val_bytes = val_json.read_bytes()
+    if not cb["available"]:
+        # blocked preflight is ephemeral: no evidence overwrite, status-specific next_actions
+        vu = _cli(d, a, "factor", "validate", "--research-id", rid, "--factor-id", "cli_illiq",
+                  "--start", start, "--end", end, "--warmup-days", "120",
+                  "--backend", "isolated_container", "--json")
+        assert vu.exit_code == 1, vu.output
+        pvu = _parse(vu)
+        assert pvu["errors"][0]["code"] == "E_BACKEND_UNAVAILABLE"
+        assert any("research execution backends" in str(x) for x in pvu["next_actions"])
+        assert pvu["factor_validation"]["status"] == "UNAVAILABLE" and pvu["factor_validation"]["persisted"] is False
+        assert val_json.read_bytes() == val_bytes
 
     # factor run -> experiment record + values + lifecycle RESEARCHED
     run = _cli(
@@ -260,6 +273,10 @@ def test_cli_custom_factor_end_to_end(cli_env):
     assert Path(fr["artifacts"]["result_json"]).exists()
     assert Path(fr["artifacts"]["values_parquet"]).exists()
     assert Path(fr["artifacts"]["execution_record"]).exists()
+    persisted_result = json.loads(Path(fr["artifacts"]["result_json"]).read_text(encoding="utf-8"))
+    assert persisted_result["run_id"] == run_id and persisted_result["experiment_id"] == run_id
+    assert persisted_result["next_actions"] and persisted_result["artifacts"]["result_json"] == fr["artifacts"]["result_json"]
+    assert persisted_result["lifecycle_updated_to_researched"] is True
 
     # inspect asset query without --research-id resolves the workspace
     insp = _cli(d, a, "factor", "inspect", "--factor-id", "cli_illiq", "--json")
@@ -335,6 +352,11 @@ def test_cli_expression_validation_legacy_and_inline(cli_env):
         "--source-type", "EXPRESSION", "--expression", "rolling_mean(amount, 3)", "--json",
     )
     assert ini.exit_code == 0, ini.output
+    pini = _parse(ini)
+    # expression init next_actions: no approval / no reference advice; register action runnable
+    assert not any("approve" in str(x) for x in pini["next_actions"])
+    assert not any("reference" in str(x) for x in pini["next_actions"])
+    assert any("factor register" in str(x) for x in pini["next_actions"])
     reg = _parse(_cli(d, a, "factor", "register", "--research-id", rid, "--factor-id", "cli_amt3", "--json"))
     assert reg["success"] is True and reg["factor"]["created"] is True
     # expression path needs no approval
@@ -362,6 +384,11 @@ def test_cli_expression_validation_legacy_and_inline(cli_env):
     pin = _parse(inline)
     assert pin["factor_validation"]["status"] == "PASS"
     assert pin["factor_validation"]["passed"] is True
+    # inline validation next_actions are runnable (no empty --research-id; include factor evaluate/init)
+    assert pin["next_actions"]
+    assert all("--research-id  " not in str(a_) for a_ in pin["next_actions"])
+    assert any("factor evaluate" in str(a_) for a_ in pin["next_actions"])
+    assert any("factor init --research-id <rid>" in str(a_) for a_ in pin["next_actions"])
     dup = _cli(d, a, "factor", "validate", "--unified", "--expression",
                'existing_factor(factor="momentum_20")', "--start", start, "--end", end,
                "--warmup-days", "120", "--json")
@@ -506,11 +533,15 @@ def test_cli_python_custom_factor_portfolio_backtest_report_reproduce(cli_env):
     assert bad.exit_code == 1
     pbad = _parse(bad)
     assert pbad["errors"][0]["code"] == "E_FACTOR_NOT_VALIDATED" and pbad["next_actions"]
+    # error-path next_actions preserve code-specific actions (no hard-coded generic validate/capabilities)
+    assert any("factor validate" in str(x) for x in pbad["next_actions"])
+    assert not any("research validate --config" in str(x) for x in pbad["next_actions"])
     bad2 = _cli(d, a, "lab", "backtest", "run", "--custom-factor", "--research-id", rid, "--start", start, "--end", end, "--json")
     assert bad2.exit_code == 1 and _parse(bad2)["errors"][0]["code"] == "E_INVALID_INPUT"
     bad3 = _cli(d, a, "lab", "backtest", "run", "--custom-factor", "--factor-research-id", rid,
                 "--factor-id", "no_such_factor", "--research-id", rid, "--start", start, "--end", end, "--json")
     assert bad3.exit_code == 1 and _parse(bad3)["errors"][0]["code"] == "E_FACTOR_NOT_REGISTERED"
+    assert any("factor register" in str(x) for x in _parse(bad3)["next_actions"])
 
 def test_skills_exist_and_generic_example_runs():
     skill_files = {

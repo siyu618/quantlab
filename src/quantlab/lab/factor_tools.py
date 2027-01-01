@@ -315,14 +315,21 @@ def evaluate_dense_on_panel(
         fwd_full = execution_aware_forward_returns(panel, int(horizon))
         fwd_sig = fwd_full[np.asarray(rows, dtype=np.int64)]
         mask_dates = an.label_valid_mask(panel, rows, int(horizon), end_d)
-        q = an.quantiles(feat_sig, fwd_sig, elig_sig, mask_dates, n_groups=int(quantiles), min_names=max(int(min_names), 50))
+        q = an.quantiles(
+            feat_sig, fwd_sig, elig_sig, mask_dates, n_groups=int(quantiles),
+            min_names=max(int(min_names), 50), horizon_days=int(horizon), frequency=str(frequency),
+        )
         quant = {
             k: q.get(k)
             for k in (
-                "n_groups", "direction", "group_annualized_return", "group_mean_weekly_return",
+                "n_groups", "direction", "horizon_days", "signal_spacing_days", "frequency",
+                "overlapping_forward_returns", "non_overlap_stride_signal_dates", "periods_per_year",
+                "metrics_basis", "overlap_warning",
+                "group_annualized_return", "group_mean_weekly_return", "group_mean_period_return",
+                "group_mean_overlapping_forward_return",
                 "group_cumulative_theoretical_return", "group_sharpe", "group_max_drawdown",
                 "group_1_minus_last", "monotonicity_spearman_mean", "monotonicity_positive_rate",
-                "n_obs_dates", "note",
+                "n_obs_dates", "n_non_overlap_periods", "note",
             )
             if k in q
         }
@@ -369,6 +376,8 @@ def evaluate_dense_on_panel(
         ],
         "elapsed_seconds": round(time.perf_counter() - t0, 3),
     }
+    if quant.get("overlap_warning"):
+        result["warnings"].append(str(quant["overlap_warning"]))
     if lookahead is not None and lookahead.get("passed") is False:
         result["warnings"].append("lookahead truncation test FAILED: expression uses future information")
     if coverage.get("coverage_ratio") == 0:

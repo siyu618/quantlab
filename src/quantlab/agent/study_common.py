@@ -249,6 +249,9 @@ def hac_t(series: np.ndarray, lag: int = 4, values: np.ndarray | None = None) ->
     return {"n": int(n), "mean": mean, "hac_t": t, "hac_p_approx": p}
 
 
+_QUANTILE_SIGNAL_SPACING_DAYS = {"daily": 1, "biweekly": 10, "weekly": 5, "monthly": 21}
+
+
 def quantile_analysis(
     factor: np.ndarray,
     fwd: np.ndarray,
@@ -258,9 +261,31 @@ def quantile_analysis(
     n_groups: int = 10,
     min_names: int = 50,
     direction_low_first: bool = True,
+    horizon_days: int | None = None,
+    frequency: str = "weekly",
+    signal_spacing_days: int | None = None,
 ) -> dict[str, Any]:
-    """Cross-sectional quantile mean forward returns (weekly, execution-aware)."""
+    """Cross-sectional quantile group forward-return statistics (execution-aware).
+
+    ``fwd`` must be the execution-aware forward return for ``horizon_days``
+    trading days at signal dates spaced ``signal_spacing_days`` apart.  When
+    ``horizon_days != signal_spacing_days`` the per-signal-date forward returns
+    overlap or are sampled at a different period; level metrics (compounding,
+    annualized return, Sharpe, MDD) are then reported on a clearly labelled
+    non-overlapping horizon-aligned sample (every ``ceil(horizon/spacing)``
+    signal date) and are NEVER presented as weekly portfolio returns.  The
+    top-minus-bottom spread HAC t always uses the overlapping series with an
+    overlap-aware HAC lag (max(4, ceil(horizon/spacing))).
+    """
+    spacing = int(signal_spacing_days) if signal_spacing_days else int(
+        _QUANTILE_SIGNAL_SPACING_DAYS.get(str(frequency).lower(), 5)
+    )
+    horizon = int(horizon_days) if horizon_days is not None else spacing
+    overlapping = horizon > spacing
+    mismatch = horizon != spacing
     group_returns: list[list[float]] = [[] for _ in range(n_groups)]
+    valid_rows: list[int] = []
+    date_group_means: list[list[float | None]] = []
     mono_dates: list[float] = []
     for i in range(factor.shape[0]):
         if not mask_dates[i]:
@@ -273,58 +298,141 @@ def quantile_analysis(
         order = np.argsort(fv, kind="mergesort")
         n = len(order)
         edges = [int(math.floor(k * n / n_groups)) for k in range(n_groups + 1)]
-        means = []
+        means: list[float | None] = []
         for g in range(n_groups):
             idx = order[edges[g] : edges[g + 1]]
             if len(idx) == 0:
-                means.append(float("nan"))
+                means.append(None)
                 continue
             m = float(np.mean(rv[idx]))
             means.append(m)
             group_returns[g].append(m)
-        okm = [m for m in means if math.isfinite(m)]
+        valid_rows.append(int(i))
+        date_group_means.append(means)
+        okm = [m for m in means if m is not None and math.isfinite(m)]
         if len(okm) >= 3:
             a = rank01(np.arange(len(means), dtype=np.float64))
-            mm = np.array(means, dtype=np.float64)
+            mm = np.array([np.nan if m is None else m for m in means], dtype=np.float64)
             good = np.isfinite(mm)
             if good.sum() >= 3 and np.std(mm[good]) > 0:
                 mono_dates.append(float(np.corrcoef(a[good], rank01(mm[good]))[0, 1]))
-    weekly_means = [float(np.mean(g)) if g else None for g in group_returns]
-    # cumulative theoretical return for each group (compound weekly mean returns)
-    cum = [float(np.prod([1.0 + r for r in g]) - 1.0) if g else None for g in group_returns]
+    # overlapping per-signal-date means (the raw forward-return statistic at signal dates)
+    overlapping_means = [float(np.mean(g)) if g else None for g in group_returns]
+    # non-overlapping horizon-aligned period series for level metrics when horizon != spacing
+    if mismatch:
+        if overlapping:
+            stride = max(1, int(math.ceil(horizon / spacing)))
+            picked: list[int] = []
+            last_row: int | None = None
+            for pos, row_i in enumerate(valid_rows):
+                if last_row is None or row_i - last_row >= stride:
+                    picked.append(pos)
+                    last_row = row_i
+            period_series: list[list[float]] = []
+            for g in range(n_groups):
+                ser: list[float] = []
+                for pos in picked:
+                    m = date_group_means[pos][g]
+                    if m is not None and math.isfinite(m):
+                        ser.append(float(m))
+                period_series.append(ser)
+            periods_per_year = 252.0 / float(max(horizon, 1))
+            basis = "non_overlapping_horizon_aligned_periods"
+        else:
+            stride = 1
+            period_series = group_returns
+            periods_per_year = 252.0 / float(max(spacing, 1))
+            basis = "forward_returns_sampled_at_signal_dates"
+    else:
+        stride = 1
+        period_series = group_returns
+        periods_per_year = 52.0
+        basis = "signal_rebalance_periods"
+    period_means = [float(np.mean(g)) if g else None for g in period_series]
+    cum = [float(np.prod([1.0 + r for r in g]) - 1.0) if g else None for g in period_series]
     ann = []
     sharpe = []
     mdd = []
-    for g in group_returns:
+    for g in period_series:
         if len(g) > 2:
             arr = np.asarray(g, dtype=np.float64)
             nav = np.cumprod(1.0 + arr)
-            np.maximum.accumulate(np.r_[1.0, nav])[1:]
-            # true cumulative from 1
             nav_full = np.r_[1.0, nav]
             peak_full = np.maximum.accumulate(nav_full)
             mdd.append(float(np.min(nav_full / peak_full - 1.0)))
-            weeks_per_year = 52.0
-            ann.append(float((nav[-1]) ** (weeks_per_year / len(arr)) - 1.0) if nav[-1] > 0 else -1.0)
+            ann.append(float((nav[-1]) ** (periods_per_year / len(arr)) - 1.0) if nav[-1] > 0 else -1.0)
             sd = float(np.std(arr, ddof=1))
-            sharpe.append(float(np.mean(arr) / sd * math.sqrt(weeks_per_year)) if sd > 0 else None)
+            sharpe.append(float(np.mean(arr) / sd * math.sqrt(periods_per_year)) if sd > 0 else None)
         else:
             ann.append(None)
             sharpe.append(None)
             mdd.append(None)
-    spreads = []
-    for g in range(n_groups):
-        if group_returns[g]:
-            spreads.append(None)
     top_bottom = None
+    hac_lag = max(4, int(math.ceil(horizon / max(spacing, 1))))
     if group_returns[0] and group_returns[-1] and len(group_returns[0]) == len(group_returns[-1]):
         diff = np.asarray(group_returns[0]) - np.asarray(group_returns[-1])  # low minus high if low first
-        tb = hac_t(diff, lag=4)
-        top_bottom = {"series": "group_1_minus_group_last", "mean_weekly": tb.get("mean"), "hac_t": tb.get("hac_t"), "hac_p_approx": tb.get("hac_p_approx"), "n": tb.get("n")}
+        tb = hac_t(diff, lag=hac_lag)
+        top_bottom = {
+            "series": "group_1_minus_group_last_overlapping_forward_returns",
+            "mean_weekly": tb.get("mean") if not mismatch else None,
+            "mean_forward_return_overlapping": tb.get("mean"),
+            "hac_t": tb.get("hac_t"),
+            "hac_p_approx": tb.get("hac_p_approx"),
+            "n": tb.get("n"),
+            "horizon_days": horizon,
+            "signal_spacing_days": spacing,
+            "overlap_aware_hac_lag": hac_lag,
+            "note": (
+                f"mean of overlapping {horizon}d forward-return spread at {frequency} signal dates; "
+                f"HAC t uses overlap-aware lag {hac_lag}"
+            ),
+        }
+    if mismatch:
+        if overlapping:
+            note = (
+                f"Theoretical frictionless equal-weight group forward-return statistics using execution-aware next-open "
+                f"{horizon}d forward returns evaluated at {frequency} signal dates (spacing {spacing} trading days). "
+                f"The {horizon}d forward returns OVERLAP across signal dates and are NOT weekly portfolio returns. "
+                f"group_mean_overlapping_forward_return / group_1_minus_last use the overlapping series (HAC lag {hac_lag}); "
+                f"group_mean_period_return / group_cumulative_theoretical_return / group_annualized_return / group_sharpe / "
+                f"group_max_drawdown use non-overlapping horizon-aligned periods sampled every {stride} signal dates "
+                f"(~{horizon} trading days), annualized with {periods_per_year:.1f} periods/year; no costs/lots; "
+                f"not a tradable portfolio return series."
+            )
+            overlap_warning = (
+                f"horizon_days={horizon} > signal_spacing_days={spacing}: overlapping forward returns; level metrics "
+                f"compounded/annualized on a non-overlapping horizon-aligned sample (not weekly portfolio returns)"
+            )
+        else:
+            note = (
+                f"Theoretical frictionless equal-weight group forward-return statistics using execution-aware next-open "
+                f"{horizon}d forward returns sampled at {frequency} signal dates (spacing {spacing} trading days); "
+                f"no costs/lots; sampled forward returns, not a continuously invested portfolio."
+            )
+            overlap_warning = (
+                f"horizon_days={horizon} != signal_spacing_days={spacing}: forward returns sampled at signal dates "
+                f"(not weekly portfolio returns); level metrics annualized with {periods_per_year:.1f} periods/year"
+            )
+    else:
+        note = (
+            f"Theoretical frictionless equal-weight group portfolios rebalanced {frequency} using execution-aware "
+            f"next-open {horizon}d forward returns; no costs/lots."
+        )
+        overlap_warning = None
     return {
         "n_groups": n_groups,
         "direction": "ascending factor (group 1 = lowest factor value)" if direction_low_first else "descending",
-        "group_mean_weekly_return": weekly_means,
+        "horizon_days": horizon,
+        "signal_spacing_days": spacing,
+        "frequency": frequency,
+        "overlapping_forward_returns": bool(overlapping),
+        "non_overlap_stride_signal_dates": int(stride),
+        "periods_per_year": float(periods_per_year),
+        "metrics_basis": basis,
+        "overlap_warning": overlap_warning,
+        "group_mean_weekly_return": period_means if not mismatch else None,
+        "group_mean_period_return": period_means,
+        "group_mean_overlapping_forward_return": overlapping_means if mismatch else period_means,
         "group_cumulative_theoretical_return": cum,
         "group_annualized_return": ann,
         "group_sharpe": sharpe,
@@ -332,8 +440,9 @@ def quantile_analysis(
         "group_1_minus_last": top_bottom,
         "monotonicity_spearman_mean": float(np.mean(mono_dates)) if mono_dates else None,
         "monotonicity_positive_rate": float(np.mean(np.array(mono_dates) > 0)) if mono_dates else None,
-        "n_obs_dates": int(np.sum([len(g) > 0 for g in group_returns])),
-        "note": "Theoretical frictionless equal-weight group portfolios rebalanced weekly using execution-aware next-open 5d forward returns; no costs/lots.",
+        "n_obs_dates": int(sum(1 for g in group_returns if g)),
+        "n_non_overlap_periods": int(sum(1 for g in period_series if g)),
+        "note": note,
     }
 
 

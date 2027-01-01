@@ -13,7 +13,7 @@ window end, never labels) and timestamp constraints.
 from __future__ import annotations
 
 import datetime as dt
-import json
+import math
 import re
 import time
 from typing import Any
@@ -30,11 +30,9 @@ from quantlab.engine.expressions import (
 )
 from quantlab.lab.custom_factor import (
     DATA_PROVIDER_FIELDS,
-    append_lifecycle,
     factor_reference_file,
     validate_factor_metadata,
     version_dir,
-    write_version_file,
 )
 from quantlab.lab.factor_tools import DEFAULT_UNIVERSE
 from quantlab.lab.research_data import (
@@ -100,6 +98,9 @@ def _summarize(checks: list[dict[str, Any]]) -> dict[str, Any]:
     return counts
 
 
+VALIDATION_MIN_OVERLAP = 10
+
+
 def compare_arrays(
     a: np.ndarray,
     b: np.ndarray,
@@ -109,8 +110,14 @@ def compare_arrays(
     atol: float,
     rtol: float,
     max_samples: int = 10,
+    min_overlap: int = 1,
 ) -> dict[str, Any]:
-    """Compare two dense arrays with NaN-pattern + numerical tolerance."""
+    """Compare two dense arrays with NaN-pattern + numerical tolerance.
+
+    ``passed`` requires both zero mismatches AND at least ``min_overlap`` finite
+    values compared in both arrays: an all-NaN / disjoint-support comparison is
+    never a vacuous PASS.
+    """
     a = np.asarray(a, dtype=np.float64)
     b = np.asarray(b, dtype=np.float64)
     if a.shape != b.shape:
@@ -120,6 +127,8 @@ def compare_arrays(
             "shape_a": list(a.shape),
             "shape_b": list(b.shape),
             "n_compared": 0,
+            "min_overlap": int(min_overlap),
+            "insufficient_overlap": True,
             "max_abs_diff": None,
             "nan_pattern_mismatch": None,
             "samples": [],
@@ -149,10 +158,13 @@ def compare_arrays(
                     "b": None if not np.isfinite(b[r, c]) else float(b[r, c]),
                 }
             )
+    sufficient = both_n >= int(min_overlap)
     return {
-        "passed": bool(n_bad == 0),
+        "passed": bool(n_bad == 0 and sufficient),
         "shape_mismatch": False,
         "n_compared": both_n,
+        "min_overlap": int(min_overlap),
+        "insufficient_overlap": bool(both_n < int(min_overlap)),
         "n_mismatch": n_bad,
         "nan_pattern_mismatch": int(nan_mismatch_mask.sum()),
         "max_abs_diff": max_abs,
@@ -268,23 +280,52 @@ class _Executor:
             self.runs.append(rec)
             return rec, dense
         ctx = _slice_context(self.loaded, sl, self.rec, self.parameters)
-        exec_rec = execute_code(
-            self.store,
-            research_id=str(self.rec["research_id"]),
-            factor_id=str(self.rec["factor_id"]),
-            version_record=self.rec,
-            kind=kind,
-            mode=mode,
-            sl=sl,
-            field_names=self.field_names,
-            parameters=self.parameters,
-            context=ctx,
-            window_start_row=int(window_start_row),
-            backend=self.backend,
-            limits=self.limits,
-            keep_input=False,
-            extra_context=extra_context,
-        )
+        try:
+            exec_rec = execute_code(
+                self.store,
+                research_id=str(self.rec["research_id"]),
+                factor_id=str(self.rec["factor_id"]),
+                version_record=self.rec,
+                kind=kind,
+                mode=mode,
+                sl=sl,
+                field_names=self.field_names,
+                parameters=self.parameters,
+                context=ctx,
+                window_start_row=int(window_start_row),
+                backend=self.backend,
+                limits=self.limits,
+                keep_input=False,
+                extra_context=extra_context,
+            )
+        except Exception as exc:  # noqa: BLE001
+            from quantlab.lab.research_execution import ExecutionError
+
+            if isinstance(exc, ExecutionError) and exc.code == "E_EXECUTION_BUSY":
+                raise
+            code = getattr(exc, "code", None) or "E_FACTOR_EXECUTION_FAILED"
+            exec_rec = {
+                "execution_id": f"error_{kind}_{len(self.runs) + 1}",
+                "kind": kind,
+                "mode": mode,
+                "backend": self.backend,
+                "isolation_claim": "UNAVAILABLE",
+                "approved": False,
+                "status": "FAILED",
+                "error": f"{type(exc).__name__}: {exc}",
+                "error_code": code,
+                "wall_seconds": 0.0,
+                "resource_limits_requested": {},
+                "limits_enforced": [],
+                "limits_not_enforced": [],
+                "warnings": [],
+                "n_days": sl.n_days,
+                "n_syms": sl.n_syms,
+                "field_names": list(self.field_names),
+                "data_version": self.loaded.data_version,
+            }
+            self.runs.append(exec_rec)
+            return exec_rec, None
         values = None
         if exec_rec.get("status") == "SUCCEEDED" and exec_rec.get("values_path"):
             try:
@@ -357,13 +398,28 @@ def _builtin_candidates(store: Any) -> list[str]:
 
 
 def _duplicate_check(sl: SlicePanel, factor_values: np.ndarray) -> dict[str, Any]:
-    """Rank correlation / exact-duplicate check vs built-in factor library on a small sample."""
+    """Heuristic duplicate check vs built-in factor library on a finite-rich sample.
+
+    Rank correlation is the mean cross-sectional Spearman rank correlation across
+    dates (fallback: pooled rank correlation), NOT a full-panel dedup; exact
+    matches use max abs diff <= 1e-12.  Disclosure is non-blocking by policy.
+    """
     fv = np.asarray(factor_values, dtype=np.float64)
     valid = np.isfinite(fv) & sl._eligibility_mask
     if int(valid.sum()) < 30:
         valid = np.isfinite(fv)
     if int(valid.sum()) < 10:
-        return {"passed": False, "status": "SKIP", "reason": "too few finite sample values for duplicate check", "correlations": []}
+        return {
+            "passed": True,
+            "status": "SKIP",
+            "blocking": False,
+            "policy": "NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE",
+            "reason": "too few finite sample values for duplicate check",
+            "detail": "duplicate check SKIPPED: too few finite sample values (non-blocking heuristic; see coverage check)",
+            "correlations": [],
+            "n_candidates": 0,
+            "sample": {"n_days": sl.n_days, "n_symbols": sl.n_syms, "n_finite": int(np.isfinite(fv).sum())},
+        }
     vals = fv[valid]
     if np.std(vals) > 0:
         fv_rank = np.full_like(fv, np.nan)
@@ -390,22 +446,41 @@ def _duplicate_check(sl: SlicePanel, factor_values: np.ndarray) -> dict[str, Any
             continue
         # exact duplicate
         exact = bool(np.max(np.abs(fv[both] - bv[both])) <= 1e-12)
-        # pooled rank correlation
+        # per-date cross-sectional ranks for the built-in
         ranks_b = np.full_like(bv, np.nan)
         for r in range(sl.n_days):
             ok = np.isfinite(bv[r]) & sl._eligibility_mask[r]
             if int(ok.sum()) >= 3:
                 ranks_b[r, ok] = _rank01_row(bv[r, ok])
+        # mean cross-sectional rank correlation
+        row_corrs: list[float] = []
+        for r in range(sl.n_days):
+            ok = valid[r] & fb[r] & np.isfinite(fv_rank[r]) & np.isfinite(ranks_b[r])
+            if int(ok.sum()) >= 3:
+                a_ = fv_rank[r, ok]
+                b_ = ranks_b[r, ok]
+                if np.std(a_) > 0 and np.std(b_) > 0:
+                    c_ = float(np.corrcoef(a_, b_)[0, 1])
+                    if math.isfinite(c_):
+                        row_corrs.append(c_)
+        mean_cs = float(np.mean(row_corrs)) if len(row_corrs) >= 3 else None
+        # pooled rank correlation (fallback / disclosure)
         rb = ranks_b[both]
         rf = fv_rank[both]
         okr = np.isfinite(rb) & np.isfinite(rf)
-        rank_corr = None
+        pooled = None
         if int(okr.sum()) >= 10 and np.std(rb[okr]) > 0 and np.std(rf[okr]) > 0:
-            rank_corr = float(np.corrcoef(rf[okr], rb[okr])[0, 1])
+            pooled = float(np.corrcoef(rf[okr], rb[okr])[0, 1])
+        rank_corr = mean_cs if mean_cs is not None else pooled
         pear = None
         if np.std(bv[both]) > 0 and np.std(fv[both]) > 0:
             pear = float(np.corrcoef(fv[both], bv[both])[0, 1])
-        corrs.append({"factor_id": fid, "n_overlap": n, "exact_match": exact, "rank_corr": rank_corr, "pearson": pear})
+        corrs.append({
+            "factor_id": fid, "n_overlap": n, "exact_match": exact,
+            "rank_corr": rank_corr, "mean_cross_section_rank_corr": mean_cs,
+            "pooled_rank_corr": pooled, "n_dates_rank_corr": len(row_corrs),
+            "pearson": pear,
+        })
     corrs.sort(key=lambda c: -abs(c["rank_corr"] or 0.0))
     exact_dups = [c for c in corrs if c["exact_match"]]
     near_dups = [c for c in corrs if (c["rank_corr"] is not None and abs(c["rank_corr"]) >= 0.9999)]
@@ -452,7 +527,8 @@ def _duplicate_check(sl: SlicePanel, factor_values: np.ndarray) -> dict[str, Any
         "detail": detail,
         "correlations": corrs[:12],
         "n_candidates": len(corrs),
-        "sample": {"n_days": sl.n_days, "n_symbols": sl.n_syms},
+        "method": "mean cross-sectional Spearman rank correlation across dates (fallback pooled rank correlation); exact_match=max abs diff <= 1e-12; heuristic on a sampled slice, not a full-panel dedup",
+        "sample": {"n_days": sl.n_days, "n_symbols": sl.n_syms, "n_finite": int(np.isfinite(fv).sum())},
     }
 
 
@@ -471,6 +547,127 @@ def _finite_stats(dense: np.ndarray, eligible: np.ndarray) -> dict[str, Any]:
         "max": float(np.max(arr)),
         "extreme_count_abs_gt_1e12": int((np.abs(arr) > 1e12).sum()),
     }
+
+
+def _robust_sample_slice(
+    loaded: LoadedPanel,
+    full_values: np.ndarray,
+    *,
+    lookback: int,
+    max_symbols: int = 10,
+    max_rows: int = 0,
+):
+    # Choose a sample slice where the factor actually has finite output.
+    # The default sample_slice takes the last rows / first symbols; a factor
+    # whose finite support lies elsewhere would yield an all-NaN sample and make
+    # determinism/permutation/reference comparisons vacuous.  Here the trailing
+    # window with the most finite values is picked (latest window wins ties) and
+    # the symbols with the most finite values in that window are selected.
+    n_rows = int(full_values.shape[0])
+    need = min(n_rows, max(int(max_rows or 0), int(lookback) * 3 + 40, 80))
+    finite = np.isfinite(full_values)
+    row_counts = finite.sum(axis=1)
+    best_end = n_rows - 1
+    best_score = -1
+    for end in range(max(need - 1, 0), n_rows):
+        start = end - need + 1
+        score = int(row_counts[start : end + 1].sum())
+        if score >= best_score:
+            best_score = score
+            best_end = end
+    row_start = max(0, best_end - need + 1)
+    if best_score > 0:
+        sym_counts = finite[row_start : best_end + 1].sum(axis=0)
+        order = np.argsort(-sym_counts, kind="stable")
+        sym_idx = [int(i) for i in order[: max(1, int(max_symbols))]]
+    else:
+        sym_idx = list(range(min(int(full_values.shape[1]), max(1, int(max_symbols)))))
+    return sample_slice(
+        loaded, lookback=lookback, max_symbols=max_symbols,
+        row_end=best_end, row_start=row_start, symbol_indices=sym_idx,
+    )
+
+
+def _robust_duplicate_slice(
+    loaded: LoadedPanel, full_values: np.ndarray, *, lookback: int, max_symbols: int = 30, max_rows: int = 160
+):
+    # Larger finite-rich sample for the duplicate heuristic (reuses full_values; no extra execution).
+    sl = _robust_sample_slice(loaded, full_values, lookback=lookback, max_symbols=max_symbols, max_rows=max_rows)
+    vals = np.asarray(full_values)[np.ix_(sl.rows, sl.cols)]
+    return sl, vals
+
+
+def _choose_lookahead_cutoffs(
+    full_values: np.ndarray,
+    *,
+    start_row: int,
+    end_row: int,
+    min_overlap: int = VALIDATION_MIN_OVERLAP,
+) -> list[int]:
+    # Finite-support-aware look-ahead cutoffs.
+    # A cutoff is only meaningful when there are finite factor values on both
+    # sides: enough finite values at/before the cutoff to compare (>= min_overlap)
+    # and at least one finite value after the cutoff that perturbation can change.
+    # Returns one or two cutoffs (nearest the midpoint first, then an upper
+    # finite-support cutoff); empty list means no valid cutoff exists and the
+    # look-ahead checks must not report PASS.
+    arr = np.asarray(full_values[: end_row + 1])
+    row_counts = np.isfinite(arr).sum(axis=1)
+    total = int(row_counts.sum())
+    if total == 0:
+        return []
+    cum = np.cumsum(row_counts)
+    suffix = total - cum
+    candidates: list[int] = []
+    lo = max(1, int(start_row) + 1)
+    for r in range(lo, int(end_row) + 1):
+        if cum[r] >= int(min_overlap) and suffix[r] >= 1:
+            candidates.append(r)
+    if not candidates:
+        return []
+    mid = (int(start_row) + int(end_row)) // 2
+    primary = min(candidates, key=lambda r: (abs(r - mid), -int(cum[r]), r))
+    chosen = [primary]
+    hi = max(candidates)
+    target = int(round(candidates[0] + 0.75 * (hi - candidates[0])))
+    second = min(candidates, key=lambda r: (abs(r - target), r == primary, r))
+    if second != primary and abs(second - primary) >= 5:
+        chosen.append(second)
+    return chosen
+
+
+_REFERENCE_STUB_MARKERS = (
+    "TODO: implement an independent reference calculation",
+    "TODO: implement an independent reference",
+)
+
+
+def _reference_looks_like_stub(ref_text: str) -> bool:
+    if any(m in ref_text for m in _REFERENCE_STUB_MARKERS):
+        return True
+    m = re.search(r"def\s+compute_reference\b", ref_text)
+    if not m:
+        return False
+    body = ref_text[m.start():]
+    if "NotImplementedError" not in body:
+        return False
+    # auto-created template raises NotImplementedError as its only body statement
+    lines = [ln.strip() for ln in body.splitlines() if ln.strip()]
+    meaningful = [
+        ln for ln in lines
+        if not ln.startswith(("def ", "raise ", "import ", "from ", "#", chr(34) * 3, chr(39) * 3, ")"))
+    ]
+    return len(meaningful) <= 2
+
+
+def _reference_reuses_factor(ref_text: str) -> bool:
+    patterns = (
+        r"(?m)^\s*(?:from\s+factor\s+import|import\s+factor\b)",
+        r"importlib\.import_module\(\s*['\"]factor['\"]",
+        r"(?:spec_from_file_location|exec|run_path)\s*\([^\n]*factor\.py",
+        r"(?m)^\s*from\s+\.?factor\b",
+    )
+    return any(re.search(pat, ref_text) for pat in patterns)
 
 
 # ---------------------------------------------------------------------------
@@ -506,6 +703,7 @@ def validate_factor(
     from quantlab.lab.custom_factor import metadata_hash as _mhash
 
     t0 = time.perf_counter()
+    started_at_iso = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
     inline = False
     if expression is not None and research_id is None:
         inline = True
@@ -679,12 +877,19 @@ def validate_factor(
             )
         )
         checks.extend(_skip_rest(f"skipped because full-slice execution failed/blocked: {reason}"))
+        # Pre-flight blocks (APPROVAL_REQUIRED / UNAVAILABLE) are ephemeral: never write
+        # validation evidence or mutate metadata/lifecycle for a non-executed attempt.
+        persist = bool(save and not inline and status not in ("APPROVAL_REQUIRED", "UNAVAILABLE"))
         result = _finalize_validation(
             store, research_id, factor_id, ver, rec, checks, warnings,
             executions=[full_exec] if full_exec else [], start_d=start_d, end_d=end_d,
             elapsed=time.perf_counter() - t0, status_override=status,
-            next_actions=_validation_next_actions(research_id or "", factor_id or "", ver, status),
-            save=save and not inline,
+            next_actions=_validation_next_actions(
+                research_id or "", factor_id or "", ver, status,
+                inline=inline, expression=(str(expression) if expression is not None else None),
+            ),
+            save=persist,
+            validation_started_at=started_at_iso,
         )
         return result
 
@@ -724,7 +929,7 @@ def validate_factor(
         nan_status = "FAIL"
         nan_detail = f"output contains +/-Inf values (runner recorded {runner_n_inf}); Inf is invalid and must be NaN"
     checks.append(
-        _check("nan_inf", nan_status, nan_detail, evidence={"n_inf_after_coerce": n_inf, "runner_n_inf": runner_n_inf, "nan_ratio": nan_ratio})
+        _check("nan_inf", nan_status, nan_detail, evidence={"n_inf_after_coerce": n_inf, "runner_n_inf": runner_n_inf, "nan_ratio": nan_ratio}, critical=True)
     )
 
     # ---- coverage
@@ -744,7 +949,7 @@ def validate_factor(
     else:
         cov_status, cov_detail = "PASS", f"finite coverage ratio {cov_ratio:.4f} over {total_elig} eligible stock-days"
     checks.append(
-        _check("coverage", cov_status, cov_detail, evidence={"coverage_ratio": cov_ratio, "valid_stock_days": valid_n, "eligible_stock_days": total_elig})
+        _check("coverage", cov_status, cov_detail, evidence={"coverage_ratio": cov_ratio, "valid_stock_days": valid_n, "eligible_stock_days": total_elig}, critical=True)
     )
 
     # ---- constant factor / extreme values
@@ -779,7 +984,8 @@ def validate_factor(
     )
 
     # ---- small sample runs: determinism / permutation / reference / NaN injection / short history
-    sample = sample_slice(loaded, lookback=lookback)
+    # pick a sample slice where the factor actually has finite output (avoids vacuous comparisons)
+    sample = _robust_sample_slice(loaded, full_values, lookback=lookback)
     sample_ws = 0
     sample_exec1, sample_vals1 = executor.compute(sample, kind="factor_validation_sample", window_start_row=sample_ws)
     if sample_exec1.get("status") == "APPROVAL_REQUIRED":
@@ -789,13 +995,18 @@ def validate_factor(
     if sample_vals1 is not None and repeat_vals is not None:
         cmp_rep = compare_arrays(
             sample_vals1, repeat_vals, calendar=sample.calendar, symbols=sample.symbols,
-            atol=DETERMINISM_ATOL, rtol=DETERMINISM_RTOL,
+            atol=DETERMINISM_ATOL, rtol=DETERMINISM_RTOL, min_overlap=VALIDATION_MIN_OVERLAP,
         )
         det_status = "PASS" if cmp_rep["passed"] else "FAIL"
-        det_detail = (
-            f"repeat execution identical (n_compared={cmp_rep['n_compared']}, max_abs_diff={cmp_rep['max_abs_diff']})"
-            if cmp_rep["passed"] else f"nondeterministic output across identical runs: mismatch={cmp_rep.get('n_mismatch')}"
-        )
+        if cmp_rep.get("insufficient_overlap"):
+            det_detail = (
+                f"repeat determinism NOT verified: insufficient finite overlap "
+                f"(n_compared={cmp_rep['n_compared']} < min_overlap={VALIDATION_MIN_OVERLAP})"
+            )
+        elif cmp_rep["passed"]:
+            det_detail = f"repeat execution identical (n_compared={cmp_rep['n_compared']}, max_abs_diff={cmp_rep['max_abs_diff']})"
+        else:
+            det_detail = f"nondeterministic output across identical runs: mismatch={cmp_rep.get('n_mismatch')}"
     else:
         cmp_rep = {"passed": False, "error": (repeat_exec.get("error") or repeat_exec.get("reason") or "execution failed")}
         det_status, det_detail = "FAIL", f"repeat execution failed: {cmp_rep['error']}"
@@ -809,13 +1020,18 @@ def validate_factor(
         perm_back = perm_vals[:, inv]
         cmp_perm = compare_arrays(
             sample_vals1, perm_back, calendar=sample.calendar, symbols=sample.symbols,
-            atol=PERMUTATION_ATOL, rtol=PERMUTATION_RTOL,
+            atol=PERMUTATION_ATOL, rtol=PERMUTATION_RTOL, min_overlap=VALIDATION_MIN_OVERLAP,
         )
         perm_status = "PASS" if cmp_perm["passed"] else "FAIL"
-        perm_detail = (
-            f"symbol-order invariant (permutation n={sample.n_syms}; max_abs_diff={cmp_perm['max_abs_diff']})"
-            if cmp_perm["passed"] else "output depends on symbol column order (alignment bug or index misuse)"
-        )
+        if cmp_perm.get("insufficient_overlap"):
+            perm_detail = (
+                f"symbol-order invariance NOT verified: insufficient finite overlap "
+                f"(n_compared={cmp_perm['n_compared']} < min_overlap={VALIDATION_MIN_OVERLAP})"
+            )
+        elif cmp_perm["passed"]:
+            perm_detail = f"symbol-order invariant (permutation n={sample.n_syms}; max_abs_diff={cmp_perm['max_abs_diff']})"
+        else:
+            perm_detail = "output depends on symbol column order (alignment bug or index misuse)"
     else:
         cmp_perm = {"passed": False, "error": (perm_exec.get("error") or perm_exec.get("reason") or "execution failed")}
         perm_status, perm_detail = "FAIL", f"permutation execution failed: {cmp_perm['error']}"
@@ -875,96 +1091,155 @@ def validate_factor(
             )
         )
 
-    # ---- truncation + future-perturbation (3-way compare)
-    trunc_sl = truncate_slice(loaded, cutoff_row)
-    trunc_exec, trunc_vals = executor.compute(trunc_sl, kind="factor_validation_truncated", window_start_row=0)
-    pert_sl = perturbed_slice(loaded, cutoff_row)
-    pert_exec, pert_vals = executor.compute(pert_sl, kind="factor_validation_perturbed", window_start_row=0)
-    n_cmp_rows = cutoff_row + 1
-    cutoff_date = loaded.panel.calendar[cutoff_row].isoformat()
-    full_cut = full_values[:n_cmp_rows]
-    if trunc_vals is not None and pert_vals is not None:
-        trunc_cut = trunc_vals[:n_cmp_rows]
-        pert_cut = pert_vals[:n_cmp_rows]
-        cmp_ft = compare_arrays(
-            full_cut, trunc_cut, calendar=full_slice.calendar[:n_cmp_rows], symbols=full_slice.symbols,
-            atol=TRUNCATION_ATOL, rtol=TRUNCATION_RTOL,
+    # ---- truncation + future-perturbation (3-way compare at finite-support-aware cutoffs)
+    cutoffs = _choose_lookahead_cutoffs(
+        full_values, start_row=start_row, end_row=loaded.end_row, min_overlap=VALIDATION_MIN_OVERLAP,
+    )
+    if not cutoffs:
+        n_finite_look = int(np.isfinite(full_values[: loaded.end_row + 1]).sum())
+        reason = (
+            f"no valid look-ahead cutoff: factor has {n_finite_look} finite value(s) and cannot be compared "
+            f"on rows before a cutoff with finite output after it (need >= {VALIDATION_MIN_OVERLAP} finite before and >=1 after); "
+            "look-ahead invariance NOT verified"
         )
-        cmp_fp = compare_arrays(
-            full_cut, pert_cut, calendar=full_slice.calendar[:n_cmp_rows], symbols=full_slice.symbols,
-            atol=TRUNCATION_ATOL, rtol=TRUNCATION_RTOL,
+        checks.append(
+            _check("truncation_check", "FAIL", reason, evidence={"cutoffs": [], "n_finite": n_finite_look}, critical=True)
         )
-        cmp_tp = compare_arrays(
-            trunc_cut, pert_cut, calendar=full_slice.calendar[:n_cmp_rows], symbols=full_slice.symbols,
-            atol=TRUNCATION_ATOL, rtol=TRUNCATION_RTOL,
+        checks.append(
+            _check("future_data_perturbation", "FAIL", reason, evidence={"cutoffs": [], "n_finite": n_finite_look}, critical=True)
         )
-        trunc_passed = bool(cmp_ft["passed"] and cmp_fp["passed"] and cmp_tp["passed"])
-        samples_all = (cmp_ft.get("samples") or [])[:5] + (cmp_fp.get("samples") or [])[:5]
+    else:
+        cutoff_reports: list[dict[str, Any]] = []
+        trunc_all_passed = True
+        pert_all_passed = True
+        any_insufficient = False
+        for cutoff_row in cutoffs:
+            cutoff_date = loaded.panel.calendar[cutoff_row].isoformat()
+            n_cmp_rows = cutoff_row + 1
+            trunc_sl = truncate_slice(loaded, cutoff_row)
+            trunc_exec, trunc_vals = executor.compute(trunc_sl, kind="factor_validation_truncated", window_start_row=0)
+            pert_sl = perturbed_slice(loaded, cutoff_row)
+            pert_exec, pert_vals = executor.compute(pert_sl, kind="factor_validation_perturbed", window_start_row=0)
+            full_cut = full_values[:n_cmp_rows]
+            if trunc_vals is not None and pert_vals is not None:
+                trunc_cut = trunc_vals[:n_cmp_rows]
+                pert_cut = pert_vals[:n_cmp_rows]
+                cmp_ft = compare_arrays(
+                    full_cut, trunc_cut, calendar=full_slice.calendar[:n_cmp_rows], symbols=full_slice.symbols,
+                    atol=TRUNCATION_ATOL, rtol=TRUNCATION_RTOL, min_overlap=VALIDATION_MIN_OVERLAP,
+                )
+                cmp_fp = compare_arrays(
+                    full_cut, pert_cut, calendar=full_slice.calendar[:n_cmp_rows], symbols=full_slice.symbols,
+                    atol=TRUNCATION_ATOL, rtol=TRUNCATION_RTOL, min_overlap=VALIDATION_MIN_OVERLAP,
+                )
+                cmp_tp = compare_arrays(
+                    trunc_cut, pert_cut, calendar=full_slice.calendar[:n_cmp_rows], symbols=full_slice.symbols,
+                    atol=TRUNCATION_ATOL, rtol=TRUNCATION_RTOL, min_overlap=VALIDATION_MIN_OVERLAP,
+                )
+                cut_passed = bool(cmp_ft["passed"] and cmp_fp["passed"] and cmp_tp["passed"])
+                if cmp_ft.get("insufficient_overlap") or cmp_fp.get("insufficient_overlap"):
+                    any_insufficient = True
+                samples_all = (cmp_ft.get("samples") or [])[:5] + (cmp_fp.get("samples") or [])[:5]
+                cutoff_reports.append({
+                    "method": "3-way compare on rows <= cutoff: full-history vs truncated-at-cutoff vs future-perturbed-after-cutoff",
+                    "cutoff_date": cutoff_date,
+                    "cutoff_row": int(cutoff_row),
+                    "rows_compared": int(n_cmp_rows),
+                    "passed": cut_passed,
+                    "full_vs_truncated": {k: v for k, v in cmp_ft.items() if k != "samples"} | {"samples": (cmp_ft.get("samples") or [])[:5]},
+                    "full_vs_perturbed": {k: v for k, v in cmp_fp.items() if k != "samples"} | {"samples": (cmp_fp.get("samples") or [])[:5]},
+                    "truncated_vs_perturbed": {k: v for k, v in cmp_tp.items() if k != "samples"},
+                    "samples": samples_all,
+                })
+                if not (cmp_fp["passed"] and cmp_tp["passed"] and cmp_ft.get("insufficient_overlap") is False):
+                    pert_all_passed = False
+                if not cut_passed:
+                    trunc_all_passed = False
+            else:
+                fail_which = "truncated" if trunc_vals is None else "perturbed"
+                err_detail = (trunc_exec if trunc_vals is None else pert_exec).get("error") or "execution failed"
+                cutoff_reports.append({
+                    "cutoff_date": cutoff_date,
+                    "cutoff_row": int(cutoff_row),
+                    "passed": False,
+                    "error": f"{fail_which} execution failed: {err_detail}",
+                })
+                trunc_all_passed = False
+                pert_all_passed = False
+        primary_rep = next((r for r in cutoff_reports if "full_vs_truncated" in r), cutoff_reports[0])
         trunc_ev = {
-            "method": "3-way compare on rows <= cutoff: full-history vs truncated-at-cutoff vs future-perturbed-after-cutoff",
-            "cutoff_date": cutoff_date,
-            "cutoff_row": int(cutoff_row),
-            "rows_compared": int(n_cmp_rows),
-            "full_vs_truncated": {k: v for k, v in cmp_ft.items() if k != "samples"} | {"samples": (cmp_ft.get("samples") or [])[:5]},
-            "full_vs_perturbed": {k: v for k, v in cmp_fp.items() if k != "samples"} | {"samples": (cmp_fp.get("samples") or [])[:5]},
-            "truncated_vs_perturbed": {k: v for k, v in cmp_tp.items() if k != "samples"},
-            "samples": samples_all,
+            "method": "3-way compare on rows <= cutoff: full-history vs truncated-at-cutoff vs future-perturbed-after-cutoff; finite-support-aware cutoffs",
+            "cutoff_date": primary_rep.get("cutoff_date"),
+            "cutoff_row": primary_rep.get("cutoff_row"),
+            "rows_compared": primary_rep.get("rows_compared"),
+            "cutoffs": cutoff_reports,
+            "full_vs_truncated": primary_rep.get("full_vs_truncated"),
+            "full_vs_perturbed": primary_rep.get("full_vs_perturbed"),
+            "truncated_vs_perturbed": primary_rep.get("truncated_vs_perturbed"),
+            "samples": primary_rep.get("samples") or [],
             "tolerance": {"atol": TRUNCATION_ATOL, "rtol": TRUNCATION_RTOL},
+            "min_overlap": VALIDATION_MIN_OVERLAP,
         }
-        checks.append(
-            _check(
-                "truncation_check",
-                "PASS" if trunc_passed else "FAIL",
-                f"trailing-only invariance holds on {n_cmp_rows} rows <= {cutoff_date} "
-                f"(max_abs full-vs-trunc={cmp_ft['max_abs_diff']}, full-vs-perturbed={cmp_fp['max_abs_diff']})"
-                if trunc_passed else "truncation invariance FAILED: factor values before cutoff change when future data is removed/perturbed (look-ahead / global-time-statistic leak)",
-                evidence=trunc_ev, critical=True,
+        if trunc_all_passed:
+            tdetail = (
+                f"trailing-only invariance holds on {primary_rep.get('rows_compared')} rows <= {primary_rep.get('cutoff_date')} "
+                f"({len(cutoff_reports)} finite-support-aware cutoff(s); max_abs full-vs-trunc="
+                f"{(primary_rep.get('full_vs_truncated') or {}).get('max_abs_diff')}, full-vs-perturbed="
+                f"{(primary_rep.get('full_vs_perturbed') or {}).get('max_abs_diff')})"
             )
-        )
+        elif any_insufficient:
+            tdetail = "truncation invariance NOT verified: insufficient finite overlap (< min_overlap) at cutoff"
+        else:
+            tdetail = "truncation invariance FAILED: factor values before cutoff change when future data is removed/perturbed (look-ahead / global-time-statistic leak)"
+        checks.append(_check("truncation_check", "PASS" if trunc_all_passed else "FAIL", tdetail, evidence=trunc_ev, critical=True))
+        if pert_all_passed:
+            pdetail = (
+                f"perturbing rows after {primary_rep.get('cutoff_date')} does not change prior values "
+                f"(max_abs_diff={(primary_rep.get('full_vs_perturbed') or {}).get('max_abs_diff')})"
+            )
+        elif any_insufficient:
+            pdetail = "future data perturbation NOT verified: insufficient finite overlap (< min_overlap)"
+        else:
+            pdetail = "future data perturbation changed past factor values (look-ahead leak)"
         checks.append(
             _check(
-                "future_data_perturbation",
-                "PASS" if cmp_fp["passed"] else "FAIL",
-                f"perturbing rows after {cutoff_date} does not change prior values (max_abs_diff={cmp_fp['max_abs_diff']})"
-                if cmp_fp["passed"] else "future data perturbation changed past factor values (look-ahead leak)",
-                evidence={k: v for k, v in cmp_fp.items()},
+                "future_data_perturbation", "PASS" if pert_all_passed else "FAIL", pdetail,
+                evidence={
+                    "cutoff_date": primary_rep.get("cutoff_date"),
+                    "cutoff_row": primary_rep.get("cutoff_row"),
+                    "cutoffs": cutoff_reports,
+                    **{k: v for k, v in (primary_rep.get("full_vs_perturbed") or {}).items()},
+                },
                 critical=True,
             )
         )
-    else:
-        fail_which = "truncated" if trunc_vals is None else "perturbed"
-        err_detail = (trunc_exec if trunc_vals is None else pert_exec).get("error") or "execution failed"
-        checks.append(
-            _check("truncation_check", "FAIL", f"{fail_which} execution failed: {err_detail}", evidence={"cutoff_date": cutoff_date, "error": err_detail}, critical=True)
-        )
-        checks.append(
-            _check("future_data_perturbation", "FAIL", f"{fail_which} execution failed: {err_detail}", evidence={"cutoff_date": cutoff_date, "error": err_detail}, critical=True)
-        )
 
-    # ---- duplicate factor check (sample slice)
-    if sample_vals1 is not None and np.isfinite(sample_vals1).sum() >= 10:
-        dup = _duplicate_check(sample, sample_vals1)
-        checks.append(
-            _check(
-                "duplicate_factor",
-                dup["status"],
-                dup["detail"],
-                evidence={
-                    "correlations": dup["correlations"],
-                    "n_candidates": dup["n_candidates"],
-                    "sample": dup["sample"],
-                    "policy": dup.get("policy"),
-                    "blocking": False,
-                    "duplicate_class": dup.get("duplicate_class"),
-                    "matched_factors": dup.get("matched_factors") or [],
-                    "matches": dup.get("matches") or [],
-                },
-            )
+    # ---- duplicate factor check (larger finite-rich sample; resampled from full_values)
+    dup_sl, dup_vals = _robust_duplicate_slice(loaded, full_values, lookback=lookback)
+    dup = _duplicate_check(dup_sl, dup_vals)
+    checks.append(
+        _check(
+            "duplicate_factor",
+            dup["status"],
+            dup["detail"],
+            evidence={
+                "correlations": dup["correlations"],
+                "n_candidates": dup["n_candidates"],
+                "sample": dup["sample"],
+                "method": dup.get("method"),
+                "policy": dup.get("policy"),
+                "blocking": False,
+                "duplicate_class": dup.get("duplicate_class"),
+                "matched_factors": dup.get("matched_factors") or [],
+                "matches": dup.get("matches") or [],
+                "reason": dup.get("reason"),
+            },
+            critical=False,
         )
-    else:
-        checks.append(_check("duplicate_factor", "SKIP", "sample output has too few finite values for duplicate check", evidence={"policy": "NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE", "blocking": False}))
+    )
 
-    # ---- reference comparison
+    # ---- reference comparison (optional; never causes validation FAIL unless the
+    # reference imports the factor under test or numerically mismatches)
     ref_file = None if (inline or not research_id) else factor_reference_file(store, research_id, factor_id)
     if ref_file is None:
         checks.append(
@@ -972,18 +1247,27 @@ def validate_factor(
                 "reference_comparison", "WARN",
                 "no independent reference implementation found (tests/reference.py defining compute_reference(data, context)); "
                 "manual/reference independent calculation is recommended for VALIDATED confidence",
-                evidence={"expected_location": "tests/reference.py"},
+                evidence={"expected_location": "tests/reference.py", "blocking": False},
             )
         )
     else:
         ref_text = ref_file.read_text(encoding="utf-8", errors="replace")
-        reuse_hit = bool(re.search(r"(?m)^\s*(?:from\s+factor\s+import|import\s+factor\b)", ref_text))
+        reuse_hit = _reference_reuses_factor(ref_text)
         if reuse_hit:
             checks.append(
                 _check(
                     "reference_comparison", "FAIL",
-                    "reference.py imports the factor module under test; reference must be an independent implementation",
+                    "reference.py imports/loads the factor module under test; reference must be an independent implementation",
                     evidence={"reference_file": ref_file.name}, critical=True,
+                )
+            )
+        elif _reference_looks_like_stub(ref_text):
+            checks.append(
+                _check(
+                    "reference_comparison", "WARN",
+                    "no independent reference implementation (tests/reference.py is the unimplemented starter stub); "
+                    "implement compute_reference or delete the file; non-blocking optional check",
+                    evidence={"reference_file": ref_file.name, "stub": True, "blocking": False},
                 )
             )
         elif sample_vals1 is None:
@@ -995,33 +1279,60 @@ def validate_factor(
                 checks.append(
                     _check(
                         "reference_comparison",
-                        "WARN" if st == "APPROVAL_REQUIRED" else "FAIL",
-                        f"reference execution blocked ({st}): {ref_exec.get('reason') or ref_exec.get('error')}"
+                        "WARN",
+                        f"reference execution not completed ({st}): {ref_exec.get('reason') or ref_exec.get('error')}"
                         + ("; approve the reference file hash via `research execution approve` to enable reference comparison" if st == "APPROVAL_REQUIRED" else ""),
-                        evidence=_compact_run(ref_exec),
-                        critical=st != "APPROVAL_REQUIRED",
+                        evidence={**_compact_run(ref_exec), "blocking": False},
+                        critical=False,
                     )
                 )
             else:
                 cmp_ref = compare_arrays(
                     sample_vals1, ref_vals, calendar=sample.calendar, symbols=sample.symbols,
-                    atol=REFERENCE_ATOL, rtol=REFERENCE_RTOL,
+                    atol=REFERENCE_ATOL, rtol=REFERENCE_RTOL, min_overlap=VALIDATION_MIN_OVERLAP,
                 )
-                checks.append(
-                    _check(
-                        "reference_comparison",
-                        "PASS" if cmp_ref["passed"] else "FAIL",
-                        f"independent reference matches on sample ({sample.n_days}x{sample.n_syms}; max_abs_diff={cmp_ref['max_abs_diff']}, n_compared={cmp_ref['n_compared']})"
-                        if cmp_ref["passed"] else f"independent reference mismatch: n_mismatch={cmp_ref.get('n_mismatch')} max_abs_diff={cmp_ref['max_abs_diff']}",
-                        evidence=cmp_ref, critical=True,
+                if cmp_ref.get("insufficient_overlap"):
+                    checks.append(
+                        _check(
+                            "reference_comparison", "FAIL",
+                            f"independent reference comparison NOT verified: insufficient finite overlap "
+                            f"(n_compared={cmp_ref['n_compared']} < min_overlap={VALIDATION_MIN_OVERLAP})",
+                            evidence=cmp_ref, critical=True,
+                        )
                     )
-                )
+                elif cmp_ref["passed"]:
+                    checks.append(
+                        _check(
+                            "reference_comparison", "PASS",
+                            f"independent reference matches on sample ({sample.n_days}x{sample.n_syms}; max_abs_diff={cmp_ref['max_abs_diff']}, n_compared={cmp_ref['n_compared']})",
+                            evidence=cmp_ref, critical=True,
+                        )
+                    )
+                else:
+                    checks.append(
+                        _check(
+                            "reference_comparison", "FAIL",
+                            f"independent reference mismatch: n_mismatch={cmp_ref.get('n_mismatch')} max_abs_diff={cmp_ref['max_abs_diff']} n_compared={cmp_ref.get('n_compared')}",
+                            evidence=cmp_ref, critical=True,
+                        )
+                    )
 
     # ---- resource limits summary
     exec_records = [r for r in executor.runs if isinstance(r, dict)]
     statuses = [str(r.get("status")) for r in exec_records]
-    non_ok = [r for r in exec_records if r.get("status") != "SUCCEEDED"]
-    timeouts = [r for r in exec_records if r.get("status") in ("TIMEOUT", "MEMORY_LIMIT_EXCEEDED", "OUTPUT_LIMIT_EXCEEDED", "CPU_LIMIT_EXCEEDED", "CANCELLED")]
+    # the independent reference file is optional; its approval/availability/execution
+    # failure must not turn resource_limits into a blocking FAIL.
+    optional_ref_excluded = [
+        r for r in exec_records
+        if r.get("kind") == "factor_validation_reference" and r.get("status") != "SUCCEEDED"
+    ]
+    required_records = [
+        r for r in exec_records
+        if not (r.get("kind") == "factor_validation_reference" and r.get("status") != "SUCCEEDED")
+    ]
+    statuses_required = [str(r.get("status")) for r in required_records]
+    non_ok = [r for r in required_records if r.get("status") != "SUCCEEDED"]
+    timeouts = [r for r in required_records if r.get("status") in ("TIMEOUT", "MEMORY_LIMIT_EXCEEDED", "OUTPUT_LIMIT_EXCEEDED", "CPU_LIMIT_EXCEEDED", "CANCELLED")]
     req_limits = next((r.get("resource_limits_requested") for r in exec_records if r.get("resource_limits_requested")), {}) or (
         {"profile": "safe_expression_engine"} if rec.get("definition_type") == "expression" else {}
     )
@@ -1054,9 +1365,15 @@ def validate_factor(
                 "not_enforced": not_enforced,
                 "executions": len(exec_records),
                 "statuses": statuses,
-                "max_wall_seconds": max([r.get("wall_seconds") or 0 for r in exec_records], default=0),
-                "max_peak_memory_mb": max([r.get("peak_memory_mb") or 0 for r in exec_records], default=0),
+                "required_executions": len(required_records),
+                "required_statuses": statuses_required,
+                "optional_reference_executions_excluded": [
+                    {"status": r.get("status"), "error_code": r.get("error_code")} for r in optional_ref_excluded
+                ],
+                "max_wall_seconds": max([r.get("wall_seconds") or 0 for r in required_records], default=0),
+                "max_peak_memory_mb": max([r.get("peak_memory_mb") or 0 for r in required_records], default=0),
             },
+            critical=True,
         )
     )
 
@@ -1082,19 +1399,62 @@ def validate_factor(
         store, research_id, factor_id, ver, rec, checks, warnings,
         executions=executor.runs, start_d=start_d, end_d=end_d,
         elapsed=time.perf_counter() - t0, status_override="PASS" if passed else "FAIL",
-        next_actions=_validation_next_actions(research_id or "", factor_id or "", ver, "PASS" if passed else "FAIL"),
+        next_actions=_validation_next_actions(
+            research_id or "", factor_id or "", ver, "PASS" if passed else "FAIL",
+            inline=inline, expression=(str(expression) if expression is not None else None),
+        ),
         save=save and not inline,
+        validation_started_at=started_at_iso,
     )
     return result
 
 
-def _validation_next_actions(research_id: str, factor_id: str, version: str, status: str) -> list[str]:
+def _validation_next_actions(
+    research_id: str,
+    factor_id: str,
+    version: str,
+    status: str,
+    *,
+    inline: bool = False,
+    expression: str | None = None,
+) -> list[str]:
+    if inline or not research_id:
+        expr = (expression or "<expression>").replace("'", "")
+        eval_action = (
+            f"uv run quantlab factor evaluate --expression '{expr}' --start <start> --end <end> "
+            "--horizon 5 --frequency weekly --json"
+        )
+        init_action = (
+            "uv run quantlab factor init --research-id <rid> --factor-id <fid> --definition-type expression "
+            f"--expression '{expr}' --description '<description>' --formula '<exact definition>' --json"
+        )
+        if status == "PASS":
+            return [
+                eval_action,
+                init_action,
+                "uv run quantlab factor register --research-id <rid> --factor-id <fid> --json",
+            ]
+        return [
+            "fix the reported FAIL checks in the expression",
+            eval_action,
+            init_action,
+        ]
     base = f"uv run quantlab factor validate --research-id {research_id} --factor-id {factor_id} --version {version} --json"
+    approve_action = (
+        f"uv run quantlab research execution approve --research-id {research_id} --factor-id {factor_id} "
+        f"--version {version} --approver <name> --review-hash <sha256-of-reviewed-diff> --json"
+    )
     if status == "APPROVAL_REQUIRED":
         return [
-            f"uv run quantlab research execution approve --research-id {research_id} --factor-id {factor_id} --version {version} --approver <name> --review-hash <sha256-of-reviewed-diff> --json",
+            approve_action,
             base,
             "uv run quantlab research execution backends --json  # check whether an isolated container backend is available",
+        ]
+    if status == "UNAVAILABLE":
+        return [
+            "uv run quantlab research execution backends --json  # read install_instructions / backend evidence",
+            "install/enable a Docker/Podman runtime and build the sandbox image (see `docker/Dockerfile.research` / backends install_instructions), then re-run backends --json",
+            f"uv run quantlab factor validate --research-id {research_id} --factor-id {factor_id} --version {version} --backend trusted_subprocess --json  # approved reviewed code only",
         ]
     if status == "PASS":
         return [
@@ -1102,7 +1462,7 @@ def _validation_next_actions(research_id: str, factor_id: str, version: str, sta
             f"uv run quantlab factor inspect --research-id {research_id} --factor-id {factor_id} --json",
         ]
     return [
-        "fix the reported FAIL checks in factor.py/reference.py/tests, bump factor_version, re-register and re-approve",
+        "fix the reported FAIL checks in factor.py/tests (optional reference.py), bump factor_version, re-register and re-approve",
         f"uv run quantlab factor diff --research-id {research_id} --factor-id {factor_id} --from-version {version} --to-version <new_version> --json",
         base,
     ]
@@ -1124,9 +1484,11 @@ def _finalize_validation(
     status_override: str,
     next_actions: list[str],
     save: bool,
+    validation_started_at: str | None = None,
 ) -> dict[str, Any]:
     counts = _summarize(checks)
     passed = status_override == "PASS"
+    validated_at = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
     result = {
         "schema": VALIDATION_SCHEMA,
         "research_id": research_id,
@@ -1153,15 +1515,19 @@ def _finalize_validation(
         ],
         "validation_policy": {
             "duplicate_factor": "NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE",
-            "policy": "built-in duplicate/near-duplicate detection is reported as a non-critical WARN with evidence; "
-                      "only critical checks (schema, NaN/Inf, constant, lookahead/truncation, permutation, determinism, "
-                      "reference mismatch, dependency hash, coverage, resource limits, input fields) FAIL and block backtest",
+            "reference_comparison": "OPTIONAL_REFERENCE_NON_BLOCKING_UNLESS_REUSE_OR_MISMATCH",
+            "policy": "every FAIL check blocks validation PASS and backtest; critical flags mark the blocking checks "
+                      "(schema, NaN/Inf, constant, lookahead/truncation, permutation, determinism, reference mismatch/reuse, "
+                      "dependency hash, coverage, resource limits, input fields); built-in duplicate detection is a "
+                      "non-blocking informational WARN with evidence; the independent reference is optional and a missing/"
+                      "unimplemented/unapproved reference is a non-blocking WARN",
         },
         "duplicate_factor_evidence": next(
             (
                 {
                     "status": c.get("status"),
                     "detail": c.get("detail"),
+                    "method": (c.get("evidence") or {}).get("method"),
                     "blocking": False,
                     "policy": (c.get("evidence") or {}).get("policy"),
                     "duplicate_class": (c.get("evidence") or {}).get("duplicate_class"),
@@ -1177,44 +1543,60 @@ def _finalize_validation(
         "elapsed_seconds": round(elapsed, 3),
         "validation_tool_version": "1",
         "next_actions": next_actions,
-        "validated_at": dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z"),
+        "validated_at": validated_at,
+        "persisted": False,
     }
     if save and research_id:
-        write_version_file(store, research_id, factor_id, version, "validation.json", result)
-        _update_version_validation(store, research_id, factor_id, version, status_override, passed)
+        from quantlab.lab.custom_factor import (
+            append_lifecycle,
+            lifecycle_events,
+            update_validation_state,
+            write_validation_record,
+        )
+
+        written = write_validation_record(store, research_id, factor_id, version, result)
+        update_validation_state(
+            store, research_id, factor_id, version,
+            record_rel_path=written["record_rel_path"],
+            record_sha256=written["record_sha256"],
+            status=status_override,
+            passed=passed,
+            validated_at=validated_at,
+            start=result["start"],
+            end=result["end"],
+        )
+        events = lifecycle_events(store, research_id, factor_id, version)
+        current = events[-1]["status"] if events else "DRAFT"
+        if current == "DRAFT":
+            append_lifecycle(
+                store, research_id, factor_id, version, "VALIDATING",
+                reason="validation started", actor="quantlab", at=validation_started_at,
+            )
+            current = "VALIDATING"
+        if passed:
+            if current in ("DRAFT", "VALIDATING"):
+                append_lifecycle(
+                    store, research_id, factor_id, version, "VALIDATED",
+                    reason="all validation checks passed (no FAIL)", actor="quantlab",
+                )
+        else:
+            failed_desc = ", ".join(result["failed_checks"][:8]) or "see validation evidence"
+            superseded = current in ("VALIDATED", "RESEARCHED")
+            append_lifecycle(
+                store, research_id, factor_id, version, "VALIDATING",
+                reason=(
+                    f"validation FAILED (status={status_override}): {failed_desc}"
+                    + ("; previous VALIDATED state superseded by failing re-validation" if superseded else "")
+                ),
+                actor="quantlab", force=True,
+            )
+        result["persisted"] = True
+        result["validation_record_path"] = written["record_path"]
+        result["validation_record_sha256"] = written["record_sha256"]
+        result["validation_record_rel_path"] = written["record_rel_path"]
+        result["legacy_validation_json"] = written["legacy_path"]
+        result["legacy_validation_json_written"] = written["legacy_written"]
     return result
-
-
-def _update_version_validation(
-    store: Any, research_id: str, factor_id: str, version: str, status: str, passed: bool
-) -> None:
-    vdir = version_dir(store, research_id, factor_id, version)
-    mp = vdir / "metadata.json"
-    if not mp.exists():
-        return
-    try:
-        rec = json.loads(mp.read_text(encoding="utf-8"))
-    except Exception:  # noqa: BLE001
-        return
-    rec["validation_status"] = status
-    rec["validation_passed"] = bool(passed)
-    rec["updated_at"] = dt.datetime.now(dt.UTC).isoformat().replace("+00:00", "Z")
-    tmp = mp.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(rec, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
-    tmp.replace(mp)
-    from quantlab.lab.custom_factor import lifecycle_events
-
-    events = lifecycle_events(store, research_id, factor_id, version)
-    current = events[-1]["status"] if events else "DRAFT"
-    if status == "APPROVAL_REQUIRED":
-        return
-    if current == "DRAFT":
-        append_lifecycle(store, research_id, factor_id, version, "VALIDATING", reason="validation started", actor="quantlab")
-        current = "VALIDATING"
-    if passed and current in ("DRAFT", "VALIDATING"):
-        append_lifecycle(store, research_id, factor_id, version, "VALIDATED", reason="all validation checks passed (no FAIL)", actor="quantlab")
-    elif not passed and current == "DRAFT":
-        append_lifecycle(store, research_id, factor_id, version, "VALIDATING", reason="validation failed", actor="quantlab")
 
 
 __all__ = [

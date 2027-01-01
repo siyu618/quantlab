@@ -227,10 +227,13 @@ def quantiles(
     *,
     n_groups: int = 10,
     min_names: int = 50,
+    horizon_days: int | None = None,
+    frequency: str = "weekly",
 ) -> dict[str, Any]:
     return _quantile_analysis(
         feature_signal, fwd_signal, elig_signal, mask_dates,
         n_groups=int(n_groups), min_names=int(min_names), direction_low_first=True,
+        horizon_days=horizon_days, frequency=frequency,
     )
 
 
@@ -259,6 +262,10 @@ def daily_summary(
             te = float(np.std(ex[ok], ddof=1) * math.sqrt(252.0))
             out["active_vs_ew"] = {
                 "excess_annualized_vs_ew": ann,
+                "excess_annualized_vs_ew_definition": (
+                    "252 * mean(daily strategy return - daily EW return): arithmetic annualized mean daily "
+                    "active return, NOT the difference of annualized (CAGR) returns"
+                ),
                 "tracking_error_vs_ew": te,
                 "information_ratio_vs_ew": ann / te if te > 0 else None,
                 "hit_rate_vs_ew": float(np.mean(ex[ok] > 0)),

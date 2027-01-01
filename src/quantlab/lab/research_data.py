@@ -104,6 +104,14 @@ class SlicePanel:
     def n_syms(self) -> int:
         return len(self.symbols)
 
+    @property
+    def rows(self) -> np.ndarray:
+        return self._rows
+
+    @property
+    def cols(self) -> np.ndarray:
+        return self._cols
+
     def date_row(self, d: dt.date) -> int | None:
         return self.date_to_row.get(d)
 
@@ -351,23 +359,47 @@ def perturbed_slice(
     return sl
 
 
-def sample_slice(loaded: LoadedPanel, *, lookback: int, max_symbols: int = 10, max_rows: int = 0) -> SlicePanel:
-    """Small aligned sample slice (used for reference comparison, permutation, determinism)."""
+def sample_slice(
+    loaded: LoadedPanel,
+    *,
+    lookback: int,
+    max_symbols: int = 10,
+    max_rows: int = 0,
+    row_end: int | None = None,
+    row_start: int | None = None,
+    symbol_indices: list[int] | None = None,
+) -> SlicePanel:
+    """Small aligned sample slice (used for reference comparison, permutation, determinism).
+
+    Defaults to the most recent rows ending at ``loaded.end_row``.  Callers may
+    pass an explicit ``row_end``/``row_start``/``symbol_indices`` (e.g. a
+    finite-support-aware sample when a factor only emits values on some rows or
+    symbols).
+    """
     p = loaded.panel
-    n_rows = loaded.end_row + 1
+    end_row = loaded.end_row if row_end is None else min(int(row_end), loaded.end_row)
+    n_rows = end_row + 1
     need = max(int(max_rows or 0), int(lookback) * 3 + 40, 80)
-    row_start = max(0, n_rows - need)
-    sym_idx = list(range(min(p.n_syms, int(max_symbols))))
-    return make_slice(loaded, row_start=row_start, row_end=loaded.end_row, symbol_indices=sym_idx)
+    rs = max(0, n_rows - need) if row_start is None else max(0, int(row_start))
+    sym_idx = (
+        list(symbol_indices)
+        if symbol_indices is not None
+        else list(range(min(p.n_syms, int(max_symbols))))
+    )
+    return make_slice(loaded, row_start=rs, row_end=end_row, symbol_indices=sym_idx)
 
 
 def short_history_slice(loaded: LoadedPanel, *, lookback: int, max_symbols: int = 3) -> SlicePanel:
-    """Slice with fewer rows than lookback (window-boundary / no-crash check)."""
+    """Recent slice with fewer rows than lookback (window-boundary / no-crash check).
+
+    Uses the most recent rows (``row_end = n_rows - 1``) so the short-history
+    check exercises the trailing window boundary rather than the oldest rows.
+    """
     p = loaded.panel
     n_rows = loaded.end_row + 1
-    rows = max(1, min(n_rows, max(int(lookback) - 1, 2)))
+    rows = max(1, min(n_rows, max(int(lookback) - 1, 1)))
     sym_idx = list(range(min(p.n_syms, int(max_symbols))))
-    return make_slice(loaded, row_start=max(0, rows - rows), row_end=rows - 1, symbol_indices=sym_idx)
+    return make_slice(loaded, row_start=max(0, n_rows - rows), row_end=n_rows - 1, symbol_indices=sym_idx)
 
 
 def permute_symbols(sl: SlicePanel) -> tuple[SlicePanel, np.ndarray]:

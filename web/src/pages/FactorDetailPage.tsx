@@ -182,6 +182,12 @@ export default function FactorDetailPage() {
               {(cf.latest_execution?.limits_not_enforced || []).length > 0 && (
                 <div className="text-[11.5px] text-muted">{t('alpha.isolationClaim')}: {cf.latest_execution.limits_not_enforced.join(', ')} (not enforced)</div>
               )}
+              {(cf.latest_execution?.reason || cf.latest_execution?.error) && (
+                <InfoNote tone="danger">{t('alpha.failureReason')}: {cf.latest_execution?.reason || cf.latest_execution?.error}</InfoNote>
+              )}
+              {(cf.latest_execution?.warnings || []).slice(0, 3).map((w: string, i: number) => (
+                <div key={`exec-warn-${i}`} className="text-[11.5px] text-muted">⚠ {w}</div>
+              ))}
               {(cf.runs || []).length === 0 ? <div className="text-[12px] text-muted">{t('alpha.noRunsYet')}</div> : (
                 <table className="table-dense w-full">
                   <thead><tr><th>{t('alpha.runs')}</th><th>{t('common.status')}</th><th>{t('alpha.backend')}</th><th className="text-right">{t('alpha.wallSeconds')}</th><th className="text-right">{t('alpha.peakMemoryMb')}</th><th className="text-right">{t('alpha.rankIc')}</th><th className="text-right">{t('alpha.hacT')}</th></tr></thead>

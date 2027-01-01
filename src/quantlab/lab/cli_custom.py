@@ -60,6 +60,24 @@ _EXTRA_NEXT_ACTIONS: dict[str, list[str]] = {
         "re-run the factor with the current data_version/panel; symbol/date grids must match the warehouse panel",
     ],
     "E_INVALID_EXTERNAL_FACTOR": ["check the external_factor feature lineage fields in the spec YAML"],
+    "E_FACTOR_EXISTS": [
+        "uv run quantlab factor inspect --research-id <rid> --factor-id <fid> --json",
+        "re-run factor init with --force to overwrite working files (registered versions are never overwritten)",
+    ],
+    "E_EXECUTION_NOT_FOUND": ["uv run quantlab research execution list --json"],
+    "E_FACTOR_CONTENT_MISMATCH": [
+        "uv run quantlab factor restore --research-id <rid> --factor-id <fid> --version <ver> --json",
+        "or bump factor_version, register a new snapshot and re-approve",
+    ],
+    "E_FACTOR_VERSION_NOT_FOUND": ["uv run quantlab factor versions --research-id <rid> --factor-id <fid> --json"],
+    "E_FACTOR_TEST_FAILED": [
+        "uv run quantlab research execution status --run-id <execution_id> --json",
+        "fix the failing workspace tests/smoke execution, bump factor_version, re-register and re-approve",
+    ],
+    "E_FACTOR_RUN_NOT_FOUND": [
+        "uv run quantlab factor run --research-id <rid> --factor-id <fid> --start <start> --end <end> --json",
+    ],
+    "E_INVALID_BACKEND": ["uv run quantlab research execution backends --json"],
 }
 _ERROR_NEXT_ACTIONS.update(_EXTRA_NEXT_ACTIONS)
 
@@ -601,8 +619,9 @@ def register_custom_commands(factor_app: typer.Typer, research_app: typer.Typer)
     ) -> None:
         """Record explicit review approval bound to exact code/metadata/aux file content hashes.
 
-        Agent-generated code is never auto-approved. Approval only permits the reviewed-trusted
-        local subprocess backend (NOT an OS sandbox) unless a container backend is available.
+        Agent-generated code is never auto-approved. Approval is required for Python code on
+        every backend in this phase (fail-closed: even a verified container backend requires
+        approval); the trusted backend is NOT an OS sandbox.
         """
         from quantlab.lab.research_execution import record_approval
 

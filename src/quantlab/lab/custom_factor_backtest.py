@@ -27,8 +27,8 @@ from typing import Any
 from quantlab.engine import external_factors as extf
 from quantlab.lab.custom_factor import (
     FactorAssetError,
+    latest_validation_record,
     resolve_version,
-    version_dir,
 )
 from quantlab.lab.custom_factor_tools import (
     read_runs,
@@ -78,15 +78,15 @@ def resolve_external_factor_for_backtest(
             detail={"hint": "register the factor and run `quantlab factor validate` before backtesting"},
         ) from exc
     ver = str(rec["factor_version"])
-    vdir = version_dir(store, factor_research_id, factor_id, ver)
-    validation_path = vdir / "validation.json"
-    if not validation_path.exists():
+    latest_val = latest_validation_record(store, factor_research_id, factor_id, ver)
+    if latest_val is None:
         raise FactorAssetError(
             f"factor {factor_id}@{ver} has no validation evidence; run `quantlab factor validate --research-id "
             f"{factor_research_id} --factor-id {factor_id} --version {ver} --start <s> --end <e>` first",
             code="E_FACTOR_NOT_VALIDATED",
         )
-    validation = _load_json(validation_path)
+    validation_path = Path(latest_val["path"])
+    validation = latest_val["payload"]
     checks = _validation_checks(validation if isinstance(validation, dict) else {})
     if not (
         isinstance(validation, dict)
@@ -109,6 +109,62 @@ def resolve_external_factor_for_backtest(
                 "future_data_perturbation": checks.get("future_data_perturbation"),
             },
         )
+    # Validation period must cover the backtest window (a validation on a shorter
+    # period does not establish look-ahead safety over the backtest period).
+    val_start = str(validation.get("start") or "")[:10]
+    val_end = str(validation.get("end") or "")[:10]
+    if not (val_start and val_end and val_start <= str(start)[:10] and val_end >= str(end)[:10]):
+        raise FactorAssetError(
+            f"factor {factor_id}@{ver} validation period {val_start or '?'}..{val_end or '?'} does not cover "
+            f"backtest window {start}..{end}; re-validate over a covering period "
+            f"(`quantlab factor validate --research-id {factor_research_id} --factor-id {factor_id} "
+            f"--version {ver} --start {start} --end {end} --json`)",
+            code="E_FACTOR_NOT_VALIDATED",
+            detail={
+                "validation_period": {"start": val_start, "end": val_end},
+                "backtest_period": {"start": str(start)[:10], "end": str(end)[:10]},
+                "reason": "validation_period_does_not_cover_backtest_window",
+            },
+        )
+    # Current explicit approval is required for Python factor versions; approval auxiliary
+    # hashes must cover the immutable version snapshot tests/reference files.
+    from quantlab.lab.custom_factor import version_auxiliary_files
+
+    snapshot_aux = {rel: sha256_file(p) for rel, p in version_auxiliary_files(store, factor_research_id, factor_id, ver).items()}
+    approval = None
+    if rec.get("definition_type") == "python":
+        try:
+            from quantlab.lab.research_execution import load_approvals
+
+            cands = [
+                a for a in load_approvals(store)
+                if a.get("research_id") == factor_research_id
+                and a.get("factor_id") == factor_id
+                and a.get("factor_version") == ver
+                and a.get("code_hash") == rec.get("code_hash")
+                and a.get("metadata_hash") == rec.get("metadata_hash")
+            ]
+            approval = cands[-1] if cands else None
+        except Exception:  # noqa: BLE001
+            approval = None
+        if approval is None:
+            raise FactorAssetError(
+                f"factor {factor_id}@{ver} (python) has no current review approval matching code/metadata hashes; "
+                f"record explicit approval before backtesting (`quantlab research execution approve --research-id "
+                f"{factor_research_id} --factor-id {factor_id} --version {ver} --approver <name> --review-hash <hash> --json`)",
+                code="E_APPROVAL_REQUIRED",
+                detail={"hint": "approval must match the exact code_hash/metadata_hash of the registered version"},
+            )
+        approved_aux = approval.get("auxiliary_hashes") or {}
+        if snapshot_aux:
+            uncovered = [rel for rel, h in snapshot_aux.items() if approved_aux.get(rel) != h]
+            if uncovered:
+                raise FactorAssetError(
+                    f"factor {factor_id}@{ver} approval auxiliary hashes do not cover registered version snapshot files: {uncovered}; "
+                    "re-approve the registered snapshot",
+                    code="E_APPROVAL_REQUIRED",
+                    detail={"uncovered_auxiliary_files": uncovered},
+                )
     runs = read_runs(store, factor_research_id, factor_id, ver)
     reasons: list[str] = []
     selected: dict[str, Any] | None = None
@@ -199,21 +255,6 @@ def resolve_external_factor_for_backtest(
         )
     actual_meta_sha = sha256_file(meta_path)
     actual_validation_sha = sha256_file(validation_path)
-    approval = None
-    try:
-        from quantlab.lab.research_execution import load_approvals
-
-        cands = [
-            a for a in load_approvals(store)
-            if a.get("research_id") == factor_research_id
-            and a.get("factor_id") == factor_id
-            and a.get("factor_version") == ver
-            and a.get("code_hash") == rec.get("code_hash")
-            and a.get("metadata_hash") == rec.get("metadata_hash")
-        ]
-        approval = cands[-1] if cands else None
-    except Exception:  # noqa: BLE001
-        approval = None
     approved_bool = bool(approval) if rec.get("definition_type") == "python" else True
     validation_warning_checks = [
         {"check_id": c.get("check_id"), "status": c.get("status"), "detail": str(c.get("detail") or "")[:600]}
@@ -307,12 +348,13 @@ def resolve_external_factor_for_backtest(
             "factor_parameters": norm.get("parameters") or {},
             "factor_values_sha256": norm["values_sha256"],
             "factor_values_meta_sha256": norm["values_meta_sha256"],
-            "factor_validation_evidence_sha256": norm["validation_evidence_sha256"],
             "factor_data_version": norm["data_version"],
             "factor_as_of": norm["as_of"],
             "factor_approved": norm.get("approved"),
             "factor_approval_id": norm.get("approval_id"),
             "factor_validation_status": "PASS",
+            "factor_validation_period": {"start": val_start, "end": val_end},
+            "factor_validation_evidence_sha256": norm["validation_evidence_sha256"],
             "factor_lookahead": norm["lookahead"],
             "factor_validation_warnings": list(norm.get("validation_warnings") or []),
             "factor_duplicate_factor_evidence": norm.get("duplicate_factor_evidence"),
@@ -363,6 +405,18 @@ def prepare_full_reproduction(
     feature_reports: list[dict[str, Any]] = []
     out_base = Path(repro_root) / "external_factors"
     overall = "IDENTICAL"
+
+    def _rank(cls: str) -> int:
+        if cls in ("FAILED", "APPROVAL_REQUIRED"):
+            return 4
+        if cls == "MISSING_ARTIFACT":
+            return 3
+        if cls == "DIFFERENT":
+            return 2
+        if cls == "NUMERICALLY_EQUIVALENT":
+            return 1
+        return 0
+
     for fname, ext in ext_feats:
         key = (
             str(ext.get("research_id")), str(ext.get("factor_id")),
@@ -411,13 +465,15 @@ def prepare_full_reproduction(
                     "factor_run_id": key[3], "classification": cls,
                     "error": f"{type(exc).__name__}: {exc}",
                 }
-            seen[key] = {"classification": cls, "detail": detail, "recomputed_values": rec_values}
+            seen[key] = {
+                "definition_type": ext.get("definition_type"),
+                "classification": cls, "detail": detail, "recomputed_values": rec_values,
+            }
         info = seen[key]
         cls = info["classification"]
-        if cls == "DIFFERENT" or cls.startswith("FAILED") or cls == "APPROVAL_REQUIRED":
-            overall = "FAILED" if overall == "IDENTICAL" and cls in ("FAILED", "APPROVAL_REQUIRED") else "DIFFERENT"
-        elif cls in ("NUMERICALLY_EQUIVALENT", "MISSING_ARTIFACT") and overall == "IDENTICAL":
-            overall = "NUMERICALLY_EQUIVALENT"
+        norm_cls = "FAILED" if cls in ("FAILED", "APPROVAL_REQUIRED") or cls.startswith("FAILED") else cls
+        if _rank(norm_cls) > _rank(overall):
+            overall = norm_cls
         rec_values = info["recomputed_values"]
         if cls == "NUMERICALLY_EQUIVALENT" and isinstance(rec_values, dict):
             new_ext = dict(ext)
@@ -431,19 +487,39 @@ def prepare_full_reproduction(
             feature_updates[fname] = norm
         feature_reports.append({"feature": fname, **info["detail"]})
     spec_to_run = _update_spec_external_refs(spec, feature_updates) if feature_updates else spec
-    report = {
-        "classification": overall,
-        "recomputation_performed": True,
-        "method": (
+    has_expression = any(info.get("definition_type") == "expression" for info in seen.values())
+    has_python = any(info.get("definition_type") != "expression" for info in seen.values())
+    if has_expression and not has_python:
+        method = (
+            "declarative expression external factor recomputed in-process by the safe expression engine (no Python "
+            "execution); recomputed frozen values compared to recorded artifact; portfolio engine re-executed on "
+            "frozen (IDENTICAL) or numerically equivalent recomputed values"
+        )
+    elif has_expression and has_python:
+        method = (
+            "external factor values recomputed (approved Python factor code through the controlled execution backend; "
+            "expression factors in-process by the safe expression engine); recomputed frozen values compared to "
+            "recorded artifact; portfolio engine re-executed on frozen (IDENTICAL) or numerically equivalent recomputed values"
+        )
+    else:
+        method = (
             "approved factor code recomputed through the controlled execution backend; recomputed frozen values "
             "compared to recorded artifact; portfolio engine re-executed on frozen (IDENTICAL) or numerically "
             "equivalent recomputed values"
-        ),
+        )
+    report = {
+        "classification": overall,
+        "recomputation_performed": True,
+        "method": method,
         "features": feature_reports,
         "unique_factors": list(seen.values()),
     }
-    if overall in ("DIFFERENT", "FAILED"):
-        report["reason"] = "one or more external factor recomputations were DIFFERENT/FAILED/APPROVAL_REQUIRED"
+    if overall in ("DIFFERENT", "FAILED", "MISSING_ARTIFACT"):
+        report["reason"] = (
+            "one or more external factor recomputations were "
+            + ("MISSING_ARTIFACT (frozen artifact missing; never classified as equivalent)" if overall == "MISSING_ARTIFACT"
+               else "DIFFERENT/FAILED/APPROVAL_REQUIRED")
+        )
     return {"spec": spec_to_run, "report": report}
 
 

@@ -187,6 +187,33 @@ class MetadataDB:
         finally:
             con.close()
 
+    @contextmanager
+    def _connect_ro(self) -> Iterator[sqlite3.Connection | None]:
+        """Read-only connection for pure reads.
+
+        Uses ``mode=ro`` (+ ``immutable=1`` when the WAL file is absent/empty, so
+        SQLite never creates transient -shm/-wal sidecars in the data directory)
+        and ``PRAGMA query_only=ON``.  Yields ``None`` when the database file does
+        not exist yet, so read paths never create an empty database.
+        """
+        if not self.path.exists():
+            yield None
+            return
+        wal = Path(str(self.path) + "-wal")
+        try:
+            wal_empty = (not wal.exists()) or wal.stat().st_size == 0
+        except OSError:
+            wal_empty = True
+        uri = f"file:{self.path}?mode=ro" + ("&immutable=1" if wal_empty else "")
+        con = sqlite3.connect(uri, uri=True, timeout=30.0)
+        con.row_factory = sqlite3.Row
+        try:
+            con.execute("PRAGMA query_only=ON")
+            con.execute("PRAGMA busy_timeout=30000")
+            yield con
+        finally:
+            con.close()
+
     # ------------------------------------------------------------------ runs
     def create_run(
         self,
@@ -227,12 +254,16 @@ class MetadataDB:
             )
 
     def get_run(self, run_id: str) -> dict[str, Any] | None:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return None
             row = con.execute("SELECT * FROM runs WHERE run_id=?", (run_id,)).fetchone()
         return _row(row) if row else None
 
     def list_runs(self, limit: int = 20) -> list[dict[str, Any]]:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return []
             rows = con.execute(
                 "SELECT * FROM runs ORDER BY started_at DESC, run_id DESC LIMIT ?", (limit,)
             ).fetchall()
@@ -282,7 +313,9 @@ class MetadataDB:
             )
 
     def list_dataset_files(self, dataset: str | None = None) -> list[dict[str, Any]]:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return []
             if dataset:
                 rows = con.execute(
                     "SELECT * FROM dataset_files WHERE dataset=? ORDER BY partition_key",
@@ -295,7 +328,9 @@ class MetadataDB:
         return [_row(r) for r in rows]
 
     def get_dataset_file(self, dataset: str, partition_key: str) -> dict[str, Any] | None:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return None
             row = con.execute(
                 "SELECT * FROM dataset_files WHERE dataset=? AND partition_key=?",
                 (dataset, partition_key),
@@ -357,14 +392,18 @@ class MetadataDB:
             params.append(run_id)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(limit)
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return []
             rows = con.execute(
                 f"SELECT * FROM data_revisions {where} ORDER BY id DESC LIMIT ?", params
             ).fetchall()
         return [_row(r) for r in rows]
 
     def revision_summary(self) -> list[dict[str, Any]]:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return []
             rows = con.execute(
                 "SELECT dataset, change_type, COUNT(*) AS n FROM data_revisions "
                 "GROUP BY dataset, change_type ORDER BY dataset, change_type"
@@ -445,7 +484,9 @@ class MetadataDB:
             con.execute(f"UPDATE jobs SET {', '.join(sets)} WHERE job_id=?", params)
 
     def get_job(self, job_id: str) -> dict[str, Any] | None:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return None
             row = con.execute("SELECT * FROM jobs WHERE job_id=?", (job_id,)).fetchone()
         if not row:
             return None
@@ -455,7 +496,9 @@ class MetadataDB:
         return out
 
     def latest_job(self, command_prefix: str | None = None) -> dict[str, Any] | None:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return None
             if command_prefix:
                 row = con.execute(
                     "SELECT * FROM jobs WHERE command LIKE ? ORDER BY started_at DESC, job_id DESC LIMIT 1",
@@ -473,7 +516,9 @@ class MetadataDB:
         return out
 
     def list_jobs(self, limit: int = 20) -> list[dict[str, Any]]:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return []
             rows = con.execute(
                 "SELECT * FROM jobs ORDER BY started_at DESC, job_id DESC LIMIT ?", (limit,)
             ).fetchall()
@@ -538,7 +583,9 @@ class MetadataDB:
             params.append(run_id)
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
         params.append(limit)
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return []
             rows = con.execute(
                 f"SELECT * FROM provenance {where} ORDER BY id DESC LIMIT ?", params
             ).fetchall()
@@ -546,7 +593,9 @@ class MetadataDB:
 
     def provenance_summary(self) -> dict[str, Any]:
         """Aggregate upstream call stats by dataset/function/status."""
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return {"by_function": [], "totals": {}}
             rows = con.execute(
                 "SELECT dataset, source_function, status, COUNT(*) AS calls, "
                 "COALESCE(SUM(rows), 0) AS rows, COALESCE(SUM(latency_s), 0.0) AS latency_s "
@@ -567,7 +616,9 @@ class MetadataDB:
 
     def attempted_partitions(self, dataset: str) -> list[str]:
         """Partition keys for which at least one provider call was recorded."""
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return []
             rows = con.execute(
                 "SELECT DISTINCT partition_key FROM provenance WHERE dataset=? "
                 "AND partition_key IS NOT NULL AND status IN ('ok','empty')",
@@ -576,7 +627,9 @@ class MetadataDB:
         return sorted(str(r["partition_key"]) for r in rows)
 
     def run_durations(self) -> dict[str, Any]:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return {}
             rows = con.execute(
                 "SELECT command, status, started_at, finished_at FROM runs "
                 "WHERE finished_at IS NOT NULL"
@@ -626,7 +679,9 @@ class MetadataDB:
     def get_checkpoint(
         self, dataset: str, partition_key: str, signature: str
     ) -> dict[str, Any] | None:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return None
             row = con.execute(
                 "SELECT * FROM task_checkpoints WHERE dataset=? AND partition_key=? AND signature=?",
                 (dataset, partition_key, signature),
@@ -634,7 +689,9 @@ class MetadataDB:
         return _row(row) if row else None
 
     def list_checkpoints(self, signature: str | None = None) -> list[dict[str, Any]]:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return []
             if signature:
                 rows = con.execute(
                     "SELECT * FROM task_checkpoints WHERE signature=? ORDER BY dataset, partition_key",
@@ -649,7 +706,9 @@ class MetadataDB:
     def latest_checkpoint_statuses(self) -> dict[tuple[str, str], str]:
         """Most recent checkpoint status per (dataset, partition_key) by insert order."""
         out: dict[tuple[str, str], str] = {}
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return out
             rows = con.execute(
                 "SELECT dataset, partition_key, status FROM task_checkpoints ORDER BY rowid"
             ).fetchall()
@@ -689,7 +748,9 @@ class MetadataDB:
             )
 
     def list_gaps(self, dataset: str | None = None) -> list[dict[str, Any]]:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return []
             if dataset:
                 rows = con.execute(
                     "SELECT * FROM gaps WHERE dataset=? ORDER BY dataset, code", (dataset,)
@@ -715,7 +776,9 @@ class MetadataDB:
             )
 
     def get_data_version(self, version_id: str) -> dict[str, Any] | None:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return None
             row = con.execute(
                 "SELECT * FROM data_versions WHERE version_id=?", (version_id,)
             ).fetchone()
@@ -726,7 +789,9 @@ class MetadataDB:
         return out
 
     def latest_data_version(self) -> dict[str, Any] | None:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return None
             row = con.execute(
                 "SELECT * FROM data_versions ORDER BY created_at DESC, version_id DESC LIMIT 1"
             ).fetchone()
@@ -737,7 +802,9 @@ class MetadataDB:
         return out
 
     def list_data_versions(self, limit: int = 20) -> list[dict[str, Any]]:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return []
             rows = con.execute(
                 "SELECT version_id, created_at, run_id, note FROM data_versions "
                 "ORDER BY created_at DESC, version_id DESC LIMIT ?",
@@ -776,7 +843,9 @@ class MetadataDB:
             )
 
     def latest_validation(self) -> dict[str, Any] | None:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return None
             row = con.execute(
                 "SELECT * FROM validation_reports ORDER BY created_at DESC, validation_id DESC LIMIT 1"
             ).fetchone()
@@ -821,12 +890,16 @@ class MetadataDB:
             )
 
     def get_backtest_run(self, run_id: str) -> dict[str, Any] | None:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return None
             row = con.execute("SELECT * FROM backtest_runs WHERE run_id=?", (run_id,)).fetchone()
         return _row(row) if row else None
 
     def list_backtest_runs(self, limit: int = 20) -> list[dict[str, Any]]:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return []
             rows = con.execute(
                 "SELECT * FROM backtest_runs ORDER BY created_at DESC, run_id DESC LIMIT ?",
                 (limit,),
@@ -874,12 +947,16 @@ class MetadataDB:
             )
 
     def get_portfolio_run(self, run_id: str) -> dict[str, Any] | None:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return None
             row = con.execute("SELECT * FROM portfolio_runs WHERE run_id=?", (run_id,)).fetchone()
         return _row(row) if row else None
 
     def list_portfolio_runs(self, limit: int = 20) -> list[dict[str, Any]]:
-        with self._connect() as con:
+        with self._connect_ro() as con:
+            if con is None:
+                return []
             rows = con.execute(
                 "SELECT * FROM portfolio_runs ORDER BY created_at DESC, run_id DESC LIMIT ?",
                 (limit,),

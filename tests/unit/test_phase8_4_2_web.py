@@ -133,6 +133,8 @@ def _seed_custom_factor(artifacts: Path) -> None:
         "exit_code": 0,
         "resource_limits_requested": {"profile": "factor_compute", "cpu_cores": 4, "memory_mb": 8192, "timeout_seconds": 900},
         "limits_not_enforced": ["filesystem_isolation", "network_isolation"],
+        "reason": "unit seeded execution reason",
+        "warnings": ["unit seeded warning"],
         "stdout": "ok",
         "stderr": "",
     })
@@ -212,6 +214,14 @@ def test_web_custom_factor_assets_read_only(tmp_path: Path) -> None:
     assert cf["failure_reason"] is None
     assert cf["latest_execution"]["approved"] is True and cf["latest_execution"]["approver"] == "coordinator"
     assert cf["report"]["result_path"].endswith("factor_run.json")
+    # artifact paths are relativized (never absolute local paths)
+    assert not str(cf["report"]["result_path"]).startswith("/")
+    assert str(cf["report"]["result_path"]).startswith("artifacts/research/")
+    assert not str(cf["report"]["values_path"]).startswith("/")
+    # execution reason/warnings/output tail are surfaced (why a run failed/unavailable)
+    assert run["execution"]["reason"] == "unit seeded execution reason"
+    assert "unit seeded warning" in run["execution"]["warnings"]
+    assert run["execution"]["stdout_tail"] == "ok"
     assert d["sections"]["forward_validation"]["status"] == "NOT_FORWARD_VALIDATED"
     assert any("NOT an OS sandbox" in n for n in d["sections"]["limitations"]["notes"])
     assert d["sections"]["source_paper"]["research_source"] == "custom_research:AGENT_GENERATED"

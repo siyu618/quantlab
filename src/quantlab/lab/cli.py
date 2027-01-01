@@ -657,7 +657,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
                 payload["errors"] = [{"code": res.get("error_code") or env.ErrorCode.WORKFLOW_FAILED, "message": str(res.get("error") or status), "detail": None}]
             env.emit(payload, as_json=as_json)
         except Exception as exc:  # noqa: BLE001
-            _emit_error(exc, as_json=as_json, next_actions=["uv run quantlab research validate --config <spec.yaml> --json", "uv run quantlab capabilities --json"])
+            _emit_error(exc, as_json=as_json)
 
     @lab_backtest_app.command("status")
     def lab_backtest_status_cmd(
