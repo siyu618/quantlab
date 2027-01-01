@@ -60,6 +60,7 @@ EXTERNAL_FEATURE_KEYS = (
     "data_version", "values_path", "values_sha256", "values_meta_path", "values_meta_sha256",
     "validation_evidence_path", "validation_evidence_sha256", "validation_status",
     "lookahead", "approved", "approval_id", "parameters", "universe",
+    "validation_warnings", "duplicate_factor_evidence",
 )
 REQUIRED_EXTERNAL_KEYS = (
     "factor_id", "factor_version", "research_id", "factor_run_id", "computed_at", "as_of",
@@ -68,6 +69,7 @@ REQUIRED_EXTERNAL_KEYS = (
     "validation_evidence_path", "validation_evidence_sha256", "validation_status", "lookahead",
 )
 _SHA_RE = re.compile(r"^[0-9a-f]{64}$")
+_CODE_HASH_RE = re.compile(r"^(?:[0-9a-f]{64}|[0-9a-f]{16})$")  # sha256 (python snapshot) or expression_hash (16 hex)
 _SLUG_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,120}$")
 
 
@@ -109,7 +111,10 @@ def normalize_external_ref(raw: Any) -> tuple[dict[str, Any], list[str]]:
         errors.append("external_factor.definition_type must be python | expression")
     if not isinstance(out.get("source_type"), str) or not out.get("source_type"):
         errors.append("external_factor.source_type must be a non-empty string")
-    for k in ("code_hash", "metadata_hash", "content_hash", "values_sha256", "values_meta_sha256", "validation_evidence_sha256"):
+    ch = out.get("code_hash")
+    if not (isinstance(ch, str) and _CODE_HASH_RE.match(ch)):
+        errors.append("external_factor.code_hash must be a 64-char sha256 or 16-char expression hash")
+    for k in ("metadata_hash", "content_hash", "values_sha256", "values_meta_sha256", "validation_evidence_sha256"):
         if not _is_sha(out.get(k)):
             errors.append(f"external_factor.{k} must be a 64-char lowercase sha256 hex string")
     for k in ("values_path", "values_meta_path", "validation_evidence_path"):
@@ -137,6 +142,10 @@ def normalize_external_ref(raw: Any) -> tuple[dict[str, Any], list[str]]:
         errors.append("external_factor.parameters must be a mapping")
     if "universe" in out and not isinstance(out.get("universe"), dict):
         errors.append("external_factor.universe must be a mapping")
+    if "validation_warnings" in out and not isinstance(out.get("validation_warnings"), list):
+        errors.append("external_factor.validation_warnings must be a list")
+    if "duplicate_factor_evidence" in out and not isinstance(out.get("duplicate_factor_evidence"), (dict, type(None))):
+        errors.append("external_factor.duplicate_factor_evidence must be a mapping or null")
     return out, errors
 
 
@@ -477,6 +486,8 @@ def load_external_dense(
         "future_data_perturbation": info["validation"]["future_data_perturbation"],
         "approved": got.get("approved"),
         "approval_id": got.get("approval_id"),
+        "validation_warnings": list(got.get("validation_warnings") or []),
+        "duplicate_factor_evidence": got.get("duplicate_factor_evidence"),
         "rows_mapped": int(j.height),
         "n_finite_values_mapped": int(np.isfinite(dense[: max(0, n_days)]).sum()),
         "n_masked_after_end": n_masked_after_end,

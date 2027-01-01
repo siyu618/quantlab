@@ -934,3 +934,7 @@ tradable EW flag, isolation not OS sandbox, timeout/memory not enforced. Reviews
   then re-executes engine; cache hash-verifies frozen lineage). Engine-side generic mechanism:
   `engine/external_factors.py`, `lab/custom_factor_backtest.py`; values metadata records
   code/content/metadata hashes, data_version, as_of, computed_at, period, values sha256.
+
+### P1 fixes from independent acceptance A/D evidence (Phase 8.4.2)
+- `factor test` stages the approved workspace `tests/reference.py` read-only as `reference.py` (plus test file/factor.py) and approval matching covers all auxiliary hashes (test + reference); container test mode sets `PYTHONPATH=/work`. Workspace tests may `from reference import compute_reference`; changing reference/test invalidates approval until re-approved.
+- `duplicate_factor` validation is a **non-blocking informational WARN** with full evidence and policy `NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE` (exact built-in replicas such as Amihud 20d validate PASS with warnings); critical checks still FAIL/block. Validation warnings + `duplicate_factor_evidence` are retained in `validation.json` and propagated into backtest external-factor lineage, report `external_factor_provenance`, and immutable experiment records.

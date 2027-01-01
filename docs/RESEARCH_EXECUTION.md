@@ -92,6 +92,9 @@ Rules enforced in code:
 
 - `--approver` must be non-empty and `--review-hash` or `--review-file` is mandatory
   (`E_APPROVAL_INVALID` otherwise). No auto-approval exists.
+- `factor test` stages the workspace test file, the factor snapshot and the workspace
+  `reference.py` (when present) read-only; all staged auxiliary hashes must be covered by the
+  approval record, so editing tests or the reference file invalidates approval.
 - Approval matches exact `research_id`, `factor_id`, `factor_version`, `code_hash`,
   `metadata_hash`; auxiliary file hashes must match the approval's recorded hashes.
 - Editing `factor.py`, `metadata.yaml`, test or reference files invalidates the approval

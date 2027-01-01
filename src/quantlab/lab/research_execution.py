@@ -889,11 +889,13 @@ def execute_code(
                 code="E_FACTOR_CONTENT_MISMATCH",
             )
     # Resolve auxiliary code (reference/test) from the workspace and hash it.
+    from quantlab.lab.custom_factor import factor_reference_file
+
     aux_path: Path | None = None
     aux_rel: str | None = None
+    reference_path: Path | None = None
+    aux_paths: dict[str, Path] = {}
     if mode == "reference":
-        from quantlab.lab.custom_factor import factor_reference_file
-
         aux_path = factor_reference_file(store, research_id, factor_id)
         if aux_path is None:
             raise ExecutionError(
@@ -902,6 +904,7 @@ def execute_code(
                 code="E_REFERENCE_MISSING",
             )
         aux_rel = f"tests/{aux_path.name}"
+        aux_paths[aux_rel] = aux_path
     elif mode == "test":
         from quantlab.lab.custom_factor import factor_test_file
 
@@ -912,7 +915,13 @@ def execute_code(
                 code="E_TEST_FILE_MISSING",
             )
         aux_rel = f"tests/{aux_path.name}"
-    aux_hashes = {aux_rel: _file_sha256(aux_path)} if aux_rel and aux_path else {}
+        aux_paths[aux_rel] = aux_path
+        # workspace tests may import the independent reference (`from reference import ...`);
+        # stage the approved reference file read-only and verify its hash is approval-covered.
+        reference_path = factor_reference_file(store, research_id, factor_id)
+        if reference_path is not None:
+            aux_paths[f"tests/{reference_path.name}"] = reference_path
+    aux_hashes = {rel: _file_sha256(path) for rel, path in aux_paths.items()}
     approval, reason = find_approval(
         store,
         research_id=research_id,
@@ -949,6 +958,8 @@ def execute_code(
         "metadata_hash": metadata_hash,
         "auxiliary_file": aux_rel,
         "auxiliary_hash": aux_hashes.get(aux_rel) if aux_rel else None,
+        "auxiliary_files": sorted(aux_hashes),
+        "auxiliary_hashes": dict(aux_hashes),
         "created_at": now_iso(),
         "started_at": None,
         "finished_at": None,
@@ -1051,6 +1062,12 @@ def execute_code(
         code_copy.chmod(0o444)
         shutil.copyfile(code_snapshot, work_dir / "factor.py")
         (work_dir / "factor.py").chmod(0o444)
+        if reference_path is not None:
+            # staged as reference.py so `from reference import compute_reference` resolves;
+            # its sha256 is part of the approval auxiliary hash check above.
+            ref_copy = work_dir / "reference.py"
+            shutil.copyfile(reference_path, ref_copy)
+            ref_copy.chmod(0o444)
 
     env = _sanitized_env(work_dir, extra_pythonpath=[] if mode != "test" else [work_dir])
     if mode == "test":
@@ -1072,6 +1089,7 @@ def execute_code(
             cmd = [runtime, "run", "--rm", "--network", "none", "--read-only", "--user", "65534:65534",
                    "--cpus", str(lim["cpu_cores"]), "--memory", f"{lim['memory_mb']}m", "--pids-limit", "256",
                    "--tmpfs", f"/tmp:rw,noexec,nosuid,size={lim['tmp_mb']}m",
+                   "-e", "PYTHONPATH=/work", "-e", "PYTHONDONTWRITEBYTECODE=1",
                    "-v", f"{work_dir}:/work:ro", "-w", "/tmp", image,
                    "python", "-s", "-m", "pytest", "-q", "-p", "no:cacheprovider", f"/work/{code_copy.name}"]
         else:

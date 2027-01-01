@@ -41,9 +41,10 @@ Every validation returns structured findings:
 }
 ```
 
-`PASS` = zero FAIL checks (WARNs are disclosed, not hidden). A validation PASS is **not** an
-alpha verdict; history is EXPLORATORY. Lifecycle moves `DRAFT → VALIDATING → VALIDATED` only
-when no check FAILs.
+`PASS` = zero FAIL checks (WARNs are disclosed, not hidden and are retained in
+`validation.json`/backtest lineage; built-in duplicate disclosure is a non-blocking WARN). A
+validation PASS is **not** an alpha verdict; history is EXPLORATORY. Lifecycle moves
+`DRAFT → VALIDATING → VALIDATED` only when no check FAILs.
 
 ## Checks performed
 
@@ -64,7 +65,7 @@ when no check FAILs.
 | `symbol_alignment` | reversed symbol order must give identical aligned output | column-order dependence / alignment bug |
 | `truncation_check` | 3-way compare on rows <= cutoff: full history vs truncated at cutoff vs future-perturbed after cutoff | look-ahead / full-sample time-statistic leak |
 | `future_data_perturbation` | perturbing rows after cutoff must not change prior values | future data leak |
-| `duplicate_factor` | exact/very-high rank correlation vs built-in factor library on a small sample | duplicate/near-duplicate factor (FAIL exact/near; WARN corr >= 0.95) |
+| `duplicate_factor` | exact/very-high rank correlation vs built-in factor library on a small sample | **non-blocking informational WARN** (exact/near built-in duplicate or corr >= 0.95, full evidence + policy `NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE`; does not block validation PASS or backtest; critical checks still FAIL) |
 | `reference_comparison` | workspace `tests/reference.py` independent implementation vs factor on a small sample (must NOT import `factor.py`) | wrong implementation / mismatch; WARN if no reference provided |
 | `resource_limits` | executions within requested limits; enforced vs not-enforced disclosed | limit hit/timeout/failure |
 | `static_safety_scan` | advisory import/pattern scan (Python only) | **advisory only, NOT a sandbox** |

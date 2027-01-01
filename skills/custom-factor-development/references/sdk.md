@@ -97,3 +97,12 @@ lineage as an `external_factor` feature in the Spec V2 (`values_path`, `values_s
 `values_meta_sha256`, `validation_evidence_path/sha256`, `lookahead` PASS, `approved`,
 `approval_id`, `as_of`, `computed_at`), and the engine hash-verifies/aligns it without
 executing factor code. Labels and portfolio analytics stay in the engine process.
+
+## Test-mode reference staging
+
+`factor test` stages `factor.py`, the workspace test file and (when present) the workspace
+`reference.py` read-only into the test work dir; `from reference import compute_reference`
+works in `tests/test_factor.py`. The reference and test file hashes are part of the approval
+auxiliary hash check (editing either requires re-approval). Validation duplicate detection
+vs built-ins is informational/non-blocking WARN (exact built-in replays are disclosed, not
+blocked).

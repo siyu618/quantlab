@@ -117,6 +117,7 @@ def compute_reference(data, context):
 TEST_CODE = '''import numpy as np
 
 from factor import Factor
+from reference import compute_reference
 from quantlab.lab.custom_factor import FactorContext, FactorData
 
 
@@ -138,6 +139,9 @@ def test_contract():
     out = f.compute(data, ctx)
     assert out.shape == (n, m)
     assert np.isclose(out[-1, 0], 0.01, rtol=1e-6)
+    ref = compute_reference(data, ctx)
+    assert ref.shape == (n, m)
+    assert np.allclose(out, ref, equal_nan=True)
 '''
 
 
@@ -361,10 +365,14 @@ def test_cli_expression_validation_legacy_and_inline(cli_env):
     dup = _cli(d, a, "factor", "validate", "--unified", "--expression",
                'existing_factor(factor="momentum_20")', "--start", start, "--end", end,
                "--warmup-days", "120", "--json")
-    assert dup.exit_code == 1
+    assert dup.exit_code == 0, dup.output
     pdup = _parse(dup)
-    assert pdup["errors"][0]["code"] == "E_FACTOR_VALIDATION_FAILED"
-    assert "duplicate_factor" in pdup["validation"]["failed_checks"]
+    assert pdup["success"] is True and pdup["validation"]["status"] == "PASS"
+    assert pdup["validation"]["failed_checks"] == []
+    assert "duplicate_factor" in pdup["validation"]["warning_checks"]
+    assert pdup["validation"]["duplicate_factor_evidence"]["blocking"] is False
+    assert "momentum_20" in pdup["validation"]["duplicate_factor_evidence"]["matched_factors"]
+    assert any("duplicate_factor" in w for w in pdup["warnings"])
 
     # legacy factor validate command remains backward compatible
     legacy = _cli(d, a, "factor", "validate", "--expression", "rolling_std(daily_return, 5)",

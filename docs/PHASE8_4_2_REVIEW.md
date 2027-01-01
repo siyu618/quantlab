@@ -129,3 +129,25 @@ experiment archive, report, full recomputation reproduction). This was fixed gen
 - [x] Skills generic, Claude/Codex compatible, example executed in tests.
 - [x] Read-only Web extension; GET-only preserved; artifact bytes unchanged in test.
 - [x] Tests + ruff + frontend checks + full regression (see RESULTS).
+
+## P1 platform fixes from independent acceptance A/D evidence
+
+1. **Test-mode reference staging** — acceptance A/D `factor test` failed with
+   `ModuleNotFoundError: No module named 'reference'` because `research_execution.py`
+   test-mode staging copied only `factor.py` and the test file. Fixed: resolve workspace
+   reference via `factor_reference_file`, stage read-only as `reference.py`, include all
+   auxiliary file hashes (test + reference) in execution-layer approval matching, and give
+   container test mode `PYTHONPATH=/work` so staged modules import. Regression test added
+   (workspace test `from reference import compute_reference` passes; editing reference
+   invalidates approval until re-approved; tests without reference still pass).
+2. **Duplicate-factor blocking** — exact built-in duplicate (acceptance A Amihud 20d vs
+   built-in `amihud_20`) blocked validation PASS/backtest. Fixed generically:
+   `duplicate_factor` is a non-blocking informational WARN with full evidence and policy
+   `NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE`; critical checks still FAIL/block; warnings
+   and `duplicate_factor_evidence` retained in `validation.json` and propagated to backtest
+   feature/spec lineage, report provenance and experiment records. Regression tests added
+   (unit duplicate validation, inline CLI, web display, and duplicate-replica backtest with
+   lineage). Docs/Skills updated consistently. Full regression 719 passed / 2 skipped, ruff
+   clean; remaining gaps from the section above are unchanged (container backend still
+   UNAVAILABLE; no paper-trading/formal-library promotion; frozen-value period/data_version
+   coverage; independent acceptance/review decisions remain with the coordinator).

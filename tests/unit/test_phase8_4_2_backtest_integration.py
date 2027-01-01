@@ -427,3 +427,83 @@ def test_backtest_preflight_rejects_unvalidated_missing_tampered_and_pit_violati
     # reproduce_factor on the factor itself remains IDENTICAL and records evidence
     rp = reproduce_factor(store, rid, "bt_illiq", run_id=bt_env["factor_run"]["run_id"])
     assert rp["classification"] == "IDENTICAL" and rp["recomputation_performed"] is True
+
+def test_builtin_duplicate_factor_is_nonblocking_and_recorded_in_backtest_lineage(bt_env):
+    """A built-in replica (e.g. exact built-in duplicate) validates PASS with a non-blocking
+    duplicate WARN/evidence; critical failures still FAIL; backtest lineage/report/experiments
+    retain the validation warnings and duplicate evidence."""
+    store = bt_env["store"]
+    start, end = bt_env["start"], bt_env["end"]
+    rid = "unit_dup_bt"
+    fid = "dup_momentum_20"
+    create_workspace(store, rid, question="Synthetic TEST DATA duplicate disclosure?", hypothesis="H1 synthetic")
+    res = init_factor(
+        store, rid, fid, definition_type="expression",
+        description="Synthetic TEST DATA reimplementation of built-in momentum_20",
+        formula='existing_factor(factor="momentum_20")', required_fields=["daily_return"],
+        lookback=20, parameters={}, source_type="EXPRESSION",
+        expression='existing_factor(factor="momentum_20")', hypothesis="H1 synthetic",
+    )
+    assert res["metadata"]["definition_type"] == "expression"
+    reg = register(store, rid, fid)
+    assert reg["created"] is True
+    val = validate_factor(
+        store, research_id=rid, factor_id=fid, start=start, end=end,
+        warmup_days=120, horizon=5, frequency="weekly",
+    )
+    assert val["status"] == "PASS", [(c["check_id"], c["status"], c["detail"]) for c in val["checks"] if c["status"] == "FAIL"]
+    assert val["failed_checks"] == []
+    assert "duplicate_factor" in val["warning_checks"]
+    dup = {c["check_id"]: c for c in val["checks"]}["duplicate_factor"]
+    assert dup["status"] == "WARN" and dup["critical"] is False
+    assert dup["evidence"]["blocking"] is False
+    assert "momentum_20" in (dup["evidence"]["matched_factors"] or [])
+    assert any(c["factor_id"] == "momentum_20" and c["exact_match"] for c in dup["evidence"]["correlations"])
+    assert val["duplicate_factor_evidence"]["status"] == "WARN"
+    assert "momentum_20" in val["duplicate_factor_evidence"]["matched_factors"]
+    assert any("duplicate_factor" in w for w in val["warnings"])
+    rec = resolve_version(store, rid, fid)
+    assert rec["validation_status"] == "PASS" and rec["lifecycle_status"] == "VALIDATED"
+    val_disk = json.loads((version_dir(store, rid, fid, "1.0.0") / "validation.json").read_text(encoding="utf-8"))
+    assert val_disk["status"] == "PASS" and val_disk["failed_checks"] == []
+    assert val_disk["duplicate_factor_evidence"]["blocking"] is False
+    assert any("duplicate_factor" in w for w in val_disk["warnings"])
+
+    fr = run_custom_factor(
+        store, rid, fid, start=start, end=end, horizon=5, decay_horizons=[5],
+        frequency="weekly", min_names=10, warmup_days=120,
+    )
+    assert fr["lifecycle_updated_to_researched"] is True
+    bt = run_backtest(
+        store, custom_factor=True, factor_id=fid, factor_research_id=rid, research_id=rid,
+        start=start, end=end, horizon=5, top_n=5, rebalance="weekly", max_weight=0.25,
+        min_listing_days=250, warmup_days=400, attribution=False,
+    )
+    assert bt["status"] == "COMPLETED", bt.get("error")
+    ext = bt["external_factor"]
+    assert ext["validation_status"] == "PASS"
+    assert ext["duplicate_factor_evidence"]["status"] == "WARN"
+    assert "momentum_20" in ext["duplicate_factor_evidence"]["matched_factors"]
+    assert ext["duplicate_factor_evidence"]["blocking"] is False
+    assert any("duplicate_factor" in w for w in (ext.get("validation_warnings") or []))
+    report = json.loads(Path(bt["artifacts"]["report_json"]).read_text(encoding="utf-8"))
+    prov = report["external_factor_provenance"][0]
+    assert prov["validation_status"] == "PASS"
+    assert prov["duplicate_factor_evidence"]["status"] == "WARN"
+    assert "momentum_20" in prov["duplicate_factor_evidence"]["matched_factors"]
+    assert any("duplicate_factor" in w for w in (prov.get("validation_warnings") or []))
+    import yaml
+
+    spec_saved = yaml.safe_load(Path(bt["artifacts"]["config"]).read_text(encoding="utf-8"))
+    saved_ext = spec_saved["spec"]["features"]["signal"]["external_factor"]
+    assert saved_ext["duplicate_factor_evidence"]["blocking"] is False
+    assert saved_ext["validation_warnings"]
+    records = list_experiment_records(store, research_id=rid)
+    bt_records = [r for r in records if r.get("study_id") == rid and r.get("factor_id") == fid and r.get("factor_run_id")]
+    assert bt_records
+    for r in bt_records:
+        assert r["factor_validation_warnings"]
+        assert r["factor_duplicate_factor_evidence"]["status"] == "WARN"
+        assert "momentum_20" in r["factor_duplicate_factor_evidence"]["matched_factors"]
+        assert r["factor_definition"]["external_factor_provenance"][0]["duplicate_factor_evidence"]["blocking"] is False
+

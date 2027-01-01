@@ -407,6 +407,7 @@ def run_backtest(
                 "content_hash", "data_version", "as_of", "computed_at",
                 "values_sha256", "values_meta_sha256", "validation_evidence_sha256",
                 "validation_status", "approved", "approval_id",
+                "validation_warnings", "duplicate_factor_evidence",
             )
         }}
         for fname, ext in extf.iter_external_features(spec)

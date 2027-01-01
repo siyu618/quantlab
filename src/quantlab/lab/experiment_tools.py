@@ -51,6 +51,8 @@ _ALLOWED_PAYLOAD_KEYS = set(REQUIRED_EXPERIMENT_FIELDS) | {
     "factor_content_hash",
     "factor_values_sha256",
     "factor_run_id",
+    "factor_validation_warnings",
+    "factor_duplicate_factor_evidence",
 }
 
 
@@ -125,6 +127,8 @@ def create_experiment(
         "factor_content_hash": raw.get("factor_content_hash"),
         "factor_values_sha256": raw.get("factor_values_sha256"),
         "factor_run_id": raw.get("factor_run_id"),
+        "factor_validation_warnings": list(raw.get("factor_validation_warnings") or []),
+        "factor_duplicate_factor_evidence": raw.get("factor_duplicate_factor_evidence"),
         "dataset_version": dv,
         "universe_definition": raw.get("universe_definition"),
         "code_version": raw.get("code_version") or _code_version(),
@@ -256,6 +260,8 @@ def _compact(rec: dict[str, Any]) -> dict[str, Any]:
         "factor_values_sha256": rec.get("factor_values_sha256"),
         "factor_run_id": rec.get("factor_run_id"),
         "factor_definition_type": rec.get("factor_definition_type"),
+        "factor_validation_warnings": rec.get("factor_validation_warnings") or [],
+        "factor_duplicate_factor_evidence": rec.get("factor_duplicate_factor_evidence"),
         "dataset_version": rec.get("dataset_version"),
         "factor_definition": rec.get("factor_definition"),
         "benchmark": rec.get("benchmark"),
@@ -492,7 +498,7 @@ def import_study_experiments(store: Any, research_id: str, *, elapsed_seconds: f
                 "research_id", "factor_id", "factor_version", "factor_run_id", "definition_type",
                 "source_type", "code_hash", "metadata_hash", "content_hash", "data_version",
                 "as_of", "values_sha256", "validation_evidence_sha256", "validation_status",
-                "approved", "approval_id",
+                "approved", "approval_id", "validation_warnings", "duplicate_factor_evidence",
             )}}
             for fn, ext in ext_feats
         ]
@@ -520,6 +526,8 @@ def import_study_experiments(store: Any, research_id: str, *, elapsed_seconds: f
                     "factor_values_sha256": ext_primary.get("values_sha256"),
                     "factor_run_id": ext_primary.get("factor_run_id"),
                     "factor_parameters": ext_primary.get("parameters") or {},
+                    "factor_validation_warnings": list(ext_primary.get("validation_warnings") or []),
+                    "factor_duplicate_factor_evidence": ext_primary.get("duplicate_factor_evidence"),
                 }
                 if ext_primary else {}
             ),

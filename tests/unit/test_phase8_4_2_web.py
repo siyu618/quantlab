@@ -71,7 +71,7 @@ def _seed_custom_factor(artifacts: Path) -> None:
         "checks": [
             {"check_id": "truncation_check", "status": "PASS", "critical": True, "detail": "trailing-only invariance holds"},
             {"check_id": "resource_limits", "status": "WARN", "critical": False, "detail": "trusted subprocess: filesystem & network isolation NOT enforced"},
-            {"check_id": "duplicate_factor", "status": "FAIL", "critical": False, "detail": "duplicate to builtin momentum_5"},
+            {"check_id": "duplicate_factor", "status": "WARN", "critical": False, "detail": "non-blocking built-in duplicate disclosure: duplicate to builtin momentum_5"},
         ],
     })
     _write_json(vdir / "runs.json", [{
@@ -195,8 +195,9 @@ def test_web_custom_factor_assets_read_only(tmp_path: Path) -> None:
     assert cf["definition_type"] == "python" and "class Factor" in cf["python_code"]
     assert cf["code_hash"] == "a" * 64 and cf["content_hash"] == "c" * 64
     assert cf["validation"]["status"] == "PASS"
-    assert cf["validation"]["failed_checks"][0]["check_id"] == "duplicate_factor"
-    assert cf["validation"]["failed_checks"][0]["detail"] == "duplicate to builtin momentum_5"
+    assert cf["validation"]["failed_checks"] == []
+    dup_warn = next(w for w in cf["validation"]["warning_checks"] if w["check_id"] == "duplicate_factor")
+    assert "non-blocking built-in duplicate disclosure" in dup_warn["detail"]
     assert len(cf["runs"]) == 1
     run = cf["runs"][0]
     assert run["run_id"].startswith("factor_demo_custom_momentum")
@@ -239,7 +240,7 @@ def test_web_custom_factor_failure_reason_and_demo_isolation(tmp_path: Path) -> 
     val = json.loads(val_path.read_text())
     val["status"] = "FAIL"
     val["passed"] = False
-    val["failed_checks"] = ["truncation_check", "duplicate_factor"]
+    val["failed_checks"] = ["truncation_check"]
     for chk in val["checks"]:
         if chk["check_id"] == "truncation_check":
             chk["status"] = "FAIL"

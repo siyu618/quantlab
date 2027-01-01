@@ -103,9 +103,10 @@ started.
 
 | Check | Command | Observed |
 |---|---|---|
-| Backend full regression | `uv run pytest -q` | **717 passed, 2 skipped, 0 failed** (Phase 8.4.1 baseline 697 passed / 2 skipped + 20 new tests: 12 unit custom-factor, 2 unit custom-factor backtest integration, 4 CLI integration, 2 web) |
+| Backend full regression | `uv run pytest -q` | **719 passed, 2 skipped, 0 failed** (Phase 8.4.1 baseline 697 passed / 2 skipped + 22 new tests: 13 unit custom-factor, 3 unit custom-factor backtest integration, 4 CLI integration, 2 web; see §8 P1 fixes) |
 | New unit tests | `uv run pytest tests/unit/test_phase8_4_2_custom_factors.py -q` | 12 passed |
-| New custom-factor backtest integration | `uv run pytest tests/unit/test_phase8_4_2_backtest_integration.py -q` | 2 passed |
+| New custom-factor backtest integration | `uv run pytest tests/unit/test_phase8_4_2_backtest_integration.py -q` | 3 passed |
+| New unit custom-factor tests | `uv run pytest tests/unit/test_phase8_4_2_custom_factors.py -q` | 13 passed |
 | New CLI integration | `uv run pytest tests/integration/test_phase8_4_2_cli.py -q` | 4 passed |
 | New web API tests | `uv run pytest tests/unit/test_phase8_4_2_web.py -q` | 2 passed |
 | Ruff | `uv run ruff check .` | clean (all changed/new files) |
@@ -133,7 +134,10 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
   dependence → `symbol_alignment` FAIL; unseeded randomness → `repeat_determinism` FAIL;
   wrong reference → `reference_comparison` FAIL; reference importing `factor.py` → FAIL;
   exact built-in duplicate (`existing_factor(factor="momentum_20")`) → `duplicate_factor`
-  FAIL; non-duplicate expression (`rolling_mean(amount, 3)`) → PASS;
+  WARN (non-blocking, evidence retained; validation PASS with warnings); non-duplicate
+  expression (`rolling_mean(amount, 3)`) → PASS; tests importing `from reference import
+  compute_reference` run PASS through `factor test` (reference staged read-only; changing
+  reference invalidates approval);
 - full synthetic CLI flow: workspace → init → register → `E_APPROVAL_REQUIRED` → approve →
   test PASS → validate PASS (lifecycle VALIDATED) → run (lifecycle RESEARCHED, experiment
   record, values parquet) → inspect → reproduce `IDENTICAL` → version conflict/diff/restore;
@@ -181,7 +185,7 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
 | Custom factor reproduction | Factor values/metrics reproduce only | Factor reproduce + study cache verification + study full reproduction (approved factor code recomputed via controlled backend, then engine rerun in isolated dir; baseline untouched) |
 | Agent discovery/tools | 66 tool descriptors (8.4.1) | 80 descriptors (+14) and capabilities map; 3 new Skills + references + executed example |
 | Web | Factor Library/Detail built-in/legacy only | Read-only custom research factor rows/detail panel (definition/version/validation/runs/resources/reproduction/failure reason); GET-only preserved |
-| Tests | 697 passed / 2 skipped; 59 Vitest; 28 Playwright | **717 passed / 2 skipped; 60 Vitest; 28 Playwright**; ruff clean |
+| Tests | 697 passed / 2 skipped; 59 Vitest; 28 Playwright | **719 passed / 2 skipped; 60 Vitest; 28 Playwright**; ruff clean |
 | Formal alpha/paper trading promotion | Forbidden/absent | Still forbidden/absent (custom factors are research assets only) |
 
 ## 5. Ten final questions (implementation-stage answers; acceptance marked pending)
@@ -229,7 +233,11 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
    constant/extremes, missing-value injection, short-history boundary, repeat determinism,
    symbol permutation, 3-way truncation + future perturbation, duplicate vs built-ins,
    independent reference comparison, resource limits, advisory static scan (18 checks incl.
-   metadata/code-hash). WARNs (e.g. no reference, not-enforced isolation) are disclosed.
+   metadata/code-hash). Built-in duplicate/near-duplicate disclosure is a non-blocking WARN
+   with full evidence (policy `NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE`) carried into
+   `validation.json` and backtest lineage/report/experiment records; critical checks still
+   FAIL and block validation/backtest. WARNs (e.g. no reference, not-enforced isolation) are
+   disclosed.
 10. **What remains open?** (a) container backend real execution / network-blocked /
     unmounted-data tests unverified until a runtime is enabled; (b) trusted subprocess is not
     an OS sandbox; (c) custom factors still never auto-enter paper trading / formal strategy
@@ -394,7 +402,7 @@ a duplicate engine or task-specific code:
 - **Synthetic evidence:** see §3 bullet "Custom-factor portfolio backtest" and
   `tests/unit/test_phase8_4_2_backtest_integration.py`,
   `tests/integration/test_phase8_4_2_cli.py::test_cli_python_custom_factor_portfolio_backtest_report_reproduce`.
-  Measured full regression after the fix: **717 passed / 2 skipped** backend, ruff clean;
+  Measured full regression after the fix: **719 passed / 2 skipped** backend, ruff clean;
   frontend unchanged (60 Vitest / 28 Playwright from prior checkpoint remain valid; no
   frontend files touched by this fix).
 - **Remaining honest limits after fix:** custom factors still never auto-enter paper
@@ -404,3 +412,46 @@ a duplicate engine or task-specific code:
   code via the controlled backend (container backend still UNAVAILABLE on this host);
   engine look-ahead evidence for an external feature is the recorded validation evidence
   plus the full-reproduction value comparison rather than an AST re-evaluation.
+
+## 8. P1 platform fixes from independent acceptance A/D evidence
+
+Observed before fix (acceptance workspaces, read-only evidence):
+
+1. **`factor test` failed when workspace tests imported the independent reference.** A/D
+   execution records (`exec_20270102011226_2a30472d`, `exec_20270102011221_cb9717d9`) showed
+   `E_FACTOR_EXECUTION_FAILED` exit 2 with `ModuleNotFoundError: No module named 'reference'`
+   at `from reference import compute_reference`. Root cause: test-mode staging copied only
+   `factor.py` and the test file into `work_dir`, omitting the approved workspace
+   `tests/reference.py` even though docs list it as an auxiliary and approvals include its
+   hash.
+   **Fix:** test-mode staging now resolves the workspace reference file (same
+   `factor_reference_file` resolution as reference mode), copies it read-only as
+   `reference.py` into `work_dir` when present, and the execution-layer approval check for
+   `mode=test` includes all auxiliary hashes (`tests/test_factor.py` + `tests/reference.py`)
+   so adding/changing reference or test file requires a new approval. Container test mode
+   exposes the read-only `/work` mount with `PYTHONPATH=/work` / `PYTHONDONTWRITEBYTECODE=1`
+   so staged `factor.py`/`reference.py` resolve. Tests that do not import reference still
+   run. Regression tests: `test_test_mode_stages_approved_reference_and_invalidates_on_change`
+   (unit) and CLI integration test files now `from reference import compute_reference`.
+2. **Exact built-in duplicate blocked mandated acceptance A (20-day Amihud ILLIQ replica).**
+   Validation reported FAIL only on `duplicate_factor` (exact match with built-in
+   `amihud_20`, pearson 1.0, rank 1.0, n_overlap 560), blocking validation PASS and therefore
+   backtest.
+   **Fix (generic policy):** `duplicate_factor` is now an informational/non-blocking WARN
+   (`policy=NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE`, `blocking=false`) with full evidence
+   (matched built-in factors, exact_match/pearson/rank_corr/n_overlap, duplicate_class,
+   sample); overall validation status is PASS when no critical check fails. Critical checks
+   (metadata, dependency/code hash, input fields, output schema, time index, NaN/Inf,
+   coverage, constant, missing-value handling, window boundary, repeat determinism, symbol
+   alignment, 3-way truncation, future perturbation, reference comparison, resource limits)
+   still FAIL and block backtest. `validation.json` retains `warnings`,
+   `validation_policy`, and `duplicate_factor_evidence`; the backtest external-factor
+   lineage/spec feature, report `external_factor_provenance`, and immutable experiment
+   records carry `validation_warnings` and `duplicate_factor_evidence`. Regression tests:
+   updated duplicate validation tests (unit + CLI + web display) and
+   `test_builtin_duplicate_factor_is_nonblocking_and_recorded_in_backtest_lineage`
+   (expression replica of `momentum_20` validates PASS with duplicate WARN, runs and
+   backtests successfully with lineage preserved).
+
+Verification after fixes: targeted tests pass; full backend regression **719 passed / 2
+skipped**, ruff clean. No acceptance workspace, production artifact or data was modified.

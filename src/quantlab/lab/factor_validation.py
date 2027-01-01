@@ -410,18 +410,45 @@ def _duplicate_check(sl: SlicePanel, factor_values: np.ndarray) -> dict[str, Any
     exact_dups = [c for c in corrs if c["exact_match"]]
     near_dups = [c for c in corrs if (c["rank_corr"] is not None and abs(c["rank_corr"]) >= 0.9999)]
     high_corr = [c for c in corrs if (c["rank_corr"] is not None and abs(c["rank_corr"]) >= 0.95 and not c["exact_match"] and c["factor_id"] not in {x["factor_id"] for x in near_dups})]
+    policy = "NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE"
+    matched: list[dict[str, Any]] = []
     if exact_dups or near_dups:
-        status = "FAIL"
-        detail = f"duplicate/near-identical to built-in factor(s): {[c['factor_id'] for c in (exact_dups or near_dups)]}"
-    elif high_corr:
+        matched = exact_dups or near_dups
         status = "WARN"
-        detail = f"very high rank correlation (>=0.95) with built-in factor(s): {[(c['factor_id'], round(c['rank_corr'], 4)) for c in high_corr[:5]]}"
+        dup_class = "EXACT_BUILTIN_DUPLICATE" if exact_dups else "NEAR_DUPLICATE_BUILTIN"
+        match_desc = ", ".join(
+            f"{c['factor_id']} (exact_match={c['exact_match']}, pearson={c['pearson']}, "
+            f"rank_corr={c['rank_corr']}, n_overlap={c['n_overlap']})"
+            for c in matched[:5]
+        )
+        detail = (
+            f"non-blocking built-in duplicate disclosure: exact/near-identical to built-in factor(s): "
+            f"{[c['factor_id'] for c in matched]}; matches=[{match_desc}]; policy={policy}; "
+            "disclosed in warnings/lineage and does not block validation PASS or backtest"
+        )
+    elif high_corr:
+        matched = high_corr[:10]
+        status = "WARN"
+        dup_class = "HIGH_CORRELATION_BUILTIN"
+        detail = (
+            f"very high rank correlation (>=0.95) with built-in factor(s): "
+            f"{[(c['factor_id'], round(c['rank_corr'], 4)) for c in high_corr[:5]]}; policy={policy}"
+        )
     else:
         status = "PASS"
-        detail = f"no duplicate built-in factor detected (checked {len(corrs)} candidates; max |rank corr|={abs(corrs[0]['rank_corr']) if corrs and corrs[0]['rank_corr'] is not None else None})"
+        dup_class = "NO_BUILTIN_DUPLICATE"
+        detail = (
+            f"no duplicate built-in factor detected (checked {len(corrs)} candidates; "
+            f"max |rank corr|={abs(corrs[0]['rank_corr']) if corrs and corrs[0]['rank_corr'] is not None else None})"
+        )
     return {
-        "passed": status != "FAIL",
+        "passed": True,  # duplicate disclosure is non-blocking by policy (built-in duplicates are expected for replicas)
         "status": status,
+        "blocking": False,
+        "policy": policy,
+        "duplicate_class": dup_class,
+        "matched_factors": [str(c["factor_id"]) for c in matched],
+        "matches": matched[:5],
         "detail": detail,
         "correlations": corrs[:12],
         "n_candidates": len(corrs),
@@ -917,9 +944,25 @@ def validate_factor(
     # ---- duplicate factor check (sample slice)
     if sample_vals1 is not None and np.isfinite(sample_vals1).sum() >= 10:
         dup = _duplicate_check(sample, sample_vals1)
-        checks.append(_check("duplicate_factor", dup["status"], dup["detail"], evidence={"correlations": dup["correlations"], "n_candidates": dup["n_candidates"], "sample": dup["sample"]}))
+        checks.append(
+            _check(
+                "duplicate_factor",
+                dup["status"],
+                dup["detail"],
+                evidence={
+                    "correlations": dup["correlations"],
+                    "n_candidates": dup["n_candidates"],
+                    "sample": dup["sample"],
+                    "policy": dup.get("policy"),
+                    "blocking": False,
+                    "duplicate_class": dup.get("duplicate_class"),
+                    "matched_factors": dup.get("matched_factors") or [],
+                    "matches": dup.get("matches") or [],
+                },
+            )
+        )
     else:
-        checks.append(_check("duplicate_factor", "SKIP", "sample output has too few finite values for duplicate check"))
+        checks.append(_check("duplicate_factor", "SKIP", "sample output has too few finite values for duplicate check", evidence={"policy": "NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE", "blocking": False}))
 
     # ---- reference comparison
     ref_file = None if (inline or not research_id) else factor_reference_file(store, research_id, factor_id)
@@ -1102,10 +1145,34 @@ def _finalize_validation(
         "summary": counts,
         "failed_checks": [c["check_id"] for c in checks if c["status"] == "FAIL"],
         "warning_checks": [c["check_id"] for c in checks if c["status"] == "WARN"],
-        "warnings": warnings + [
+        "warnings": warnings
+        + [f"{c['check_id']}: {c['detail']}" for c in checks if c.get("status") == "WARN"]
+        + [
             "Validation checks cannot alone prove absence of look-ahead; combined with PIT slice boundary (no labels) and truncation/perturbation tests.",
             "2016-2025 history is EXPLORATORY; validation is not an alpha verdict.",
         ],
+        "validation_policy": {
+            "duplicate_factor": "NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE",
+            "policy": "built-in duplicate/near-duplicate detection is reported as a non-critical WARN with evidence; "
+                      "only critical checks (schema, NaN/Inf, constant, lookahead/truncation, permutation, determinism, "
+                      "reference mismatch, dependency hash, coverage, resource limits, input fields) FAIL and block backtest",
+        },
+        "duplicate_factor_evidence": next(
+            (
+                {
+                    "status": c.get("status"),
+                    "detail": c.get("detail"),
+                    "blocking": False,
+                    "policy": (c.get("evidence") or {}).get("policy"),
+                    "duplicate_class": (c.get("evidence") or {}).get("duplicate_class"),
+                    "matched_factors": (c.get("evidence") or {}).get("matched_factors") or [],
+                    "correlations": ((c.get("evidence") or {}).get("correlations") or [])[:5],
+                }
+                for c in checks
+                if c.get("check_id") == "duplicate_factor"
+            ),
+            None,
+        ),
         "executions": [_compact_run(e) for e in executions if isinstance(e, dict)],
         "elapsed_seconds": round(elapsed, 3),
         "validation_tool_version": "1",

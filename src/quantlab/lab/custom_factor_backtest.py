@@ -215,6 +215,38 @@ def resolve_external_factor_for_backtest(
     except Exception:  # noqa: BLE001
         approval = None
     approved_bool = bool(approval) if rec.get("definition_type") == "python" else True
+    validation_warning_checks = [
+        {"check_id": c.get("check_id"), "status": c.get("status"), "detail": str(c.get("detail") or "")[:600]}
+        for c in (validation.get("checks") or [])
+        if isinstance(c, dict) and c.get("status") == "WARN"
+    ]
+    validation_warnings: list[str] = []
+    for w in validation.get("warnings") or []:
+        ws = str(w)
+        if ws and ws not in validation_warnings:
+            validation_warnings.append(ws)
+    for c in validation_warning_checks:
+        msg = f"{c['check_id']} ({c['status']}): {c['detail']}"
+        if msg not in validation_warnings:
+            validation_warnings.append(msg)
+    dup_check = next(
+        (c for c in (validation.get("checks") or []) if isinstance(c, dict) and c.get("check_id") == "duplicate_factor"),
+        None,
+    )
+    duplicate_factor_evidence: dict[str, Any] | None = None
+    if dup_check is not None:
+        ev = validation.get("duplicate_factor_evidence") if isinstance(validation.get("duplicate_factor_evidence"), dict) else None
+        check_ev = dup_check.get("evidence") if isinstance(dup_check.get("evidence"), dict) else {}
+        src = ev or check_ev
+        duplicate_factor_evidence = {
+            "status": dup_check.get("status"),
+            "detail": str(dup_check.get("detail") or "")[:600],
+            "blocking": False,
+            "policy": src.get("policy") or "NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE",
+            "duplicate_class": src.get("duplicate_class"),
+            "matched_factors": src.get("matched_factors") or [],
+            "correlations": (src.get("correlations") or [])[:5],
+        }
     ext: dict[str, Any] = {
         "factor_id": factor_id,
         "factor_version": ver,
@@ -246,6 +278,8 @@ def resolve_external_factor_for_backtest(
             "policy": "factor values computed on full PIT panel with declared fields/trailing-only validation; backtest applies its own spec universe/PIT eligibility filters and neutralization",
             "labels_included": False,
         },
+        "validation_warnings": validation_warnings,
+        "duplicate_factor_evidence": duplicate_factor_evidence,
     }
     norm, errs = extf.normalize_external_ref(ext)
     if errs:
@@ -280,6 +314,8 @@ def resolve_external_factor_for_backtest(
             "factor_approval_id": norm.get("approval_id"),
             "factor_validation_status": "PASS",
             "factor_lookahead": norm["lookahead"],
+            "factor_validation_warnings": list(norm.get("validation_warnings") or []),
+            "factor_duplicate_factor_evidence": norm.get("duplicate_factor_evidence"),
             "pit_boundary": "frozen factor values up to as_of; labels evaluated separately by the engine",
         },
         "verified": {k: v for k, v in verified.items() if k != "meta"},

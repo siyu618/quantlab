@@ -27,7 +27,7 @@ value, or non-trailing windows.
 | `repeat_determinism` | same sample run twice: `atol=1e-10`, `rtol=1e-9` |
 | `symbol_alignment` | reverse symbol order, un-permute, compare: `atol=1e-8`, `rtol=1e-7` |
 | `reference_comparison` | factor vs independent reference on sample: `atol=1e-8`, `rtol=1e-6` |
-| `duplicate_factor` | exact match (`<=1e-12`) or `|rank_corr| >= 0.9999` → FAIL; `>= 0.95` → WARN |
+| `duplicate_factor` | informational non-blocking WARN (policy `NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE`): exact match (`<=1e-12`) or `|rank_corr| >= 0.9999` → WARN with exact/pearson/rank/overlap evidence; `>= 0.95` → WARN; never FAIL/block; evidence propagated to `validation.json` warnings and backtest lineage |
 
 ## Sample slices
 

@@ -262,6 +262,27 @@ backtest engine** as built-in/expression features through frozen factor values:
 The engine-side generic mechanism (`src/quantlab/engine/external_factors.py`) accepts any
 external frozen factor artifact; no factor-specific logic exists in the engine or CLI.
 
+## Validation policy notes (duplicate disclosure & test staging)
+
+- **`duplicate_factor` is informational / non-blocking.** Exact or near-duplicate matches
+  against the built-in factor library (e.g. a custom 20-day Amihud ILLIQ reimplementation vs
+  built-in `amihud_20`) still run and are reported with full evidence (matched factors,
+  exact/pearson/rank correlation, overlap), but as a non-critical **WARN** with policy
+  `NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE`. Overall validation remains PASS when no
+  critical check fails; warnings and `duplicate_factor_evidence` are retained in
+  `validation.json` and propagated into backtest lineage/external factor provenance/report/
+  experiment records. Critical checks (metadata, dependency/code hash, input fields, output
+  schema, time index, NaN/Inf, coverage, constant, missing-value handling, window boundary,
+  repeat determinism, symbol alignment, 3-way truncation, future perturbation, reference
+  comparison, resource limits) still FAIL and block validation PASS/backtest.
+- **Workspace tests may import the independent reference** (`from reference import
+  compute_reference`). During `factor test` the approved workspace reference file is staged
+  read-only as `reference.py` in the test work dir (same resolution as reference mode;
+  container test mode exposes it through the read-only `/work` mount with `PYTHONPATH=/work`).
+  The reference and test file hashes are both part of the approval auxiliary hash check, so
+  adding/changing `tests/reference.py` or `tests/test_factor.py` requires a new approval;
+  tests that do not import the reference continue to run.
+
 ## Known limitations
 
 - Only daily frequency is supported; other frequencies are explicitly unavailable.

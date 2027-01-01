@@ -783,15 +783,29 @@ def compute_reference(data, context):
 
 def test_validation_detects_duplicate_and_expression_validation(env):
     store = env.store
-    # exact built-in duplicate via expression path (inline, no approval, no persistence)
+    # exact built-in duplicate via expression path (inline, no approval, no persistence):
+    # duplicate disclosure is a NON-BLOCKING WARN (built-in replicas are expected; e.g. Amihud 20d)
     dup = validate_factor(
         store, expression='existing_factor(factor="momentum_20")',
         start=env.short_start, end=env.end, warmup_days=120, horizon=5, frequency="weekly",
     )
-    assert dup["status"] == "FAIL"
-    assert "duplicate_factor" in dup["failed_checks"]
-    dup_ev = {c["check_id"]: c for c in dup["checks"]}["duplicate_factor"]["evidence"]
+    assert dup["status"] == "PASS", [(c["check_id"], c["status"], c["detail"]) for c in dup["checks"] if c["status"] == "FAIL"]
+    assert dup["passed"] is True and dup["failed_checks"] == []
+    assert "duplicate_factor" in dup["warning_checks"]
+    dup_chk = {c["check_id"]: c for c in dup["checks"]}["duplicate_factor"]
+    assert dup_chk["status"] == "WARN" and dup_chk["critical"] is False
+    dup_ev = dup_chk["evidence"]
+    assert dup_ev["blocking"] is False
+    assert dup_ev["policy"] == "NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE"
+    assert "momentum_20" in dup_ev["matched_factors"]
     assert any(c["factor_id"] == "momentum_20" and c["exact_match"] for c in dup_ev["correlations"])
+    assert "non-blocking" in dup_chk["detail"].lower() and "policy=" in dup_chk["detail"]
+    assert "momentum_20" in dup_chk["detail"] and "rank_corr" in dup_chk["detail"]
+    assert dup["duplicate_factor_evidence"]["status"] == "WARN"
+    assert "momentum_20" in dup["duplicate_factor_evidence"]["matched_factors"]
+    assert dup["duplicate_factor_evidence"]["blocking"] is False
+    assert any("duplicate_factor" in w for w in dup["warnings"])
+    assert dup["validation_policy"]["duplicate_factor"] == "NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE"
 
     # a non-duplicate expression passes inline validation
     ok = validate_factor(
@@ -926,6 +940,72 @@ def test_cache_pollution_immutability_and_workspace_isolation(env):
     # assets of workspace 2 have their own runs (initially none)
     insp2 = inspect_factor(store, rid2, "immut_factor")
     assert insp2["runs"] == [] and insp2["experiments"] == []
+
+
+def test_test_mode_stages_approved_reference_and_invalidates_on_change(env):
+    """Workspace tests importing `from reference import compute_reference` run PASS through factor test,
+    staged read-only and covered by the approval auxiliary hashes; changing reference invalidates approval."""
+    store = env.store
+    rid = "unit_ref_import"
+    ref_test = '''import numpy as np
+
+from factor import Factor
+from reference import compute_reference
+from quantlab.lab.custom_factor import FactorContext, FactorData
+
+
+def test_factor_matches_reference():
+    f = Factor()
+    n, m = 12, 2
+    r = np.full((n, m), 0.01)
+    a = np.full((n, m), 1e8)
+    data = FactorData(
+        calendar=tuple(f"2024-01-{i + 1:02d}" for i in range(n)), symbols=("A", "B"),
+        fields={"daily_return": r, "amount": a}, eligible=np.ones((n, m), dtype=bool),
+        window_start_row=0, parameters={"window": 5}, data_version="synthetic_test",
+    )
+    ctx = FactorContext(
+        factor_id="x", factor_version="1.0.0", research_id="test", frequency="daily",
+        as_of=data.calendar[-1], start=data.calendar[0], end=data.calendar[-1], lookback=5,
+        parameters={"window": 5}, data_version="synthetic_test", warmup_rows=0, window_start_row=0,
+    )
+    out = f.compute(data, ctx)
+    ref = compute_reference(data, ctx)
+    assert out.shape == (n, m) and ref.shape == (n, m)
+    assert np.allclose(out, ref, equal_nan=True)
+'''
+    _write_and_register(env, rid, "ref_import_factor", GOOD_FACTOR_BODY, reference=GOOD_REFERENCE, test=ref_test)
+    _approve(env, rid, "ref_import_factor")
+    t = run_factor_test(store, rid, "ref_import_factor")
+    assert t["status"] == "PASS", t
+    assert t["test_execution"]["status"] == "SUCCEEDED"
+    assert t["smoke_execution"]["status"] == "SUCCEEDED"
+    rec_full = json.loads(Path(t["test_execution"]["record_path"]).read_text())
+    assert "tests/reference.py" in rec_full["auxiliary_files"]
+    assert "tests/test_factor.py" in rec_full["auxiliary_files"]
+    assert rec_full["auxiliary_hashes"]["tests/reference.py"] == rec_full["auxiliary_hashes"]["tests/reference.py"]
+    # staged read-only reference.py is present in the test work dir
+    staged_ref = Path(rec_full["execution_dir"]) / "work" / "reference.py"
+    assert staged_ref.exists()
+    assert staged_ref.read_text(encoding="utf-8") == GOOD_REFERENCE
+    assert (staged_ref.stat().st_mode & 0o222) == 0  # read-only
+    assert (Path(rec_full["execution_dir"]) / "work" / "factor.py").exists()
+    # changing reference.py invalidates approval (aux hash mismatch) until re-approved
+    ref_path = research_workspace_dir(store, rid) / "tests" / "reference.py"
+    ref_path.write_text(GOOD_REFERENCE + "\n# changed reference after approval\n", encoding="utf-8")
+    t2 = run_factor_test(store, rid, "ref_import_factor")
+    assert t2["status"] == "APPROVAL_REQUIRED"
+    assert "auxiliary file" in (t2.get("reason") or "")
+    # re-approval covers the new reference hash and tests pass again
+    _approve(env, rid, "ref_import_factor")
+    t3 = run_factor_test(store, rid, "ref_import_factor")
+    assert t3["status"] == "PASS", t3
+    # a factor whose tests do NOT import reference still runs (reference present but unused)
+    rid2 = "unit_no_ref_import"
+    _write_and_register(env, rid2, "no_ref_factor")
+    _approve(env, rid2, "no_ref_factor")
+    t4 = run_factor_test(store, rid2, "no_ref_factor")
+    assert t4["status"] == "PASS" and t4["test_execution"]["status"] == "SUCCEEDED"
 
 
 def test_compare_arrays_and_metrics_helpers_and_backend_status_cached(env):

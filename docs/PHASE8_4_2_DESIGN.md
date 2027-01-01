@@ -114,10 +114,13 @@ factor panel/badges).
 `missing_value_handling`, `window_boundary`, `repeat_determinism`, `symbol_alignment`,
 `truncation_check` (3-way: full history vs truncated at midpoint vs future-perturbed after
 midpoint, compare rows ≤ cutoff; samples/diffs on mismatch), `future_data_perturbation`,
-`duplicate_factor` (exact / |rank corr|≥0.9999 FAIL vs built-ins; ≥0.95 WARN),
+`duplicate_factor` (non-blocking informational WARN: exact / |rank corr|≥0.9999 or ≥0.95 vs
+built-ins reported with full evidence/policy `NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE`;
+critical failures still FAIL and block validation/backtest),
 `reference_comparison` (independent workspace `tests/reference.py`, must not import
 `factor.py`), `resource_limits`, `static_safety_scan` (advisory only, explicitly NOT a
-sandbox). PASS requires zero FAIL; warnings disclosed. `APPROVAL_REQUIRED`/`UNAVAILABLE`
+sandbox). PASS requires zero FAIL; warnings (including non-blocking built-in duplicate disclosure and
+not-enforced isolation) are disclosed and retained in `validation.json` and backtest lineage. `APPROVAL_REQUIRED`/`UNAVAILABLE`
 short-circuit execution without claiming validation results.
 
 ## Portfolio backtest integration (Python CustomFactor)
@@ -193,7 +196,8 @@ shell + `--json`), and their example is executed in tests.
 
 ## Tests
 
-Unit (`tests/unit/test_phase8_4_2_backtest_integration.py`): Python custom factor evaluate
+Unit (`tests/unit/test_phase8_4_2_backtest_integration.py`): built-in duplicate
+non-blocking validation + backtest lineage warnings/duplicate evidence; Python custom factor evaluate
 -> validate -> portfolio backtest (PIT universe, industry neutralization, costs,
 theoretical EW + CSI500 + random_top_n benchmarks, robustness sweeps) -> immutable
 experiment records with factor lineage -> report with external provenance -> cache and full
