@@ -134,3 +134,40 @@ recorded but not hard-enforced (known gap).
 - Outputs append-only; no existing command/schema changed semantically.
 - Backend tests appended; frontend untouched (no Web changes).
 - Skills are plain Markdown + `uv run quantlab` commands; no Orca-specific APIs.
+
+## Post-acceptance generic fixes (design notes)
+
+Acceptance sessions A/B/C on `c93f117` surfaced defects that were fixed generically:
+
+- **Reproduction evidence** (`lab/reproduction_tools.py`): `reproduce_research` writes
+  `artifacts/research/phase4_1/reproductions/<id>/reproduce_<mode>.json` (schema
+  `quantlab.reproduction_record.v1`); lab experiment reproduce also writes
+  `artifacts/research/<id>/metrics/reproduce_<mode>.json`. `lab quality
+  validate|audit|bias-check` discover evidence from canonical, workspace, shallow
+  legacy artifact JSON files and optional `--reproduce-evidence` paths; failures
+  dominate cache successes (full DIFFERENT -> FAIL), else full recompute is preferred
+  over cache. No evidence -> INCONCLUSIVE.
+- **Matched-random uniqueness**: `engine/report.py` disambiguates duplicate
+  `matched_random` report keys deterministically (match_variables/top_n/target_feature
+  suffix, then numeric suffix), records collisions in
+  `benchmark_validity.matched_random_key_collisions`; exact duplicate benchmark
+  definitions in `spec_v2._norm_benchmarks` raise `E_INVALID_SPEC` with a repair hint.
+- **Sub-period benchmark results**: `lab/backtest_tools.py` reads
+  `benchmark_validity.all_benchmark_metrics` per period and `indices[<name>][<period>]`,
+  returns primary-period flat metrics plus `by_period`, and explicit
+  `available=false`+`reason`+`next_actions` when an index period has no metrics.
+- **Cost components**: `agent/study_common.summarize_result` retains cost component
+  and order-count fields; `engine/report.py` `trading_cost` contains canonical totals
+  (`total_costs`, `total_fees`, `total_commission`, `total_stamp_duty`,
+  `total_transfer_fee`, `total_slippage_cost`, ratios) and legacy aliases
+  (`commission`, `stamp_duty`, `transfer_fee`, `slippage_cost`), plus
+  `components_available`, `components_note`, and top-level `trading_cost_policy`.
+  Missing components are null with a reason, never zero-filled.
+- **Spec V2 usability**: `REBALANCE_FREQUENCIES` includes `every_n` (engine already
+  supported it); `_normalize_control_token` accepts `existing_factor(factor="...")` in
+  transformation/attribution controls; unknown control errors list allowed forms;
+  `capabilities` exposes operator/field/benchmark/control/rebalance names.
+- **CLI**: `--output` added to factor correlate/neutralize and lab status/results/
+  experiment list/show/report inspect/quality validate/audit/bias-check; `operator
+  describe` returns a benchmark descriptor when given a benchmark name and actionable
+  error `next_actions`; `_emit_error` maps stable error codes to recovery actions.

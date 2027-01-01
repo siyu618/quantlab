@@ -1,17 +1,21 @@
-# Phase 8.4.1 — Results (implementation checkpoint; independent acceptance pending)
+# Phase 8.4.1 — Results (implementation + independent acceptance integration)
 
-Branch: `siyu618/phase8-4-1-agent-native-research` (base `376949b`). No merge to main.
-All 2016–2025 research results are EXPLORATORY historical sample results.
+Branch: `siyu618/phase8-4-1-agent-native-research` (also branch
+`phase8-4-1-agent-native-research`), base `376949b`. No merge to main.
+All 2016–2025 research results are **EXPLORATORY** historical sample results, not an
+independent holdout or prospective validation; no 2026 live/forward tuning was used.
 
 ## 1. Stage 1 baseline (executed before any platform/Skill change)
 
-Protocol frozen in commit `c7fe52a`; baseline evidence committed `16ce59e`.
+Commits: protocol frozen `c7fe52a`, baseline evidence `16ce59e`, capabilities `c93f117`.
 Full report: `docs/research/phase8_4_1_baseline_low_volatility.md`; compact metrics:
 `docs/research/phase8_4_1_baseline_metrics.json`; config:
 `configs/research/phase8_4_1/baseline_low_vol.yaml`.
 
 Measured baseline (data_version `dv_3d1780008440`, 2016-01-01..2025-12-31, 21 V2
-experiments, 195.05 s, peak 8,297 MB, plan_hash `1eb10da09b968c29`):
+experiments, 195.048 s engine elapsed, peak RSS 8,297.08 MB, 81 nodes computed / 140
+cached, plan_hash `1eb10da09b968c29`, spec_hash `31576e5c7d59b260`,
+`report.json` 3,754,192 bytes, `experiments.json` 50,272 bytes):
 
 | Metric (primary 20d low-vol Top30 weekly, next-open, costs) | Value |
 |---|---:|
@@ -30,9 +34,9 @@ experiments, 195.05 s, peak 8,297 MB, plan_hash `1eb10da09b968c29`):
 Real baseline friction (18 items, classes A–G) is recorded in the baseline report and
 mapped to fixes in `docs/PHASE8_4_1_CAPABILITY_AUDIT.md`.
 
-## 2. Generic capabilities implemented (Stage 3)
+## 2. Generic capabilities implemented (and acceptance-fix follow-up)
 
-Thin wrappers over existing engines (details `docs/PHASE8_4_1_DESIGN.md`):
+Thin wrappers over existing engines/registries (details `docs/PHASE8_4_1_DESIGN.md`):
 - `quantlab doctor --json`; `data catalog|describe|quality`.
 - `factor evaluate|neutralize|correlate` for arbitrary safe expressions + PIT controls.
 - `lab backtest run|status|results|compare` (expression or Spec V2 YAML; next-open,
@@ -44,6 +48,47 @@ Thin wrappers over existing engines (details `docs/PHASE8_4_1_DESIGN.md`):
 - `lab workspace init|show` (`artifacts/research/<id>/` scaffold + path guards).
 - `capabilities --json` `agent_native_research` map; `tools list` 66 descriptors (was 43).
 
+Post-acceptance generic fixes (driven by A/B/C findings; no task-specific logic):
+1. **Reproduction evidence ingestion**: `reproduce_research` now writes canonical
+   `artifacts/research/phase4_1/reproductions/<id>/reproduce_<mode>.json`; lab
+   `experiment reproduce` also writes a workspace record; `lab quality
+   audit|validate|bias-check` auto-discovers canonical/workspace/legacy evidence (plus
+   `--reproduce-evidence` explicit paths) and reports `PASS` for
+   IDENTICAL/NUMERICALLY_EQUIVALENT (or FAIL for differing evidence) instead of
+   INCONCLUSIVE. Verified read-only against A/B/C acceptance artifacts:
+   A `PASS NUMERICALLY_EQUIVALENT` (3 records), B `PASS NUMERICALLY_EQUIVALENT` (3),
+   C `PASS IDENTICAL` (1).
+2. **Matched-random control name collisions**: report keys are auto-disambiguated with
+   deterministic match-variable/top_n/target suffixes instead of silently overwriting;
+   collisions are recorded in `benchmark_validity.matched_random_key_collisions` and
+   surfaced as `lab backtest results` warnings. Exact duplicate benchmark definitions
+   now fail validation with an actionable `E_INVALID_SPEC` instead of being silently
+   dropped.
+3. **Sub-period index benchmark metrics**: root cause was `lab backtest results`
+   assuming a `full` period key when reading `benchmark_validity.indices`; it now
+   exposes all periods (`by_period`), primary period selection (`full` if present else
+   first), explicit `available=false` + `reason` + `next_actions` when metrics are
+   genuinely absent, and keeps index metrics from `benchmark_validity.indices`.
+4. **Cost component reporting**: `summarize_result` now keeps
+   `total_commission`, `total_stamp_duty`, `total_transfer_fee`, `total_slippage_cost`,
+   `total_fees`, cost ratios and order counts in experiment metrics; `engine/report.py`
+   populates `trading_cost` canonical + legacy keys with `components_available` /
+   `components_note` and a `trading_cost_policy`; `lab backtest results` exposes
+   `trading_cost` and policy. Missing components stay `null` with a reason, never
+   zero-filled.
+5. **CLI/discoverability**: `factor correlate` and `factor neutralize` support
+   `--output`; `lab backtest status|results`, `lab experiment list|show`,
+   `lab report inspect`, `lab quality validate|audit|bias-check` support `--output`;
+   `operator describe` resolves benchmark names with a benchmark descriptor and
+   actionable errors; `capabilities` adds `operator_names`, `field_names`,
+   `benchmark_parameters`, `rebalance_frequencies`, `neutralization_controls`; default
+   error envelopes carry code-specific `next_actions`.
+6. **Spec V2 usability**: `portfolio.rebalance: every_n` (+ `--rebalance-every-n` in
+   `lab backtest run`) is now accepted by Spec V2 (the underlying engine already
+   supported it); `existing_factor(factor="...")` control syntax is normalized to the
+   registered factor id in transformations/attribution with clearer unknown-control
+   errors; actionability hints added for controls/benchmarks.
+
 ## 3. Skills (Stage 4)
 
 - `skills/quantlab/SKILL.md` router + `references/{data-discovery,factor-research,
@@ -51,62 +96,281 @@ Thin wrappers over existing engines (details `docs/PHASE8_4_1_DESIGN.md`):
 - Existing `quant-*` skills and `_shared/research-agent-core.md` updated with pointers
   (no duplicate workflows; no research conclusions in Skills; Claude/Codex compatible).
 - Documented smoke examples are executed by an integration test on synthetic TEST DATA.
+- Updated with acceptance lessons: benchmark config via capabilities (not `operator
+  describe`), `--output` options, `every_n` rebalance, reproduction evidence discovery,
+  cost component policy, matched-random collision warning.
 
-## 4. Measured verification (real + synthetic)
+## 4. Independent fresh-Agent acceptance sessions A–C (coordinator-run, preserved)
 
-Real warehouse smoke (data_dir `$HOME/quantlab/data`, worktree isolated
-artifacts):
+Deliverables (sanitized copies, JSON structure intact):
+`docs/research/phase8_4_1/acceptance_{A_low_volatility,B_short_term_reversal,C_new_factor_research}.{md,json}`
+and `docs/research/phase8_4_1/charts/acceptance_A_nav.svg`.
+Acceptance ran on platform checkpoint `c93f117` (pre-follow-up fixes); raw artifacts stay
+in the acceptance worktrees (not committed).
+
+### Session runtime / effort (measured from acceptance JSONs)
+
+| Session | Runtime | Model | Elapsed s | Tool calls | Failures | Auto recoveries | Human interventions | Source reads | Temp scripts | Token usage |
+|---|---|---|---:|---:|---:|---:|---:|---|---:|---|
+| A | Claude Code worker (Orca) | deepseek-reasoner (effort medium) | 1,823 | 112 | 10 | 4 | 0 | 0 | 2 files | UNKNOWN |
+| B | Claude Code worker (Orca) | deepseek-reasoner | 1,880 | 131 | 4 | 4 | 0 | 1 grep (engine source excerpts; no file opened) | 2 (spec/probe YAML + inline python) | UNKNOWN |
+| C | Codex CLI | JSON: UNKNOWN (dispatch config gpt-5.6-luna, high) | 450 | 20 | 2 (shell/jq wrapper only) | 1 | 0 | 0 platform source (skills/docs read) | 0 | UNKNOWN |
+
+### A — Low volatility (`acceptance_a_low_vol`)
+
+- 62 immutable experiment records (17 main + 15 subperiods + 1 controls + 28
+  walkforward + 1 failed spec-validation attempt retained).
+- Primary factor `rolling_std(daily_return, 20)` hash `766dd0f415bdf4aa`: coverage
+  98.47%, weekly Rank IC **-0.0595** (HAC t **-7.60**, ICIR -0.342, 510 dates, positive
+  rate 37.1%), negative all years; decay peak 60d (-0.1168, t -9.61); 1d sign flip +.
+- PIT neutralization: cap -0.0623 (t -8.54), float-cap -0.0622 (t -8.49), industry
+  -0.0594 (t -7.71), liquidity -0.0409 (t -5.62), joint cap+industry+liquidity
+  -0.0402 (t -8.19), joint+float-cap -0.0366 (t -7.80). H2 (explained by exposures)
+  NOT supported; attenuation strongest from liquidity (-31.2%).
+- Quantiles 5-group annualized [8.71%, 12.62%, 11.43%, 8.05%, -3.56%]; theoretical
+  frictionless Q1−Q10 +0.253%/week, HAC t 1.82 (NOT executable).
+- Pre-registered weekly Top30 next-open portfolio: **-35.89% cumulative, -4.51% ann,
+  Sharpe -0.307, MDD -53.41%, costs 297,758 CNY, turnover 35.55x, 14,135 trades**
+  (same as baseline). Longer windows: vol60 +34.20% cum / +3.10% ann / Sharpe 0.307 /
+  MDD -33.08%; vol120 +50.40% / +4.32% / 0.405 / -24.05% (post-hoc view; still below
+  theoretical EW +56.93% Sharpe 0.314; CSI500 -1.97%).
+- Controls: random Top30 seeds -68.16% / -58.44% / -19.75%; size-matched -69.11%;
+  liquidity-matched -45.11%; joint-matched -57.30% (dedicated seeds 11/12/13); high-vol
+  -97.17%. Low-vol beats matched-random partly via lower turnover/costs but loses to
+  theoretical EW/CSI500.
+- Quality gate FAIL (survivorship, delisting; 11 WARN); EXPLORATORY; truncation PASS.
+  Reproduce: cache IDENTICAL (1.127 s), full NUMERICALLY_EQUIVALENT (367.838 s,
+  136 nodes, numeric_diffs=[]).
+- Platform gaps reported: operator describe on benchmark names; factor correlate
+  `--output`; control syntax rejected; matched-random name collision (3 seed0 entries
+  collapsed to 1; recovered by dedicated controls seeds 11/12/13); sub-period CSI500
+  metrics empty; cost breakdown null; style_exposure empty; audit reproducibility
+  INCONCLUSIVE; FAIL-flagged tradable EW benchmark.
+
+### B — Short-term reversal (`accept_b_reversal`)
+
+- 34 experiment ids + 1 recorded failed frequency attempt
+  (`attempt_every_5_frequency_ec5c7c13fe`): 24 main + 3 sub-period + 7 walk-forward.
+  A 35th attempt was a validation probe recovered before execution.
+- 20d reversal Rank IC weekly h20 **+0.0656** (HAC t **6.75**, ICIR 0.458, 507 dates,
+  positive rate 66.1%); h5 +0.0516 (t 7.78); neutralized cap+industry+liquidity 0.0509
+  (t 6.43), h5 0.0453 (t 7.78); peak around 10–20d; bootstrap t 6.71.
+- H2 tradable net edge **REJECTED**: baseline Top30 weekly **-87.14% cumulative,
+  -19.16% ann, Sharpe -0.623, MDD -90.41%, costs 406,961 CNY (40.70% initial, ~6.8pp
+  annualized drag), turnover 59.38x, 20,133 trades**; gross 0x -72.05% (-12.38% ann);
+  cost multipliers: 0.5x -79.88%, 1x -87.14%, 2x -95.93%, 3x -98.75%; worse than all 5
+  random Top30 seeds (-68.16% / -58.44% / -19.75% / -51.55% / -62.79%) and all 3
+  randomized matched controls (-69.68% / -71.64% / -81.99%); deterministic matched
+  -82.71%; low-vol control -35.89% best control; high-vol -97.17%.
+- Frequencies: daily -98.62% / 140.36x / 698,869 CNY; weekly -87.14% / 59.38x /
+  406,961; biweekly -84.69% / 36.04x / 246,563; monthly -70.29% / 20.69x / 126,957;
+  quarterly -66.40% / 7.1x / 39,489 — all negative net and gross; no profitable
+  frequency. `every_5` / arbitrary N rejected at checkpoint (now fixed as `every_n`).
+- Quality gate FAIL (survivorship, delisting); audit PASS 13 / FAIL 2 / INCONCLUSIVE 1
+  (reproduce) / WARN 10; report regeneration byte-identical; reproduce cache
+  IDENTICAL, full NUMERICALLY_EQUIVALENT (596.5 s, 98 nodes, numeric_diffs=[]).
+
+### C — Unadapted new factor (`acceptance_C_amount_surprise20`)
+
+- Dynamically constructed unregistered expression
+  `subtract(divide(amount, rolling_mean(lag(amount, 1), 20)), 1)`
+  (AS20; expression hash `eac5f8e244adf25a`; `factor_id=null`; canonical AST
+  `add(divide(amount, rolling_mean(lag(amount, n=1), window=20)), -1)`; no existing
+  factors used; task-specific platform code = false; platform source reads = 0).
+- Coverage 98.47% (8,968,064 valid / 9,107,799 eligible stock-days, 2,430 dates,
+  mean 3,286.21 names/date; missing 1.53%); look-ahead truncation PASS.
+- 5d Rank IC **-0.0331** (HAC t **-7.93**, ICIR -0.350); neutralized cap+industry
+  Rank IC -0.0308 (t -8.23), mean IC -0.0147 (t -4.64).
+- H1 (higher surprise → higher return) **REJECTED**: high-side backtest **-98.66%
+  cumulative, -36.07% ann, Sharpe -1.83, MDD -98.66%, costs 228,674 CNY, turnover
+  78.24x, 18,462 trades**; opposite-sign low-side control still -84.87% cumulative
+  (-17.78% ann, Sharpe -0.738, costs 426,429 CNY). Strongly correlated with
+  `volume_ratio_20` (mean rank 0.992). AS10/AS60 robustness diagnostics run.
+- 2 experiment ids; reproduce cache IDENTICAL; quality audit/bias-check FAIL on
+  survivorship/delisting; warnings disclose cost components not separately populated
+  (fixed for new runs), capacity model-conditional, ST/suspension/limit/float gaps.
+
+## 5. Measured verification & tests (feature branch)
+
+Real warehouse smoke (data_dir `$HOME/quantlab/data`, worktree isolated artifacts):
 - `quantlab doctor --json`: 11 checks, 0 failed, 1 warning (217 recorded gaps),
   data_version `dv_3d1780008440`.
 - `quantlab data catalog --json`: 19 datasets, 217 gaps, schema columns/PK/partitions.
 - `quantlab factor evaluate --expression 'rolling_std(daily_return, 20)' --start
   2024-01-01 --end 2024-12-31 --decay-horizons 1,5 --check-lookahead --json`: 4.3 s,
   coverage 0.9963, RankIC -0.0663 (HAC t -2.33, 51 weekly dates), truncation PASS
-  (max diff 2.46e-15).
+  (max diff 2.46e-15); output file 15,460 bytes vs legacy `factor analyze` 281,546 bytes.
 - `quantlab factor neutralize --expression 'rolling_std(daily_return, 20)' --controls
   cap,industry,liquidity --start 2024-01-01 --end 2024-12-31`: RankIC -0.0672 (t -3.81).
-- `quantlab factor correlate --expressions 'rolling_std(daily_return, 20);
-  rolling_std(daily_return, 60)' --start 2024-01-01 --end 2024-12-31`: mean rank
-  correlation 0.814 across 52 dates.
+- `quantlab factor correlate ...`: mean rank correlation 0.814 across 52 dates (now
+  supports `--output`).
 - `quantlab lab backtest run --expression 'rolling_std(daily_return, 20)'
   --research-id phase8_4_1_lab_smoke --start 2024-01-01 --end 2024-06-30 --top-n 10
   --benchmarks theoretical_equal_weight --warmup-days 200 --json`: completed in 10.3 s
-  wall (engine 8.6 s), 1 experiment ingested, headline cumulative +5.28%, Sharpe 1.005,
-  maxDD -6.09%, cost 26,095 CNY, quality gate FAIL (survivorship/delisting),
-  truncation/look-ahead PASS.
-- Existing baseline study ingested read-only via `lab experiment import-study --id
-  phase8_4_1_baseline_low_vol`: 21 experiment records; `lab quality audit` reproduces
-  gate findings (PASS 13 / FAIL 2 / INCONCLUSIVE 1 / WARN 10; critical FAIL
-  survivorship); `lab report inspect` returns compact headline/gate without 2.65 MB dump.
+  wall (engine 8.6 s), 1 experiment ingested, cumulative +5.28%, Sharpe 1.005, maxDD
+  -6.09%, cost 26,095 CNY, gate FAIL (survivorship/delisting), look-ahead PASS.
+- `lab report inspect` compact 14,466 bytes vs 3,754,192-byte `report.json` (~259x
+  smaller; full JSON via explicit `--full`).
+- `lab experiment import-study` baseline: 21 experiment records; `lab quality audit`
+  reproduces gate findings (26 checks); `lab report inspect` FAIL gate headline only.
+- Real smoke `lab backtest results`: cost policy present; new runs expose
+  `total_commission`/`total_stamp_duty`/`total_transfer_fee`/`total_slippage_cost`;
+  old pre-fix artifacts keep null components with explicit note (no zero-fill).
 
-Automated tests:
-- New: `tests/unit/test_phase8_4_1_lab.py` (3 tests), `tests/integration/test_phase8_4_1_cli.py`
-  (4 tests) covering envelopes, data version consistency, factor correctness (negation
-  sign flip, determinism), PIT neutralization/data-gap behavior, look-ahead truncation,
-  workspace isolation/immutability, experiment CRUD/failure/reproduction, backtest
-  results/compare, report inspect/export/generate, quality findings, skill example
-  execution, historical availability.
-- Full backend suite: `685 tests collected` → **683 passed, 2 skipped** (baseline 676
-  passed/2 skipped + 7 new tests), `uv run ruff check .` clean. Frontend was not touched
-  (no Web changes), so Vitest/Playwright/build were not rerun this phase.
+Automated tests on final feature branch:
+- `tests/unit/test_phase8_4_1_lab.py` (6 tests) and
+  `tests/integration/test_phase8_4_1_cli.py` (5 tests): envelopes, data version
+  consistency, factor correctness (negation sign flip, determinism, PIT
+  neutralization/data-gap warnings), look-ahead truncation, workspace isolation/
+  immutability, experiment CRUD/failure/reproduction evidence ingestion, matched-random
+  key collision/duplicate rejection, sub-period index benchmark results, cost
+  components, `every_n` rebalance, `--output`, benchmark `operator describe`,
+  documented Skill example execution, acceptance deliverables presence/sanitization.
+- Full backend suite: `689 tests collected` → **687 passed, 2 skipped** (previous
+  checkpoint 685/683 + 4 new acceptance-fix tests); `uv run ruff check .` clean.
+  Frontend untouched (no Web changes; Vitest/Playwright not rerun).
 
-## 5. Before vs After capability comparison (measured only)
+## 6. Before vs After optimization candidate comparison (measured only)
 
-| Candidate / dimension | Before (baseline, measured) | After capabilities (measured) | Independent fresh-Agent acceptance |
-|---|---|---|---|
-| Discovery preflight | No top-level doctor; ~18 source/doc/help lookups needed (friction log 1,2,4,16) | `doctor --json` 11 checks 0 fail / 1 warning; `capabilities`/`tools` maps (66 tools) | **UNKNOWN / pending coordinator sessions A/B/C** |
-| Data discovery | `data inspect` n_files only; must combine status/coverage/query/source | `data catalog` 19 datasets schema+coverage+gaps; `describe` schema/PK/limitations; `quality` compact | **UNKNOWN / pending** |
-| Arbitrary factor eval + lookahead | Only via Spec V2 YAML authoring; `factor analyze` 281 KB JSON & stale neutralization note | `factor evaluate` compact envelope (+ check-lookahead PASS 2.46e-15); `neutralize`; `correlate` | **UNKNOWN / pending** |
-| Generic backtest | require docs/source for Spec V2; 21 experiment table hidden in JSON; 2.65 MB report | `lab backtest run` expression→COMPLETED 10.3 s smoke; compact results; 21 baseline experiments importable + auditable | **UNKNOWN / pending** |
-| Experiment management | study-level only; no failure record schema | immutable records + Run Manifest mirror; failed attempt recorded on bad data version (CLI test) | **UNKNOWN / pending** |
-| Quality validation | gate only inside run; no standalone audit CLI | `lab quality audit` findings PASS/WARN/FAIL/INCONCLUSIVE for 26 checks on baseline; validate valid | **UNKNOWN / pending** |
-| Baseline research metrics | -35.89% cum, -4.51% ann, Sharpe -0.307, RankIC -0.0595 (t -7.60), costs 297.8k, 195.05 s / 8,297 MB | Same baseline reproduced artifacts unchanged; not re-run with new tools (no post-hoc cherry-pick) | **UNKNOWN / pending** |
-| Fresh-Agent task completion/accuracy/time/context | Not measured in a fresh independent context (this worker saw entire source during implementation) | Not measured independently | **UNKNOWN / will be filled by coordinator after fresh A/B/C sessions; not fabricated here** |
+All figures are observed; UNKNOWN = not measured, N/A = not applicable. Before = Stage 1
+baseline/platform at base `376949b` (before 8.4.1); After = acceptance A/B/C on
+checkpoint `c93f117` plus feature-branch smoke measurements where stated.
 
-## 6. Known gaps
+### 6a. Platform capability surface (measured)
 
-See `docs/PHASE8_4_1_CAPABILITY_AUDIT.md` §Honest remaining gaps:
-directory isolation ≠ OS sandbox; `timeout_seconds`/`memory_budget_mb` not hard
-enforced; real data gaps (ST SH/BJ unknown, suspension/limit history missing, delisted
-float estimated, no calibrated impact); baseline gate FAIL survivorship/delisting and
-reproducibility INCONCLUSIVE; independent acceptance sessions not run here.
+| Dimension | Before (baseline `376949b`) | After (8.4.1) | Delta / note |
+|---|---:|---:|---|
+| Agent tool descriptors (`tools list`) | 43 | 66 | +23 |
+| Top-level env doctor | absent (`No such command`) | `doctor --json` 11 checks / 0 fail / 1 warn | new |
+| Data catalog schema/coverage CLI | absent (`inspect` n_files only) | 19 datasets + schema/PK/ranges/gaps | new |
+| Arbitrary expression evaluate CLI | only via Spec V2 YAML; `factor analyze` output 281,546 B | `factor evaluate` output 15,460 B (2024 smoke) | ~18.2x smaller file |
+| Report JSON for 21-experiment baseline | 3,754,192 B | `lab report inspect` 14,466 B | ~259x smaller |
+| Compact experiment/report/reproduce records | study-level only | immutable experiment + reproduction + Run Manifest records | new |
+| Acceptance fresh-Agent completion | not measured before | A: 62 records; B: 34+1 failed; C: 2 records | all completed |
+| Acceptance human interventions | not measured | 0 / 0 / 0 | measured |
+| Acceptance token usage | not measured | UNKNOWN / UNKNOWN / UNKNOWN | never fabricated |
+| Acceptance elapsed_s | baseline engine 195.048 s (single study) | A 1,823 s; B 1,880 s; C 450 s | different scope (multi-study acceptance) |
+| Acceptance tool_calls | UNKNOWN | A 112; B 131; C 20 | measured |
+| Acceptance failures / auto recoveries | baseline friction 18 items | A 10/4; B 4/4; C 2/1 | post-fix gaps addressed separately |
+
+### 6b. Acceptance research outcome metrics (per session, not comparable as one strategy)
+
+| Metric | A low-vol | B reversal | C amount surprise |
+|---|---:|---:|---:|
+| Research ID | `acceptance_a_low_vol` | `accept_b_reversal` | `acceptance_C_amount_surprise20` |
+| Expression / factor | `rolling_std(daily_return, 20)` | `negate(pct_change(close, 20))` | `subtract(divide(amount, rolling_mean(lag(amount,1),20)),1)` |
+| Expression hash | `766dd0f415bdf4aa` | `a21ccf111e79f215` | `eac5f8e244adf25a` |
+| Primary Rank IC (HAC t) | -0.0595 (-7.60) | +0.0656 (+6.75) h20 | -0.0331 (-7.93) h5 |
+| Neutralized Rank IC (t) | joint -0.0402 (-8.19) | cap+ind+liq +0.0509 (+6.43) | cap+ind -0.0308 (-8.23) |
+| Look-ahead truncation | PASS (max diff 0) | PASS (max diff 0) | PASS |
+| Main strategy cumulative | -35.89% | -87.14% | -98.66% |
+| Main strategy annualized | -4.51% | -19.16% | -36.07% |
+| Sharpe / max drawdown | -0.307 / -53.41% | -0.623 / -90.41% | -1.83 / -98.66% |
+| Costs CNY / turnover x | 297,758 / 35.55 | 406,961 / 59.38 | 228,674 / 78.24 |
+| Theoretical EW / CSI500 cum | +56.93% / -1.97% | +56.93% / -1.97% | +56.93% / -1.97% |
+| Quality gate | FAIL (survivorship, delisting; 11 WARN) | FAIL (survivorship, delisting) | FAIL (survivorship, delisting) |
+| Failed experiments retained | 1 spec-validation attempt | 1 frequency enum attempt | 0 |
+| Reproduce | cache IDENTICAL; full NUMERICALLY_EQUIVALENT | cache IDENTICAL; full NUMERICALLY_EQUIVALENT; report byte-identical | cache IDENTICAL |
+| Audit reproducibility after fix | PASS (NUMERICALLY_EQUIVALENT, full) | PASS (NUMERICALLY_EQUIVALENT, full) | PASS (IDENTICAL, cache) |
+| Conclusion | H1/H2 supported; H3 not supported | H1 supported; H2/H3/H4 rejected | H1 rejected; no robust premium |
+
+### 6c. Optimization candidates from acceptance friction (status measured)
+
+| Candidate gap | Observed in acceptance | Fix status / measured verification |
+|---|---|---|
+| Reproduction evidence ingestion | A/B audit INCONCLUSIVE despite full NUMERICALLY_EQUIVALENT | **Fixed**; unit/CLI tests PASS; read-only A/B/C evidence discovery gives PASS (A/B NUMERICALLY_EQUIVALENT, C IDENTICAL) |
+| Matched-random report key collision | A 3 seed0 configs → 1 preserved | **Fixed** auto-disambiguation + collision warning; exact duplicates now E_INVALID_SPEC; tests |
+| Sub-period CSI500 metrics empty in results | A `lab backtest results` | **Fixed** `by_period` + primary period; explicit unavailable reason; tests |
+| Cost components null | A/B/C report `trading_cost` null; B disclosed | **Fixed for new runs** metrics+report+results; old artifacts remain null+note; tests |
+| CLI/discoverability | A operator describe benchmarks, correlate `--output`, control syntax | **Fixed** benchmark descriptor, `--output`, control normalization, capabilities listing, error next_actions; tests |
+| Arbitrary `every_n` frequency | B `every_5` rejected | **Fixed** Spec V2 `every_n` + `--rebalance-every-n`; unit/CLI tests |
+| OS-level sandbox/timeout/memory enforcement | not reported blocking A/B/C; known limitation | **Not fixed** (documented; directory isolation only, budget counts enforced) |
+| Style exposure empty / attribution collinearity / nav_series normalization vs headline | A notes; B warnings | **Not fixed** (reporting/risk-model limitation documented; no fabricated fix) |
+| FAIL-flagged tradable EW benchmark | A notes | **Not fixed** (by design tradable EW with 1M lots is cash-constrained; theoretical EW is market proxy; documented) |
+| Real data gaps (ST SH/BJ, suspension/limit history, delisted float, impact) | A/B/C all report quality gate FAIL survivorship/delisting | **Not fixed** (source data gaps; honestly disclosed, never backfilled) |
+
+## 7. Answers to the 10 final questions (honest, evidence-based)
+
+1. **What did existing capabilities already cover?** The existing engines and CLIs
+   covered safe factor expressions, PIT neutralization, next-open portfolio backtests
+   with A-share costs/lots/T+1/delisting, benchmarks/controls, quality gates,
+   deterministic reports and reproduction. All three fresh sessions completed real
+   studies by composing these engines; C built an unregistered expression with zero
+   platform source reads and zero task-specific platform code.
+2. **How much manual work was needed?** Human interventions were **0** in A, B and C.
+   Agents needed some recovery work: A 10 failures / 4 auto-recoveries / 2 temp
+   scripts; B 4 failures / 4 auto-recoveries / 2 temp spec/probe scripts + 1 grep;
+   C 2 shell/jq failures / 1 auto-recovery / 0 temp scripts. Token usage is UNKNOWN
+   in all three (not exposed by runtime).
+3. **Were there skill-only gaps?** Yes, discovered through real use and now fixed:
+   benchmark names were not `operator describe` targets; control-expression syntax in
+   Spec V2 vs `--neutralize` differed; `factor correlate` lacked `--output`; matched-
+   random report keys collided; sub-period index metrics were hidden by a `full`-only
+   lookup; cost breakdown fields were dropped; reproduction evidence was not ingested
+   by quality audit; `every_n` rebalance was rejected in Spec V2. Remaining skill/docs
+   gaps: risk-model style exposures/attribution limitations and the tradable-EW
+   benchmark flag are documented limitations, not fixes.
+4. **What generic tool gaps remain?** Directory isolation is not an OS sandbox;
+   `timeout_seconds`/`memory_budget_mb` are validated/recorded but not hard-enforced;
+   style/risk-model exposures and collinear attribution controls are not populated;
+   `nav_series` first-day normalization differs from headline cumulative (documented);
+   tradable EW tradable-lot benchmark is cash-constrained and flagged FAIL (by design);
+   reproduction evidence in legacy artifacts outside canonical locations needs explicit
+   `--reproduce-evidence` or auto-scan (A/B/C discovery verified read-only).
+5. **What data gaps remain?** Quality gate still FAILs survivorship/delisting:
+   2016+ delisted SH/SZ float shares are estimated overlay (253 zero/estimated), ST
+   history is SZSE-only (SH/BJ unknown), historical suspension and limit-price history
+   are missing (limit_status recent-only), PIT industry starts 2015-01-30 with limited
+   early coverage, opening-auction volume/calibrated impact/delisting announcement
+   dates are unavailable, and CSI indices exclude dividends. All sessions disclosed
+   these; no backfill or fabricated repair.
+6. **Could an unadapted/new factor be researched?** Yes — C constructed AS20 purely
+   from a safe expression (`subtract(divide(amount, rolling_mean(lag(amount,1),20)),1)`,
+   hash `eac5f8e244adf25a`), validated, evaluated, neutralized, backtested, controlled,
+   audited and reproduced with no registered factor and no platform source changes.
+   The result was a clear negative/null finding (H1 rejected; high-side -98.66%), which
+   is a valid research outcome.
+7. **Was reproduction reproducible?** Yes at checkpoint `c93f117`: A cache IDENTICAL
+   (1.127 s) and full NUMERICALLY_EQUIVALENT (367.838 s, 136 nodes, numeric_diffs=[]);
+   B report regeneration byte-identical, cache IDENTICAL, full NUMERICALLY_EQUIVALENT
+   (596.5 s, 98 nodes, numeric_diffs=[]); C cache IDENTICAL. After follow-up code
+   changes, old caches are intentionally version-fingerprinted (a pre-fix smoke study
+   re-ran as DIFFERENT, which is honest version drift, not hidden); new runs reproduce
+   IDENTICAL/NUMERICALLY_EQUIVALENT and audit now ingests reproduction evidence.
+8. **What look-ahead risks remain?** All A/B/C truncation tests passed (max abs diff 0 /
+   look-ahead passed) and labels use execution-aware next-open entry; no 2026 tuning
+   was used and 2016–2025 is consistently EXPLORATORY. Remaining risks are model/data
+   usage risks, not hidden platform leakage: overlapping 5/20-day daily IC HAC t can be
+   inflated (B disclosed non-overlap/primary weekly), metric choices across many
+   variants require multiple-testing disclosure, and PIT status/industry gaps can
+   misclassify names. Audit now checks look-ahead, split/OOS labeling, forward tuning
+   and synthetic-as-real.
+9. **Claude Code vs Codex experience?** Both completed real research. A/B (Claude Code,
+   deepseek-reasoner) were exploratory and verbose: 112/131 tool calls, 1,823/1,880 s,
+   10/4 failures with 4/4 auto-recoveries, 0/1 source reads, 2 temp scripts each.
+   C (Codex CLI) was much more concise: 20 tool calls, 450 s, 2 wrapper-only failures,
+   1 auto-recovery, 0 platform source reads, 0 temp scripts, used Skills/docs only.
+   Token usage is UNKNOWN for all; no claim of statistical performance superiority is
+   made from n=1 per runtime.
+10. **Top 3 issues for Phase 8.4.2?**
+    1. **Data completeness / PIT remediation**: resolve or formally bound survivorship
+       and delisting failures (official delisted floats, SH/BJ ST, suspension/limit
+       history, delisting alignment) so quality gate can stop blocking every study.
+    2. **Reproducibility & versioned evidence**: make reproduction records/version
+       fingerprints explicit across code changes, support versioned cache/reproduce
+       lineage and independent recompute in quality gates by default.
+    3. **Execution realism & risk/benchmark reporting**: calibrated impact/capacity and
+       liquidity limits, populated style/risk exposures and non-collinear attribution,
+       clearer benchmark/cost contracts (tradable EW flag, nav normalization, cost
+       component completeness).
+
+## 8. Known gaps (unchanged honest limitations)
+
+- Directory isolation (`artifacts/research/<research_id>/`) is **not** an OS-level
+  security sandbox; only reviewed research code/controlled operators should run.
+- `timeout_seconds` / `memory_budget_mb` in Spec V2 are validated/recorded but not
+  hard-enforced; experiment/backtest count budgets are enforced.
+- Acceptance evidence is from checkpoint `c93f117`; post-acceptance fixes were verified
+  by tests and read-only evidence discovery, not by rerunning A/B/C (numbers preserved).
+- Four independent reviewers A–D are to be run separately by the coordinator; not
+  claimed here.

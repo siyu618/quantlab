@@ -48,8 +48,13 @@ summary, metrics, warnings, errors, artifacts, next_actions, ...}`; errors exit 
    uv run quantlab factor correlate --expressions 'rolling_std(daily_return, 20);rolling_std(daily_return, 60)' --json
    ```
    Registered factors: `--factor volatility_20` or `existing_factor(factor="amount_mean_20")`.
-   Read coverage/missing, Rank IC/HAC t, ICIR, decay, quantiles/monotonicity, turnover,
-   look-ahead PASS/FAIL.
+   `factor evaluate|neutralize|correlate` support `--output <path>`; controls accept
+   aliases (`cap`, `float_cap`, `industry`, `liquidity`), field names, registered factor
+   ids, or `existing_factor(factor="...")` (registered factors only). Benchmarks are
+   **not** operators: use `capabilities --json` (`benchmark_parameters`) and
+   `research examples --json`; `operator describe` resolves benchmark names to a
+   benchmark descriptor. Read coverage/missing, Rank IC/HAC t, ICIR, decay,
+   quantiles/monotonicity, turnover, look-ahead PASS/FAIL.
 4. **Generic backtest** (next-open, lots/T+1, costs, benchmarks, quality gate, records)
    ```bash
    uv run quantlab lab backtest run --expression 'rolling_std(daily_return, 20)' \
@@ -58,6 +63,10 @@ summary, metrics, warnings, errors, artifacts, next_actions, ...}`; errors exit 
      --neutralize cap,industry \
      --benchmarks theoretical_equal_weight,csi500,random_top_n --json
    ```
+   Supported rebalance frequencies: `daily|weekly|biweekly|monthly|quarterly|semiannual|annual|every_n`
+   (`--rebalance every_n --rebalance-every-n 5`). Exact duplicate benchmark definitions
+   are rejected (`E_INVALID_SPEC`); distinct matched-random controls sharing mode+seed
+   are auto-disambiguated in report keys with an explicit collision warning.
    Or use a full Spec V2 YAML (`configs/research/v2/example_low_vol.yaml`):
    `uv run quantlab lab backtest run --config configs/research/v2/example_low_vol.yaml --research-id my_spec --json`
    (validate/compile/explain remains available via `research validate|compile|explain`).
@@ -79,11 +88,18 @@ summary, metrics, warnings, errors, artifacts, next_actions, ...}`; errors exit 
    ```
 7. **Quality & bias** (read findings; disclose FAIL/WARN/INCONCLUSIVE; never hide)
    ```bash
+   uv run quantlab research reproduce --id my_study --mode cache_verification --json
+   uv run quantlab research reproduce --id my_study --mode full --json
    uv run quantlab lab quality validate --id my_study --json
    uv run quantlab lab quality audit --id my_study --json
    uv run quantlab lab quality bias-check --id my_study --json
-   uv run quantlab research reproduce --id my_study --mode cache_verification --json
+   # optional explicit evidence path(s); canonical/workspace evidence is auto-discovered
+   uv run quantlab lab quality audit --id my_study --reproduce-evidence path/to/reproduce.json --json
    ```
+   Reproduction results are persisted under
+   `artifacts/research/phase4_1/reproductions/<id>/reproduce_<mode>.json` and
+   auto-ingested by quality validate/audit (reproducibility becomes PASS for
+   IDENTICAL/NUMERICALLY_EQUIVALENT, FAIL for differing evidence).
 8. **Reports**
    ```bash
    uv run quantlab lab report inspect --id my_study --json
@@ -112,7 +128,13 @@ Markdown and run the same CLI.
   adverse slippage, board lots (main/ChiNext 100, STAR 200+1, BSE 100+1), T+1, long-only,
   no leverage, cash ≥ 0.
 - Benchmarks: theoretical EW (gross fractional) ≠ tradable EW; CSI indices are price
-  indices (exclude dividends); state cost/benchmark conventions.
+  indices (exclude dividends); state cost/benchmark conventions. `lab backtest results`
+  returns per-period benchmark metrics (`by_period`), including sub-period index
+  metrics, and explicit `available=false` + reason when genuinely missing.
+- Costs: `trading_cost` exposes `total_costs`, `total_commission`, `total_stamp_duty`,
+  `total_transfer_fee`, `total_slippage_cost`, `total_fees` (+ legacy aliases) with
+  `components_available`/`components_note`; null means not tracked/not applicable and
+  is never zero-filled.
 - 2016–2025 (and 2019-07..2025-12) history was viewed earlier → EXPLORATORY; never claim
   independent OOS/prospective; never tune on 2026 live data; no true prospective shadow
   claims here (prospective count 0 unless new real records exist).

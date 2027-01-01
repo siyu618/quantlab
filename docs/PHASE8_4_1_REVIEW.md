@@ -29,8 +29,8 @@ Fresh independent acceptance sessions remain for the coordinator.
   FAIL/WARN/INCONCLUSIVE reporting.
 - Baseline study artifacts were not mutated; importing/auditing wrote only under
   `artifacts/research/<id>/` and `artifacts/run_manifests/`.
-- Full backend test run: 685 collected, 683 passed, 2 skipped; `ruff check .` clean.
-  Frontend untouched (no Vitest/Playwright/build rerun needed).
+- Full backend test run (post-acceptance fixes): 689 collected, 687 passed, 2 skipped;
+  `ruff check .` clean. Frontend untouched (no Vitest/Playwright/build rerun needed).
 
 ## Issues found and fixed during self-review
 
@@ -57,3 +57,51 @@ Fresh independent acceptance sessions remain for the coordinator.
   quality gate FAIL (survivorship, delisting) and reproducibility INCONCLUSIVE.
 - Independent fresh-Agent acceptance A/B/C, final test-run counts and any After metrics
   are to be recorded by the coordinator; not claimed here.
+
+## Independent acceptance integration (coordinator-run sessions A/B/C)
+
+Three independent fresh-context acceptance sessions were run by the coordinator on
+platform checkpoint `c93f117` and their sanitized deliverables are committed under
+`docs/research/phase8_4_1/` (research numbers preserved exactly; not rerun here):
+
+- **A (Claude Code, deepseek-reasoner, low volatility)** — completed `acceptance_a_low_vol`
+  with 62 immutable experiment records; RankIC -0.0595 (HAC t -7.60) survives PIT
+  neutralization (joint -0.0402/t -8.19); tradable weekly Top30 net -35.89% cum
+  (-4.51% ann, Sharpe -0.307, costs 297,758 CNY, turnover 35.55x) vs theoretical EW
+  +56.93% and CSI500 -1.97%; quality gate FAIL survivorship/delisting; cache IDENTICAL
+  and full NUMERICALLY_EQUIVALENT; 1 failed spec-validation attempt retained;
+  112 tool calls / 1,823 s / 10 failures / 4 auto-recoveries / 0 human interventions /
+  0 source reads / 2 temp scripts / token usage UNKNOWN.
+- **B (Claude Code, deepseek-reasoner, short-term reversal)** — completed
+  `accept_b_reversal` with 34 experiment ids + 1 retained failed frequency attempt;
+  h20 Rank IC +0.0656 (HAC t 6.75); H2 tradable edge REJECTED (-87.14% cum, -19.16%
+  ann, Sharpe -0.623, MDD -90.41%, costs 406,961 CNY, gross 0x -72.05%); worse than
+  all 5 random seeds and 3 randomized matched controls; report regeneration byte-
+  identical; cache IDENTICAL / full NUMERICALLY_EQUIVALENT; 131 tool calls /
+  1,880 s / 4 failures / 4 auto-recoveries / 0 human interventions / 1 grep source
+  read / 2 temp scripts / token usage UNKNOWN.
+- **C (Codex CLI, unregistered amount-surprise factor)** — completed
+  `acceptance_C_amount_surprise20` with dynamically constructed expression
+  `subtract(divide(amount, rolling_mean(lag(amount, 1), 20)), 1)` (hash
+  `eac5f8e244adf25a`, `factor_id=null`, zero platform source reads, no task-specific
+  code); 5d Rank IC -0.0331 (t -7.93), look-ahead PASS; H1 REJECTED (-98.66% cum,
+  -36.07% ann, Sharpe -1.83; low-side control -84.87%); cache IDENTICAL;
+  20 tool calls / 450 s / 2 shell/jq failures / 1 auto-recovery / 0 human
+  interventions / 0 temp scripts / token usage UNKNOWN.
+
+Confirmed generic gaps from acceptance were fixed and covered by tests: reproduction
+evidence ingestion by quality validate/audit, matched-random report key collision
+(disambiguation + collision record; exact duplicates E_INVALID_SPEC), sub-period index
+benchmark results (`by_period` + explicit unavailable reason), cost component
+fields/policy (null never zero-filled), CLI discoverability/`--output`/benchmark
+`operator describe`/control syntax, and Spec V2 `every_n` rebalance. Remaining
+limitations (not hidden): real data gaps keep quality gate FAIL survivorship/delisting;
+style/risk exposure and attribution collinearity; nav_series first-day normalization vs
+headline cumulative; tradable EW benchmark FAIL flag; directory isolation is not an
+OS sandbox; timeout/memory budgets not hard-enforced.
+
+**Not claimed here:** independent reviewers A–D (four-reviewer review) are to be run
+separately by the coordinator and are still pending. Acceptance numbers in
+`docs/PHASE8_4_1_RESULTS.md` are copied from preserved A/B/C JSONs, not fabricated.
+Acceptance sessions ran on `c93f117`; post-acceptance fixes were verified by unit/CLI
+tests and read-only evidence discovery, not by rerunning A/B/C.

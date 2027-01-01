@@ -22,9 +22,15 @@ uv run quantlab factor validate --expression "rolling_std(daily_return, 20)" --j
 uv run quantlab factor evaluate --expression 'rolling_std(daily_return, 20)' --start 2016-01-01 --end 2025-12-31 --json
 uv run quantlab factor evaluate --expression 'rolling_std(daily_return, 20)' --start 2016-01-01 --end 2025-12-31 --horizon 5 --decay-horizons 1,2,5,10,20,40,60 --quantiles 5 --frequency weekly --check-lookahead --json
 uv run quantlab factor evaluate --factor volatility_20 --start 2016-01-01 --end 2025-12-31 --json
-uv run quantlab factor neutralize --expression 'rolling_std(daily_return, 20)' --controls cap,industry,liquidity --json
-uv run quantlab factor correlate --expressions 'rolling_std(daily_return, 20);rolling_std(daily_return, 60)' --json
+uv run quantlab factor neutralize --expression 'rolling_std(daily_return, 20)' --controls cap,industry,liquidity --output artifacts/research/my_study/metrics/neutralized.json --json
+uv run quantlab factor correlate --expressions 'rolling_std(daily_return, 20);rolling_std(daily_return, 60)' --output artifacts/research/my_study/metrics/corr.json --json
 ```
+
+`--output` writes the full result JSON (separate from stdout envelope). Benchmarks are
+configured under `spec.benchmarks`, not expression operators: use
+`quantlab capabilities --json` (`benchmark_parameters`) or `research examples --json`;
+`operator describe csi500` returns a benchmark descriptor. Controls accept aliases,
+fields, registered factor ids, or `existing_factor(factor="...")` for registered factors.
 
 **Steps**
 1. Validate expression (`factor validate` or rely on `factor evaluate` error).
@@ -43,7 +49,8 @@ quantiles, turnover, lookahead) and `metrics`.
 
 **Common errors / recovery**
 - `E_INVALID_INPUT` unknown function/field/control → use `capabilities --json` / docs;
-  registered factors via `existing_factor(factor="...")`.
+  registered factors via `existing_factor(factor="...")` (or plain id in Spec V2
+  transformations/attribution). Error envelopes include actionable `next_actions`.
 - `E_LOOKAHEAD_FAILED` → expression uses future data; reject/rewrite.
 - Coverage too low → check `data describe` gaps, extend warmup (`--warmup-days`), relax
   `--min-names`, report limitation.

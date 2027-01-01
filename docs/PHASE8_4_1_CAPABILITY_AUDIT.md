@@ -65,3 +65,31 @@ P1 = major friction/ambiguity; P2 = convenience/discoverability.
   `reproducibility` INCONCLUSIVE until independent recompute is run.
 - Independent Agent acceptance sessions A/B/C are **not** part of this audit and
   remain for the coordinator to run on a fresh context.
+
+## Acceptance-driven follow-up (independent sessions A/B/C on `c93f117`)
+
+Fresh independent sessions A (low-vol), B (short-term reversal) and C (unregistered
+amount-surprise factor) completed real research on checkpoint `c93f117` (deliverables
+`docs/research/phase8_4_1/`). They confirmed the core capability matrix but exposed six
+generic defects, all fixed in this integration without task-specific logic:
+
+| Acceptance finding | Sessions | Root cause | Fix (generic) | Priority |
+|---|---|---|---|---|
+| Quality audit/validate reproducibility stays INCONCLUSIVE after reproduce | A, B | reproduction results were printed but not ingested by audit/validate | canonical reproduction record written by `reproduce_research`; lab experiment reproduce writes workspace record; audit/validate/bias-check auto-discover canonical+workspace+legacy evidence + explicit `--reproduce-evidence`; PASS for IDENTICAL/NUMERICALLY_EQUIVALENT, FAIL for differing evidence | P0 |
+| Matched-random report key collision (3 seed0 controls → 1 preserved) | A | `report.py` keyed matched_random by `mode_seed` only | deterministic disambiguation suffix (match_variables/top_n/target) + `matched_random_key_collisions` recorded + results warning; exact duplicate benchmark definitions now E_INVALID_SPEC with actionable message | P0 |
+| Sub-period CSI500 index metrics empty in `lab backtest results` | A | results reader assumed a `full` period key | expose all periods (`by_period`), primary-period selection, explicit `available=false`+`reason`+`next_actions` when truly absent | P0 |
+| Cost component breakdown null in report/metrics | A, B, C | `summarize_result` dropped total_commission/stamp/transfer/slippage keys; report read wrong key names | retain cost components+ratios+order counts in experiment metrics; report populates canonical+legacy keys with `components_available`/`components_note`/`trading_cost_policy`; results expose `trading_cost`; null never zero-filled | P0 |
+| CLI/discoverability friction: `operator describe` on benchmarks, `factor correlate --output`, terse control-syntax errors, no `every_n` | A, B | benchmark names are not expression operators; output option missing; Spec V2 control enum/validation stricter than engine; REBALANCE_FREQUENCIES omitted `every_n` | benchmark descriptor + error next_actions; `--output` on correlate/neutralize and lab status/results/list/show/report inspect/quality commands; `existing_factor(factor="...")` normalized to registered factor id + clear allowed-control messages; Spec V2 `every_n` + `--rebalance-every-n`; capabilities lists real operator/field/benchmark/control/rebalance names; code-specific error next_actions | P1 |
+| Report style_exposure empty; attribution collinear controls; nav_series first-day normalization vs headline; tradable EW flagged FAIL | A, B | reporting/risk-model limitation; tradable EW with 1M lots is cash-constrained; theoretical EW is the market proxy | **Not fixed** (documented known limitations; no fabricated fix) | P2 |
+| Directory isolation ≠ OS sandbox; timeout/memory not hard-enforced | known gap | platform scope | **Not fixed** (documented; only experiment/backtest counts enforced) | P2 |
+
+Verification: `tests/unit/test_phase8_4_1_lab.py`,
+`tests/integration/test_phase8_4_1_cli.py`; read-only discovery check against preserved
+A/B/C acceptance artifacts gives PASS (A NUMERICALLY_EQUIVALENT full, B
+NUMERICALLY_EQUIVALENT full, C IDENTICAL cache). Data gaps (survivorship/delisting,
+ST SH/BJ, suspension/limit history, delisted float estimates, no calibrated impact)
+remain open and are still reported as quality-gate FAIL/WARN, not hidden.
+
+**Independent acceptance metrics** are in `docs/PHASE8_4_1_RESULTS.md` §4/§6; fresh
+evidence is preserved under `docs/research/phase8_4_1/`. Independent reviewers A–D are
+still to be run separately by the coordinator.

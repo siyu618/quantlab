@@ -858,3 +858,18 @@ formal data/paper/forward DBs and completed experiments remain read-only. 2016â€
 EXPLORATORY; no fabricated independent acceptance (A/B/C pending coordinator).
 Docs: `docs/PHASE8_4_1_{DESIGN,RESULTS,REVIEW}.md`, `docs/AGENT_RESEARCH_GUIDE.md`,
 `docs/AGENT_TOOL_CATALOG.md`.
+
+### Post-acceptance generic fixes (Phase 8.4.1 integration)
+Acceptance A/B/C evidence is in `docs/research/phase8_4_1/`; results/10 answers in
+`docs/PHASE8_4_1_RESULTS.md`. Fixed generically and tested: reproduction evidence
+ingestion (canonical `reproductions/<id>/reproduce_<mode>.json` + workspace + legacy + `--reproduce-evidence`);
+matched-random key collision disambiguation + duplicate benchmark `E_INVALID_SPEC`;
+sub-period index benchmark metrics `by_period` in `lab backtest results`; cost
+components (`total_commission`/`total_stamp_duty`/`total_transfer_fee`/`total_slippage_cost`,
+`trading_cost_policy`, null never zero-filled); `--output` on factor correlate/neutralize
+and lab report/quality/results/status/experiment commands; benchmark descriptor for
+`operator describe`; `existing_factor(factor="...")` control normalization; Spec V2
+`rebalance: every_n`. Remaining gaps unchanged: data gaps (quality gate FAIL
+survivorship/delisting), style exposure/attribution collinearity, nav normalization,
+tradable EW flag, isolation not OS sandbox, timeout/memory not enforced. Reviewers Aâ€“D
+pending coordinator.

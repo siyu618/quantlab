@@ -992,3 +992,15 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
 * **Docs:** `docs/PHASE8_4_1_CAPABILITY_AUDIT.md`, `PHASE8_4_1_DESIGN.md`,
   `PHASE8_4_1_RESULTS.md`, `PHASE8_4_1_REVIEW.md` (self-review; independent acceptance
   A/B/C pending coordinator), `AGENT_RESEARCH_GUIDE.md`, `AGENT_TOOL_CATALOG.md`.
+* **Acceptance integration (post-8.4.1):** fresh independent Agent sessions A (low-vol),
+  B (short-term reversal), C (unregistered AS20 factor) completed; sanitized evidence
+  under `docs/research/phase8_4_1/`. Measured A: 62 immutable records, vol20 RankIC
+  -0.0595 (t -7.60), portfolio -35.89% cum vs EW +56.93%; B: 34+1 failed records,
+  reversal RankIC +0.0656 (t 6.75), H2 tradable edge rejected (-87.14% cum, costs
+  406,961 CNY); C: unregistered expression `subtract(divide(amount, rolling_mean(lag(amount,1),20)),1)`,
+  RankIC -0.0331 (t -7.93), high-side -98.66% (H1 rejected); all EXPLORATORY, quality
+  gate FAIL survivorship/delisting, reproduce cache IDENTICAL/full NUMERICALLY_EQUIVALENT.
+  Acceptance fixes: reproduction evidence ingestion, matched-random key collision
+  disambiguation, sub-period index benchmark `by_period`, cost component fields/policy,
+  `--output` and benchmark `operator describe`, control syntax, Spec V2 `every_n`.
+  See `docs/PHASE8_4_1_RESULTS.md` §4–§7 and `docs/PHASE8_4_1_REVIEW.md`.

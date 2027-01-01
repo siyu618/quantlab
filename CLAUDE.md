@@ -541,3 +541,17 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
   FAIL (survivorship, delisting). Data gaps unchanged/disclosed.
 * **Tests:** `tests/unit/test_phase8_4_1_lab.py`, `tests/integration/test_phase8_4_1_cli.py`
   (synthetic TEST DATA; includes documented Skill example execution). Frontend untouched.
+* **Independent acceptance integrated (Post-8.4.1):** coordinator-run fresh sessions
+  A/B/C preserved under `docs/research/phase8_4_1/`; `docs/PHASE8_4_1_RESULTS.md` has
+  Before/After measured tables + 10 final answers. Acceptance-driven generic fixes:
+  reproduction evidence ingestion in `lab quality validate|audit|bias-check`
+  (`--reproduce-evidence` plus auto-discovery; canonical records written by
+  `reproduce_research`), matched-random report key disambiguation + exact duplicate
+  benchmark E_INVALID_SPEC, sub-period index benchmark `by_period` in
+  `lab backtest results`, cost component fields/policy (null never zero-filled),
+  `--output` coverage, benchmark `operator describe`, control-syntax normalization,
+  and Spec V2 `rebalance: every_n` (`--rebalance-every-n`). Known gaps remain: real
+  data gaps (gate FAIL survivorship/delisting), style/risk exposures & attribution
+  collinearity, nav_series normalization vs headline, tradable EW FAIL flag, directory
+  isolation not OS sandbox, timeout/memory not hard-enforced. Four independent
+  reviewers A–D pending coordinator.
