@@ -100,9 +100,14 @@ uv run quantlab research reproduce --id <rid> --mode full --json
 ```
 
 - Declarative expressions run in the safe expression engine (no approval); Python runs only
-  through the reviewed-code backend. Check `research execution backends --json` for real
-  isolation availability; trusted subprocess is **NOT an OS sandbox** and isolated container
-  may be UNAVAILABLE with install instructions.
+  through the reviewed-code backend and requires explicit approval on **every** backend in
+  this phase (fail-closed; container included). Check `research execution backends --json`
+  for real isolation availability; trusted subprocess is **NOT an OS sandbox** and isolated
+  container may be UNAVAILABLE with install instructions (an unapproved container request
+  returns `APPROVAL_REQUIRED`). Approval is a procedural review gate; workspace
+  tests/reference must match the registered version snapshot (`E_FACTOR_CONTENT_MISMATCH`).
+  Validation evidence is append-only immutable (`validation_records/`); `validation.json` is
+  never overwritten by re-validation.
 - Custom factors are research assets under `artifacts/research/<rid>/factors/<fid>/`; they
   never auto-enter the built-in registry, paper trading or the formal strategy library.
 - A validated custom factor drives the existing generic portfolio backtest engine through
@@ -110,8 +115,9 @@ uv run quantlab research reproduce --id <rid> --mode full --json
   costs, EW/CSI500/random-control benchmarks, robustness/variations, immutable experiment
   records and report; `research reproduce --mode full` recomputes the approved factor code
   and re-runs the engine. Cache verification hash-verifies frozen values without executing code.
-- Lifecycle: `DRAFT → VALIDATING → VALIDATED → RESEARCHED` (+ explicit REJECTED/ARCHIVED);
-  `RESEARCHED` = exploratory evaluation, not an alpha verdict.
+- Lifecycle: `DRAFT → VALIDATING → VALIDATED → RESEARCHED` (REJECTED/ARCHIVED are explicit
+  SDK-only states via `append_lifecycle`; no CLI command); `RESEARCHED` = exploratory
+  evaluation, not an alpha verdict.
 
 ## Data quality constraints you must state
 

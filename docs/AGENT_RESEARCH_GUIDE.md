@@ -234,26 +234,43 @@ uv run quantlab lab backtest run --custom-factor --factor-research-id <rid> --fa
 uv run quantlab research reproduce --id <rid> --mode full --json
 ```
 
-- `EXPRESSION` factors run in the safe expression engine (no approval). `PYTHON` factors run
-  only through the reviewed-code execution backend; the trusted subprocess is **NOT an OS
-  sandbox** and the isolated container backend may be `UNAVAILABLE` with install
-  instructions. Never bypass approval; never modify core source to add a factor.
+- `EXPRESSION` factors run in the safe expression engine (no approval; an optional
+  workspace reference is executed only when approved). `PYTHON` factors run only through
+  the reviewed-code execution backend and require explicit approval on **every** backend
+  (fail-closed; unapproved container request returns `APPROVAL_REQUIRED`). The trusted
+  subprocess is **NOT an OS sandbox** and the isolated container backend may be
+  `UNAVAILABLE` with install instructions. Approval is procedural (not cryptographic);
+  workspace tests/reference must match the registered version snapshot
+  (`E_FACTOR_CONTENT_MISMATCH`). Never bypass approval; never modify core source to add a
+  factor.
 - Custom factors are research assets only: never auto-enter paper trading/formal strategy
-  library; lifecycle `DRAFT → VALIDATING → VALIDATED → RESEARCHED` (`RESEARCHED` is
-  exploratory, not an alpha verdict).
+  library; lifecycle `DRAFT → VALIDATING → VALIDATED → RESEARCHED` (REJECTED/ARCHIVED are
+  SDK-only via `append_lifecycle`; `RESEARCHED` is exploratory, not an alpha verdict).
+  Validation evidence is append-only immutable (`validation_records/`; first
+  `validation.json` never overwritten); `factor restore` restores snapshotted tests/reference.
 - Additional error codes: `E_APPROVAL_REQUIRED`, `E_APPROVAL_INVALID`,
-  `E_BACKEND_UNAVAILABLE`, `E_FACTOR_NOT_FOUND`, `E_FACTOR_NOT_REGISTERED`,
-  `E_FACTOR_VERSION_CONFLICT`, `E_FACTOR_VERSION_MISMATCH`,
-  `E_FACTOR_VALIDATION_FAILED`, `E_FACTOR_EXECUTION_FAILED`, `E_EXECUTION_BUSY`,
-  `E_WORKSPACE_NOT_FOUND`, `E_FACTOR_RUN_NOT_FOUND`.
+  `E_BACKEND_UNAVAILABLE`, `E_INVALID_BACKEND`, `E_FACTOR_NOT_FOUND`,
+  `E_FACTOR_NOT_REGISTERED`, `E_FACTOR_EXISTS`, `E_FACTOR_VERSION_CONFLICT`,
+  `E_FACTOR_VERSION_NOT_FOUND`, `E_FACTOR_VERSION_MISMATCH`,
+  `E_FACTOR_CONTENT_MISMATCH`, `E_FACTOR_VALIDATION_FAILED`, `E_FACTOR_TEST_FAILED`,
+  `E_FACTOR_EXECUTION_FAILED`, `E_EXECUTION_BUSY`, `E_EXECUTION_NOT_FOUND`,
+  `E_WORKSPACE_NOT_FOUND`, `E_FACTOR_RUN_NOT_FOUND`, `E_REFERENCE_MISSING`,
+  `E_TEST_FILE_MISSING`.
 - Portfolio backtest: a validated custom factor (expression or Python) drives the same
   generic Spec V2 portfolio engine as other features through frozen factor values
   (`lab backtest run --custom-factor`), with universe/PIT, neutralization, costs,
   EW/CSI500/random-control benchmarks, robustness/variations, immutable experiment records
   and report. The engine never executes factor code; `research reproduce --mode full`
   recomputes the approved factor code through the controlled backend and reruns the engine.
-  Requirements: validation PASS incl. look-ahead checks; recorded `factor run` frozen values
-  covering the backtest window on the current `data_version`.
+  Requirements: validation PASS incl. look-ahead checks (latest immutable validation
+  record; validation period covering the backtest window), current explicit approval for
+  Python factors, and recorded `factor run` frozen values covering the backtest window on
+  the current `data_version`. Missing frozen artifacts classify `MISSING_ARTIFACT` (never
+  `NUMERICALLY_EQUIVALENT`); `FAILED`/`APPROVAL_REQUIRED` are never downgraded to
+  `DIFFERENT`. `factor reproduce` verifies the saved values manifest (parquet sha vs
+  `meta.values_sha256`, window metadata, identity hashes). Validation checks: 18 expression
+  / 19 Python; `excess ann vs EW` = `252 * mean(daily strategy return − daily EW return)`
+  (arithmetic annualized active return, not CAGR difference).
 - Additional error codes for backtests: `E_FACTOR_NOT_VALIDATED`,
   `E_FACTOR_VALUES_NOT_FOUND`, `E_EXTERNAL_FACTOR_PROVENANCE`,
   `E_EXTERNAL_FACTOR_COVERAGE`, `E_EXTERNAL_FACTOR_ALIGNMENT`.

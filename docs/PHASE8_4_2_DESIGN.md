@@ -49,7 +49,7 @@ lab/cli_custom.py  ──►  lab/custom_factor_tools.py  ──►  lab/workspa
               lab/custom_factor_runner.py (in subprocess/container) → result.npz + stats.json
         │
         ▼
-lab/factor_validation.py (18 structured checks, 3-way truncation/perturbation, reference, duplicate, limits)
+lab/factor_validation.py (18 checks expression / 19 checks Python incl. advisory static scan; finite-support-aware 3-way truncation/perturbation with min finite overlap, optional reference, duplicate heuristic, limits, append-only immutable validation records)
         │  (validation PASS + approved factor run frozen values)
         ▼
 lab/custom_factor_backtest.py → engine.external_factors.py
@@ -68,11 +68,11 @@ Web read-only services/factors.py + FactorDetailPage/AlphaLibraryPage (custom fa
 
 | Module | Responsibility |
 |---|---|
-| `custom_factor.py` | `CustomFactor` SDK types (`FactorData`, `FactorContext`), metadata contract & validation, content/code/metadata hashes, versioned asset store (`versions/<ver>/metadata.json`, immutable snapshots), lifecycle events, versions/diff/restore, asset queries (`inspect_factor`), workspace factor/test/reference path guards |
+| `custom_factor.py` | `CustomFactor` SDK types (`FactorData`, `FactorContext`), metadata contract & validation, content/code/metadata hashes (incl. direction/source/author), versioned asset store (`versions/<ver>/metadata.json`, immutable snapshots, snapshotted `tests/`, append-only `validation_records/`, semantic version ordering), lifecycle events, versions/diff/restore (incl. `tests/*`), asset queries (`inspect_factor`), workspace factor/test/reference path guards, auxiliary snapshot mismatch check |
 | `research_data.py` | `SlicePanel` (expression/field-compatible view), `load_panel`, `effective_warmup` (lookback + PIT min-listing-age), slice/truncate/perturb/permute/NaN-inject/sample/short-history builders, field extraction, `write_input_slice` (labels never included) |
 | `custom_factor_runner.py` | standalone runner executed in backend: loads input slice, imports factor/reference code, validates class metadata against registered metadata, calls `compute`/`compute_reference`, coerces output (ndarray/DataFrame/dict), converts Inf→NaN (counted), writes `result.npz` + `stats.json` (CPU, peak RSS, bytes), enforces output size limit |
 | `research_execution.py` | backend interface & selection, live container probe, approval store (`execution_approvals.json`) bound to content hashes, monitored process runner (timeout, RLIMIT_CPU/FSIZE, RSS poll, cancel flag, process-group cleanup, sanitized env, lock), execution records, status/list/cancel, hardened container command builder |
-| `factor_validation.py` | unified validation for expression and Python factors (see checks table), structured PASS/WARN/FAIL/SKIP with samples/diffs, persisted `validation.json`, validation-driven lifecycle transition |
+| `factor_validation.py` | unified validation for expression and Python factors (see checks table), structured PASS/WARN/FAIL/SKIP with samples/diffs, finite-rich sample selection, min-overlap comparisons, finite-support-aware look-ahead cutoffs, append-only immutable validation records (`validation_records/`) with immutable first `validation.json`, blocked preflight ephemeral, validation-driven lifecycle transition (start timestamp + failure reason) |
 | `custom_factor_tools.py` | high-level `init_factor`, `register`, `run_factor_test`, `run_custom_factor`, `reproduce_factor`, workspace create/inspect, templates, values parquet persistence, experiment record linkage, lifecycle transitions |
 | `cli_custom.py` | Typer commands attached to existing `factor`/`research` apps; unified `factor validate` dispatcher used by additive edit in `cli.py` |
 | `lab/custom_factor_backtest.py` | resolve validated custom factor run -> external frozen factor ref lineage; full-reproduction factor recompute + spec external-ref rebuild |
@@ -92,7 +92,7 @@ Modified existing files (additive): `engine/spec_v2.py` (external_factor feature
 `lab/factor_tools.py` (extracted `evaluate_dense_on_panel` shared by expression & Python
 paths), `lab/experiment_tools.py` (allow factor fields in immutable experiment records),
 `cli.py` (unified `factor validate` dispatch preserving legacy behavior; capabilities map),
-`agent/tools.py` (14 new tool descriptors), `web/services/factors.py` (read-only custom
+`agent/tools.py` (13 new tool descriptors; total 79), `web/services/factors.py` (read-only custom
 factor rows/detail), `web/src/pages/{FactorDetailPage,AlphaLibraryPage}.tsx` + i18n (custom
 factor panel/badges).
 
@@ -105,23 +105,38 @@ factor panel/badges).
   approval; inline `factor validate --unified --expression` supported without persistence.
 - Python path: user class in workspace; runner checks class metadata vs registered
   metadata (`E_METADATA_MISMATCH`); only declared fields present; execution requires
-  approval (exact code/metadata/aux hashes) unless a verified container backend is used.
+  explicit approval (exact code/metadata/aux hashes) on **every** backend in this phase
+  (fail-closed; container included; unapproved container request returns
+  `APPROVAL_REQUIRED` before backend selection). Approval is a procedural review gate, not
+  a cryptographic identity control. Workspace tests/reference must match the registered
+  version snapshot (`E_FACTOR_CONTENT_MISMATCH`).
 
 ## Validation checks (unified)
 
 `metadata_contract`, `dependency_code_version`, `input_fields`, `output_schema`,
 `time_index`, `nan_inf`, `coverage`, `constant_factor`, `extreme_values`,
 `missing_value_handling`, `window_boundary`, `repeat_determinism`, `symbol_alignment`,
-`truncation_check` (3-way: full history vs truncated at midpoint vs future-perturbed after
-midpoint, compare rows ≤ cutoff; samples/diffs on mismatch), `future_data_perturbation`,
-`duplicate_factor` (non-blocking informational WARN: exact / |rank corr|≥0.9999 or ≥0.95 vs
-built-ins reported with full evidence/policy `NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE`;
-critical failures still FAIL and block validation/backtest),
-`reference_comparison` (independent workspace `tests/reference.py`, must not import
-`factor.py`), `resource_limits`, `static_safety_scan` (advisory only, explicitly NOT a
-sandbox). PASS requires zero FAIL; warnings (including non-blocking built-in duplicate disclosure and
-not-enforced isolation) are disclosed and retained in `validation.json` and backtest lineage. `APPROVAL_REQUIRED`/`UNAVAILABLE`
-short-circuit execution without claiming validation results.
+`truncation_check` (finite-support-aware 3-way: full history vs truncated at cutoff vs
+future-perturbed after cutoff, compare rows ≤ cutoff at 1–2 cutoffs with finite values on
+both sides and ≥10 finite values compared; no cutoff → FAIL "NOT verified"; samples/diffs on
+mismatch), `future_data_perturbation`, `duplicate_factor` (non-blocking informational WARN:
+heuristic mean cross-sectional Spearman rank correlation (fallback pooled) on a finite-rich
+sample, exact / |rank corr|≥0.9999 or ≥0.95 vs built-ins reported with full evidence/policy
+`NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE`; FAILs still block),
+`reference_comparison` (optional independent workspace `tests/reference.py`, must not
+import/load `factor.py`; missing/unimplemented stub/unapproved/unavailable execution is a
+non-blocking WARN, mismatch/reuse/insufficient overlap FAIL), `resource_limits` (optional
+non-executed reference excluded; trusted `tmp_quota_not_enforced` disclosed),
+`static_safety_scan` (advisory only, explicitly NOT a sandbox; Python only, so 18 checks
+expression / 19 Python). Every comparison enforces `min_overlap=10` (no vacuous PASS on
+all-NaN/disjoint arrays); sample/duplicate slices are chosen from the factor's finite
+support. PASS requires zero FAIL; warnings (including non-blocking built-in duplicate and
+optional reference/not-enforced isolation) are disclosed. Executed validation records are
+append-only immutable (`validation_records/val_<stamp>_<sha12>.json`); `validation.json` is
+written once (first executed validation) and never overwritten, so studies pinning its sha
+keep verifying/reproducing after re-validation. `APPROVAL_REQUIRED`/`UNAVAILABLE` preflight
+is ephemeral: no evidence write, no metadata/lifecycle mutation, status-specific
+`next_actions` (approve command / `research execution backends` + install instructions).
 
 ## Portfolio backtest integration (Python CustomFactor)
 
@@ -160,9 +175,12 @@ prior working config and study artifacts untouched.
 
 ## Lifecycle
 
-`DRAFT → VALIDATING → VALIDATED → RESEARCHED` (+ explicit `REJECTED` / `ARCHIVED`).
-Registration → `DRAFT`; validation PASS → `VALIDATING` → `VALIDATED`; validation FAIL keeps
-`VALIDATING` with `validation_status=FAIL`; successful `factor run` after validation →
+`DRAFT → VALIDATING → VALIDATED → RESEARCHED` (+ explicit `REJECTED` / `ARCHIVED` via SDK
+`append_lifecycle` only; no CLI command).
+Registration → `DRAFT`; executed validation records `VALIDATING` at validation start then
+`VALIDATED` (PASS) or a forced `VALIDATING` event with reason `validation FAILED (...)`
+(keeps out of `VALIDATED`; failing re-validation of VALIDATED/RESEARCHED records
+"previous VALIDATED state superseded"); successful `factor run` after validation →
 `RESEARCHED` (exploratory evaluation only, never auto alpha); never auto-promoted to paper
 trading/formal strategy library. Version changes require new version + re-approval.
 
@@ -176,6 +194,12 @@ trading/formal strategy library. Version changes require new version + re-approv
   fallback.
 - Full backtest engine uses a separate reference profile (32 GiB) and is not routed
   through the 8 GiB factor profile.
+- Quantile analytics label the actual forward horizon (`<h>d forward returns`); when
+  `horizon_days > signal_spacing_days` (e.g. 20d returns at weekly signals) level metrics
+  (cumulative/annualized/Sharpe/MDD and `group_mean_period_return`) use non-overlapping
+  horizon-aligned periods, `group_mean_weekly_return` is null for mismatched horizons and the
+  warnings/note state these are NOT weekly portfolio returns; the spread HAC t keeps the
+  overlap-aware lag. Horizon == spacing (e.g. 5d weekly) keeps the weekly portfolio semantics.
 - Execution records capture backend, isolation claim, approval, requested/enforced/not-
   enforced limits, observed wall/CPU/peak memory, exit code, sanitized stdout/stderr,
   artifacts, warnings, failure reason.

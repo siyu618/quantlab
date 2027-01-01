@@ -1,5 +1,8 @@
 # Phase 8.4.2 Independent Acceptance A — Amihud Illiquidity Custom Factor
 
+> **Post-review note (2027-01-02):** this report is preserved as produced during independent acceptance (commit `e508243`/`7954fea`). Explanatory corrections made after independent review round 1 are listed in `docs/PHASE8_4_2_CORRECTIONS.md`; platform defects found here were fixed on the branch (`e508243`, `5e78ce3`, and review-round-1 fixes). Acceptance artifacts were not regenerated.
+
+
 - **Role:** independent quantitative researcher, fresh Orca worker session/worktree (no prior development context)
 - **Research ID:** `ql_accept_842_a` (study engine id `ql_accept_842_a`; liquidity-neutral variant `ql_accept_842_a_liq`)
 - **Factor:** `amihud_illiq_20` v1.0.0 (python custom factor)

@@ -28,7 +28,9 @@ capability that is not verified live.
     (metadata/logs kept);
   - stdout/stderr capped (default 64 KB each) and sanitized in the record.
 - Not enforced (listed in every record's `limits_not_enforced`): filesystem isolation,
-  network isolation, hard CPU quota, hard multi-process restriction.
+  network isolation, hard CPU quota, hard multi-process restriction, and
+  `tmp_quota_not_enforced` (`tmp_mb=512` is reported in `resource_limits_requested` but is a
+  container tmpfs limit only; the trusted backend has no directory quota for `work_dir/tmp`).
 
 ### `IsolatedContainerBackend` — untrusted Agent code (interface implemented; runtime live-probed)
 
@@ -36,16 +38,25 @@ capability that is not verified live.
 - Availability requires a live reachable runtime **and** a sandbox image
   (`QUANTLAB_CONTAINER_IMAGE`, default `quantlab-research-sandbox:latest`). When either is
   missing the backend reports `available: false`, `isolation_claim: UNAVAILABLE`, the exact
-  probe evidence and install/enable instructions. Requesting `--backend isolated_container`
-  in that state returns status `UNAVAILABLE` and executes nothing — it never silently falls
-  back to the trusted backend.
-- Command hardening (`_container_command`, unit-tested structurally; real execution not
-  verified on this host): `--network none --read-only --cap-drop ALL
-  --security-opt no-new-privileges --user 65534:65534 --cpus <n> --memory <mb>m
-  --pids-limit 256 --tmpfs /tmp:rw,noexec,nosuid,size=<tmp>m -v <input>:/input:ro
-  -v <output>:/output:rw -v <code>:/code:ro <image> python -s -m
-  quantlab.lab.custom_factor_runner ...`. No HOME, Docker socket, SSH agent or cloud
-  credentials are mounted.
+  probe evidence and install/enable instructions. Explicit approval is required for Python
+  code on **every** backend in this phase: approval is checked before backend selection, so
+  an unapproved `--backend isolated_container` request returns `APPROVAL_REQUIRED`; once an
+  approval exists, requesting the unavailable container backend returns status `UNAVAILABLE`
+  and executes nothing — it never silently falls back to the trusted backend.
+- Command hardening (`_container_command` / `_container_test_command`, unit-tested
+  structurally; real execution not verified on this host): `--name quantlab_research_<exec>
+  --network none --read-only --cap-drop ALL --security-opt no-new-privileges
+  --user 65534:65534 --cpus <n> --memory <mb>m --pids-limit 256 --tmpfs
+  /tmp:rw,noexec,nosuid,size=<tmp>m -v <input>:/input:ro -v <output>:/output:rw
+  -v <work_dir>:/code:ro <image> python -s -m quantlab.lab.custom_factor_runner --code
+  /code/<file> ...` (test mode uses the same base hardening plus `-v <work_dir>:/work:ro
+  -e PYTHONPATH=/work` and pytest). Host/container paths agree (`/code/<file>` inside the
+  read-only `/code` directory mount); the platform chmods the output directory 0777 and
+  input/work read-only mounts readable for uid 65534; a RUNNING `record.json` (including
+  `container_name`) is written so `status`/`cancel` work for container runs (cancel also
+  invokes the runtime `kill`). No HOME, Docker socket, SSH agent or cloud credentials are
+  mounted. A minimal `docker/Dockerfile.research` is shipped; the image is not prebuilt and
+  container execution remains unverified on this host.
 - **Host status (2027-01-01)**: `UNAVAILABLE` (Docker CLI 29.9.1 installed but daemon socket
   absent; Podman 5.0.1 installed with no machine running; no Lima/Colima/OrbStack; QEMU binary
   present with no VM images). See `docs/RESEARCH_ISOLATION.md` for exact evidence.
@@ -62,8 +73,9 @@ capability that is not verified live.
 
 Python custom factor code (`factor.py`), its workspace tests (`tests/test_factor.py`) and
 independent reference (`tests/reference.py`) are agent/user code and therefore require
-explicit recorded approval when executed through the trusted backend (expression factors
-use the safe in-process engine and need no approval).
+explicit recorded approval on **every** backend in this phase (expression factors use the
+safe in-process engine and need no approval; the optional reference of an expression factor
+is executed only when approved).
 
 ```bash
 uv run quantlab factor register --research-id <rid> --factor-id <fid> --json
@@ -92,16 +104,24 @@ Rules enforced in code:
 
 - `--approver` must be non-empty and `--review-hash` or `--review-file` is mandatory
   (`E_APPROVAL_INVALID` otherwise). No auto-approval exists.
+- Approval is a **procedural/human review gate, not a cryptographic identity control**: the
+  CLI records whatever approver string and review hash the caller supplies. A shell-capable
+  agent can technically invoke `approve` itself; the policy that the authoring agent must
+  not self-approve is enforced by process (reviewer/coordinator runs it), not by
+  cryptography. The in-app assistant tool registry does not expose `approve`.
 - `factor test` stages the workspace test file, the factor snapshot and the workspace
   `reference.py` (when present) read-only; all staged auxiliary hashes must be covered by the
-  approval record, so editing tests or the reference file invalidates approval.
+  approval record. Workspace `tests/test_factor.py` / `tests/reference.py` are bound to the
+  immutable version snapshot (`versions/<ver>/tests/`): `record_approval` and `execute_code`
+  reject any divergence with `E_FACTOR_CONTENT_MISMATCH` (restore the snapshot with
+  `factor restore --version <ver>` or register a new version first).
 - Approval matches exact `research_id`, `factor_id`, `factor_version`, `code_hash`,
   `metadata_hash`; auxiliary file hashes must match the approval's recorded hashes.
-- Editing `factor.py`, `metadata.yaml`, test or reference files invalidates the approval
-  (new version + re-approval required). Registered snapshots are immutable.
-- The authoring Agent must not self-approve; a reviewer/coordinator records approval.
-- When the container backend is available, approvals are not needed for container runs;
-  the trusted-subprocess path still requires them.
+- Editing `factor.py`, `metadata.yaml`, `direction`/`source_type`/`source_reference`/
+  `author_type`, test or reference files invalidates the approval (new version + re-approval
+  required). Registered snapshots are immutable.
+- Approval is required for Python code on every backend (fail-closed); `auto_approval` is
+  `false` for both `trusted_subprocess` and `isolated_container`.
 
 ## Execution record
 
@@ -128,6 +148,11 @@ Statuses: `RUNNING`, `SUCCEEDED`, `FAILED`, `TIMEOUT`, `MEMORY_LIMIT_EXCEEDED`,
 `OUTPUT_LIMIT_EXCEEDED`, `CPU_LIMIT_EXCEEDED`, `CANCELLED`, `APPROVAL_REQUIRED`,
 `UNAVAILABLE`, `BUSY`, `LAUNCH_FAILED`.
 
+Cleanup: the execution lock is acquired **before** writing the PIT input slice, and
+`input/*.npy` arrays are deleted on every exit path (success, failure, timeout, cancel and
+`E_EXECUTION_BUSY`); a busy rejection writes no slice data (`input_slice: null`,
+`input_artifacts_cleaned: true`).
+
 ## Resource limits
 
 Default factor-compute profile (`DEFAULT_FACTOR_LIMITS`):
@@ -139,7 +164,7 @@ Default factor-compute profile (`DEFAULT_FACTOR_LIMITS`):
 | Timeout | 900 s (15 min) |
 | Max output file | 512 MiB (`RLIMIT_FSIZE` + runner size check) |
 | stdout / stderr | 64 KiB each (truncated in record) |
-| tmp | 512 MiB |
+| tmp | 512 MiB requested — **not enforced** on trusted backend (`tmp_quota_not_enforced`; container tmpfs only) |
 | Concurrency | 1 (cross-process lock) |
 
 The **full backtest engine is not routed through the 8 GiB factor profile**: baseline

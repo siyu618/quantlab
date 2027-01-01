@@ -1,4 +1,4 @@
-# Agent Tool Catalog (Phase 8.4.1)
+# Agent Tool Catalog (Phase 8.4.1 + Phase 8.4.2)
 
 Machine-readable discovery: `uv run quantlab tools list --json`,
 `uv run quantlab tools describe <name> --json`, `uv run quantlab capabilities --json`,
@@ -97,11 +97,13 @@ Errors exit non-zero with `errors[0] = {code, message, detail}`.
 
 ## Phase 8.4.2 tool descriptors (`tools list --json`)
 
-14 new descriptors (names `quantlab.*`): `factor_init`, `factor_register`, `factor_test`,
-`factor_validate`, `factor_run`, `factor_inspect`, `factor_reproduce`,
-`research_workspace_create`, `research_workspace_inspect`, `research_execution_backends`,
-`research_execution_approve`, `research_execution_status`, `research_execution_cancel`
-(plus `factor_versions/diff/restore` via CLI). All emit the Phase 4 JSON envelope with
+**13 new descriptors** in Phase 8.4.2 (total **79** descriptors; `tools list --json`):
+`factor_init`, `factor_register`, `factor_test`, `factor_validate`, `factor_run`,
+`factor_inspect`, `factor_reproduce`, `research_workspace_create`,
+`research_workspace_inspect`, `research_execution_backends`,
+`research_execution_approve`, `research_execution_status`, `research_execution_cancel`.
+CLI-only commands without a descriptor: `factor versions`, `factor diff`, `factor restore`,
+`research execution list`. All emit the Phase 4 JSON envelope with
 `{success, status, run_id, data_version, summary, metrics, warnings, errors, artifacts,
 next_actions}`; errors exit non-zero with stable codes. `capabilities --json` adds a
 `custom_factor_development` / `research_execution` command map and `custom_factor_skills`.

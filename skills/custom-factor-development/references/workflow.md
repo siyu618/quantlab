@@ -6,10 +6,12 @@
 2. `data catalog --json` / `data quality --json`: record `data_version`, fields and gaps.
 3. `factor init ...` (choose `--definition-type expression` when the safe expression
    language suffices; otherwise `python`).
-4. Edit `factors/<fid>/factor.py`, `tests/reference.py` (independent calculation — must
-   NOT import `factor.py`) and `tests/test_factor.py`.
+4. Edit `factors/<fid>/factor.py`, `tests/test_factor.py` and `tests/reference.py`
+   (independent calculation — must NOT import `factor.py`; optional: a missing/unimplemented
+   stub/unapproved reference is a non-blocking WARN, a numerical mismatch or reuse FAILs).
 5. `factor register --research-id <rid> --factor-id <fid> --json`.
-6. Python only: coordinator/reviewer records approval
+6. Python only: coordinator/reviewer records explicit approval (required on every backend,
+   procedural review gate; workspace tests/reference must match the registered snapshot):
    `research execution approve --research-id <rid> --factor-id <fid> --version <ver>
     --approver <name> --review-hash <hash> --json`.
 7. `factor test ... --json` (static checks + approved workspace tests + smoke compute).
@@ -19,7 +21,9 @@
    `VALIDATED → RESEARCHED` only when validation passed).
 10. `factor inspect --research-id <rid> --factor-id <fid> --json`.
 11. `factor reproduce --research-id <rid> --factor-id <fid> --run-id <run_id> --json`
-    → `IDENTICAL | NUMERICALLY_EQUIVALENT | DIFFERENT | MISSING_ARTIFACT`.
+    → `IDENTICAL | NUMERICALLY_EQUIVALENT | DIFFERENT | MISSING_ARTIFACT` (manifest checked
+    first: saved parquet sha vs `meta.values_sha256`, `window_start_row`, identity hashes;
+    manifest mismatch is `DIFFERENT`, never `IDENTICAL`).
 12. Portfolio backtest of the validated frozen factor values through the generic engine:
     `lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid>
      --factor-version <ver> --factor-run-id <run_id> --research-id <rid>
@@ -37,8 +41,10 @@
     PIT universe filters, neutralization, next-open/lots/T+1 execution, costs, benchmarks
     (EW, CSI500 index, random control, optional matched-random), robustness/variation
     experiments, immutable lab experiment records, and a deterministic report with
-    external-factor provenance. Requirements: validation PASS (lookahead checks PASS),
-    recorded `factor run` values covering the backtest window on the current data_version.
+    external-factor provenance. Requirements: validation PASS (lookahead checks PASS, latest
+    validation record, validation period covering the backtest window), current explicit
+    approval for Python factors, recorded `factor run` values covering the backtest window on
+    the current data_version.
 13. Study reproduction: `research reproduce --id <rid> --mode cache_verification --json`
     (hash-verifies frozen values + engine caches) and
     `research reproduce --id <rid> --mode full --json` (recomputes the approved factor code
@@ -56,8 +62,12 @@ uv run quantlab research execution approve --research-id <rid> --factor-id <fid>
 uv run quantlab factor validate --research-id <rid> --factor-id <fid> --version 1.0.1 --start <s> --end <e> --json
 ```
 
-If an edit was wrong: `factor restore --version 1.0.0` restores the working files from the
-registered snapshot. Historical versions, runs and experiment records remain intact.
+If an edit was wrong: `factor restore --version 1.0.0` restores the working `metadata.yaml`,
+`factor.py` and snapshotted `tests/*` files from the registered snapshot (`restored_files` /
+`workspace_tests_restored`). Historical versions, runs and experiment records remain intact.
+Re-running `factor validate` never overwrites `validation.json`; each executed validation
+appends an immutable `validation_records/val_<stamp>_<sha12>.json` (blocked
+`APPROVAL_REQUIRED`/`UNAVAILABLE` preflight writes nothing and mutates no metadata).
 
 ## Error codes and recovery
 
@@ -66,14 +76,20 @@ registered snapshot. Historical versions, runs and experiment records remain int
 | `E_FACTOR_NOT_FOUND` | factor not initialized in workspace | `factor init ...` |
 | `E_FACTOR_NOT_REGISTERED` | no registered version | `factor register ...` |
 | `E_INVALID_FACTOR_METADATA` | metadata contract violation (id collision, unsupported field/frequency, missing fields) | fix `metadata.yaml` / init arguments |
+| `E_FACTOR_EXISTS` | factor already initialized in workspace | `factor inspect` or `factor init --force` (working files only) |
 | `E_FACTOR_VERSION_CONFLICT` | same version with different content | bump `factor_version`, register new version |
+| `E_FACTOR_VERSION_NOT_FOUND` | requested version not registered | `factor versions ...` |
 | `E_FACTOR_VERSION_MISMATCH` | working files differ from registered version | `factor register` first (new version for changes) |
-| `E_APPROVAL_REQUIRED` | Python code has no approval for exact content/aux hashes | reviewer records approval via `research execution approve` |
+| `E_FACTOR_CONTENT_MISMATCH` | workspace tests/reference differ from registered version snapshot (or snapshot tampered) | `factor restore --version <ver>` or register a new version |
+| `E_APPROVAL_REQUIRED` | Python code has no current approval for exact content/aux hashes (checked before backend selection) | reviewer records approval via `research execution approve` |
 | `E_APPROVAL_INVALID` | approval missing approver/review hash | provide both; no auto-approval exists |
-| `E_FACTOR_VALIDATION_FAILED` | one or more validation checks FAIL | read `validation.checks[].detail`/`samples`; fix; new version; re-approve |
+| `E_FACTOR_VALIDATION_FAILED` | one or more validation checks FAIL (or look-ahead could not be verified) | read `validation.checks[].detail`/`samples`; fix; new version; re-approve |
+| `E_FACTOR_TEST_FAILED` | workspace tests/smoke execution failed | inspect `failure_diagnostics` then `research execution status --run-id <exec>`; fix; new version; re-approve |
 | `E_FACTOR_EXECUTION_FAILED` | runtime error/timeout/limit/invalid output | inspect `research execution status --run-id <exec>` |
 | `E_FACTOR_RUN_NOT_FOUND` | no recorded run for reproduce | run the factor first |
-| `E_FACTOR_NOT_VALIDATED` | factor validation missing/FAIL or look-ahead check not PASS | `factor validate ...`; fix FAILs; new version + re-approve |
+| `E_FACTOR_NOT_VALIDATED` | factor validation missing/FAIL, look-ahead check not PASS, or validation period does not cover the backtest window | `factor validate ...` over the covering period; fix FAILs; new version (if code changed) |
+| `E_EXECUTION_NOT_FOUND` | unknown execution id | `research execution list --json` |
+| `E_INVALID_BACKEND` | unknown `--backend` value | `auto \| trusted_subprocess \| isolated_container` |
 | `E_FACTOR_VALUES_NOT_FOUND` | no frozen values covering the backtest period/data_version/run | `factor run ... --start <s> --end <e>` on current data_version |
 | `E_EXTERNAL_FACTOR_PROVENANCE` | frozen values/meta/validation hash mismatch or tampering | re-run factor run/validate; do not modify frozen artifacts |
 | `E_EXTERNAL_FACTOR_COVERAGE` | factor values period/as_of does not cover backtest window | re-run factor over covering period or shrink backtest window |

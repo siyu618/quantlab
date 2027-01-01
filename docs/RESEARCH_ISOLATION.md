@@ -10,8 +10,8 @@ Commands run on the developer workstation (Apple M3 Max, 14 CPUs, 36 GB RAM, mac
 | Check | Command | Observed |
 |---|---|---|
 | Docker CLI | `docker --version` | `Docker version 29.9.1, build dfc520d` (`/usr/local/bin/docker`) |
-| Docker daemon | `docker info --format '{{.ServerVersion}}'`; `ls ~/.docker/run/docker.sock` | returncode 1: `failed to connect to the docker API at unix:///Users/zhiyutian/.docker/run/docker.sock ... connect: no such file or directory`; socket absent |
-| Docker contexts | `docker context ls` | `desktop-linux *` → `unix:///Users/zhiyutian/.docker/run/docker.sock` (unreachable) |
+| Docker daemon | `docker info --format '{{.ServerVersion}}'`; `ls ~/.docker/run/docker.sock` | returncode 1: `failed to connect to the docker API at unix://$HOME/.docker/run/docker.sock ... connect: no such file or directory`; socket absent |
+| Docker contexts | `docker context ls` | `desktop-linux *` → `unix://$HOME/.docker/run/docker.sock` (unreachable) |
 | Podman CLI | `podman --version` | `podman version 5.0.1` (`/opt/homebrew/bin/podman`) |
 | Podman machine | `podman machine list`, `podman info` | no machines listed; `podman info` returncode 125: `Cannot connect to Podman ... dial unix .../podman.sock: no such file or directory` |
 | QEMU | `which qemu-system-aarch64` | binary exists (`/opt/homebrew/bin/qemu-system-aarch64`); no `.qcow2`/`.raw` VM images found under `~` (max depth 3) |
@@ -50,7 +50,11 @@ Enforced: wall timeout + process-group kill, `RLIMIT_CPU`, `RLIMIT_FSIZE`, appro
 polling kill (0.2 s), single-task concurrency lock, sanitized environment (no inherited
 secret env vars; HOME/TMPDIR redirected to execution work dir), process-group cleanup,
 stdout/stderr truncation. Not enforced: filesystem isolation, network isolation, hard CPU
-quota, hard multi-process restriction. See `docs/RESEARCH_EXECUTION.md`.
+quota, hard multi-process restriction, and the requested `tmp_mb=512` quota
+(`tmp_quota_not_enforced`; container tmpfs only). The execution lock is acquired before
+writing the PIT input slice and input arrays are cleaned on every exit path (including
+`E_EXECUTION_BUSY`). Approval is procedural, not cryptographic. See
+`docs/RESEARCH_EXECUTION.md`.
 
 ### Data boundary (all backends)
 
@@ -83,13 +87,22 @@ no network.
 1. Docker Desktop: start Docker so `~/.docker/run/docker.sock` responds; verify `docker info`.
    Or Podman: `podman machine init && podman machine start`; verify `podman info`.
    Or install Lima/Colima and start a VM.
-2. Build a sandbox image containing Python 3.11 + numpy + polars + quantlab, e.g.
+2. Build the sandbox image containing Python 3.11 + numpy + polars + quantlab:
    `docker build -t quantlab-research-sandbox:latest -f docker/Dockerfile.research .`
-   (image is not shipped in this repository).
+   (a minimal `docker/Dockerfile.research` is shipped in this repository; the image itself
+   is not prebuilt and was not built/live-verified on the development host).
 3. Set `QUANTLAB_CONTAINER_RUNTIME=docker|podman` (optional; auto-probed) and
    `QUANTLAB_CONTAINER_IMAGE=quantlab-research-sandbox:latest`.
 4. Run `uv run quantlab research execution backends --json` and confirm
    `isolated_container.available: true` before requesting `--backend isolated_container`.
+   Explicit review approval remains required for Python code on every backend in this
+   phase; an unapproved container request returns `APPROVAL_REQUIRED` before backend
+   selection, and an approved request on a host without the runtime returns `UNAVAILABLE`
+   (nothing executed, never silent fallback). The container command builder mounts the work
+   directory read-only at `/code` (`--code /code/<file>`), shares the same hardened flags in
+   test mode (`--cap-drop ALL`, `no-new-privileges`, `--network none`, `--read-only`,
+   non-root), writes a RUNNING record and supports cancel via the runtime; real container
+   execution/network-blocked tests remain unverified until a runtime/image is enabled.
 
 Until then: keep Python factor code reviewed and explicitly approved; prefer declarative
 `EXPRESSION` factors (safe expression engine, no Python execution) whenever the definition

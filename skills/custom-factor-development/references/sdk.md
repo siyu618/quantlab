@@ -22,9 +22,13 @@
 | `expression` | expression only | safe expression text |
 
 Stored per registered version (immutable): `code_hash` (sha256 of `factor.py` or expression
-hash), `metadata_hash` (execution-relevant metadata), `content_hash` (combined), 
-`dependency_version`, `lifecycle_status`, `validation_status`, `created_at`,
-`research_id`.
+hash), `metadata_hash` (execution-relevant metadata: factor_id/version/type/fields/lookback/
+frequency/parameters/expression/direction/source_type/source_reference/author_type;
+descriptive `factor_name`/`description`/`mathematical_definition`/`hypothesis` excluded),
+`content_hash` (combined), `dependency_version`, `lifecycle_status`, `validation_status`,
+`validation_history`/`latest_validation_record` (append-only evidence pointers),
+`created_at`, `research_id`. Versions are ordered semantically (`1.10.0 > 1.9.0`; parsed
+numeric tuple) so default `--version` resolves the highest version.
 
 ## FactorData
 
@@ -73,12 +77,22 @@ with `E_INVALID_OUTPUT`.
 
 ## Immutability and hashing
 
-- `factor register` snapshots `factor.py` + `metadata.yaml` into `versions/<version>/`.
-  The snapshot files are read-only; re-registering different content under the same
-  version fails with `E_FACTOR_VERSION_CONFLICT`.
-- `factor restore --version V` copies the snapshot back to the working files without
-  touching any registered version, run record or completed experiment.
+- `factor register` snapshots `factor.py` + `metadata.yaml` (+ workspace `tests/*`
+  auxiliary files) into `versions/<version>/`. The snapshot files are read-only;
+  re-registering different content under the same version fails with
+  `E_FACTOR_VERSION_CONFLICT`.
+- `factor restore --version V` restores `metadata.yaml`, `factor.py` (python) and the
+  snapshotted `tests/*` files into the workspace (`restored_files` /
+  `workspace_tests_restored`) without touching any registered version, run record or
+  completed experiment.
+- Workspace `tests/test_factor.py` / `tests/reference.py` are bound to the version snapshot:
+  approval (`E_FACTOR_CONTENT_MISMATCH`) and execution fail if they diverge.
+- Validation evidence is append-only immutable: every executed validation writes
+  `validation_records/val_<stamp>_<sha12>.json`; `validation.json` is written only once and
+  never overwritten, so completed studies pinning its sha256 stay reproducible after
+  re-validation. Blocked preflight (`APPROVAL_REQUIRED`/`UNAVAILABLE`) writes nothing.
 - `factor diff --from-version A --to-version B` shows unified code diff + metadata field diffs.
+- `REJECTED`/`ARCHIVED` lifecycle states are SDK-only (`append_lifecycle`); no CLI command.
 
 ## Related
 
@@ -103,6 +117,12 @@ executing factor code. Labels and portfolio analytics stay in the engine process
 `factor test` stages `factor.py`, the workspace test file and (when present) the workspace
 `reference.py` read-only into the test work dir; `from reference import compute_reference`
 works in `tests/test_factor.py`. The reference and test file hashes are part of the approval
-auxiliary hash check (editing either requires re-approval). Validation duplicate detection
-vs built-ins is informational/non-blocking WARN (exact built-in replays are disclosed, not
-blocked).
+auxiliary hash check (editing either requires re-approval) and must match the registered
+version snapshot (`E_FACTOR_CONTENT_MISMATCH` otherwise). The independent reference is
+optional: missing/stub/unapproved reference is a non-blocking `reference_comparison` WARN
+(it does not make `resource_limits` FAIL); reuse of `factor.py` or a numerical mismatch
+FAILs. Validation duplicate detection vs built-ins is an informational/non-blocking WARN
+(mean cross-sectional Spearman rank correlation on a finite-rich sample, exact replays
+disclosed, not blocked). Quantile analytics label the actual forward horizon and mark
+overlapping returns (`horizon_days > signal_spacing_days`) with non-overlapping
+horizon-aligned period metrics rather than weekly portfolio returns.

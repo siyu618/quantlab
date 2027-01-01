@@ -27,7 +27,7 @@ Only `daily` frequency is supported; other frequencies are explicitly UNAVAILABL
 | Path | When | Execution |
 |---|---|---|
 | `EXPRESSION` | definition expressible in the safe expression language (`docs/FACTOR_EXPRESSION.md`) | in-process safe expression engine, **no approval needed** |
-| `PYTHON` | custom Python statistics / loops / conditionals via `CustomFactor.compute(data, context)` | reviewed-code execution backend; **explicit approval required** while no container runtime is available |
+| `PYTHON` | custom Python statistics / loops / conditionals via `CustomFactor.compute(data, context)` | reviewed-code execution backend; **explicit approval required on every backend** (fail-closed; container included) |
 
 Both store the same metadata, validate through the same checks, evaluate with the same
 analytics and can drive the **same generic portfolio backtest engine** through frozen
@@ -40,8 +40,14 @@ custom logic. Never edit files under `src/quantlab/` to add a factor.
 
 ```
 manifest.json  hypothesis.md  plan.json
-factors/<factor_id>/factor.py  metadata.yaml  versions/<version>/{factor.py,metadata.json,validation.json,runs.json,reproductions.json,values/}
+factors/<factor_id>/factor.py  metadata.yaml  versions/<version>/{factor.py,metadata.json,validation.json,validation_records/,tests/,runs.json,reproductions.json,values/}
 tests/test_factor.py  tests/reference.py  (per-factor: test_<fid>.py, reference_<fid>.py)
+
+`validation.json` is the FIRST executed validation record and is immutable once written;
+each re-validation appends an immutable `validation_records/val_<stamp>_<sha12>.json` and
+updates `metadata.json` latest pointer/history (blocked preflight never writes evidence).
+`versions/<version>/tests/` snapshots workspace tests/reference at registration; workspace
+tests/reference must match that snapshot at approval/execution (`E_FACTOR_CONTENT_MISMATCH`).
 configs/  runs/  metrics/  reports/  logs/  experiments/  execution/
 ```
 
@@ -61,12 +67,13 @@ uv run quantlab factor init --research-id <rid> --factor-id <fid> --definition-t
   --required-fields daily_return,amount --lookback 20 --parameters '{"window": 20}' \
   --source-type AGENT_GENERATED --source-reference "<generation source>" --json
 
-# 2b. edit factors/<fid>/factor.py, tests/reference.py (independent calculation) and tests/test_factor.py
+# 2b. edit factors/<fid>/factor.py, tests/test_factor.py and tests/reference.py
+#     (independent calculation; reference is optional — the unimplemented stub is a non-blocking WARN)
 
 # 3. register an immutable versioned snapshot (content hashed)
 uv run quantlab factor register --research-id <rid> --factor-id <fid> --json
 
-# 4. request explicit review approval (Python only; see research-execution skill)
+# 4. request explicit review approval (Python only; required on every backend; see research-execution skill)
 uv run quantlab research execution approve --research-id <rid> --factor-id <fid> --version <ver> \
   --approver <reviewer> --review-hash <sha256-of-reviewed-diff> --json
 
@@ -147,15 +154,27 @@ Reference details: `references/sdk.md`. Full workflow and error recovery:
 - Check `data.fields` only via declared `required_fields`; undeclared fields raise `KeyError`.
 - Keep class attributes in sync with `metadata.yaml`; mismatches are rejected
   (`E_METADATA_MISMATCH`).
-- Python code runs only after explicit recorded review approval. Never attempt to bypass
-  approval; no auto-approval exists.
+- Python code runs only after explicit recorded review approval (procedural review gate;
+  required on every backend incl. container). Never attempt to bypass approval; no
+  auto-approval exists. Workspace tests/reference must match the registered version snapshot.
 - Report lifecycle honestly: `DRAFT → VALIDATING → VALIDATED → RESEARCHED`
-  (`REJECTED`/`ARCHIVED` explicit). `RESEARCHED` means evaluated as EXPLORATORY, not proven alpha.
-- Portfolio backtest requires `factor validate` PASS (including look-ahead checks) and a
-  recorded `factor run` with frozen values covering the backtest window on the current
-  `data_version`; the backtest uses frozen values only (no code execution) except
-  `research reproduce --mode full`, which recomputes the approved factor code via the
-  controlled backend and compares before re-running the engine.
+  (`REJECTED`/`ARCHIVED` are explicit SDK-only states via `append_lifecycle`; no CLI
+  command exists for them in this phase). `RESEARCHED` means evaluated as EXPLORATORY, not
+  proven alpha. Validation evidence is append-only immutable (`validation_records/`);
+  re-running validation never overwrites `validation.json` pinned by completed studies.
+- Portfolio backtest requires `factor validate` PASS (including look-ahead checks, latest
+  validation record, validation period covering the backtest window), a current explicit
+  approval for Python factors, and a recorded `factor run` with frozen values covering the
+  backtest window on the current `data_version`; the backtest uses frozen values only (no
+  code execution) except `research reproduce --mode full`, which recomputes the approved
+  factor code via the controlled backend and compares before re-running the engine.
+- Version labels are ordered semantically (`1.10.0 > 1.9.0`); `factor restore --version V`
+  restores `metadata.yaml`, `factor.py` and the snapshotted `tests/*` files into the
+  workspace (workspace only; versions/runs/experiments untouched).
+- Quantile analytics state the actual forward horizon (`<h>d forward returns`); when
+  `horizon_days > signal_spacing_days`, level metrics use non-overlapping horizon-aligned
+  periods and are explicitly marked not weekly portfolio returns; the top-minus-bottom HAC t
+  keeps the overlap-aware lag.
 - Before backtesting, freeze/read the universe/PIT, neutralization, costs, benchmarks
   (CSI500 + random control) and robustness plan; report every FAIL/WARN honestly.
 - State `data_version`, period, artifact paths, warnings and failed checks in final answers.
@@ -164,5 +183,11 @@ Reference details: `references/sdk.md`. Full workflow and error recovery:
 ## Exact command reference
 
 Run `uv run quantlab factor --help` and each subcommand `--help` for live options.
-Errors return non-zero with `errors[0].code` and `next_actions` (e.g. `E_APPROVAL_REQUIRED`,
-`E_FACTOR_VERSION_CONFLICT`, `E_FACTOR_VERSION_MISMATCH`, `E_FACTOR_NOT_REGISTERED`).
+Errors return non-zero with `errors[0].code` and `next_actions` (e.g.
+`E_APPROVAL_REQUIRED`, `E_APPROVAL_INVALID`, `E_FACTOR_CONTENT_MISMATCH`,
+`E_FACTOR_VERSION_CONFLICT`, `E_FACTOR_VERSION_NOT_FOUND`, `E_FACTOR_VERSION_MISMATCH`,
+`E_FACTOR_EXISTS`, `E_FACTOR_NOT_REGISTERED`, `E_FACTOR_TEST_FAILED`,
+`E_EXECUTION_NOT_FOUND`, `E_BACKEND_UNAVAILABLE`, `E_SPEC_IMMUTABLE`).
+CLI-only commands: `factor versions`, `factor diff`, `factor restore`,
+`research execution list` (see `docs/AGENT_TOOL_CATALOG.md`; 79 tool descriptors total,
+13 added in Phase 8.4.2).

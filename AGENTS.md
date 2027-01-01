@@ -891,18 +891,33 @@ tradable EW flag, isolation not OS sandbox, timeout/memory not enforced. Reviews
   (approval bound to code/metadata/aux hashes + approver + review hash; no auto-approval/bypass);
   `REVIEWED_TRUSTED_LOCAL_SUBPROCESS_NOT_OS_SANDBOX`; enforces wall timeout, RLIMIT_CPU,
   RLIMIT_FSIZE, approximate RSS-poll kill, single-task lock, sanitized env, process-group cleanup;
-  filesystem/network NOT enforced. `IsolatedContainerBackend` (Docker/Podman `--network none
-  --read-only` non-root etc.) is live-probed and reports `UNAVAILABLE` with install instructions on
-  this host (Docker daemon not running, Podman no machine, no VM images) — never silently falls back.
+  filesystem/network NOT enforced (`tmp_quota_not_enforced`; lock acquired before PIT slice write,
+  input `.npy` cleaned on every exit incl. `E_EXECUTION_BUSY`). `IsolatedContainerBackend`
+  (Docker/Podman hardened builder mounting work dir `/code:ro` + `--code /code/<file>`, same
+  flags in test mode, RUNNING record/cancel, minimal `docker/Dockerfile.research`, live probe) is
+  **UNAVAILABLE** on this host (no daemon/machine/VM) with install instructions — never silently
+  falls back; **approval is required for Python on every backend** (fail-closed; unapproved
+  container returns `APPROVAL_REQUIRED`; approval is procedural, not cryptographic). Workspace
+  tests/reference must match the registered version snapshot (`E_FACTOR_CONTENT_MISMATCH`).
   Factor-compute default limits 4 CPU / 8192 MB / 900 s / concurrency 1 / 512 MB output; full
   backtest engine is NOT capped at 8 GiB (baseline peak ~8297 MB; separate 32 GiB reference profile).
-* **Validation (`factor validate`):** 18 structured PASS/WARN/FAIL/SKIP checks with samples/diffs:
-  metadata, code/dependency hash, input fields, output schema, time index, NaN/Inf, coverage,
-  constant, extremes, missing-value (NaN injection), window boundary (short history), repeat
-  determinism, symbol permutation, 3-way truncation (full vs truncated vs future-perturbed),
-  future perturbation, duplicate vs built-ins, independent reference (must not import factor.py),
-  resource limits, advisory static scan (NOT a sandbox). Lifecycle DRAFT→VALIDATING→VALIDATED→
-  RESEARCHED (+ explicit REJECTED/ARCHIVED); RESEARCHED ≠ alpha verdict.
+* **Validation (`factor validate`):** **18 checks expression / 19 Python** (adds advisory
+  `static_safety_scan`, NOT a sandbox) PASS/WARN/FAIL/SKIP with samples/diffs: metadata,
+  code/dependency hash, input fields, output schema, time index, NaN/Inf, coverage, constant,
+  extremes, missing-value (NaN injection), window boundary (short history), repeat determinism,
+  symbol permutation, finite-support-aware 3-way truncation (full vs truncated vs
+  future-perturbed cutoffs; min finite overlap=10; no cutoff → FAIL "NOT verified"),
+  future perturbation, duplicate heuristic vs built-ins (mean cross-sectional rank correlation
+  on a finite-rich sample; non-blocking WARN policy), optional independent reference
+  (missing/stub/unapproved = non-blocking WARN; reuse/mismatch FAIL), resource limits
+  (optional reference excluded from limits FAIL). No vacuous PASS on all-NaN/disjoint arrays;
+  samples chosen from finite support. Executed evidence is append-only immutable
+  (`validation_records/`; first `validation.json` never overwritten); blocked preflight
+  (`APPROVAL_REQUIRED`/`UNAVAILABLE`) is ephemeral with status-specific `next_actions`.
+  Lifecycle DRAFT→VALIDATING→VALIDATED→RESEARCHED (VALIDATING recorded at start; failure
+  reason event; REJECTED/ARCHIVED SDK-only); RESEARCHED ≠ alpha verdict. `factor restore`
+  restores snapshotted `metadata.yaml`/`factor.py`/`tests/*`; version ordering is semantic
+  (`1.10.0 > 1.9.0`).
 * **Data boundary:** factor code receives only declared PIT fields, calendar up to requested `end`
   (no label buffer, no forward returns, `labels_included=false`), eligibility mask, parameters,
   data_version; labels/evaluation run separately in platform analytics.
@@ -918,13 +933,21 @@ tradable EW flag, isolation not OS sandbox, timeout/memory not enforced. Reviews
   factor_validation,custom_factor_tools,cli_custom}.py`; additive edits to
   `lab/{cli,workspace,factor_tools,experiment_tools}.py`, `cli.py`, `agent/tools.py`,
   `web/services/factors.py`, `web/src/pages/{FactorDetailPage,AlphaLibraryPage}.tsx`, i18n.
-* **Docs/tests:** `docs/PHASE8_4_2_{EXTENSION_AUDIT,DESIGN,RESULTS,REVIEW}.md`,
+* **Docs/tests:** `docs/PHASE8_4_2_{EXTENSION_AUDIT,DESIGN,RESULTS,REVIEW,CORRECTIONS}.md`,
   `docs/CUSTOM_FACTOR_SDK.md`, `docs/RESEARCH_EXECUTION.md`, `docs/RESEARCH_ISOLATION.md`;
-  `tests/unit/test_phase8_4_2_custom_factors.py`, `tests/unit/test_phase8_4_2_web.py`,
-  `tests/integration/test_phase8_4_2_cli.py` (synthetic TEST DATA only). Independent acceptance
-  A–D (fresh agents) and independent reviews pending coordinator; honest gap: OS container backend
-  UNAVAILABLE on this host, arbitrary untrusted Python disabled, custom factors never auto-promote
-  to paper trading/formal strategy library. Portfolio backtest integration (fix at Phase 8.4.2):
+  `tests/unit/test_phase8_4_2_custom_factors.py`, `tests/unit/test_phase8_4_2_backtest_integration.py`,
+  `tests/unit/test_phase8_4_2_web.py`, `tests/integration/test_phase8_4_2_cli.py` (synthetic TEST
+  DATA only). Independent acceptance A–D completed (fresh agents; see RESULTS §9 /
+  `docs/research/phase8_4_2/`; report corrections in `PHASE8_4_2_CORRECTIONS.md`); independent
+  reviews round 1 A–D completed at `a05d30b` (FIX REQUIRED, 0 P0) and all P1 + feasible P2
+  findings fixed on this branch (per-finding disposition in `docs/PHASE8_4_2_REVIEW.md`); honest
+  gaps: OS container backend UNAVAILABLE/unverified on this host, arbitrary untrusted Python
+  disabled, trusted subprocess not an OS sandbox, approval procedural, `tmp_mb` not enforced on
+  trusted backend, custom factors never auto-promote to paper trading/formal strategy library.
+  13 additional Phase 8.4.2 agent tool descriptors (79 total); `factor versions/diff/restore`
+  and `research execution list` are CLI-only. Quantile analytics label the actual horizon and
+  report non-overlapping horizon-aligned period metrics (not weekly portfolio returns) when
+  `horizon_days > signal_spacing_days` (e.g. 20d at weekly signals). Portfolio backtest integration (fix at Phase 8.4.2):
   validated custom factors drive the existing generic Spec V2 engine through frozen values
   (`lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid> --factor-run-id <run_id>
   --research-id <study> ...`, `--robustness`, `--variations`), with universe/PIT, neutralization,

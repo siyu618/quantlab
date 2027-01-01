@@ -24,6 +24,12 @@
 
 - Approval is rejected (`E_APPROVAL_INVALID`) without a non-empty `--approver` and an
   explicit `--review-hash` or `--review-file`.
+- Approval is required for Python code on **every** backend (fail-closed; `auto_approval=false`
+  for both trusted_subprocess and isolated_container). It is a procedural review gate, not
+  a cryptographic identity control.
+- Workspace `tests/test_factor.py` / `tests/reference.py` must match the registered version
+  snapshot (`versions/<ver>/tests/`); approval/execution fail with
+  `E_FACTOR_CONTENT_MISMATCH` otherwise (`factor restore --version <ver>` restores).
 - Approval lookup requires exact `code_hash`, `metadata_hash`, and auxiliary file hashes
   for any auxiliary code executed (`tests/test_factor.py`, `tests/reference.py`).
 - No auto-approval exists; Agent-generated code is never approved automatically.
@@ -34,17 +40,23 @@
 |---|---|
 | `auto` (default) | use isolated container if live-verified available; otherwise approved trusted subprocess |
 | `trusted_subprocess` | approved reviewed code only; records `REVIEWED_TRUSTED_LOCAL_SUBPROCESS_NOT_OS_SANDBOX` |
-| `isolated_container` | if runtime/image unavailable → status `UNAVAILABLE`, nothing executed, install instructions returned (never silent fallback) |
+| `isolated_container` | unapproved → `APPROVAL_REQUIRED` (approval checked first); approved but runtime/image unavailable → status `UNAVAILABLE`, nothing executed, install instructions returned (never silent fallback) |
 
 ## Container backend hardening (when a runtime is verified)
 
-`docker run --rm --network none --read-only --cap-drop ALL --security-opt no-new-privileges
---user 65534:65534 --cpus 4 --memory 8192m --pids-limit 256 --tmpfs /tmp:rw,noexec,nosuid,size=512m
--v <input>:/input:ro -v <output>:/output:rw -v <code>:/code:ro <image> python -s -m quantlab.lab.custom_factor_runner ...`
+`docker run --rm --name quantlab_research_<exec> --network none --read-only --cap-drop ALL
+--security-opt no-new-privileges --user 65534:65534 --cpus 4 --memory 8192m --pids-limit 256
+--tmpfs /tmp:rw,noexec,nosuid,size=512m -v <input>:/input:ro -v <output>:/output:rw
+-v <work_dir>:/code:ro <image> python -s -m quantlab.lab.custom_factor_runner --code /code/<file> ...`
 
-No HOME, Docker socket or SSH/cloud credentials are mounted. The sandbox image
+Test mode uses the same base hardening plus `-v <work_dir>:/work:ro -e PYTHONPATH=/work`
+and pytest. Host `/code/<file>` and the read-only `/code` directory mount agree; the output
+directory is chmod 0777 for uid 65534; a RUNNING record + cancel (runtime kill) are written.
+No HOME, Docker socket or SSH/cloud credentials are mounted. A minimal
+`docker/Dockerfile.research` is shipped (not prebuilt/live-verified); the sandbox image
 (`QUANTLAB_CONTAINER_IMAGE`, default `quantlab-research-sandbox:latest`) must exist and
-contain Python 3.11 + numpy/polars/quantlab; `backends --json` verifies the image live.
+contain Python 3.11 + numpy/polars/quantlab; `backends --json` verifies the image live and
+container execution remains unverified on this host.
 
 ## Resource limit enforcement matrix
 
@@ -53,6 +65,7 @@ contain Python 3.11 + numpy/polars/quantlab; `backends --json` verifies the imag
 | Wall timeout + process-group kill | enforced | enforced |
 | CPU time rlimit | enforced (`RLIMIT_CPU`) | container cpus |
 | Memory limit | approximate RSS polling kill (0.2 s) | container `--memory` (hard) |
+| tmp quota (`tmp_mb=512`) | **not enforced** (`tmp_quota_not_enforced`) | `--tmpfs` size |
 | Output/log size | `RLIMIT_FSIZE` + runner check | `--read-only` + output mount |
 | Concurrency 1 | cross-process `flock` | same lock |
 | Filesystem isolation | **not enforced** | read-only mounts, no host HOME |

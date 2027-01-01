@@ -1021,26 +1021,44 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
 * **Controlled execution:** `research execution backends|approve|list|status|cancel`.
   `TrustedSubprocessBackend` runs only explicitly reviewed/approved code (approval bound
   to code/metadata/auxiliary file hashes + approver + review hash; no auto-approval or
-  bypass) and is honestly labelled **NOT an OS sandbox**; it enforces wall timeout,
-  `RLIMIT_CPU`, `RLIMIT_FSIZE`, approximate RSS-poll kill, concurrency lock, sanitized env
-  and process-group cleanup. `IsolatedContainerBackend` (Docker/Podman hardened command
-  builder, live probe) is **UNAVAILABLE** on the development host (no daemon/machine/VM) and
-  returns exact install/enable instructions instead of silently falling back. Default
-  factor-compute limits: 4 CPU / 8 GiB / 15 min / concurrency 1 / 512 MiB output; full
-  backtest engine not capped at 8 GiB (baseline peak ~8297 MB).
-* **Unified validation:** 18 structured checks incl. output schema/time index/NaN/Inf/
-  coverage/constant/extremes, NaN injection, short-history boundary, repeat determinism,
-  symbol permutation, 3-way truncation + future perturbation, duplicate vs built-ins,
-  independent reference comparison and resource limits. Limit: checks cannot alone prove
-  absence of look-ahead; combined with PIT slice boundary and data-access controls.
+  bypass; approval is procedural, not cryptographic) and is honestly labelled **NOT an OS
+  sandbox**; it enforces wall timeout, `RLIMIT_CPU`, `RLIMIT_FSIZE`, approximate RSS-poll
+  kill, concurrency lock, sanitized env and process-group cleanup (lock acquired before PIT
+  slice write; input arrays cleaned on every exit incl. `E_EXECUTION_BUSY`;
+  `tmp_quota_not_enforced`). `IsolatedContainerBackend` (Docker/Podman hardened command
+  builder mounting work dir `/code:ro` + `--code /code/<file>`, same flags in test mode,
+  RUNNING record/cancel, minimal `docker/Dockerfile.research`, live probe) is **UNAVAILABLE**
+  on the development host (no daemon/machine/VM) and returns exact install/enable
+  instructions instead of silently falling back. **Approval is required for Python on
+  every backend** (fail-closed; unapproved container request returns `APPROVAL_REQUIRED`).
+  Workspace tests/reference must match the registered version snapshot
+  (`E_FACTOR_CONTENT_MISMATCH`). Default factor-compute limits: 4 CPU / 8 GiB / 15 min /
+  concurrency 1 / 512 MiB output; full backtest engine not capped at 8 GiB (baseline peak
+  ~8297 MB).
+* **Unified validation:** 18 checks expression / 19 Python (adds advisory static scan)
+  incl. output schema/time index/NaN/Inf/coverage/constant/extremes, NaN injection,
+  short-history boundary, repeat determinism, symbol permutation, finite-support-aware
+  3-way truncation + future perturbation (min finite overlap=10, no vacuous PASS), duplicate
+  heuristic vs built-ins (mean cross-sectional rank correlation on a finite-rich sample),
+  optional independent reference (missing/stub/unapproved = non-blocking WARN; reuse/
+  mismatch FAIL) and resource limits. Executed validation evidence is append-only immutable
+  (`validation_records/`; first `validation.json` never overwritten); blocked preflight is
+  ephemeral with status-specific `next_actions`. `factor restore` restores snapshotted
+  tests/reference; version ordering is semantic (`1.10.0 > 1.9.0`). Limit: checks cannot
+  alone prove absence of look-ahead; combined with PIT slice boundary and data-access
+  controls. Quantile analytics label the actual horizon and report non-overlapping
+  horizon-aligned period metrics (not weekly portfolio returns) when `horizon_days >
+  signal_spacing_days` (e.g. 20d at weekly signals).
 * **Web (read-only, minimal):** Factor Library/Detail pages include custom factor source/
   Agent-generated badges, Python definition, version, validation status/failed reasons,
   runs/resource usage/isolation claim, experiments, reproduction and report artifact path.
   Existing GET-only security unchanged; DEMO remains isolated synthetic data.
 * **Skills/docs:** `skills/custom-factor-development/`, `skills/research-execution/`,
   `skills/factor-validation/`, updated `skills/quantlab/SKILL.md` router; docs
-  `PHASE8_4_2_{EXTENSION_AUDIT,DESIGN,RESULTS,REVIEW}.md`, `CUSTOM_FACTOR_SDK.md`,
-  `RESEARCH_EXECUTION.md`, `RESEARCH_ISOLATION.md`.
+  `PHASE8_4_2_{EXTENSION_AUDIT,DESIGN,RESULTS,REVIEW,CORRECTIONS}.md`, `CUSTOM_FACTOR_SDK.md`,
+  `RESEARCH_EXECUTION.md`, `RESEARCH_ISOLATION.md`; 13 additional Phase 8.4.2 agent tool
+  descriptors (79 total; `factor versions/diff/restore` and `research execution list` are
+  CLI-only).
 * **Portfolio backtest integration (fix):** validated custom factors (expression or
   Python) drive the existing generic Spec V2 portfolio engine through frozen factor values:
   `lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid>
@@ -1052,6 +1070,11 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   code/content/metadata hashes, data_version, as_of, computed_at, period and sha256; engine
   never executes factor code.
 * **Status:** implementation complete with synthetic TEST DATA tests; independent
-  acceptance A–D (fresh Claude Code/Codex agents: custom illiquidity, market-model residual
-  vol, downside/ordinary/upside beta, independent novel factor) and independent reviews are
-  pending coordinator; custom factors never auto-promote to paper trading/formal library.
+  acceptance A–D completed (fresh Claude Code/Codex agents: custom illiquidity,
+  market-model residual vol, downside/ordinary/upside beta, independent novel factor; see
+  `docs/research/phase8_4_2/` and RESULTS §9); independent review round 1 A–D completed at
+  `a05d30b` (FIX REQUIRED, 0 P0) and all P1 + feasible P2 findings fixed on this branch
+  (`docs/PHASE8_4_2_REVIEW.md`; acceptance-report/evidence corrections in
+  `docs/PHASE8_4_2_CORRECTIONS.md`). Custom factors never auto-promote to paper
+  trading/formal library; container backend remains UNAVAILABLE/unverified on this host;
+  trusted subprocess is not an OS sandbox; approval is procedural.

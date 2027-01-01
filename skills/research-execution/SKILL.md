@@ -25,8 +25,11 @@ Read the honest result:
 - `isolated_container`: intended for untrusted Agent-generated Python through Docker or
   Podman (no network, read-only input/code mounts, writable output only, non-root user,
   CPU/memory/pids limits, tmpfs). It is reported `UNAVAILABLE` with the exact install/enable
-  instructions when no working runtime/sandbox image is verified. Requesting it returns
-  `E_BACKEND_UNAVAILABLE`; it never silently falls back to the trusted backend.
+  instructions when no working runtime/sandbox image is verified. Explicit approval is
+  required for Python code on **every** backend in this phase: an unapproved container
+  request returns `APPROVAL_REQUIRED`; once approved, requesting the unavailable container
+  returns `UNAVAILABLE`/`E_BACKEND_UNAVAILABLE`; it never silently falls back to the
+  trusted backend.
 
 When the container backend is UNAVAILABLE, arbitrary untrusted code execution is
 unavailable; only explicitly reviewed/approved trusted code may run. Installing/starting
@@ -57,10 +60,17 @@ uv run quantlab factor run --research-id <rid> --factor-id <fid> --start <s> --e
 Rules:
 
 - Approval is bound to `code_hash` + `metadata_hash` + auxiliary file hashes. Any change
-  to `factor.py`, `metadata.yaml`, `tests/test_factor.py` or `tests/reference.py` invalidates
-  it → re-register a new version and re-approve.
+  to `factor.py`, `metadata.yaml` (including `direction`/`source_type`/`source_reference`/
+  `author_type`), `tests/test_factor.py` or `tests/reference.py` invalidates it →
+  re-register a new version and re-approve. Workspace tests/reference must match the
+  registered version snapshot (`versions/<ver>/tests/`); divergence fails with
+  `E_FACTOR_CONTENT_MISMATCH` at approval/execution (`factor restore --version <ver>`
+  restores the snapshot).
 - The authoring agent must never self-approve; the reviewer/coordinator does it explicitly.
-- There is no bypass flag, environment variable or "trust me" switch.
+  Approval is a **procedural** review gate (a recorded approver string + review hash), not
+  a cryptographic identity control.
+- Approval is required on every backend (fail-closed; container included). There is no
+  bypass flag, environment variable or "trust me" switch.
 - Declarative `EXPRESSION` factors run in the safe expression engine with no Python eval and
   need **no approval**.
 
@@ -75,7 +85,7 @@ Default factor-compute profile (`factor_limits()`):
 | Timeout | 900 s | wall-clock kill of the process group + `RLIMIT_CPU` |
 | Output file | 512 MB | `RLIMIT_FSIZE` + runner size check (`E_OUTPUT_TOO_LARGE`) |
 | stdout/stderr | 64 KB each | truncated in execution record (bytes counted) |
-| tmp | 512 MB | container tmpfs when container backend; temp dir under work dir otherwise |
+| tmp | 512 MB | **not enforced** on trusted backend (`tmp_quota_not_enforced` in `limits_not_enforced`); container tmpfs only |
 | Concurrency | 1 | cross-process lock `.execution.lock` → `E_EXECUTION_BUSY` |
 
 Full backtest engine runs are **not** routed through the 8 GiB factor profile (observed
@@ -96,8 +106,10 @@ uv run quantlab research execution cancel --run-id <exec_id> --json
 Each record includes: backend, availability, `isolation_claim`, approval summary,
 requested/enforced/not-enforced limits, observed wall time, CPU time, peak memory, exit
 code, stdout/stderr (sanitized/truncated), output artifacts, warnings and failure reason.
-Abnormal exits/timeouts/cancellations kill the process group; input slice arrays are
-cleaned up after execution while metadata and logs remain for audit.
+Abnormal exits/timeouts/cancellations kill the process group; the execution lock is
+acquired BEFORE writing the PIT input slice and input slice arrays are cleaned up on every
+exit path (including `E_EXECUTION_BUSY`) while metadata and logs remain for audit.
+Container runs write a RUNNING record (status/cancel supported).
 
 Statuses: `SUCCEEDED`, `FAILED`, `TIMEOUT`, `MEMORY_LIMIT_EXCEEDED`,
 `OUTPUT_LIMIT_EXCEEDED`, `CPU_LIMIT_EXCEEDED`, `CANCELLED`, `APPROVAL_REQUIRED`,

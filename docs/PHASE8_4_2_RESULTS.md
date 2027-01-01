@@ -2,7 +2,10 @@
 
 **Status: implementation complete (including the post-checkpoint generic portfolio backtest
 integration and the P1 fixes from acceptance); independent acceptance A–D completed (see
-§9 and `docs/research/phase8_4_2/`); independent reviews A–D are PENDING.** Sections 1–8
+§9 and `docs/research/phase8_4_2/`); independent reviews round 1 A–D completed at
+`a05d30b` (FIX REQUIRED, 0 P0) and all P1 + feasible P2 findings fixed on this branch
+(see `docs/PHASE8_4_2_REVIEW.md` §"Independent review round 1 (a05d30b) findings and fixes"
+and `docs/PHASE8_4_2_CORRECTIONS.md`).** Sections 1–8
 describe implementation/synthetic TEST DATA verification only (`synthetic_test` /
 `TEST_DATA`); §9 reports real 2016–2025 EXPLORATORY acceptance results and is the only
 section containing real-market factor performance, all of it non-formal and quality-gate
@@ -19,7 +22,7 @@ Host: Apple M3 Max, 14 CPUs, 36 GB RAM, macOS 14.2.1. Commands and observed outp
 | Probe | Observed |
 |---|---|
 | `docker --version` | `Docker version 29.9.1, build dfc520d` |
-| `docker info --format '{{.ServerVersion}}'` | rc 1: `failed to connect to the docker API at unix:///Users/zhiyutian/.docker/run/docker.sock ... connect: no such file or directory` |
+| `docker info --format '{{.ServerVersion}}'` | rc 1: `failed to connect to the docker API at unix://$HOME/.docker/run/docker.sock ... connect: no such file or directory` |
 | `podman --version` | `podman version 5.0.1` |
 | `podman machine list` / `podman info` | no machines; `podman info` rc 125 `Cannot connect to Podman ... podman.sock: no such file or directory` |
 | `which limactl colima orbctl`; `ls ~/.lima` | none / absent |
@@ -61,11 +64,15 @@ started.
   requested `end` (`labels_included=false`, no label buffer/forward returns), PIT eligibility
   mask, parameters, data_version; evaluation (IC/RankIC/HAC/decay/quantiles/turnover) runs
   separately in platform analytics (`evaluate_dense_on_panel`).
-- **Unified validation** (`docs/PHASE8_4_2_DESIGN.md` §checks): 18 structured
-  PASS/WARN/FAIL/SKIP checks with samples/diffs incl. 3-way truncation + future
-  perturbation, symbol permutation, repeat determinism, NaN injection, short-history
-  boundary, duplicate vs built-ins, independent reference (must not import factor.py),
-  resource limits, advisory static scan.
+- **Unified validation** (`docs/PHASE8_4_2_DESIGN.md` §checks): 18 checks for expression
+  factors / 19 for Python factors (adds advisory static scan) with PASS/WARN/FAIL/SKIP
+  samples/diffs incl. finite-support-aware 3-way truncation + future perturbation with
+  minimum finite overlap (no vacuous PASS), symbol permutation, repeat determinism, NaN
+  injection, short-history boundary, duplicate heuristic vs built-ins (mean cross-sectional
+  rank correlation on a finite-rich sample), optional independent reference (non-blocking
+  WARN if missing/unimplemented stub/unapproved; FAIL on reuse/mismatch), resource limits,
+  append-only immutable validation records (`validation_records/`; first `validation.json`
+  immutable), blocked preflight ephemeral.
 - **Portfolio backtest integration (post-checkpoint fix):** validated custom factors
   (expression or Python) drive the existing generic Spec V2 portfolio engine through
   **frozen factor values** (`engine/external_factors.py`, `lab/custom_factor_backtest.py`,
@@ -84,8 +91,9 @@ started.
 - **CLI** (extending existing apps): `research workspace create|inspect`; `factor
   init|register|test|run|inspect|versions|diff|restore|reproduce`; unified `factor validate`
   (legacy `factor validate --expression` unchanged); `research execution
-  backends|approve|list|status|cancel`. 14 new agent tool descriptors in
-  `agent/tools.py` and a `custom_factor_development`/`research_execution` map in
+  backends|approve|list|status|cancel`. 13 new Phase 8.4.2 agent tool descriptors in
+  `agent/tools.py` (79 total; `factor versions/diff/restore` and `research execution list`
+  are CLI-only) and a `custom_factor_development`/`research_execution` map in
   `capabilities --json`.
 - **Skills**: `skills/custom-factor-development/` (SKILL + sdk/workflow references +
   executable generic example), `skills/research-execution/` (+ approval/limits reference),
@@ -104,10 +112,9 @@ started.
 
 | Check | Command | Observed |
 |---|---|---|
-| Backend full regression | `uv run pytest -q` | **721 passed, 2 skipped, 0 failed** (Phase 8.4.1 baseline 697 passed / 2 skipped + 24 new tests: 13 unit custom-factor, 5 unit custom-factor backtest integration, 4 CLI integration, 2 web; see §8 P1 fixes) |
-| New unit tests | `uv run pytest tests/unit/test_phase8_4_2_custom_factors.py -q` | 12 passed |
-| New custom-factor backtest integration | `uv run pytest tests/unit/test_phase8_4_2_backtest_integration.py -q` | 5 passed |
-| New unit custom-factor tests | `uv run pytest tests/unit/test_phase8_4_2_custom_factors.py -q` | 13 passed |
+| Backend full regression | `uv run pytest -q` | **732 passed / 2 skipped, 0 failed** (Phase 8.4.1 baseline 697 passed / 2 skipped + 35 Phase 8.4.2 tests: 22 unit custom-factor, 7 unit custom-factor backtest integration, 4 CLI integration, 2 web; see §8 P1 fixes and review-round-1 fixes) |
+| New unit custom-factor tests | `uv run pytest tests/unit/test_phase8_4_2_custom_factors.py -q` | 22 passed |
+| New custom-factor backtest integration | `uv run pytest tests/unit/test_phase8_4_2_backtest_integration.py -q` | 7 passed |
 | New CLI integration | `uv run pytest tests/integration/test_phase8_4_2_cli.py -q` | 4 passed |
 | New web API tests | `uv run pytest tests/unit/test_phase8_4_2_web.py -q` | 2 passed |
 | Ruff | `uv run ruff check .` | clean (all changed/new files) |
@@ -129,7 +136,7 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
   failure (`KeyError ... was not requested`); concurrent execution → `E_EXECUTION_BUSY`;
   cancellation → `CANCELLED` with process-group termination and no-op on terminal records;
   container backend requested while unavailable → `UNAVAILABLE`, no silent fallback;
-- validation PASS factor: 18 checks, 0 FAIL, 1 WARN (`resource_limits` honest not-enforced);
+- validation PASS factor: 19 Python checks, 0 FAIL, 1 WARN (`resource_limits` honest not-enforced; `reference_comparison` stub WARN or PASS);
   look-ahead leak (full-slice time statistic) → `truncation_check` + `future_data_perturbation`
   FAIL with mismatch samples; constant factor → `constant_factor` FAIL; column-index
   dependence → `symbol_alignment` FAIL; unseeded randomness → `repeat_determinism` FAIL;
@@ -178,15 +185,15 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
 | Add a new factor without editing core source | Expression only (via `factor evaluate`/Spec V2), no registration/versioning | Expression **and Python `CustomFactor` SDK** with workspace init + versioned registration |
 | Arbitrary Python factor logic | Not supported | Supported via workspace `factor.py` through controlled backend (approval-gated; container UNAVAILABLE on host) |
 | Factor metadata/versioning | Built-in registry + implementation hash; no user factor assets | Per-workspace factor assets: immutable content/code/metadata hashes, `versions`, `diff`, `restore`, lifecycle |
-| Custom factor validation | Expression parse + truncation check only | 18-check unified validation (report/reference/permutation/determinism/NaN/short-history/duplicate/limits) with samples/diffs |
+| Custom factor validation | Expression parse + truncation check only | 18-check (expression) / 19-check (Python, incl. static scan) unified validation (report/reference/permutation/determinism/NaN/short-history/duplicate/limits, min-overlap + finite-support-aware cutoffs) with samples/diffs |
 | Controlled execution / approval | None for research code; directory isolation only | `TrustedSubprocessBackend` with explicit content-hash approval + limits/cancel/records; `IsolatedContainerBackend` live-probed (`UNAVAILABLE` here) with instructions |
 | Resource limits | Spec V2 budgets only; timeout/memory not enforced | Factor-code timeout, RLIMIT_CPU/FSIZE, approximate RSS-poll kill, concurrency 1, output/stdout caps, cleanup; backtest engine separate 32 GiB reference profile |
 | Experiment/run lineage | Lab immutable experiment records | Custom factor run creates experiment + run/value/reproduction records; `factor inspect` asset queries; reproduce classifications; portfolio backtest experiments carry factor_id/version/code/content/values hashes + run_id/research_id lineage |
 | Custom factor portfolio backtest | Custom factors not usable in portfolio engine | **Integrated** via frozen values into the existing generic Spec V2 engine (`lab backtest run --custom-factor`): PIT universe, neutralization, costs, EW/CSI500/random-control benchmarks, robustness/variations, immutable experiment archive, deterministic report with provenance, cache + full recomputation reproduction |
 | Custom factor reproduction | Factor values/metrics reproduce only | Factor reproduce + study cache verification + study full reproduction (approved factor code recomputed via controlled backend, then engine rerun in isolated dir; baseline untouched) |
-| Agent discovery/tools | 66 tool descriptors (8.4.1) | 80 descriptors (+14) and capabilities map; 3 new Skills + references + executed example |
+| Agent discovery/tools | 66 tool descriptors (8.4.1) | 79 descriptors (+13; `factor versions/diff/restore` and `research execution list` are CLI-only) and capabilities map; 3 new Skills + references + executed example |
 | Web | Factor Library/Detail built-in/legacy only | Read-only custom research factor rows/detail panel (definition/version/validation/runs/resources/reproduction/failure reason); GET-only preserved |
-| Tests | 697 passed / 2 skipped; 59 Vitest; 28 Playwright | **721 passed / 2 skipped; 60 Vitest; 28 Playwright**; ruff clean |
+| Tests | 697 passed / 2 skipped; 59 Vitest; 28 Playwright | **732 passed / 2 skipped; 60 Vitest; 28 Playwright**; ruff clean |
 | Formal alpha/paper trading promotion | Forbidden/absent | Still forbidden/absent (custom factors are research assets only) |
 
 ## 5. Ten final questions (implementation-stage answers; final post-acceptance answers in §9)
@@ -232,13 +239,14 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
    timeout, memory, output, stdout, busy-lock and cancel cases.
 9. **Does validation cover the required checks?** Yes: schema/time-index/NaN/Inf/coverage/
    constant/extremes, missing-value injection, short-history boundary, repeat determinism,
-   symbol permutation, 3-way truncation + future perturbation, duplicate vs built-ins,
-   independent reference comparison, resource limits, advisory static scan (18 checks incl.
-   metadata/code-hash). Built-in duplicate/near-duplicate disclosure is a non-blocking WARN
-   with full evidence (policy `NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE`) carried into
-   `validation.json` and backtest lineage/report/experiment records; critical checks still
-   FAIL and block validation/backtest. WARNs (e.g. no reference, not-enforced isolation) are
-   disclosed.
+   symbol permutation, finite-support-aware 3-way truncation + future perturbation (min
+   finite overlap, no vacuous PASS), duplicate heuristic vs built-ins, optional independent
+   reference comparison, resource limits, advisory static scan (18 checks expression / 19
+   checks Python incl. metadata/code-hash). Built-in duplicate/near-duplicate disclosure is
+   a non-blocking WARN with full evidence (policy `NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE`)
+   carried into the validation record and backtest lineage/report/experiment records; every
+   FAIL blocks validation/backtest. WARNs (e.g. no/stub/unapproved reference, not-enforced
+   isolation, tmp quota not enforced) are disclosed.
 10. **What remains open?** (a) container backend real execution / network-blocked /
     unmounted-data tests unverified until a runtime is enabled; (b) trusted subprocess is not
     an OS sandbox; (c) custom factors still never auto-enter paper trading / formal strategy
@@ -248,7 +256,9 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
     different data_version requires re-running the factor), and look-ahead invariance is
     verified at validation time + full-reproduction recompute rather than re-derived from an
     AST inside the engine; (g) **independent acceptance A–D completed (see §9); independent
-    reviews A–D pending coordinator**; all 2016–2025 work remains EXPLORATORY.
+    reviews round 1 A–D completed at `a05d30b` and all P1 + feasible P2 findings fixed**
+    (see REVIEW / CORRECTIONS; a second independent review round is a coordinator
+    decision); all 2016–2025 work remains EXPLORATORY.
 
 ## 6. Coordinator instructions — fresh independent acceptance A–D
 
@@ -403,7 +413,7 @@ a duplicate engine or task-specific code:
 - **Synthetic evidence:** see §3 bullet "Custom-factor portfolio backtest" and
   `tests/unit/test_phase8_4_2_backtest_integration.py`,
   `tests/integration/test_phase8_4_2_cli.py::test_cli_python_custom_factor_portfolio_backtest_report_reproduce`.
-  Measured full regression after the fix: **721 passed / 2 skipped** backend, ruff clean;
+  Measured full regression after the fix: **732 passed / 2 skipped, 0 failed** backend, ruff clean;
   frontend unchanged (60 Vitest / 28 Playwright from prior checkpoint remain valid; no
   frontend files touched by this fix).
 - **Remaining honest limits after fix:** custom factors still never auto-enter paper
@@ -462,8 +472,10 @@ Observed before fix (acceptance workspaces, read-only evidence):
    validate/compile/immutability checks, and `lab backtest run` calls it BEFORE
    `init_workspace`, working-config writes or registry writes. On `E_SPEC_IMMUTABLE` (or
    any preflight rejection) the failed attempt is recorded in the experiment archive
-   (`FAILED`, error includes `[code=E_SPEC_IMMUTABLE]`, artifacts list only the existing
-   prior config) while the working config bytes/inode, registry version/spec/plan hashes,
+   (`FAILED`, artifacts list only the existing prior config; the post-fix `5e78ce3` error
+   message includes `[code=E_SPEC_IMMUTABLE]` — the retained pre-fix acceptance D FAILED
+   record predates that tag, see `docs/PHASE8_4_2_CORRECTIONS.md`) while the working config
+   bytes/inode, registry version/spec/plan hashes,
    report and study artifacts remain untouched. Regression test:
    `test_rejected_immutable_spec_does_not_mutate_working_config_or_artifacts`.
 4. **Variation overrides for `transformations` were a no-op.** Acceptance D variation
@@ -493,15 +505,45 @@ Observed before fix (acceptance workspaces, read-only evidence):
    baseline matches a baseline-only study, report/lab lineage records the variation config
    hashes and effective transformations).
 
-Verification after fixes: targeted Phase 8.4.2 tests pass (24 tests); full backend
-regression **721 passed / 2 skipped**, ruff clean. No acceptance workspace, production
-artifact or data was modified.
+Verification after fixes: targeted Phase 8.4.2 tests pass; full backend regression
+**732 passed / 2 skipped, 0 failed**, ruff clean. No acceptance workspace, production artifact or data was
+modified.
+
+### Independent review round 1 findings fixed (a05d30b → this commit set)
+
+All P0/P1/P2 findings from independent reviews A–D were addressed on the branch; see
+`docs/PHASE8_4_2_REVIEW.md` §"Independent review round 1 (a05d30b) findings and fixes" for
+the per-finding disposition and commit SHAs, and `docs/PHASE8_4_2_CORRECTIONS.md` for the
+acceptance-report/evidence corrections (validation check counts 19/18, tool catalog 79/13,
+acceptance B sha sentence, D counts, C discarded RUNNING residue disclosure, D h20 quantile
+caveat, pre/post-fix `[code]` wording, "Skills/CLI + disclosed docs, no platform source",
+excess-return definition, duplicate sampling heuristic). Summarized fixes: no vacuous
+validation PASS (min finite overlap + finite-support-aware cutoffs + finite-rich samples);
+horizon-aware quantile labels (h20 overlapping returns no longer presented as weekly
+portfolio returns; non-overlapping h-aligned period metrics); execution lock before PIT
+slice + cleanup on BUSY/exception; optional reference non-blocking (stub/unapproved WARN;
+resource_limits excludes optional reference); append-only immutable validation evidence
+(`validation_records/`, first `validation.json` immutable; blocked preflight ephemeral;
+re-validation keeps completed studies reproducible); container approval always required +
+corrected container mount/test-mode/RUNNING/cancel builder; tool catalog counts; runnable
+next_actions; restore restores snapshotted tests/reference; tmp quota disclosure; private
+paths removed; read-only metadata opens (no data/ sidecars); procedural approval documented;
+workspace tests/reference bound to version snapshot (`E_FACTOR_CONTENT_MISMATCH`); semantic
+version ordering; MISSING_ARTIFACT/FAILED classification fixes; factor reproduce manifest
+verification; idempotent study rerun; result-artifact linkage; failed-validation lifecycle
+event; Web path relativization + execution reason display; docs/skills/acceptance
+corrections; minimal `docker/Dockerfile.research` shipped; remaining honest limits
+preserved (container backend UNAVAILABLE/unverified, trusted subprocess not a sandbox,
+approval procedural, custom factors never promoted).
 
 ## 9. Independent acceptance A–D (completed on commit `e508243`)
 
-Four fresh Orca workers (no development context, independent git worktrees detached at
-`e508243`, isolated `/tmp/ql_accept_842_{A,B,C,D}` artifacts, production `data/` read-only)
-built custom Python factors from Skills/CLI only, requested approval with exact hashes, and
+Four fresh Orca workers (no development context, independent git worktrees based on
+`e508243`; Phase-1 work ran on `7954fea` and switched to `e508243` after the platform fix,
+with `5e78ce3` landed after acceptance; isolated `/tmp/ql_accept_842_{A,B,C,D}` artifacts,
+production `data/` read-only) built custom Python factors from Skills/CLI plus disclosed
+docs/example configs (no platform `src/quantlab` source reads), requested approval with
+exact hashes, and
 after coordinator review/approval executed the full flow: factor test, unified validation,
 weekly factor runs, portfolio backtests through the generic Spec V2 engine, reports,
 experiment archive and reproduction. None edited platform source or approved files.
@@ -509,10 +551,10 @@ Full sanitized reports and JSON are stored in `docs/research/phase8_4_2/`.
 
 | Study | Factor / versions | Fresh-agent built from Skills/CLI | Factor test & validation | Real 2016–2025 result (EXPLORATORY) | Backtests (weekly Top30 low/expected side, costs) | Reproduction |
 |---|---|---|---|---|---|---|
-| A Amihud ILLIQ 20d | `amihud_illiq_20@1.0.0` (code `d45381c7…`) | yes; 0 platform source reads | test 9/9 PASS; validation PASS 17 PASS/2 WARN/0 FAIL (non-blocking duplicate of built-in `amihud_20` rank 1.0 + resource_limits) | 5d RankIC **+0.0352** (HAC t 4.78, IC +0.0110 t 2.83), h20 +0.0647 (t 5.08); theoretical G5−G1 +0.38%/wk; expression-equivalent cap+industry+liquidity residual RankIC **−0.0301** (t −7.85) sign reversal → frozen falsification met | primary `ql_accept_842_a` (5 exp): cum **−38.50%** ann −4.92% Sharpe −0.1335 MDD −63.38% costs 217,296 vs EW +56.93% / CSI500 −1.97% / random −68.16%; liquidity variant `ql_accept_842_a_liq`: **−98.56%** Sharpe −1.98; variants monthly −1.38%, cost_2x −55.24%, top20 −36.35%, top50 −25.95%; quality gate FAIL | factor IDENTICAL (9,842,253 vals, diff 0); cache IDENTICAL; full **NUMERICALLY_EQUIVALENT**, external factor IDENTICAL, 31 nodes, internal 62.6s, peak 12.18GB |
+| A Amihud ILLIQ 20d | `amihud_illiq_20@1.0.0` (code `d45381c7…`) | yes; 0 platform source reads (Skills/CLI + disclosed docs) | test 9/9 PASS; validation PASS 17 PASS/2 WARN/0 FAIL of 19 Python checks (non-blocking duplicate of built-in `amihud_20` rank 1.0 + resource_limits) | 5d RankIC **+0.0352** (HAC t 4.78, IC +0.0110 t 2.83), h20 +0.0647 (t 5.08); theoretical G5−G1 +0.38%/wk; expression-equivalent cap+industry+liquidity residual RankIC **−0.0301** (t −7.85) sign reversal → frozen falsification met | primary `ql_accept_842_a` (5 exp): cum **−38.50%** ann −4.92% Sharpe −0.1335 MDD −63.38% costs 217,296 vs EW +56.93% / CSI500 −1.97% / random −68.16%; liquidity variant `ql_accept_842_a_liq`: **−98.56%** Sharpe −1.98; variants monthly −1.38%, cost_2x −55.24%, top20 −36.35%, top50 −25.95%; quality gate FAIL | factor IDENTICAL (9,842,253 vals, diff 0); cache IDENTICAL; full **NUMERICALLY_EQUIVALENT**, external factor IDENTICAL, 31 nodes, internal 62.6s, peak 12.18GB |
 | B Market-model residual vol 60/120d | `mm_resid_vol@1.0.2` (60d, code `5b8088df…`) + `1.1.2` (120d, code `3345c3d3…`) | yes; 0 `src/quantlab` reads | test 15/15 each PASS; validation 1.0.2 17 PASS/2 WARN/0 FAIL (duplicate `volatility_60` rank 0.9571 non-blocking + resource_limits), 1.1.2 18 PASS/1 WARN/0 FAIL; truncation/future 0.0; reference 1.39e-17 | 60d RankIC h5 **−0.0629** (t −9.30, ICIR −0.432) / h20 −0.0973 (t −8.92); 120d h5 −0.0545 (t −7.70) / h20 −0.0874 (t −7.57); h1/h2 positive reversal retained; 5-group monotone G1>…>G5 at h5/h20; turnover 21.5%/12.0%; 1-factor market-model proxy, not multifactor idio vol | 60d `ql_accept_842_b` (6 exp): cum **+127.24%** ann 8.89% Sharpe 0.509 MDD −41.46% costs 375,076 turnover 22.56× vs EW +56.93% (excess 2.17%, IR 0.229); 120d `ql_accept_842_b_bt120` (6 exp): cum **+162.86%** ann 10.54% Sharpe 0.566 MDD −37.53% costs 297,517 turnover 14.93× (excess 3.88%, IR 0.399); 2× cost 67.83%/113.00%, zero-cost 206.56%/224.32%; neutralized RankIC −0.0584 (t −10.30) / −0.0516 (t −8.72); attribution large `volatility_20` exposure 0.285/0.288; quality gate FAIL | factor IDENTICAL ×4 runs; cache IDENTICAL both; 60d full **NUMERICALLY_EQUIVALENT**, external factor IDENTICAL, values/metrics diff 0.0, 32 nodes, internal 58.4s, peak 13.45GB; 120d full NOT RUN (disclosed); liquidity variant NOT RUN (dry-run only) |
 | C Downside/ordinary/upside beta 120d | `beta_downside`, `beta_ordinary`, `beta_upside` `@1.0.0` (codes `3c78829b…`, `cd9e0dea…`, `13cd711b…`) | yes; 0 platform source reads | test 11/11 each PASS; validation 18 PASS/1 WARN/0 FAIL each (resource_limits); coverage 0.9916; reference max diff 6.66e-16/6.66e-16/8.88e-16; truncation/permutation/determinism 0.0; duplicate PASS max rank corr 0.7167/0.8655/0.6174 | **Frozen hypothesis NOT SUPPORTED** (retained, no flip): h5 RankIC downside **−0.00430** (t −0.54), ordinary −0.01271 (t −1.30), upside −0.01053 (t −1.46); h20 −0.00697/−0.01666/−0.01347 (|t|≤1.08); mean IC positive; theoretical low-beta G1 underperforms G5 (G1−G5 −0.188%/−0.137%/−0.051% per week, t −1.73/−1.01/−0.50); monotonicity slightly positive; cross-factor rank corr down~ord 0.743, down~up 0.338, ord~up 0.639; turnover 17.6/12.8/20.6% | studies `ql_accept_842_c_bt_{downside,ordinary,upside}` (6 exp each): baseline cum **−72.90%** (Sharpe −0.454, costs 149,593) / **−60.07%** (−0.388, 148,747) / **−43.85%** (−0.161, 175,426) vs EW +56.93%, CSI500 −1.97%, random −68.16%; neutralized signal RankIC −0.01044 (t −1.857) / −0.01689 (t −2.270) / −0.01098 (t −2.019); peaks 8.9/11.6/11.0GB; quality gate FAIL all three | factor IDENTICAL ×3 (values diff 0.0); cache IDENTICAL all 3; primary downside full **NUMERICALLY_EQUIVALENT**, external factor IDENTICAL, 32 nodes, 57.1s, peak 13.12GB; ordinary/upside full NOT RUN; liquidity variant skipped (disclosed) |
-| D Novel factor signed amount imbalance 20d | `signed_amount_imbalance_20@1.0.1` (code `eb91679e…`; superseded 1.0.0 test-assertion failures disclosed) | yes; 0 `src/quantlab` reads | test PASS (1.0.0 had 3 wrong test assertions, v1.0.1 test-only fix re-approved; formula unchanged); validation 18 PASS/1 WARN/0 FAIL (resource_limits); truncation/perturbation/permutation/determinism/reference max diff 0.0; duplicate max rank corr 0.7537 | primary h20 weekly RankIC **−0.03734** (HAC t −5.66, p 1.49e-8, ICIR −0.3596, n=507); h5 −0.02806 (t −6.61), h10 −0.03107 (t −5.78), h1 +0.00648 (t +1.32); Q1 cum 42.80 vs Q5 1.70, Q1−Q5 mean weekly +0.5747% (t 2.87), monotonicity imperfect (Q2 highest, Spearman −0.096); turnover 73.5%/rebalance; hypothesis H1 SUPPORTED, H3 neutralized RankIC −0.03478 (t −6.63), liquidity −0.03072 (t −6.09), **H4 tradability NOT SUPPORTED** | primary `ql_accept_842_d` (7 exp): cum **−27.65%** ann −3.30% vol 23.03% Sharpe −0.0296 MDD −66.68% costs 687,112 (87.1% avg NAV) trades 23,561 turnover 70.16× vs EW +56.93% / CSI500 −1.97% / random −68.16%; cost0 +79.67%, cost2 −74.69%, top20 −49.52%, top50 −10.24%, monthly −27.96%; liquidity study `ql_accept_842_d_liq`: −26.18% Sharpe −0.0057 costs 651,806; true raw study `ql_accept_842_d_raw`: **−61.49%** Sharpe −0.301 MDD −78.67% costs 497,827; failed immutable-spec attempt retained; quality gate FAIL | factor IDENTICAL; cache IDENTICAL primary/liq/raw (20/13/14 nodes); primary full **NUMERICALLY_EQUIVALENT**, external factor IDENTICAL, values diff 0.0, all 7 experiments metrics diff 0.0, 33 nodes, 110.3s, peak 9.57GB; liquidity full NUMERICALLY_EQUIVALENT, external IDENTICAL, 26 nodes, 50.8s, peak 12.16GB; raw full not run (disclosed) |
+| D Novel factor signed amount imbalance 20d | `signed_amount_imbalance_20@1.0.1` (code `eb91679e…`; superseded 1.0.0 test-assertion failures disclosed) | yes; 0 `src/quantlab` reads (Skills/CLI + disclosed docs) | test PASS (1.0.0 had 3 wrong test assertions, v1.0.1 test-only fix re-approved; formula unchanged); validation 18 PASS/1 WARN/0 FAIL of 19 Python checks (resource_limits); truncation/perturbation/permutation/determinism/reference max diff 0.0; duplicate max rank corr 0.7537 | primary h20 weekly RankIC **−0.03734** (HAC t −5.66, p 1.49e-8, ICIR −0.3596, n=507); h5 −0.02806 (t −6.61), h10 −0.03107 (t −5.78), h1 +0.00648 (t +1.32); **quantile caveat (see below):** Q1 cum 42.80× vs Q5 1.70× are platform-era overlapping 20d forward-return statistics compounded at weekly signal dates (not weekly portfolio returns); Q1−Q5 mean 20d forward-return spread +0.5747% (overlap-aware HAC t 2.87), monotonicity imperfect (Q2 highest, Spearman −0.096); turnover 73.5%/rebalance; hypothesis H1 SUPPORTED, H3 neutralized RankIC −0.03478 (t −6.63), liquidity −0.03072 (t −6.09), **H4 tradability NOT SUPPORTED** | primary `ql_accept_842_d` (7 exp): cum **−27.65%** ann −3.30% vol 23.03% Sharpe −0.0296 MDD −66.68% costs 687,112 (87.1% avg NAV) trades 23,561 turnover 70.16× vs EW +56.93% / CSI500 −1.97% / random −68.16%; cost0 +79.67%, cost2 −74.69%, top20 −49.52%, top50 −10.24%, monthly −27.96%; liquidity study `ql_accept_842_d_liq`: −26.18% Sharpe −0.0057 costs 651,806; true raw study `ql_accept_842_d_raw`: **−61.49%** Sharpe −0.301 MDD −78.67% costs 497,827; failed immutable-spec attempt retained; quality gate FAIL | factor IDENTICAL; cache IDENTICAL primary/liq/raw (20/13/14 nodes); primary full **NUMERICALLY_EQUIVALENT**, external factor IDENTICAL, values diff 0.0, all 7 experiments metrics diff 0.0, 33 nodes, 110.3s, peak 9.57GB; liquidity full NUMERICALLY_EQUIVALENT, external IDENTICAL, 26 nodes, 50.8s, peak 12.16GB; raw full not run (disclosed) |
 
 **Common disclosures:** all 2016–2025 results are EXPLORATORY (not independent OOS; history
 previously viewed); no prospective validation, no broker/live trading, no formal alpha;
@@ -532,13 +574,32 @@ read-only preflight before writes); variation overrides for `transformations` we
 (fixed in P1b commit with effective per-experiment transformation evaluation and config
 hashes). Not-run items (B 120d full, B liquidity, C ordinary/upside full, C liquidity,
 D raw full) are explicitly disclosed in the reports; no result was fabricated.
+**Post-review evidence corrections** (acceptance artifacts unchanged; see
+`docs/PHASE8_4_2_CORRECTIONS.md`): (i) the h20 quantile metrics in D (and B's h20 runs)
+were computed by the pre-fix platform that hard-coded a "5d forward returns" note and
+compounded overlapping 20d forward returns at weekly signal dates — direction/significance
+of the Q1−Q5 spread (overlap-aware HAC t) is unaffected, but A-level sum/Sharpe/MDD figures
+are NOT weekly portfolio returns; the corrected platform labels the actual horizon,
+computes level metrics on non-overlapping horizon-aligned periods, and nulls
+`group_mean_weekly_return` when horizon != spacing; (ii) acceptance B's Markdown sentence
+claiming recomputed values sha256 "matches recorded values sha256 False" is corrected in
+that report (hashes are identical; the overall classification `NUMERICALLY_EQUIVALENT` is
+not the values sha comparison); (iii) acceptance D's record counts are corrected in that
+report (9 SUCCEEDED of 10 records; 40 execution records); (iv) acceptance C's discarded
+wrong-id attempt is disclosed to have left a registered `RUNNING` engine row + empty study
+dir (no experiment/result lost); (v) "Skills/CLI only" is clarified to "Skills/CLI +
+disclosed docs/example configs, no platform source"; (vi) `excess ann vs EW` is defined as
+`252 * mean(daily strategy return − daily EW return)` (arithmetic annualized active return,
+not CAGR difference); (vii) validation check counts are 19 Python / 18 expression; agent
+tool descriptors are 79 total (13 new in 8.4.2).
 
 ### Final answers to the ten questions after acceptance
 
 1. **Can a fresh Agent define and evaluate a new factor without source edits?** **Yes** —
    four independent fresh agents built and evaluated Amihud 20d, market-model residual
    volatility 60/120d, downside/ordinary/upside beta and a novel signed-amount-imbalance
-   factor using only Skills/CLI, with recorded approvals and no platform source edits.
+   factor using Skills/CLI plus disclosed docs/example configs (no platform
+   `src/quantlab` source reads), with recorded approvals and no platform source edits.
 2. **Unified paths?** Yes — both declarative and Python paths share metadata contract, PIT
    slices, validation, evaluation analytics, frozen-value backtest engine integration,
    immutable experiments, reports and reproduction.
@@ -567,10 +628,12 @@ D raw full) are explicitly disclosed in the reports; no result was fabricated.
    peak ~0.9–1.2GB) with trusted-backend enforcement of wall/CPU/FSIZE/RSS-poll/lock/output
    caps and process cleanup; full backtest engine peaks ~7.5–13.5GB (not capped at 8GiB);
    filesystem/network isolation NOT enforced in trusted subprocess; container UNAVAILABLE.
-9. **Validation coverage?** 18-check unified validation exercised on real factors incl
-   reference comparison (independent reference, max diff ≤1e-15), truncation/future
-   perturbation, permutation, determinism, missing/constant/extremes, duplicate disclosure
-   and resource limits; advisory static scan is not a sandbox.
+9. **Validation coverage?** 18-check (expression) / 19-check (Python) unified validation
+   exercised on real factors incl reference comparison (independent reference, max diff
+   ≤1e-15), truncation/future perturbation, permutation, determinism,
+   missing/constant/extremes, duplicate disclosure and resource limits; advisory static
+   scan is not a sandbox. Review round 1 tightened min-overlap/finite-support-aware cutoffs
+   (no vacuous PASS) and made the optional reference non-blocking for stub/unapproved.
 10. **What remains open?** (a) OS-level container/VM sandbox unavailable — untrusted
     arbitrary code cannot run; (b) trusted subprocess is not a sandbox; (c) no promotion to
     paper/formal library; legacy factor neutralize/correlate/evaluate support only built-ins
@@ -580,4 +643,6 @@ D raw full) are explicitly disclosed in the reports; no result was fabricated.
     revisions (A/D duplicate policy/test staging; B version/test fixes; D test assertions)
     showing Agents can write buggy tests — coordinator review and independent reference
     checks remain essential; (f) all acceptance results are EXPLORATORY and quality gate
-    FAIL (survivorship/delisting); no research claim is formal alpha.
+    FAIL (survivorship/delisting); no research claim is formal alpha; (g) review round 1
+    fixed all reported P0/P1/P2-class issues; a second independent review round remains a
+    coordinator decision, and the container backend remains UNAVAILABLE/unverified.
