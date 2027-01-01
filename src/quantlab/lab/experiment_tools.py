@@ -132,6 +132,8 @@ def create_experiment(
         "immutable": True,
     }
     for key in REQUIRED_EXPERIMENT_FIELDS:
+        if key == "warnings":
+            continue  # empty warnings list is valid; not a missing field
         if record.get(key) in (None, "", [], {}):
             missing.append(key)
     if missing:

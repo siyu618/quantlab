@@ -34,7 +34,6 @@ from quantlab.backtest.runner import run_backtest_from_store
 from quantlab.config import Settings
 from quantlab.data.audit import collect_report, coverage_text, write_reports
 from quantlab.data.fullmarket import FullMarketOptions, run_sync_all
-from quantlab.data.query import available_views, run_custom_query, run_dataset_query
 from quantlab.data.status import collect_status, render_status_text, status_json
 from quantlab.data.sync import SyncOptions, run_sync
 from quantlab.data.validate import run_validation
@@ -439,13 +438,15 @@ def data_query(
     fmt: str = typer.Option("table", "--format", help="table | csv | json"),
     list_datasets: bool = typer.Option(False, "--list", help="List available DuckDB views."),
 ) -> None:
-    """Query standardized data via DuckDB (custom SQL or simple dataset filter)."""
+    """Query standardized data via DuckDB (read-only, no view refresh/metadata writes)."""
+    from quantlab.data.query import build_dataset_sql
+
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     if fmt not in ("table", "csv", "json"):
         raise typer.BadParameter("--format must be one of table, csv, json")
     if list_datasets:
-        views = available_views(store)
+        views = store.available_views_readonly()
         if fmt == "json":
             _print_json({"views": views})
         else:
@@ -453,19 +454,19 @@ def data_query(
         return
     try:
         if sql:
-            frame = run_custom_query(store, sql)
+            frame = store.run_sql_readonly(sql)
         elif dataset:
-            frame = run_dataset_query(
-                store,
+            query_sql = build_dataset_sql(
                 dataset,
                 symbol=symbol,
                 start=_parse_optional_date(start, "--start"),
                 end=_parse_optional_date(end, "--end"),
                 limit=limit if limit > 0 else None,
             )
+            frame = store.run_sql_readonly(query_sql)
         else:
             raise typer.BadParameter("provide a SQL query argument, --dataset, or --list")
-    except QuantlabError as exc:
+    except (QuantlabError, FileNotFoundError, ValueError) as exc:
         err_console.print(f"[red]query error:[/red] {exc}")
         raise typer.Exit(code=1) from exc
     rendered = _frame_to_string(frame, fmt)
@@ -1373,7 +1374,7 @@ def backtest_list(
     as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
 ) -> None:
     """List recorded single-asset and portfolio experiments."""
-    store = _state(ctx).store()
+    store = _state(ctx).read_store()
     rows = list_experiments(store, limit=limit)
     if as_json:
         _print_json({"runs": rows})
@@ -1406,7 +1407,7 @@ def backtest_show(
     as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
 ) -> None:
     """Show an experiment's config, hashes, metrics and artifact paths."""
-    store = _state(ctx).store()
+    store = _state(ctx).read_store()
     try:
         row = show_experiment(store, run_id)
     except QuantlabError as exc:
@@ -1450,7 +1451,7 @@ def backtest_compare(
     as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
 ) -> None:
     """Compare metrics of two experiments (delta = B - A)."""
-    store = _state(ctx).store()
+    store = _state(ctx).read_store()
     try:
         res = compare_experiments(store, run_id_a, run_id_b)
     except QuantlabError as exc:
@@ -2160,7 +2161,7 @@ def universe_list_cmd(
 ) -> None:
     """List the reference universe (current stock_list + delistings)."""
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     try:
         frame, summary = universe_list(
             store,
@@ -2216,7 +2217,7 @@ def universe_show_cmd(
 ) -> None:
     """Show point-in-time universe eligibility and filter reasons for a date."""
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     try:
         d = parse_date(date)
         filters = UniverseFilters(
@@ -2273,7 +2274,7 @@ def universe_stats_cmd(
     as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
 ) -> None:
     """Reference universe statistics by exchange/board and bar availability."""
-    store = _state(ctx).store()
+    store = _state(ctx).read_store()
     try:
         stats = universe_stats(store)
     except QuantlabError as exc:
@@ -2300,7 +2301,7 @@ def universe_audit_cmd(
     as_json: bool = typer.Option(False, "--json", help="Print JSON output."),
 ) -> None:
     """Universe and data-quality audit (reference vs bars, completeness, missing days, anomalies)."""
-    store = _state(ctx).store()
+    store = _state(ctx).read_store()
     try:
         report = universe_audit(store)
     except QuantlabError as exc:
@@ -2610,7 +2611,7 @@ def factor_compare(
     from quantlab.research.engine import run_research
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     cfg = _quick_research_config(
         [factor_a, factor_b], start=start, end=end, horizon=horizon,
         title=f"Compare {factor_a} vs {factor_b}",
@@ -2666,7 +2667,7 @@ def factor_correlation(
     from quantlab.research.engine import run_research
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     default_factors = ["reversal_5", "reversal_10", "reversal_20", "momentum_20", "momentum_60", "volatility_20", "amount_mean_20", "volume_ratio_20"]
     flist = [x.strip() for x in factors.split(",") if x.strip()] if factors else default_factors
     if len(flist) < 2:
@@ -2712,7 +2713,7 @@ def factor_decay_cmd(
     from quantlab.research.quick import quick_analysis
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     try:
         cfg, res = quick_analysis(
             store, factor, start=parse_date(start), end=parse_date(end), horizon=5,
@@ -2751,7 +2752,7 @@ def factor_quantile_cmd(
     from quantlab.research.quick import quick_analysis
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     try:
         cfg, res = quick_analysis(
             store, factor, start=parse_date(start), end=parse_date(end), horizon=horizon,
@@ -2796,7 +2797,7 @@ def factor_extreme_cmd(
     from quantlab.research.quick import quick_analysis
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     try:
         cfg, res = quick_analysis(
             store, factor, start=parse_date(start), end=parse_date(end), horizon=horizon,
@@ -3092,7 +3093,7 @@ def research_list_cmd(
         from quantlab.agent import envelope as env
         from quantlab.agent import spec as spec_mod
 
-        store = state.store()
+        store = state.read_store()
         studies = spec_mod.list_studies(store, status=status)
         try:
             from quantlab.engine import registry as ereg
@@ -3147,13 +3148,13 @@ def research_show_cmd(
     from quantlab.research.manager import show_research
 
     state = _state(ctx)
-    if _v2_registered(state.store(), research_id):
+    if _v2_registered(state.read_store(), research_id):
         from quantlab.agent import envelope as env
         from quantlab.engine import registry as ereg
 
         try:
-            st = ereg.research_status(state.store(), research_id)
-            rec = ereg.get_spec_record(state.store(), research_id)
+            st = ereg.research_status(state.read_store(), research_id)
+            rec = ereg.get_spec_record(state.read_store(), research_id)
             st["plan"] = rec["spec"] if rec else None
             payload = env.ok(f"research {research_id} status={st.get('status')}", status=str(st.get("status")), metrics={"version": st.get("version"), "latest_run_status": (st.get("latest_run") or {}).get("status")}, artifacts={"artifacts_dir": st.get("artifacts_dir")}, study=st)
             env.emit(payload, as_json=as_json)
@@ -3165,7 +3166,7 @@ def research_show_cmd(
         from quantlab.agent import runner as study_runner
 
         try:
-            data = study_runner.study_show(state.store(), research_id)
+            data = study_runner.study_show(state.read_store(), research_id)
             payload = env.ok(f"study {research_id} status={data.get('status')}", status=str(data.get("status")), metrics={"version": data.get("version"), "latest_run_status": (data.get("latest_run") or {}).get("status")}, artifacts={"artifacts_dir": data.get("artifacts_dir")}, study=data)
             env.emit(payload, as_json=as_json)
         except Exception as exc:  # noqa: BLE001
@@ -3218,7 +3219,7 @@ def research_compare_cmd(
         from quantlab.agent import runner as study_runner
 
         try:
-            data = study_runner.study_compare(state.store(), id_a, id_b)
+            data = study_runner.study_compare(state.read_store(), id_a, id_b)
             payload = env.ok(f"compared {id_a} vs {id_b}: {len(data.get('different_fields') or [])} differing plan fields", metrics={"different_fields": len(data.get("different_fields") or [])}, comparison=data)
             env.emit(payload, as_json=as_json)
         except Exception as exc:  # noqa: BLE001
@@ -4329,7 +4330,7 @@ def audit_universe_cmd(
     from quantlab.validation.bias_audit import BiasAuditEngine
 
     try:
-        store = _state(ctx).store()
+        store = _state(ctx).read_store()
         eng = BiasAuditEngine(
             store,
             start_date=parse_date(start) if start else None,
@@ -4357,7 +4358,7 @@ def audit_factor_cmd(
     from quantlab.validation.bias_audit import BiasAuditEngine
 
     try:
-        store = _state(ctx).store()
+        store = _state(ctx).read_store()
         eng = BiasAuditEngine(
             store,
             start_date=parse_date(start) if start else None,
@@ -4384,7 +4385,7 @@ def audit_strategy_cmd(
     from quantlab.validation.bias_audit import BiasAuditEngine
 
     try:
-        store = _state(ctx).store()
+        store = _state(ctx).read_store()
         eng = BiasAuditEngine(store, use_remediation=not no_remediation, cache_factors=False)
         res = eng.audit_strategy(strategy, factor=factor)
     except Exception as exc:  # noqa: BLE001
@@ -4406,7 +4407,7 @@ def audit_all_cmd(
 
     try:
         state = _state(ctx)
-        store = state.store()
+        store = state.read_store()
         eng = BiasAuditEngine(store, use_remediation=not no_remediation, cache_factors=False)
         out_dir = output or (state.settings.artifacts_dir / "research" / "phase3_5" / "audit")
         res = eng.audit_all(out_dir=out_dir, run_lookahead=not no_lookahead)
@@ -5285,7 +5286,7 @@ def research_status_cmd(
     from quantlab.agent import runner as study_runner
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     if _v2_registered(store, research_id):
         from quantlab.engine import registry as ereg
 
@@ -5395,7 +5396,7 @@ def research_review_cmd(
     from quantlab.agent import spec as spec_mod
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     try:
         study = spec_mod.load_study(store, research_id)
         if verdict is None and reviewer is None:
@@ -5623,7 +5624,7 @@ def benchmark_audit_cmd(
     from quantlab.agent import phase35_corrections as corr
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     try:
         if run_id:
             res = bm.audit_backtest_artifact(store, run_id, role=role, expected_fully_invested=expected_fully_invested)
@@ -5684,8 +5685,8 @@ def memory_search_cmd(
     from quantlab.agent import memory as mem
 
     state = _state(ctx)
-    res = mem.search_memory(state.store(), query, limit=limit, kind=kind, include_relations=include_relations)
-    dup = mem.detect_duplicates(state.store(), question=query) if query else {"duplicate_risk": "unknown", "matches": []}
+    res = mem.search_memory(state.read_store(), query, limit=limit, kind=kind, include_relations=include_relations)
+    dup = mem.detect_duplicates(state.read_store(), question=query) if query else {"duplicate_risk": "unknown", "matches": []}
     payload = env.ok(
         f"{res['n_results']} memory result(s) for {query!r}; duplicate_risk={dup.get('duplicate_risk')}",
         status="ok",
@@ -5708,7 +5709,7 @@ def memory_show_cmd(
 
     state = _state(ctx)
     try:
-        item = mem.get_memory_item(state.store(), item_id)
+        item = mem.get_memory_item(state.read_store(), item_id)
         payload = env.ok(f"memory item {item_id}: {item.get('title')}", metrics={"id": item_id}, item=item)
         env.emit(payload, as_json=as_json)
     except Exception as exc:  # noqa: BLE001
@@ -5726,7 +5727,7 @@ def memory_list_cmd(
     from quantlab.agent import memory as mem
 
     state = _state(ctx)
-    items = mem.list_memory(state.store(), kind=kind, limit=limit)
+    items = mem.list_memory(state.read_store(), kind=kind, limit=limit)
     payload = env.ok(f"{len(items)} memory item(s)", metrics={"count": len(items)}, items=items)
     env.emit(payload, as_json=as_json)
 
@@ -5769,7 +5770,7 @@ def memory_duplicates_cmd(
 
     state = _state(ctx)
     res = mem.detect_duplicates(
-        state.store(), question=question,
+        state.read_store(), question=question,
         factors=[x.strip() for x in factors.split(",") if x.strip()],
         keywords=[x.strip() for x in keywords.split(",") if x.strip()],
     )
@@ -5881,7 +5882,7 @@ def research_compile_cmd(
     from quantlab.engine.lineage import LineageStore
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     try:
         if config is not None:
             spec = _load_v2_or_fail(store, config)
@@ -5924,7 +5925,7 @@ def research_explain_cmd(
     from quantlab.engine.lineage import LineageStore
 
     state = _state(ctx)
-    store = state.store()
+    store = state.read_store()
     try:
         if config is not None:
             spec = _load_v2_or_fail(store, config)
@@ -6191,7 +6192,7 @@ def artifact_list_cmd(
 
     state = _state(ctx)
     try:
-        lin = LineageStore(state.store())
+        lin = LineageStore(state.read_store())
         items = lin.list_artifacts(kind=kind, limit=limit)
         payload = env.ok(f"{len(items)} artifact(s)", metrics={"count": len(items)}, artifacts_list=items)
         if as_json:
@@ -6215,7 +6216,7 @@ def artifact_show_cmd(
 
     state = _state(ctx)
     try:
-        lin = LineageStore(state.store())
+        lin = LineageStore(state.read_store())
         rec = lin.get_record(artifact_id)
         ver = lin.verify_artifact(artifact_id)
         payload = env.ok(f"artifact {artifact_id} ({rec['kind']}) verify={ver['status']}", metrics={"verified": ver["ok"]}, artifact=rec, verification=ver)
@@ -6236,7 +6237,7 @@ def artifact_lineage_cmd(
 
     state = _state(ctx)
     try:
-        lin = LineageStore(state.store())
+        lin = LineageStore(state.read_store())
         lin_graph = lin.lineage(artifact_id)
         payload = env.ok(f"lineage for {artifact_id}: {lin_graph['n_nodes']} node(s), {lin_graph['n_edges']} edge(s)", metrics={"n_nodes": lin_graph["n_nodes"], "n_edges": lin_graph["n_edges"]}, lineage=lin_graph)
         env.emit(payload, as_json=as_json)
@@ -6255,7 +6256,7 @@ def artifact_verify_cmd(
 
     state = _state(ctx)
     try:
-        lin = LineageStore(state.store())
+        lin = LineageStore(state.read_store())
         res = lin.verify_all()
         payload = env.ok(
             f"artifact verify: ok={res['ok']} n={res['n_artifacts']} missing={len(res['missing'])} corrupted={len(res['corrupted'])}",
@@ -6346,7 +6347,7 @@ def paper_list_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--js
     from quantlab.papers.registry import PaperRegistry
 
     state = _state(ctx)
-    reg = PaperRegistry(state.store())
+    reg = PaperRegistry(state.read_store())
     papers = reg.list_papers()
     if as_json:
         env.emit(env.ok(f"{len(papers)} paper(s)", metrics={"n_papers": len(papers)}, papers=papers), as_json=True)
@@ -6364,7 +6365,7 @@ def paper_show_cmd(ctx: typer.Context, paper_id: str = typer.Option(..., "--pape
     from quantlab.papers.registry import PaperRegistry
 
     try:
-        reg = PaperRegistry(_state(ctx).store())
+        reg = PaperRegistry(_state(ctx).read_store())
         p = reg.get_paper(paper_id)
         if p is None:
             raise KeyError(f"unknown paper {paper_id}")
@@ -6379,7 +6380,7 @@ def paper_search_cmd(ctx: typer.Context, query: str = typer.Option("", "--query"
     from quantlab.agent import envelope as env
     from quantlab.papers.registry import PaperRegistry
 
-    reg = PaperRegistry(_state(ctx).store())
+    reg = PaperRegistry(_state(ctx).read_store())
     res = reg.search(query)
     env.emit(env.ok(f"{len(res)} match(es) for {query!r}", metrics={"n_results": len(res)}, results=res), as_json=as_json)
 
@@ -6391,7 +6392,7 @@ def paper_inspect_cmd(ctx: typer.Context, paper_id: str = typer.Option(..., "--p
     from quantlab.papers.registry import PaperRegistry
 
     try:
-        reg = PaperRegistry(_state(ctx).store())
+        reg = PaperRegistry(_state(ctx).read_store())
         info = reg.inspect(paper_id)
         env.emit(env.ok(
             f"paper {paper_id}: file={info['local_file_exists']} evidence={info['n_evidence']} extraction={info['paper'].get('extraction_status')}",
@@ -6409,7 +6410,7 @@ def paper_versions_cmd(ctx: typer.Context, paper_id: str = typer.Option(..., "--
     from quantlab.papers.registry import PaperRegistry
 
     try:
-        reg = PaperRegistry(_state(ctx).store())
+        reg = PaperRegistry(_state(ctx).read_store())
         if reg.get_paper(paper_id) is None:
             raise KeyError(f"unknown paper {paper_id}")
         vers = reg.list_versions(paper_id)
@@ -6424,7 +6425,7 @@ def paper_status_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "--
     from quantlab.agent import envelope as env
     from quantlab.papers.registry import PaperRegistry
 
-    reg = PaperRegistry(_state(ctx).store())
+    reg = PaperRegistry(_state(ctx).read_store())
     summary = reg.status_summary()
     env.emit(env.ok(
         f"papers={summary['n_papers']} with_file={summary['n_with_local_file']} extraction={summary['by_extraction_status']} replication={summary['by_replication_status']}",
@@ -7031,7 +7032,7 @@ def knowledge_search_cmd(ctx: typer.Context, query: str = typer.Option("", "--qu
     from quantlab.agent import envelope as env
     from quantlab.papers.knowledge import KnowledgeBase
 
-    kb = KnowledgeBase(_state(ctx).store())
+    kb = KnowledgeBase(_state(ctx).read_store())
     res = kb.search(query, entity_type=entity_type)
     env.emit(env.ok(f"{len(res)} KB entit(ies) for {query!r}", metrics={"n_results": len(res)}, results=res), as_json=as_json)
 
@@ -7042,7 +7043,7 @@ def knowledge_show_cmd(ctx: typer.Context, entity: str = typer.Option(..., "--en
     from quantlab.agent import envelope as env
     from quantlab.papers.knowledge import KnowledgeBase
 
-    res = KnowledgeBase(_state(ctx).store()).show(entity)
+    res = KnowledgeBase(_state(ctx).read_store()).show(entity)
     if res is None:
         env.emit(env.fail(env.ErrorCode.SPEC_NOT_FOUND, f"KB entity not found: {entity}"), as_json=as_json)
         return
@@ -7055,7 +7056,7 @@ def knowledge_related_cmd(ctx: typer.Context, entity: str = typer.Option(..., "-
     from quantlab.agent import envelope as env
     from quantlab.papers.knowledge import KnowledgeBase
 
-    res = KnowledgeBase(_state(ctx).store()).related(entity, rel=rel)
+    res = KnowledgeBase(_state(ctx).read_store()).related(entity, rel=rel)
     env.emit(env.ok(f"{len(res)} related relation(s)", metrics={"n_relations": len(res)}, relations=res), as_json=as_json)
 
 
@@ -7065,7 +7066,7 @@ def knowledge_factors_cmd(ctx: typer.Context, as_json: bool = typer.Option(False
     from quantlab.agent import envelope as env
     from quantlab.papers.knowledge import KnowledgeBase
 
-    res = KnowledgeBase(_state(ctx).store()).factors()
+    res = KnowledgeBase(_state(ctx).read_store()).factors()
     env.emit(env.ok(f"{len(res)} factor(s) in KB", metrics={"n_factors": len(res)}, factors=res), as_json=as_json)
 
 
@@ -7075,7 +7076,7 @@ def knowledge_contradictions_cmd(ctx: typer.Context, as_json: bool = typer.Optio
     from quantlab.agent import envelope as env
     from quantlab.papers.knowledge import KnowledgeBase
 
-    res = KnowledgeBase(_state(ctx).store()).contradictions()
+    res = KnowledgeBase(_state(ctx).read_store()).contradictions()
     env.emit(env.ok(f"{len(res)} contradiction/support relation(s)", metrics={"n_relations": len(res)}, relations=res), as_json=as_json)
 
 
@@ -7085,7 +7086,7 @@ def knowledge_gaps_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, "
     from quantlab.agent import envelope as env
     from quantlab.papers.knowledge import KnowledgeBase
 
-    res = KnowledgeBase(_state(ctx).store()).gaps()
+    res = KnowledgeBase(_state(ctx).read_store()).gaps()
     env.emit(env.ok(f"{len(res)} research gap(s)", metrics={"n_gaps": len(res)}, gaps=res), as_json=as_json)
 
 
@@ -7095,7 +7096,7 @@ def knowledge_stats_cmd(ctx: typer.Context, as_json: bool = typer.Option(False, 
     from quantlab.agent import envelope as env
     from quantlab.papers.knowledge import KnowledgeBase
 
-    st = KnowledgeBase(_state(ctx).store()).stats()
+    st = KnowledgeBase(_state(ctx).read_store()).stats()
     env.emit(env.ok(f"KB: {st['n_entities']} entities, {st['n_relations']} relations", metrics=st, **st), as_json=as_json)
 
 

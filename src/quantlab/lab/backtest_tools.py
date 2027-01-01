@@ -511,6 +511,8 @@ def backtest_results(
         report_cost = (rep.get("trading_cost") or {}).get(e.get("name"))
         return {
             "research_id": research_id,
+            "data_version": rep.get("data_version"),
+            "research_stage": rep.get("research_stage"),
             "experiment": {
                 "name": e.get("name"), "experiment_id": e.get("experiment_id"), "status": e.get("status"),
                 "error": e.get("error"), "period": e.get("period"), "metrics": e.get("metrics"),

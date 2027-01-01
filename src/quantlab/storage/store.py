@@ -651,6 +651,13 @@ class DataStore:
         self.refresh_views()
         return duckdb_store.run_sql(self.settings.duckdb_path, sql)
 
+    def run_sql_readonly(self, sql: str) -> pl.DataFrame:
+        """Read-only SQL without refreshing/creating DuckDB views (no metadata writes)."""
+        return duckdb_store.run_sql_readonly(self.settings.duckdb_path, sql)
+
+    def available_views_readonly(self) -> list[str]:
+        return duckdb_store.list_views(self.settings.duckdb_path)
+
     # ------------------------------------------------------------------ misc
     def record_static_gaps(self) -> None:
         self.db.upsert_gaps(static_gaps_for(), run_id=None, recorded_at=now_iso())

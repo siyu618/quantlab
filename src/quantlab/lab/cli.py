@@ -959,6 +959,13 @@ def _register_lab_apps(app: typer.Typer) -> None:
                 next_actions=[f"uv run quantlab lab experiment list --research-id {research_id} --json"],
                 import_result=res,
             )
+            if res.get("errors"):
+                payload["success"] = False
+                payload["status"] = "partial_or_conflict"
+                payload["errors"] = [
+                    {"code": "E_EXPERIMENT_CONFLICT", "message": e, "detail": None}
+                    for e in res["errors"]
+                ]
             env.emit(payload, as_json=as_json)
         except Exception as exc:  # noqa: BLE001
             _emit_error(exc, as_json=as_json, next_actions=["uv run quantlab research list --scope study --json"])

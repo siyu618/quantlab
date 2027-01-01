@@ -37,6 +37,22 @@ def lab_cli(tmp_path_factory):
     return {"data_dir": data_dir, "art_dir": art_dir, "store": store, "provider": provider, "dv": dv, "cfg": cfg, "base": base}
 
 
+@pytest.fixture(scope="module")
+def lab_study(lab_cli):
+    """Self-contained mini study fixture for tests that need a completed study."""
+    d, a, provider = lab_cli["data_dir"], lab_cli["art_dir"], lab_cli["provider"]
+    rid = "cli_fixture_study"
+    start, end = provider.dates[300].isoformat(), provider.dates[-1].isoformat()
+    res = _cli(
+        d, a, "lab", "backtest", "run", "--expression", "rolling_std(daily_return, 5)",
+        "--research-id", rid, "--start", start, "--end", end, "--top-n", "5",
+        "--benchmarks", "theoretical_equal_weight", "--min-listing-days", "100",
+        "--warmup-days", "400", "--no-attribution", "--json",
+    )
+    assert res.exit_code == 0, res.output
+    return rid
+
+
 def _parse(res):
     try:
         return json.loads(res.output)
@@ -182,6 +198,7 @@ def test_cli_lab_backtest_experiment_report_quality_flow(lab_cli):
     assert cost_row["commission"] == cost_row["total_commission"]
     assert res["results"]["trading_cost_policy"] and "never zero-filled" in res["results"]["trading_cost_policy"]
     exp_detail = _parse(_cli(d, a, "lab", "backtest", "results", "--id", rid, "--experiment", "baseline", "--json"))
+    assert exp_detail["data_version"] == lab_cli["dv"] and exp_detail["results"]["data_version"] == lab_cli["dv"]
     assert exp_detail["results"]["experiment"]["metrics"]["total_commission"] is not None
     assert exp_detail["results"]["experiment"]["trading_cost"]["components_available"] is True
     exp_id = next(e["experiment_id"] for e in _parse(_cli(d, a, "lab", "experiment", "list", "--research-id", rid, "--json"))["experiments"])
@@ -330,11 +347,10 @@ def test_acceptance_deliverables_sanitized_and_present():
     assert c["research_id"] == "acceptance_C_amount_surprise20"
 
 
-def test_report_generate_output_formats_and_data_versions(lab_cli):
+def test_report_generate_output_formats_and_data_versions(lab_cli, lab_study):
     d, a = lab_cli["data_dir"], lab_cli["art_dir"]
-    rid = "cli_lab_low_vol_test"
+    rid = lab_study
     base = lab_cli["base"]
-    # study exists from earlier flow test (same module-scoped fixture, definition order)
     for ext, expected in ((".html", "<"), (".md", "#"), (".json", "{")):
         outp = base / f"generated_report{ext}"
         res = _cli(d, a, "lab", "report", "generate", "--id", rid, "--output", str(outp), "--json")
@@ -421,7 +437,7 @@ def test_dry_run_is_side_effect_free_and_error_codes_preserved(lab_cli):
     assert pc["errors"][0]["code"] == "E_SPEC_IMMUTABLE", pc["errors"]
 
 
-def test_operator_benchmark_hints_data_quality_compact_and_readonly_metadata(lab_cli):
+def test_operator_benchmark_hints_data_quality_compact_and_readonly_metadata(lab_cli, lab_study):
     d, a, provider = lab_cli["data_dir"], lab_cli["art_dir"], lab_cli["provider"]
     ex = _parse(_cli(d, a, "operator", "examples", "random_top_n", "--json"))
     assert ex["benchmark"]["kind"] == "benchmark" and ex["next_actions"]
@@ -442,11 +458,60 @@ def test_operator_benchmark_hints_data_quality_compact_and_readonly_metadata(lab
         ("data", "status", "--json"), ("data", "coverage", "--json"), ("data", "inspect", "--json"),
         ("data", "audit", "--no-report", "--json"), ("data", "versions", "--json"),
         ("data", "readiness", "--date", provider.dates[-1].isoformat(), "--json"),
+        ("data", "query", "--dataset", "trade_calendar", "--limit", "2", "--format", "json"),
+        ("universe", "stats", "--json"), ("universe", "show", "--date", provider.dates[300].isoformat(), "--limit", "2", "--json"),
+        ("research", "list", "--scope", "study", "--json"),
         ("research", "validate", "--config", str(lab_cli["cfg"]), "--json"),
-        ("research", "reproduce", "--id", "cli_lab_low_vol_test", "--mode", "cache_verification", "--json"),
+        ("research", "reproduce", "--id", lab_study, "--mode", "cache_verification", "--json"),
+        ("artifact", "list", "--json"),
     ]
     for cmd in cmds:
         res = _cli(d, a, *cmd)
         assert res.exit_code == 0, f"{cmd}: {res.output[:500]}"
     after = {p.name: (p.read_bytes(), p.stat().st_mtime_ns) for p in (meta, duck) if p.exists()}
     assert before == after, "read-only commands modified warehouse metadata bytes/mtime"
+
+
+def test_current_example_config_parses_and_import_conflict_is_nonzero(lab_cli):
+    from quantlab.engine.spec_v2 import load_spec_v2
+
+    repo_root = Path(__file__).resolve().parents[2]
+    current_cfg = repo_root / "configs" / "research" / "phase8_4_1" / "example_low_vol_current.yaml"
+    spec = load_spec_v2(current_cfg)
+    assert spec["metadata"]["id"] == "example_low_volatility_current"
+    assert spec["spec"]["data"]["version"] == "dv_3d1780008440"
+    feat = spec["spec"]["features"]["vol_20"]
+    expr = feat.get("expression") or feat.get("expr")
+    assert "rolling_std" in expr and "daily_return" in expr and "window=20" in expr
+    # exact current-warehouse config was manually dry-run on the live warehouse (DRY_RUN, no side effects);
+    # offline CI covers schema parsing here + synthetic-version lab --config/mismatch tests above.
+
+    # import-study conflict returns explicit error/non-zero (not success=true with 0 imported)
+    from quantlab.engine import registry as ereg
+    from quantlab.engine.spec_v2 import validate_spec_v2
+    from tests.phase41_helpers import mutation_spec
+
+    d, a, provider = lab_cli["data_dir"], lab_cli["art_dir"], lab_cli["provider"]
+    raw = mutation_spec(provider)
+    raw["spec"]["data"]["version"] = lab_cli["dv"]
+    raw["metadata"]["id"] = "cli_conflict_import_study"
+    ereg.register_spec(lab_cli["store"], validate_spec_v2(raw), status="REGISTERED")
+    out = a / "research" / "phase4_1" / "cli_conflict_import_study"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "experiments.json").write_text(json.dumps({"experiments": [{
+        "name": "baseline", "experiment_id": "exp_c1", "period": "full", "status": "ok",
+        "metrics": {"cumulative_return": 0.01}, "config_hash": "conflict1",
+    }]}), encoding="utf-8")
+    (out / "run_summary.json").write_text(json.dumps({"status": "COMPLETED", "n_experiments": 1}), encoding="utf-8")
+    # pre-existing conflicting immutable record with the same generated id
+    payload = lab_cli["base"] / "conflict_payload.json"
+    payload.write_text(json.dumps({"factor_definition": "different", "metrics": {"sharpe": 9.9}, "conclusion": "conflict"}), encoding="utf-8")
+    create = _cli(d, a, "lab", "experiment", "create", "--research-id", "cli_conflict_import_study",
+                  "--experiment-id", "cli_conflict_import_study__baseline", "--name", "baseline",
+                  "--payload-file", str(payload), "--json")
+    assert create.exit_code == 0, create.output
+    imp = _cli(d, a, "lab", "experiment", "import-study", "--id", "cli_conflict_import_study", "--json")
+    assert imp.exit_code == 1
+    pi = _parse(imp)
+    assert pi["success"] is False and pi["errors"][0]["code"] == "E_EXPERIMENT_CONFLICT"
+    assert pi["metrics"]["n_errors"] >= 1

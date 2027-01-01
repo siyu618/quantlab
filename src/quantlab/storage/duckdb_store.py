@@ -56,6 +56,44 @@ def refresh_views(standardized_dir: Path, duckdb_path: Path) -> list[str]:
     return views
 
 
+def list_views(duckdb_path: Path) -> list[str]:
+    """List existing DuckDB view names without creating/refreshing the database."""
+    import duckdb
+
+    if not Path(duckdb_path).exists():
+        return []
+    con = None
+    try:
+        con = duckdb.connect(str(duckdb_path), read_only=True)
+        rows = con.execute("SELECT view_name FROM duckdb_views() WHERE NOT internal ORDER BY view_name").fetchall()
+        return [str(r[0]) for r in rows]
+    except Exception:  # noqa: BLE001
+        return []
+    finally:
+        if con is not None:
+            con.close()
+
+
+def run_sql_readonly(duckdb_path: Path, sql: str) -> pl.DataFrame:
+    """Execute SQL against an existing DuckDB database without creating/refreshing it."""
+    import duckdb
+
+    p = Path(duckdb_path)
+    if not p.exists():
+        raise FileNotFoundError(f"DuckDB database not found: {p}")
+    con = duckdb.connect(str(p), read_only=True)
+    try:
+        head = sql.lstrip().split(None, 1)[0].lower() if sql.strip() else ""
+        if head not in {"select", "with", "describe", "show", "pragma", "explain", "summarize"}:
+            raise ValueError("read-only query path accepts SELECT/WITH/DESCRIBE/SHOW/PRAGMA/EXPLAIN/SUMMARIZE only")
+        rel = con.sql(sql)
+        if rel is None:
+            return pl.DataFrame()
+        return pl.from_arrow(rel.to_arrow_table(), rechunk=True)  # type: ignore[return-value]
+    finally:
+        con.close()
+
+
 def run_sql(duckdb_path: Path, sql: str) -> pl.DataFrame:
     con = duckdb.connect(str(duckdb_path))
     try:

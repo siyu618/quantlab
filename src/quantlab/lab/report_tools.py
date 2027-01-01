@@ -85,7 +85,7 @@ def inspect_report(
             )
         if section not in rep:
             raise KeyError(f"section {section!r} not found; available: {sorted(rep.keys())}")
-        return {"research_id": research_id, "section": section, "value": rep.get(section), "report_json": str(path)}
+        return {"research_id": research_id, "section": section, "value": rep.get(section), "data_version": rep.get("data_version"), "research_stage": rep.get("research_stage"), "report_json": str(path)}
     qg = rep.get("quality_gate") or {}
     ss = rep.get("statistical_significance") or {}
     acceptance = ss.get("acceptance_criteria") or {}
