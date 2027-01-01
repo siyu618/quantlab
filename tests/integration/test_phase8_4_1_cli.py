@@ -53,8 +53,8 @@ def test_cli_discovery_data_and_doctor_envelopes(lab_cli):
     assert p["success"] is True and p["status"] == "ok" and p["data_version"] == lab_cli["dv"]
     caps = _cli(d, a, "capabilities", "--json")
     assert caps.exit_code == 0
-    pc = _parse(caps)
-    assert "agent_native_research" in pc and pc["agent_native_research"]["entry_skill"] == "skills/quantlab/SKILL.md"
+    pcaps = _parse(caps)
+    assert "agent_native_research" in pcaps and pcaps["agent_native_research"]["entry_skill"] == "skills/quantlab/SKILL.md"
     cat = _cli(d, a, "data", "catalog", "--json")
     assert cat.exit_code == 0, cat.output
     pc = _parse(cat)
@@ -76,6 +76,17 @@ def test_cli_discovery_data_and_doctor_envelopes(lab_cli):
     tools = _cli(d, a, "tools", "list", "--json")
     names = {t["name"] for t in _parse(tools)["tools"]}
     assert {"quantlab.doctor", "quantlab.factor_evaluate", "quantlab.lab_backtest_run"} <= names
+    assert "benchmark_parameters" in pcaps and "neutralization_controls" in pcaps and "operator_names" in pcaps
+    assert "every_n" in pcaps["rebalance_frequencies"]
+    assert "csi500" in pcaps["benchmark_parameters"]
+    od = _cli(d, a, "operator", "describe", "csi500", "--json")
+    assert od.exit_code == 0, od.output
+    pod = _parse(od)
+    assert pod["benchmark"]["kind"] == "benchmark" and pod["benchmark"]["available"] is True
+    od2 = _cli(d, a, "operator", "describe", "not_a_real_operator", "--json")
+    assert od2.exit_code == 1
+    pod2 = _parse(od2)
+    assert pod2["success"] is False and pod2["next_actions"]
 
 
 def test_cli_factor_commands_envelopes_and_lookahead(lab_cli):
@@ -100,15 +111,27 @@ def test_cli_factor_commands_envelopes_and_lookahead(lab_cli):
     pn = _parse(neu)
     assert pn["factor"]["neutralized_expression"].startswith("neutralize(")
     assert pn["metrics"]["mean_rank_ic"] is not None
+    corr_out = lab_cli["base"] / "corr_out.json"
     corr = _cli(
         d, a, "factor", "correlate", "--expressions", "rolling_std(daily_return, 5);rolling_std(daily_return, 20)",
-        "--start", start, "--end", end, "--min-names", "10", "--json",
+        "--start", start, "--end", end, "--min-names", "10", "--output", str(corr_out), "--json",
     )
     assert corr.exit_code == 0, corr.output
     pc = _parse(corr)
     assert pc["correlation"]["correlation_matrix"]["expr_1"]["expr_2"]["rank"]["mean"] is not None
+    assert corr_out.exists() and json.loads(corr_out.read_text())["correlation_matrix"]["expr_1"]["expr_2"]["rank"]["mean"] is not None
+    neu_out = lab_cli["base"] / "neu_out.json"
+    neu2 = _cli(
+        d, a, "factor", "neutralize", "--expression", "rolling_std(daily_return, 5)",
+        "--controls", "industry,liquidity", "--start", start, "--end", end,
+        "--min-names", "10", "--output", str(neu_out), "--json",
+    )
+    assert neu2.exit_code == 0, neu2.output
+    assert neu_out.exists() and json.loads(neu_out.read_text())["neutralized_expression"].startswith("neutralize(")
     bad = _cli(d, a, "factor", "evaluate", "--expression", "bogus(close, 5)", "--start", start, "--end", end, "--json")
-    assert bad.exit_code == 1 and _parse(bad)["success"] is False
+    assert bad.exit_code == 1
+    pbad = _parse(bad)
+    assert pbad["success"] is False and pbad["next_actions"] and any("capabilities" in x for x in pbad["next_actions"])
 
 
 def test_cli_lab_backtest_experiment_report_quality_flow(lab_cli):
@@ -143,16 +166,34 @@ def test_cli_lab_backtest_experiment_report_quality_flow(lab_cli):
 
     st = _parse(_cli(d, a, "lab", "backtest", "status", "--id", rid, "--json"))
     assert st["study"]["status"] == "COMPLETED"
-    res = _parse(_cli(d, a, "lab", "backtest", "results", "--id", rid, "--json"))
+    results_out = lab_cli["base"] / "results_out.json"
+    res = _parse(_cli(d, a, "lab", "backtest", "results", "--id", rid, "--output", str(results_out), "--json"))
     assert res["metrics"]["cumulative_return"] is not None
+    assert results_out.exists() and json.loads(results_out.read_text())["success"] is True
     assert len(res["results"]["experiments"]) == 1
     assert res["results"]["benchmarks"]["theoretical_equal_weight"]["cumulative_return"] is not None
+    cost_row = res["results"]["trading_cost"]["baseline"]
+    assert cost_row["total_costs"] is not None and cost_row["total_commission"] is not None
+    assert cost_row["total_stamp_duty"] is not None and cost_row["total_slippage_cost"] is not None
+    assert cost_row["commission"] == cost_row["total_commission"]
+    assert res["results"]["trading_cost_policy"] and "never zero-filled" in res["results"]["trading_cost_policy"]
+    exp_detail = _parse(_cli(d, a, "lab", "backtest", "results", "--id", rid, "--experiment", "baseline", "--json"))
+    assert exp_detail["results"]["experiment"]["metrics"]["total_commission"] is not None
+    assert exp_detail["results"]["experiment"]["trading_cost"]["components_available"] is True
     exp_id = next(e["experiment_id"] for e in _parse(_cli(d, a, "lab", "experiment", "list", "--research-id", rid, "--json"))["experiments"])
     shown = _parse(_cli(d, a, "lab", "experiment", "show", exp_id, "--json"))
     assert shown["experiment"]["run_manifest"] is not None
     assert shown["experiment"]["artifact_status"][0]["exists"] is True
     rep = _parse(_cli(d, a, "lab", "experiment", "reproduce", exp_id, "--json"))
     assert rep["reproduce"]["classification"] in ("IDENTICAL", "NUMERICALLY_EQUIVALENT")
+    # reproduction evidence is ingested by quality validate/audit (no more INCONCLUSIVE)
+    aud_after_repro = _parse(_cli(d, a, "lab", "quality", "audit", "--id", rid, "--json"))
+    repro_finding = next(f for f in aud_after_repro["audit"]["findings"] if f["check_id"] == "reproducibility")
+    assert repro_finding["status"] == "PASS", repro_finding
+    assert repro_finding["evidence"]["classification"] in ("IDENTICAL", "NUMERICALLY_EQUIVALENT")
+    val_after_repro = _parse(_cli(d, a, "lab", "quality", "validate", "--id", rid, "--json"))
+    rc = next(c for c in val_after_repro["validation"]["checks"] if c["check_id"] == "reproduction_evidence")
+    assert rc["status"] == "PASS"
 
     insp = _parse(_cli(d, a, "lab", "report", "inspect", "--id", rid, "--json"))
     assert insp["report"]["research_stage"] == "EXPLORATORY" and insp["report"]["quality_gate"]["status"] in ("PASS", "WARN", "FAIL")
@@ -207,6 +248,7 @@ def test_cli_lab_backtest_experiment_report_quality_flow(lab_cli):
     run2 = _cli(
         d, a, "lab", "backtest", "run", "--expression", "rolling_std(daily_return, 5)",
         "--research-id", rid2, "--start", start, "--end", end, "--top-n", "5",
+        "--rebalance", "every_n", "--rebalance-every-n", "5",
         "--benchmarks", "theoretical_equal_weight", "--min-listing-days", "100",
         "--warmup-days", "400", "--no-attribution", "--json",
     )
@@ -254,3 +296,27 @@ def test_skill_router_and_documented_examples_exist_and_run(lab_cli):
             ]
         res = _cli(d, a, *args)
         assert res.exit_code == 0, f"documented example failed: {cmd}\n{res.output[:1000]}"
+
+
+def test_acceptance_deliverables_sanitized_and_present():
+    root = Path(__file__).resolve().parents[2] / "docs" / "research" / "phase8_4_1"
+    expected = [
+        "acceptance_A_low_volatility.md", "acceptance_A_low_volatility.json",
+        "acceptance_B_short_term_reversal.md", "acceptance_B_short_term_reversal.json",
+        "acceptance_C_new_factor_research.md", "acceptance_C_new_factor_research.json",
+        "charts/acceptance_A_nav.svg",
+    ]
+    for rel in expected:
+        p = root / rel
+        assert p.exists(), f"missing acceptance deliverable {rel}"
+        assert "/Users/" not in p.read_text(encoding="utf-8", errors="ignore"), f"private absolute path in {rel}"
+    for rel in ("acceptance_A_low_volatility.json", "acceptance_B_short_term_reversal.json", "acceptance_C_new_factor_research.json"):
+        data = json.loads((root / rel).read_text(encoding="utf-8"))
+        assert isinstance(data, dict) and data.get("research_id")
+        assert data.get("research_stage") in ("EXPLORATORY", None) or rel.startswith("acceptance_C")
+    a = json.loads((root / "acceptance_A_low_volatility.json").read_text(encoding="utf-8"))
+    assert a["key_metrics"]["main_baseline_strategy"]["cumulative_return"] == pytest.approx(-0.3589364091)
+    b = json.loads((root / "acceptance_B_short_term_reversal.json").read_text(encoding="utf-8"))
+    assert b["key_metrics"]["factor_rank_ic_weekly_h20"]["mean_rank_ic"] == pytest.approx(0.06556, abs=1e-4)
+    c = json.loads((root / "acceptance_C_new_factor_research.json").read_text(encoding="utf-8"))
+    assert c["research_id"] == "acceptance_C_amount_surprise20"

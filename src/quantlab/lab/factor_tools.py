@@ -397,6 +397,7 @@ def correlate_factors(
     frequency: str = "weekly",
     min_names: int = 30,
     warmup_days: int = 400,
+    output_path: Path | str | None = None,
 ) -> dict[str, Any]:
     t0 = time.perf_counter()
     if not expressions and not factors:
@@ -459,7 +460,7 @@ def correlate_factors(
                     "positive_rate": float(np.mean(arr > 0)),
                 }
             matrix[a][b] = {"pearson": _summ(pear_vals), "rank": _summ(rank_vals)}
-    return {
+    out = {
         "data_version": getattr(panel, "data_version", None),
         "start": start_d.isoformat(),
         "end": end_d.isoformat(),
@@ -469,6 +470,12 @@ def correlate_factors(
         "elapsed_seconds": round(time.perf_counter() - t0, 3),
         "warnings": ["2016-2025 history is EXPLORATORY; correlation is in-sample historical"],
     }
+    if output_path is not None:
+        p = Path(output_path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(out, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
+        out["artifact_path"] = str(p)
+    return out
 
 
 __all__ = [

@@ -69,6 +69,7 @@ def build_default_spec(
     direction: str = "ascending",
     top_n: int = 30,
     rebalance: str = "weekly",
+    rebalance_every_n: int = 5,
     max_weight: float = 0.10,
     cash_buffer: float = 0.01,
     initial_capital: float = 1_000_000.0,
@@ -154,6 +155,7 @@ def build_default_spec(
                 "top_n": int(top_n),
                 "weighting": "equal_weight",
                 "rebalance": rebalance,
+                "rebalance_every_n": int(rebalance_every_n),
                 "max_weight": float(max_weight),
                 "cash_buffer": float(cash_buffer),
             },
@@ -261,6 +263,7 @@ def run_backtest(
     direction: str = "ascending",
     top_n: int = 30,
     rebalance: str = "weekly",
+    rebalance_every_n: int = 5,
     neutralize: list[str] | None = None,
     benchmarks: list[Any] | None = None,
     seed: int = 0,
@@ -309,7 +312,7 @@ def run_backtest(
             expression=str(expression),
             data_version=_data_version(store) or "UNKNOWN",
             start=start, end=end, warmup_days=warmup_days, horizon=horizon,
-            direction=direction, top_n=top_n, rebalance=rebalance,
+            direction=direction, top_n=top_n, rebalance=rebalance, rebalance_every_n=rebalance_every_n,
             max_weight=max_weight, cash_buffer=cash_buffer, initial_capital=initial_capital,
             commission_rate=commission_rate, min_commission=min_commission,
             slippage_bps=slippage_bps, cost_multiplier=cost_multiplier, seed=seed,
@@ -488,11 +491,17 @@ def backtest_results(
         if not match:
             raise KeyError(f"experiment {experiment!r} not found in {research_id}; available: {[e.get('name') for e in exps]}")
         e = match[0]
+        report_cost = (rep.get("trading_cost") or {}).get(e.get("name"))
         return {
             "research_id": research_id,
             "experiment": {
                 "name": e.get("name"), "experiment_id": e.get("experiment_id"), "status": e.get("status"),
                 "error": e.get("error"), "period": e.get("period"), "metrics": e.get("metrics"),
+                "trading_cost": report_cost,
+                "trading_cost_policy": rep.get("trading_cost_policy") or (
+                    "Trade-level totals from engine trades: total_costs = total_commission + total_stamp_duty + "
+                    "total_transfer_fee + total_slippage_cost; null means not tracked/not applicable, never zero-filled."
+                ),
                 "yearly_returns": e.get("yearly_returns"), "active_plus": e.get("active_plus"),
             },
             "artifacts": {"report_json": str(report_json), "report_html": str(out_dir / "report" / "report.html")},
@@ -513,19 +522,89 @@ def backtest_results(
         for e in exps
     ]
     bv = rep.get("benchmark_validity") or {}
-    benchmarks = {}
-    for name, d in (bv.get("all_benchmark_metrics") or {}).get("full", {}).items():
-        m = d if "cumulative_return" in d else (d.get("metrics") or {})
-        benchmarks[name] = {k: m.get(k) for k in ("cumulative_return", "annualized_return", "sharpe", "max_drawdown")}
+    bench_keys = ("cumulative_return", "annualized_return", "sharpe", "max_drawdown", "annualized_volatility", "total_costs")
+    periods_raw = rep.get("periods") if isinstance(rep.get("periods"), list) else []
+    period_names = [str(x) for x in periods_raw if isinstance(x, str) and x]
+    allm = bv.get("all_benchmark_metrics") if isinstance(bv.get("all_benchmark_metrics"), dict) else {}
+    if not period_names and allm:
+        period_names = list(allm.keys())
+    if not period_names:
+        period_names = ["full"]
+    primary_period = "full" if "full" in period_names else period_names[0]
+
+    def _flat_bench(m: Any) -> dict[str, Any]:
+        if not isinstance(m, dict):
+            return {k: None for k in bench_keys}
+        return {k: m.get(k) for k in bench_keys}
+
+    benchmarks: dict[str, Any] = {}
+    for pname in period_names:
+        for name, m in (allm.get(pname) or {}).items():
+            if not isinstance(m, dict):
+                continue
+            entry = benchmarks.setdefault(name, {})
+            entry.setdefault("by_period", {})[pname] = _flat_bench(m)
+    for name, per_map in list(benchmarks.items()):
+        by_p = per_map.get("by_period") or {}
+        prim = by_p.get(primary_period) or (next(iter(by_p.values())) if by_p else _flat_bench({}))
+        benchmarks[name] = {**prim, "period": primary_period if primary_period in by_p else (next(iter(by_p), primary_period)), "available": prim.get("cumulative_return") is not None}
+        if len(by_p) > 1:
+            benchmarks[name]["by_period"] = by_p
+    # index benchmarks are stored separately under benchmark_validity.indices[<name>][<period>]
     for name, d in (bv.get("indices") or {}).items():
-        m = (d.get("full") or {}).get("metrics") or {}
-        benchmarks[name] = {k: m.get(k) for k in ("cumulative_return", "annualized_return", "sharpe", "max_drawdown")}
+        if not isinstance(d, dict):
+            continue
+        per: dict[str, Any] = {}
+        for pname, entry in d.items():
+            if not isinstance(entry, dict):
+                continue
+            m = entry.get("metrics") if isinstance(entry.get("metrics"), dict) else None
+            if m and m.get("cumulative_return") is not None:
+                per[pname] = _flat_bench(m)
+            else:
+                reason = (
+                    entry.get("error") or entry.get("reason")
+                    or ("index metrics unavailable for period despite dates/nav present" if entry.get("dates") else "no index bars for period")
+                )
+                per[pname] = {**{k: None for k in bench_keys}, "available": False, "reason": str(reason)}
+        if per:
+            prim_name = primary_period if primary_period in per else next(iter(per))
+            prim = per[prim_name]
+            entry_out = {**prim, "period": prim_name, "symbol": d.get(prim_name, {}).get("symbol") if isinstance(d.get(prim_name), dict) else None, "available": prim.get("cumulative_return") is not None}
+            if entry_out["available"] is False:
+                entry_out["next_actions"] = [
+                    "uv run quantlab data describe --dataset index_bars --json",
+                    "uv run quantlab lab report inspect --section benchmark_validity --id <id> --json",
+                ]
+            if len(per) > 1:
+                entry_out["by_period"] = per
+            benchmarks[name] = entry_out
+    # matched-random controls are keyed by their disambiguated report names
     for name, d in (bv.get("matched_random") or {}).items():
-        if isinstance(d, dict):
-            m = d.get("metrics") or d.get("full") or {}
-            if isinstance(m, dict) and "cumulative_return" in m:
-                benchmarks[f"matched_random:{name}"] = {k: m.get(k) for k in ("cumulative_return", "annualized_return", "sharpe", "max_drawdown")}
+        if not isinstance(d, dict):
+            continue
+        per = d.get("periods") if isinstance(d.get("periods"), dict) else {}
+        by_p = {p: _flat_bench((pr or {}).get("metrics")) for p, pr in per.items() if isinstance(pr, dict)}
+        for pname in period_names:
+            if pname in d and isinstance(d[pname], dict) and pname not in by_p:
+                by_p[pname] = _flat_bench(d[pname].get("metrics") if isinstance(d[pname], dict) else d[pname])
+        if by_p:
+            prim_name = primary_period if primary_period in by_p else next(iter(by_p))
+            entry_out = {**by_p[prim_name], "period": prim_name, "mode": d.get("mode"), "seed": d.get("seed"), "available": by_p[prim_name].get("cumulative_return") is not None}
+            if len(by_p) > 1:
+                entry_out["by_period"] = by_p
+            benchmarks[f"matched_random:{name}"] = entry_out
     qg = rep.get("quality_gate") or {}
+    extra_warnings: list[str] = []
+    collisions = bv.get("matched_random_key_collisions") or []
+    for c in collisions:
+        extra_warnings.append(
+            f"matched-random control key collision auto-disambiguated: {c.get('original_key')} -> {c.get('disambiguated_key')} "
+            f"(seed={c.get('seed')}, match_variables={c.get('match_variables')}; no silent overwrite)"
+        )
+    for name, b in benchmarks.items():
+        if b.get("available") is False:
+            extra_warnings.append(f"benchmark {name}: metrics unavailable for primary period {b.get('period')} ({b.get('reason') or 'no data'})")
     out: dict[str, Any] = {
         "research_id": rep.get("research_id") or research_id,
         "research_stage": rep.get("research_stage"),
@@ -533,7 +612,14 @@ def backtest_results(
         "plan_hash": rep.get("plan_hash"),
         "spec_hash": rep.get("spec_hash"),
         "headline_metrics": rep.get("headline_metrics"),
+        "periods": period_names,
+        "primary_period": primary_period,
         "benchmarks": benchmarks,
+        "trading_cost": rep.get("trading_cost") or {},
+        "trading_cost_policy": rep.get("trading_cost_policy") or (
+            "Trade-level totals from engine trades: total_costs = total_commission + total_stamp_duty + "
+            "total_transfer_fee + total_slippage_cost; null means not tracked/not applicable, never zero-filled."
+        ),
         "quality_gate": {
             "status": qg.get("status") or qg.get("overall_status"),
             "formal_alpha_allowed": qg.get("formal_alpha_allowed"),
@@ -545,6 +631,8 @@ def backtest_results(
         "acceptance": (rep.get("statistical_significance") or {}).get("acceptance_criteria"),
         "failed_experiments": rep.get("failed_experiments") or [],
         "known_limitations": rep.get("known_limitations") or [],
+        "warnings": extra_warnings,
+        "benchmark_key_collisions": collisions,
         "artifacts": {
             "report_json": str(report_json),
             "report_markdown": str(out_dir / "report" / "report.md"),

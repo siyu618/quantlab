@@ -5996,12 +5996,39 @@ def operator_describe_cmd(
     """Describe one operator (schemas, params, deps, cache policy, resources, examples, availability)."""
     from quantlab.agent import envelope as env
     from quantlab.engine import operators as ops
+    from quantlab.engine.spec_v2 import SUPPORTED_BENCHMARKS
 
+    benchmark_params = {
+        "theoretical_equal_weight": [],
+        "tradable_equal_weight": [],
+        "csi300": [], "csi500": [], "csi1000": [], "csi2000": [],
+        "random_top_n": ["top_n", "seed"],
+        "deterministic_nearest_match": ["match_variables", "target_feature", "max_distance", "top_n", "seed"],
+        "randomized_matched_sampling": ["match_variables", "target_feature", "max_distance", "top_n", "seed", "sampling", "n_candidates", "max_draws"],
+        "cash": ["annual_rate"],
+    }
+    if name in SUPPORTED_BENCHMARKS:
+        descriptor = {
+            "name": name, "kind": "benchmark", "available": True,
+            "params": benchmark_params.get(name, []),
+            "description": "Benchmark/control configured under spec.benchmarks (not an expression/portfolio operator).",
+            "usage": "uv run quantlab capabilities --json (see benchmark_parameters) and uv run quantlab research examples --json",
+        }
+        env.emit(env.ok(
+            f"benchmark {name}: configure under spec.benchmarks (not an operator)", metrics={"available": True, "kind": "benchmark"},
+            benchmark=descriptor, operator=descriptor,
+            next_actions=["uv run quantlab capabilities --json", "uv run quantlab research examples --json"],
+        ), as_json=as_json)
+        return
     try:
         op = ops.describe_operator(name)
         env.emit(env.ok(f"operator {name}: available={op['available']}", metrics={"available": op["available"]}, operator=op), as_json=as_json)
     except Exception as exc:  # noqa: BLE001
-        env.emit(env.fail(env.ErrorCode.SPEC_NOT_FOUND, str(exc)), as_json=as_json)
+        env.emit(env.fail(
+            env.ErrorCode.SPEC_NOT_FOUND,
+            f"{exc}; benchmarks are configured under spec.benchmarks (try `quantlab capabilities --json`) and expression fields/functions are listed by `quantlab capabilities --json`",
+            next_actions=["uv run quantlab capabilities --json", "uv run quantlab operator search <name> --json"],
+        ), as_json=as_json)
 
 
 @operator_app.command("search")
@@ -6051,20 +6078,49 @@ def capabilities_cmd(
     from quantlab.agent import envelope as env
     from quantlab.engine import operators as ops
     from quantlab.engine.expressions import FIELDS
-    from quantlab.engine.spec_v2 import SUPPORTED_BENCHMARKS
+    from quantlab.engine.spec_v2 import REBALANCE_FREQUENCIES, SUPPORTED_BENCHMARKS
+    from quantlab.lab.factor_tools import _CONTROL_ALIASES
 
     registry = ops.get_registry()
     summary = registry.summary()
     unavailable = [o for o in ops.list_operators(available=False)]
+    benchmark_params = {
+        "theoretical_equal_weight": [], "tradable_equal_weight": [],
+        "csi300": [], "csi500": [], "csi1000": [], "csi2000": [],
+        "random_top_n": ["top_n", "seed"],
+        "deterministic_nearest_match": ["match_variables", "target_feature", "max_distance", "top_n", "seed"],
+        "randomized_matched_sampling": ["match_variables", "target_feature", "max_distance", "top_n", "seed", "sampling", "n_candidates", "max_draws"],
+        "cash": ["annual_rate"],
+    }
+    try:
+        from quantlab.factors.registry import list_all_factors
+
+        registered_factor_ids = sorted(str(f.get("factor_id") or f.get("name")) for f in list_all_factors())
+    except Exception:  # noqa: BLE001
+        registered_factor_ids = []
     payload = env.ok(
         f"quantlab capabilities: {summary['n_available']} available / {summary['n_total'] if 'n_total' in summary else summary['n_operators']} operators",
         status="ok",
         metrics=summary,
+        operator_names=sorted(o["name"] for o in ops.list_operators()),
         operators_by_category=summary["categories"],
         available_by_category=summary["available_by_category"],
         unavailable_operators=[{"name": o["name"], "category": o["category"], "reason": o["unavailable_reason"]} for o in unavailable],
         fields={k: {"unit": v.unit, "adjustment": v.adjustment, "available_at": v.available_at, "deps": list(v.deps)} for k, v in FIELDS.items()},
+        field_names=sorted(FIELDS),
         supported_benchmarks=sorted(SUPPORTED_BENCHMARKS),
+        benchmark_parameters={k: benchmark_params.get(k, []) for k in sorted(SUPPORTED_BENCHMARKS)},
+        rebalance_frequencies=list(REBALANCE_FREQUENCIES),
+        neutralization_controls={
+            "aliases": dict(sorted(_CONTROL_ALIASES.items())),
+            "field_names": sorted(FIELDS),
+            "registered_factor_ids_sample": registered_factor_ids[:20],
+            "syntax_note": (
+                "Spec V2 transformations and --neutralize controls accept field names, defined feature names, "
+                "registered factor ids (e.g. amount_mean_20), or existing_factor(factor=\"...\") for registered factors. "
+                "Use `quantlab capabilities --json` for benchmarks; `operator describe` describes expression/portfolio operators."
+            ),
+        },
         experiment_types=["baseline", "grid", "one_factor_at_a_time", "paired_comparison", "ablation", "seed_repetition", "parameter_sensitivity", "walk_forward"],
         data_gaps=[
             "float shares for 2016+ delisted SH/SZ are Tencent turnover-implied estimates (overlay, never official)",

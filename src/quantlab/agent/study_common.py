@@ -635,7 +635,11 @@ def summarize_result(run_id: str, cfg: Any, res: Any, *, data_version: str | Non
             k: m.get(k)
             for k in (
                 "cumulative_return", "annualized_return", "annualized_volatility", "sharpe",
-                "sortino", "calmar", "max_drawdown", "final_nav", "total_costs",
+                "sortino", "calmar", "max_drawdown", "final_nav", "total_costs", "total_fees",
+                "total_commission", "total_stamp_duty", "total_transfer_fee", "total_slippage_cost",
+                "total_cost_ratio_of_avg_nav", "total_cost_ratio_of_traded_notional",
+                "total_traded_notional", "buy_count", "sell_count", "order_count",
+                "rejected_order_count", "order_rejection_rate",
                 "turnover_annualized", "turnover", "avg_position_count", "avg_cash_weight",
                 "n_trades", "trade_count", "exposure", "dividends_received",
             )

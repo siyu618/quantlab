@@ -132,7 +132,27 @@ def build_payload(
             base_e = float(ew[0])
             excess_series[vname] = [float(a) / base_n - float(b) / base_e for a, b in zip(nav, ew, strict=False)]
         m = rec.get("metrics") or {}
-        trading_cost[vname] = {k: m.get(k) for k in ("total_costs", "commission", "stamp_duty", "transfer_fee", "slippage_cost", "turnover_annualized", "trade_count", "n_trades")}
+        cost_row = {
+            k: m.get(k)
+            for k in (
+                "total_costs", "total_fees", "total_commission", "total_stamp_duty",
+                "total_transfer_fee", "total_slippage_cost", "total_cost_ratio_of_avg_nav",
+                "total_cost_ratio_of_traded_notional", "turnover_annualized", "trade_count", "n_trades",
+            )
+        }
+        # legacy alias keys (populated from canonical components; null means unavailable, never zero-filled)
+        cost_row["commission"] = m.get("total_commission")
+        cost_row["stamp_duty"] = m.get("total_stamp_duty")
+        cost_row["transfer_fee"] = m.get("total_transfer_fee")
+        cost_row["slippage_cost"] = m.get("total_slippage_cost")
+        component_keys = ("total_commission", "total_stamp_duty", "total_transfer_fee", "total_slippage_cost")
+        available = [k for k in component_keys if cost_row.get(k) is not None]
+        cost_row["components_available"] = bool(available)
+        cost_row["components_note"] = (
+            None if len(available) == len(component_keys)
+            else "null = cost component not tracked/not applicable (no zero-fill); available: " + (", ".join(available) or "none")
+        )
+        trading_cost[vname] = cost_row
         capacity[vname] = rec.get("capacity") or {}
         style_exposure_by_exp[vname] = rec.get("exposures") or {}
 
@@ -216,6 +236,7 @@ def build_payload(
     universe_info.setdefault("reference_universe", "base_spec_universe")
     universe_info.setdefault("universe_signature", (results.get("universe") or {}).get("universe_signature"))
     matched_summary: dict[str, Any] = {}
+    matched_key_collisions: list[dict[str, Any]] = []
     for node_id, content in (results.get("matched_random") or {}).items():
         if not isinstance(content, dict):
             continue
@@ -223,6 +244,33 @@ def build_payload(
         base_name = content.get("name", node_id)
         seed_val = content.get("seed") if content.get("seed") is not None else content.get("seed_recorded")
         key = content.get("report_name") or (f"{base_name}_seed{seed_val}" if content.get("mode") == "randomized_matched_sampling" and seed_val is not None else base_name)
+        if key in matched_summary:
+            # auto-disambiguate colliding matched-random controls (same mode+seed, different match vars/top_n)
+            original_key = key
+            mv = content.get("match_variables") or []
+            suffix_parts = []
+            if mv:
+                suffix_parts.append("mv_" + "_".join(str(x) for x in mv))
+            if content.get("top_n") is not None:
+                suffix_parts.append(f"top{content.get('top_n')}")
+            if content.get("target_feature"):
+                suffix_parts.append(f"target_{content.get('target_feature')}")
+            base_disambig = f"{original_key}__{'__'.join(suffix_parts)}" if suffix_parts else original_key
+            candidate = base_disambig
+            idx = 2
+            while candidate in matched_summary:
+                candidate = f"{base_disambig}__{idx}"
+                idx += 1
+            matched_key_collisions.append({
+                "original_key": original_key,
+                "node_id": node_id,
+                "disambiguated_key": candidate,
+                "match_variables": mv,
+                "seed": content.get("seed"),
+                "top_n": content.get("top_n"),
+                "note": "distinct matched-random control definitions shared the same report key; auto-disambiguated (no silent overwrite)",
+            })
+            key = candidate
         matched_summary[key] = {
             "mode": content.get("mode", base_name),
             "seed": content.get("seed"),
@@ -251,6 +299,7 @@ def build_payload(
         "indices": index_validity,
         "random_top_n": random_validity,
         "matched_random": matched_summary,
+        "matched_random_key_collisions": matched_key_collisions,
         "benchmark_audits": validation.get("benchmark_audit") or {},
         "all_benchmark_metrics": {
             pname: {
@@ -316,6 +365,10 @@ def build_payload(
         "style_exposure": style_exposure_by_exp or style_exp,
         "industry_exposure": ind_exp,
         "trading_cost": trading_cost,
+        "trading_cost_policy": (
+            "Trade-level totals from engine trades: total_costs = total_commission + total_stamp_duty + "
+            "total_transfer_fee + total_slippage_cost; null means not tracked/not applicable, never zero-filled."
+        ),
         "capacity": capacity,
         "attribution": attr,
         "robustness": {

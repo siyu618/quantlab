@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from quantlab.engine import registry as ereg
+from quantlab.lab.reproduction_tools import discover_reproduction_evidence
 from quantlab.lab.workspace import (
     REQUIRED_EXPERIMENT_FIELDS,
     research_workspace_dir,
@@ -67,7 +68,8 @@ def _workspace_experiments(store: Any, research_id: str) -> list[dict[str, Any]]
 
 
 def validate_research(
-    store: Any, research_id: str, *, strict: bool = False
+    store: Any, research_id: str, *, strict: bool = False,
+    reproduce_evidence: list[str | Path] | None = None,
 ) -> dict[str, Any]:
     errors: list[str] = []
     warnings: list[str] = []
@@ -144,6 +146,25 @@ def validate_research(
                 warnings.append(f"report data_version {rep.get('data_version')} != registered {rec.get('data_version')}")
         else:
             warnings.append("report.json not found")
+    repro = discover_reproduction_evidence(store, research_id, extra_paths=reproduce_evidence)
+    best = repro.get("best")
+    if best:
+        rstat = "PASS" if repro.get("status") == "PASS" else "FAIL"
+        checks.append({
+            "check_id": "reproduction_evidence",
+            "status": rstat,
+            "detail": f"{best['classification']} ({best.get('mode')}) from {best.get('path')}",
+            "evidence": {"classification": best["classification"], "mode": best.get("mode"), "evidence_count": repro.get("evidence_count")},
+        })
+        if rstat == "FAIL":
+            warnings.append(f"reproduction evidence classification is {best['classification']}")
+    else:
+        checks.append({
+            "check_id": "reproduction_evidence",
+            "status": "WARN",
+            "detail": "no reproduction evidence found yet (run `quantlab research reproduce --id <id> --mode cache_verification|full --json`)",
+        })
+        warnings.append("no reproduction evidence found; reproducibility remains unverified")
     status = "valid" if not errors else "invalid"
     return {
         "research_id": research_id,
@@ -152,6 +173,7 @@ def validate_research(
         "checks": checks,
         "errors": errors,
         "warnings": warnings,
+        "reproduction": repro,
         "next_actions": [
             f"uv run quantlab lab quality audit --id {research_id} --json",
             f"uv run quantlab lab report inspect --id {research_id} --json",
@@ -164,7 +186,10 @@ def _contains_synthetic(obj: Any) -> bool:
     return "synthetic_test" in text or "synthetic test" in text or '"synthetic"' in text
 
 
-def audit_research(store: Any, research_id: str, *, strict: bool = False) -> dict[str, Any]:
+def audit_research(
+    store: Any, research_id: str, *, strict: bool = False,
+    reproduce_evidence: list[str | Path] | None = None,
+) -> dict[str, Any]:
     report = _load_report(store, research_id)
     registered = ereg.get_spec_record(store, research_id) is not None
     manifest = None
@@ -290,7 +315,7 @@ def audit_research(store: Any, research_id: str, *, strict: bool = False) -> dic
         },
         default=str,
     ).lower()
-    labelled = ("test data" in label_blob or "synthetic" in label_blob) and "synthetic" in label_blob or "test data" in label_blob
+    labelled = "synthetic" in label_blob or "test data" in label_blob
     if synthetic_in_data or synthetic_in_ws:
         findings.append(_finding("synthetic_as_real", "PASS" if labelled else "FAIL", "synthetic test data detected and labelled" if labelled else "synthetic test data detected without TEST DATA/synthetic label (must not be reported as real market evidence)", {"synthetic_detected": True, "labelled": labelled}, critical=True))
     else:
@@ -318,14 +343,40 @@ def audit_research(store: Any, research_id: str, *, strict: bool = False) -> dic
         findings.append(_finding("forward_tuning", "WARN", f"sample extends past 2025-12-31 ({sorted(set(beyond))}); 2026 forward data must not be used for parameter tuning", {"ends": sorted(set(beyond))}, critical=True))
     else:
         findings.append(_finding("forward_tuning", "PASS", "sample ends <= 2025-12-31 (no live forward period used)", {"sample_ends": sorted(set(ends))}, critical=True))
-    # 9. reproducibility evidence
-    f = from_gate("reproducibility")
-    if f is None:
-        repro_p = _report_path(store, research_id).parent.parent / "reproduce" / "cache_verification.json"
-        if repro_p.exists():
-            f = _finding("reproducibility", "PASS", f"reproduce artifact present: {repro_p}", None, critical=False)
+    # 9. reproducibility evidence (ingest canonical + workspace/legacy reproduction records)
+    repro = discover_reproduction_evidence(store, research_id, extra_paths=reproduce_evidence)
+    best = repro.get("best")
+    if best:
+        bcls = str(best.get("classification") or "").upper()
+        if repro.get("status") == "PASS":
+            f = _finding(
+                "reproducibility", "PASS",
+                f"reproduction evidence ingested: {bcls} (mode={best.get('mode')}); "
+                f"{repro.get('evidence_count')} record(s); evidence={best.get('path')}",
+                {
+                    "classification": bcls, "mode": best.get("mode"), "evidence_count": repro.get("evidence_count"),
+                    "records": [
+                        {"path": r.get("path"), "mode": r.get("mode"), "classification": r.get("classification"), "identical": r.get("identical")}
+                        for r in repro.get("records", [])
+                    ],
+                },
+                critical=False,
+            )
         else:
-            f = _finding("reproducibility", "INCONCLUSIVE", "plan/spec/data hashes recorded but no independent recompute evidence found (run `quantlab research reproduce --id <id> --mode full --json`)", {"plan_hash": (report or {}).get("plan_hash"), "spec_hash": (report or {}).get("spec_hash")}, critical=False)
+            f = _finding(
+                "reproducibility", "FAIL",
+                f"reproduction evidence failed: {bcls} (mode={best.get('mode')}); evidence={best.get('path')}",
+                {"classification": bcls, "mode": best.get("mode"), "diffs": best.get("diffs"), "numeric_diffs": best.get("numeric_diffs")},
+                critical=False,
+            )
+    else:
+        f = from_gate("reproducibility")
+        if f is None:
+            repro_p = _report_path(store, research_id).parent.parent / "reproduce" / "cache_verification.json"
+            if repro_p.exists():
+                f = _finding("reproducibility", "PASS", f"reproduce artifact present: {repro_p}", None, critical=False)
+            else:
+                f = _finding("reproducibility", "INCONCLUSIVE", "plan/spec/data hashes recorded but no independent recompute evidence found (run `quantlab research reproduce --id <id> --mode cache_verification --json` or `--mode full`)", {"plan_hash": (report or {}).get("plan_hash"), "spec_hash": (report or {}).get("spec_hash")}, critical=False)
     findings.append(f)
     # 10. cost & benchmark evidence (optional gates)
     for gid in ("transaction_cost", "benchmark_validity"):
@@ -353,6 +404,7 @@ def audit_research(store: Any, research_id: str, *, strict: bool = False) -> dic
         "finding_counts": counts,
         "findings": findings,
         "critical_failures": critical_fails,
+        "reproduction": repro,
         "errors": [],
         "warnings": [f"{x['check_id']}: {x['detail']}" for x in findings if x["status"] in ("FAIL", "WARN", "INCONCLUSIVE")],
         "next_actions": [
@@ -364,8 +416,11 @@ def audit_research(store: Any, research_id: str, *, strict: bool = False) -> dic
     }
 
 
-def bias_check_research(store: Any, research_id: str, *, strict: bool = False) -> dict[str, Any]:
-    res = audit_research(store, research_id, strict=strict)
+def bias_check_research(
+    store: Any, research_id: str, *, strict: bool = False,
+    reproduce_evidence: list[str | Path] | None = None,
+) -> dict[str, Any]:
+    res = audit_research(store, research_id, strict=strict, reproduce_evidence=reproduce_evidence)
     keep = {
         "look_ahead", "lookahead", "survivorship", "data_version", "split_oos_labeling",
         "multiple_testing", "failed_experiments_retained", "synthetic_as_real", "forward_tuning",

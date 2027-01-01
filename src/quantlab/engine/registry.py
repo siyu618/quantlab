@@ -523,7 +523,37 @@ def _compare_records(base: dict[str, Any], repro: dict[str, Any], *, abs_tol: fl
     return {"exact": exact, "within": within, "diffs": diffs, "numeric_diffs": numeric}
 
 
+def _record_reproduction_evidence(store: Any, research_id: str, result: dict[str, Any]) -> None:
+    """Persist a machine-readable reproduction record under the existing reproductions dir."""
+    if not isinstance(result, dict) or not result.get("classification"):
+        return
+    root = _root(store) / "reproductions" / research_id
+    root.mkdir(parents=True, exist_ok=True)
+    mode = str(result.get("mode") or "unknown")
+    safe = "".join(ch if (ch.isalnum() or ch in "_-") else "_" for ch in mode)[:60]
+    payload = {
+        "schema": "quantlab.reproduction_record.v1",
+        "research_id": research_id,
+        "mode": result.get("mode"),
+        "classification": result.get("classification"),
+        "identical": bool(result.get("identical")),
+        "recorded_at": _now(),
+        "result": result,
+    }
+    path = root / f"reproduce_{safe}.json"
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
+    tmp.replace(path)
+
+
 def reproduce_research(store: Any, research_id: str, version: int | None = None, *, mode: str = "cache_verification") -> dict[str, Any]:
+    res = _reproduce_research_impl(store, research_id, version, mode=mode)
+    with contextlib.suppress(Exception):
+        _record_reproduction_evidence(store, research_id, res)
+    return res
+
+
+def _reproduce_research_impl(store: Any, research_id: str, version: int | None = None, *, mode: str = "cache_verification") -> dict[str, Any]:
     if mode not in ("cache_verification", "report", "full"):
         raise RegistryError(f"unknown reproduce mode {mode!r}; allowed cache_verification|report|full")
     base = verify_baseline(store, research_id, version)

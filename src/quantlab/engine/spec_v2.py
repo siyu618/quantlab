@@ -62,7 +62,7 @@ SUPPORTED_BENCHMARKS = {
     "cash",
 }
 BENCHMARK_INDEX_SYMBOLS = {"csi300": "000300", "csi500": "000905", "csi1000": "000852", "csi2000": "932000"}
-REBALANCE_FREQUENCIES = ("daily", "weekly", "biweekly", "monthly", "quarterly", "semiannual", "annual")
+REBALANCE_FREQUENCIES = ("daily", "weekly", "biweekly", "monthly", "quarterly", "semiannual", "annual", "every_n")
 DIRECTIONS = ("ascending", "descending")
 PORTFOLIO_METHODS = (
     "top_n", "bottom_n", "quantile_select", "equal_weight",
@@ -488,6 +488,33 @@ def _expr_to_string(node: dict[str, Any]) -> str:
     return f"{op}({', '.join(parts)})"
 
 
+_CONTROL_EXISTING_FACTOR_RE = re.compile(r"""^existing_factor\(\s*factor\s*=\s*["']([^"']+)["']\s*\)$""")
+
+
+def _normalize_control_token(c: str) -> str:
+    """Accept registered-factor-id syntax and the expression-layer existing_factor(...) form."""
+    m = _CONTROL_EXISTING_FACTOR_RE.match(str(c).strip())
+    if m:
+        return m.group(1).strip()
+    return c
+
+
+def _control_allowed(c: str, features: dict[str, Any]) -> bool:
+    if c in features:
+        return True
+    from quantlab.engine.expressions import FIELDS
+
+    if c in FIELDS:
+        return True
+    try:
+        from quantlab.factors.registry import normalize_factor
+
+        normalize_factor(c)
+        return True
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def _norm_transformations(raw: Any, features: dict[str, dict[str, Any]], errors: list[str]) -> list[dict[str, Any]]:
     path = "spec.transformations"
     if raw is None:
@@ -536,27 +563,19 @@ def _norm_transformations(raw: Any, features: dict[str, dict[str, Any]], errors:
             if not isinstance(raw_controls, list) or any(not isinstance(c, str) for c in raw_controls):
                 _err(errors, f"{p}.controls", "must be a list of feature names or field names (e.g. industry)")
                 raw_controls = []
-            for c in raw_controls:
+            for raw_c in raw_controls:
+                c = _normalize_control_token(raw_c)
                 if c == "industry":
                     include_industry = True
-                elif c in features:
+                elif _control_allowed(c, features):
                     controls.append(c)
                 else:
-                    from quantlab.engine.expressions import FIELDS
-
-                    ok_control = c in FIELDS
-                    if not ok_control:
-                        try:
-                            from quantlab.factors.registry import normalize_factor
-
-                            normalize_factor(c)
-                            ok_control = True
-                        except Exception:  # noqa: BLE001
-                            ok_control = False
-                    if ok_control:
-                        controls.append(c)
-                    else:
-                        _err(errors, f"{p}.controls", f"unknown control {c!r}")
+                    _err(
+                        errors, f"{p}.controls",
+                        f"unknown control {raw_c!r}; use a field name (e.g. log_market_cap, industry), "
+                        "a defined feature name, or a registered factor id (e.g. amount_mean_20); "
+                        "the existing_factor(factor=\"...\") wrapper is accepted only for registered factors",
+                    )
             if item.get("include_industry") is not None:
                 if not isinstance(item.get("include_industry"), bool):
                     _err(errors, f"{p}.include_industry", "must be a boolean")
@@ -854,14 +873,20 @@ def _norm_benchmarks(raw: Any, errors: list[str]) -> list[dict[str, Any]]:
         if name == "cash":
             norm_params["annual_rate"] = _get_num(params, "annual_rate", 0.0, 0.0, 0.5, errors, f"{p}.annual_rate")
         out.append({"name": name, "params": norm_params})
-    # dedupe preserve order
-    seen = set()
+    # reject exact duplicate benchmark definitions instead of silently collapsing them
+    seen: dict[str, int] = {}
     deduped = []
-    for b in out:
-        key = (b["name"], json.dumps(b["params"], sort_keys=True, default=str))
+    for i, b in enumerate(out):
+        key = json.dumps({"name": b["name"], "params": b["params"]}, sort_keys=True, default=str)
         if key in seen:
+            first = seen[key]
+            _err(
+                errors, f"{path}[{i}]",
+                f"duplicate benchmark definition for {b['name']!r} (same as {path}[{first}]); "
+                "remove the duplicate or vary seed/match_variables/top_n to create distinct controls",
+            )
             continue
-        seen.add(key)
+        seen[key] = i
         deduped.append(b)
     return deduped
 
@@ -1038,17 +1063,28 @@ def _norm_attribution(raw: Any, errors: list[str]) -> dict[str, Any]:
         style = []
     from quantlab.engine.expressions import FIELDS
 
-    for c in style:
-        if c not in FIELDS:
+    normalized_style: list[str] = []
+    for raw_c in style:
+        c = _normalize_control_token(raw_c)
+        ok = c in FIELDS
+        if not ok:
             try:
                 from quantlab.factors.registry import normalize_factor
 
                 normalize_factor(c)
+                ok = True
             except Exception:  # noqa: BLE001
-                _err(errors, f"{path}.style_controls", f"unknown control {c!r}")
+                ok = False
+        if not ok:
+            _err(
+                errors, f"{path}.style_controls",
+                f"unknown control {raw_c!r}; use a field name (see `quantlab capabilities --json`) or registered factor id",
+            )
+        else:
+            normalized_style.append(c)
     return {
         "enabled": _get_bool(raw, "enabled", True, errors, f"{path}.enabled"),
-        "style_controls": list(style),
+        "style_controls": normalized_style,
         "industry": _get_bool(raw, "industry", True, errors, f"{path}.industry"),
         "rolling_months": _get_num(raw, "rolling_months", 12, 1, 120, errors, f"{path}.rolling_months", integer=True),
     }

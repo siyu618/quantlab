@@ -15,6 +15,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from quantlab.lab.reproduction_tools import write_workspace_reproduction_record
 from quantlab.lab.workspace import (
     REQUIRED_EXPERIMENT_FIELDS,
     _code_version,
@@ -310,6 +311,7 @@ def reproduce_experiment_record(
     if rec is None:
         raise KeyError(f"experiment {experiment_id!r} not found")
     study_id = rec.get("study_id") or rec.get("research_id")
+    research_id = rec.get("research_id") or study_id
     from quantlab.engine import registry as ereg
 
     try:
@@ -319,14 +321,19 @@ def reproduce_experiment_record(
     if registered:
         res = ereg.reproduce_research(store, str(study_id), mode=mode)
         cls = str(res.get("classification") or "FAILED")
-        return {
+        out = {
             "experiment_id": experiment_id,
             "study_id": study_id,
+            "research_id": study_id,
             "mode": mode,
             "classification": cls,
             "identical": bool(res.get("identical")),
             "reason": res.get("reason"),
             "diffs": res.get("diffs") or [],
+            "numeric_diffs": res.get("numeric_diffs") or [],
+            "elapsed_seconds": res.get("elapsed_seconds"),
+            "nodes_computed": res.get("nodes_computed"),
+            "nodes_cached": res.get("nodes_cached"),
             "tolerance": {"abs": abs_tol, "rel": rel_tol},
             "study_reproduce": {
                 k: res.get(k) for k in ("classification", "identical", "elapsed_seconds", "reason")
@@ -334,6 +341,10 @@ def reproduce_experiment_record(
             "record_metrics": rec.get("metrics") or {},
             "artifacts": rec.get("artifacts") or [],
         }
+        wrote = write_workspace_reproduction_record(store, str(study_id), out)
+        if wrote is not None:
+            out["reproduction_record"] = str(wrote)
+        return out
     # No registered study: verify recorded artifacts exist (cache verification only).
     arts = rec.get("artifacts") or []
     missing = []
@@ -342,9 +353,10 @@ def reproduce_experiment_record(
         if not p or not Path(str(p)).exists():
             missing.append(str(p))
     cls = "MISSING_ARTIFACT" if missing or not arts else "IDENTICAL"
-    return {
+    out = {
         "experiment_id": experiment_id,
         "study_id": study_id,
+        "research_id": research_id,
         "mode": mode,
         "classification": cls,
         "identical": cls == "IDENTICAL",
@@ -358,6 +370,10 @@ def reproduce_experiment_record(
         "record_metrics": rec.get("metrics") or {},
         "artifacts": arts,
     }
+    wrote = write_workspace_reproduction_record(store, research_id, out)
+    if wrote is not None:
+        out["reproduction_record"] = str(wrote)
+    return out
 
 
 def import_study_experiments(store: Any, research_id: str) -> dict[str, Any]:

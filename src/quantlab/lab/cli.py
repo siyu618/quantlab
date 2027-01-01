@@ -72,9 +72,26 @@ def _err_from(exc: Exception) -> tuple[str, str, Any]:
     return str(code), str(exc), detail
 
 
+_ERROR_NEXT_ACTIONS: dict[str, list[str]] = {
+    "E_INVALID_INPUT": ["run the command with --help", "uv run quantlab capabilities --json", "uv run quantlab doctor --json"],
+    "E_INVALID_SPEC": ["uv run quantlab research validate --config <spec.yaml> --json", "uv run quantlab capabilities --json"],
+    "UNSUPPORTED_CAPABILITY": ["uv run quantlab capabilities --json", "uv run quantlab operator search <name> --json"],
+    "E_DATA_VERSION_MISMATCH": ["uv run quantlab data status --json", "set spec.data.version to the current data_version or restore the matching data version"],
+    "E_ARTIFACT_MISSING": ["uv run quantlab lab backtest status --id <id> --json", "run the study first (`quantlab lab backtest run ...`)"],
+    "E_SPEC_NOT_FOUND": ["uv run quantlab research list --scope study --json", "uv run quantlab lab experiment list --json"],
+    "E_WORKFLOW_FAILED": ["inspect the study/experiment status and error detail", "uv run quantlab lab experiment list --status FAILED --json"],
+    "E_WORKFLOW_BUDGET_EXCEEDED": ["reduce variations/periods in the spec budget", "see `uv run quantlab lab experiment list --json` for retained attempts"],
+    "E_LOOKAHEAD_FAILED": ["rewrite the expression using trailing-only operations", "uv run quantlab capabilities --json"],
+    "E_DOCTOR_FAILED": ["uv run quantlab doctor --json", "check --data-dir / QUANTLAB_DATA_DIR points to a populated warehouse"],
+}
+
+
 def _emit_error(exc: Exception, *, as_json: bool, next_actions: list[str] | None = None) -> None:
     code, msg, detail = _err_from(exc)
-    payload = env.fail(code, msg, detail=detail, next_actions=next_actions or [])
+    actions = list(next_actions or [])
+    if not actions:
+        actions = list(_ERROR_NEXT_ACTIONS.get(code, ["uv run quantlab doctor --json", "uv run quantlab --help"]))
+    payload = env.fail(code, msg, detail=detail, next_actions=actions)
     payload["run_id"] = None
     payload["data_version"] = None
     env.emit(payload, as_json=as_json)
@@ -287,6 +304,7 @@ def _register_factor_extensions(factor_app: typer.Typer) -> None:
         min_names: int = typer.Option(30, "--min-names"),
         evaluate: bool = typer.Option(True, "--evaluate/--no-evaluate", help="Also evaluate residual factor metrics."),
         check_lookahead: bool = typer.Option(False, "--check-lookahead"),
+        output: Path | None = typer.Option(None, "--output", "-o", help="Write the full result JSON to this path."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
         """Neutralize any expression against PIT controls (size/industry/liquidity) and optionally evaluate."""
@@ -303,6 +321,12 @@ def _register_factor_extensions(factor_app: typer.Typer) -> None:
             ev = res.get("evaluation") or {}
             primary = (ev.get("primary_ic") or {}) if isinstance(ev.get("primary_ic"), dict) else {}
             rank_ic = primary.get("rank_ic") or {}
+            artifacts_out: dict[str, Any] = {}
+            if output is not None:
+                output.parent.mkdir(parents=True, exist_ok=True)
+                output.write_text(json.dumps(res, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n", encoding="utf-8")
+                res["artifact_path"] = str(output)
+                artifacts_out["metrics_json"] = str(output)
             payload = _ok(
                 f"factor neutralize: controls={ctrls} mean_rank_ic={rank_ic.get('mean_rank_ic')} hac_t={rank_ic.get('hac_t')}",
                 run_id=res.get("expression_hash"),
@@ -314,6 +338,7 @@ def _register_factor_extensions(factor_app: typer.Typer) -> None:
                     "coverage_ratio": (ev.get("coverage") or {}).get("coverage_ratio"),
                 },
                 warnings=ev.get("warnings") or [],
+                artifacts=artifacts_out,
                 next_actions=[f"uv run quantlab factor evaluate --expression '{res['neutralized_expression']}' --check-lookahead --json"],
                 factor=res,
             )
@@ -331,6 +356,7 @@ def _register_factor_extensions(factor_app: typer.Typer) -> None:
         frequency: str = typer.Option("weekly", "--frequency"),
         min_names: int = typer.Option(30, "--min-names"),
         warmup_days: int = typer.Option(400, "--warmup-days"),
+        output: Path | None = typer.Option(None, "--output", "-o", help="Write the full correlation JSON to this path."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
         """Cross-sectional correlation matrix between factors/expressions."""
@@ -341,12 +367,15 @@ def _register_factor_extensions(factor_app: typer.Typer) -> None:
             res = correlate_factors(
                 _store(ctx), expressions=exprs, factors=_split(factors),
                 start=start, end=end, frequency=frequency, min_names=min_names, warmup_days=warmup_days,
+                output_path=output,
             )
+            artifacts_out = {"metrics_json": res["artifact_path"]} if res.get("artifact_path") else {}
             payload = _ok(
                 f"factor correlate: {len(res['items'])} series, elapsed={res['elapsed_seconds']}s",
                 run_id="correlation",
                 data_version=res.get("data_version"),
                 metrics={"n_series": len(res["items"]), "elapsed_seconds": res.get("elapsed_seconds")},
+                artifacts=artifacts_out,
                 warnings=res.get("warnings") or [],
                 next_actions=["uv run quantlab factor evaluate --expression '<expr>' --json"],
                 correlation=res,
@@ -436,7 +465,8 @@ def _register_lab_apps(app: typer.Typer) -> None:
         horizon: int = typer.Option(5, "--horizon"),
         direction: str = typer.Option("ascending", "--direction", help="ascending | descending"),
         top_n: int = typer.Option(30, "--top-n"),
-        rebalance: str = typer.Option("weekly", "--rebalance"),
+        rebalance: str = typer.Option("weekly", "--rebalance", help="daily|weekly|biweekly|monthly|quarterly|semiannual|annual|every_n"),
+        rebalance_every_n: int = typer.Option(5, "--rebalance-every-n", help="Used when --rebalance every_n (every N trading days)."),
         neutralize: str | None = typer.Option(None, "--neutralize", help="Comma-separated PIT controls: cap,float_cap,industry,liquidity."),
         benchmarks: str | None = typer.Option(None, "--benchmarks", help="Comma-separated benchmark names/JSON objects; default theoretical_equal_weight,csi500,random_top_n."),
         seed: int = typer.Option(0, "--seed"),
@@ -464,7 +494,8 @@ def _register_lab_apps(app: typer.Typer) -> None:
                 "config_path": config, "expression": expression, "research_id": research_id, "name": name,
                 "question": question, "hypothesis": hypothesis, "start": start, "end": end,
                 "warmup_days": warmup_days, "horizon": horizon, "direction": direction,
-                "top_n": top_n, "rebalance": rebalance, "neutralize": _split(neutralize),
+                "top_n": top_n, "rebalance": rebalance, "rebalance_every_n": rebalance_every_n,
+                "neutralize": _split(neutralize),
                 "seed": seed, "max_weight": max_weight, "cash_buffer": cash_buffer,
                 "initial_capital": initial_capital, "commission_rate": commission_rate,
                 "min_commission": min_commission, "slippage_bps": slippage_bps,
@@ -520,6 +551,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
         ctx: typer.Context,
         research_id: str = typer.Option(..., "--id"),
         run_id: str | None = typer.Option(None, "--run-id"),
+        output: Path | None = typer.Option(None, "--output", "-o", help="Write the JSON envelope to this path."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
         """Show study run status, quality gate and artifact paths."""
@@ -536,7 +568,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
                 next_actions=[f"uv run quantlab lab backtest results --id {research_id} --json"],
                 study=res,
             )
-            env.emit(payload, as_json=as_json)
+            env.emit(payload, as_json=as_json, json_path=output)
         except Exception as exc:  # noqa: BLE001
             _emit_error(exc, as_json=as_json, next_actions=["uv run quantlab research list --scope study --json"])
 
@@ -546,6 +578,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
         research_id: str = typer.Option(..., "--id"),
         experiment: str | None = typer.Option(None, "--experiment", help="Experiment name/id for detailed result."),
         include_experiments: bool = typer.Option(True, "--experiments/--no-experiments"),
+        output: Path | None = typer.Option(None, "--output", "-o", help="Write the JSON envelope to this path."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
         """Compact results: headline metrics, benchmarks, experiment table, quality gate, limitations."""
@@ -558,14 +591,14 @@ def _register_lab_apps(app: typer.Typer) -> None:
                 run_id=research_id, data_version=res.get("data_version"),
                 metrics=res.get("headline_metrics") or {},
                 artifacts=res.get("artifacts") or {},
-                warnings=res.get("known_limitations") or [],
+                warnings=(res.get("known_limitations") or []) + (res.get("warnings") or []),
                 next_actions=[
                     f"uv run quantlab lab report inspect --id {research_id} --json",
                     f"uv run quantlab lab quality audit --id {research_id} --json",
                 ],
                 results=res,
             )
-            env.emit(payload, as_json=as_json)
+            env.emit(payload, as_json=as_json, json_path=output)
         except Exception as exc:  # noqa: BLE001
             _emit_error(exc, as_json=as_json, next_actions=[f"uv run quantlab lab backtest status --id {research_id} --json"])
 
@@ -715,6 +748,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
         research_id: str | None = typer.Option(None, "--research-id"),
         status: str | None = typer.Option(None, "--status"),
         limit: int = typer.Option(100, "--limit"),
+        output: Path | None = typer.Option(None, "--output", "-o", help="Write the JSON envelope to this path."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
         """List experiment records (all workspaces or one research_id)."""
@@ -730,7 +764,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
                 next_actions=["uv run quantlab lab experiment show <experiment_id> --json"],
                 experiments=[_compact(r) for r in recs],
             )
-            env.emit(payload, as_json=as_json)
+            env.emit(payload, as_json=as_json, json_path=output)
         except Exception as exc:  # noqa: BLE001
             _emit_error(exc, as_json=as_json)
 
@@ -739,6 +773,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
         ctx: typer.Context,
         experiment_id: str = typer.Argument(...),
         research_id: str | None = typer.Option(None, "--research-id"),
+        output: Path | None = typer.Option(None, "--output", "-o", help="Write the JSON envelope to this path."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
         """Show one experiment record, artifact existence and Run Manifest link."""
@@ -754,7 +789,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
                 next_actions=[f"uv run quantlab lab experiment reproduce {experiment_id} --json"],
                 experiment=rec,
             )
-            env.emit(payload, as_json=as_json)
+            env.emit(payload, as_json=as_json, json_path=output)
         except Exception as exc:  # noqa: BLE001
             _emit_error(exc, as_json=as_json, next_actions=["uv run quantlab lab experiment list --json"])
 
@@ -855,7 +890,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
                 next_actions=[f"uv run quantlab lab report inspect --id {research_id} --json"],
                 report=res,
             )
-            env.emit(payload, as_json=as_json)
+            env.emit(payload, as_json=as_json, json_path=output)
         except Exception as exc:  # noqa: BLE001
             _emit_error(exc, as_json=as_json, next_actions=[f"uv run quantlab lab backtest results --id {research_id} --json"])
 
@@ -864,6 +899,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
         ctx: typer.Context,
         research_id: str = typer.Option(..., "--id"),
         section: str | None = typer.Option(None, "--section", help="Return one report section instead of the compact overview."),
+        output: Path | None = typer.Option(None, "--output", "-o", help="Write the JSON envelope to this path."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
         """Compact report inspection (headline/quality gate/limitations), or one section."""
@@ -915,13 +951,15 @@ def _register_lab_apps(app: typer.Typer) -> None:
         ctx: typer.Context,
         research_id: str = typer.Option(..., "--id"),
         strict: bool = typer.Option(False, "--strict"),
+        reproduce_evidence: list[str] | None = typer.Option(None, "--reproduce-evidence", help="Explicit reproduction evidence JSON file/dir (repeatable); auto-discovery also runs."),
+        output: Path | None = typer.Option(None, "--output", "-o", help="Write the JSON envelope to this path."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
         """Validate study/workspace structure and required experiment fields."""
         from quantlab.lab.quality_tools import validate_research
 
         try:
-            res = validate_research(_store(ctx), research_id, strict=strict)
+            res = validate_research(_store(ctx), research_id, strict=strict, reproduce_evidence=reproduce_evidence)
             payload = _ok(
                 f"validate {research_id}: {res['status']} ({len(res['errors'])} error(s), {len(res['warnings'])} warning(s))",
                 run_id=research_id, metrics={"valid": res["valid"], "n_errors": len(res["errors"]), "n_warnings": len(res["warnings"])},
@@ -932,7 +970,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
             if not res["valid"]:
                 payload["success"] = False
                 payload["errors"] = [{"code": "E_INVALID_RESEARCH", "message": e, "detail": None} for e in res["errors"]]
-            env.emit(payload, as_json=as_json)
+            env.emit(payload, as_json=as_json, json_path=output)
         except Exception as exc:  # noqa: BLE001
             _emit_error(exc, as_json=as_json)
 
@@ -941,13 +979,15 @@ def _register_lab_apps(app: typer.Typer) -> None:
         ctx: typer.Context,
         research_id: str = typer.Option(..., "--id"),
         strict: bool = typer.Option(False, "--strict", help="Exit non-zero when critical FAIL findings exist."),
+        reproduce_evidence: list[str] | None = typer.Option(None, "--reproduce-evidence", help="Explicit reproduction evidence JSON file/dir (repeatable); auto-discovery also runs."),
+        output: Path | None = typer.Option(None, "--output", "-o", help="Write the JSON envelope to this path."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
         """Evidence-based research audit: look-ahead, survivorship, data version, splits, multiplicity, failures, synthetic, forward tuning, reproducibility."""
         from quantlab.lab.quality_tools import audit_research
 
         try:
-            res = audit_research(_store(ctx), research_id, strict=strict)
+            res = audit_research(_store(ctx), research_id, strict=strict, reproduce_evidence=reproduce_evidence)
             payload = _ok(
                 f"audit {research_id}: {res['status']} ({res.get('finding_counts')})",
                 run_id=research_id, metrics={"status": res["status"], "counts": res.get("finding_counts"), "critical_failures": res.get("critical_failures")},
@@ -962,7 +1002,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
             elif strict and res.get("critical_failures"):
                 payload["success"] = False
                 payload["errors"] = [{"code": "E_QUALITY_GATE_FAILED", "message": f"critical findings FAIL: {res['critical_failures']}", "detail": res.get("findings")}]
-            env.emit(payload, as_json=as_json)
+            env.emit(payload, as_json=as_json, json_path=output)
         except Exception as exc:  # noqa: BLE001
             _emit_error(exc, as_json=as_json)
 
@@ -971,13 +1011,15 @@ def _register_lab_apps(app: typer.Typer) -> None:
         ctx: typer.Context,
         research_id: str = typer.Option(..., "--id"),
         strict: bool = typer.Option(False, "--strict"),
+        reproduce_evidence: list[str] | None = typer.Option(None, "--reproduce-evidence", help="Explicit reproduction evidence JSON file/dir (repeatable); auto-discovery also runs."),
+        output: Path | None = typer.Option(None, "--output", "-o", help="Write the JSON envelope to this path."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
         """Bias-focused subset of lab quality audit (look-ahead/survivorship/splits/tuning/synthetic)."""
         from quantlab.lab.quality_tools import bias_check_research
 
         try:
-            res = bias_check_research(_store(ctx), research_id, strict=strict)
+            res = bias_check_research(_store(ctx), research_id, strict=strict, reproduce_evidence=reproduce_evidence)
             payload = _ok(
                 f"bias-check {research_id}: {res['status']} ({res.get('finding_counts')})",
                 run_id=research_id, metrics={"status": res["status"], "counts": res.get("finding_counts")},
@@ -992,7 +1034,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
             elif strict and res.get("critical_failures"):
                 payload["success"] = False
                 payload["errors"] = [{"code": "E_QUALITY_GATE_FAILED", "message": f"critical findings FAIL: {res['critical_failures']}", "detail": res.get("findings")}]
-            env.emit(payload, as_json=as_json)
+            env.emit(payload, as_json=as_json, json_path=output)
         except Exception as exc:  # noqa: BLE001
             _emit_error(exc, as_json=as_json)
 

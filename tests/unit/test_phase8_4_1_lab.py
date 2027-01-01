@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 import pytest
 
 from quantlab.config import Settings
@@ -23,6 +26,8 @@ from quantlab.lab.factor_tools import (
     neutralize_factor,
     validate_expression,
 )
+from quantlab.lab.quality_tools import audit_research, validate_research
+from quantlab.lab.reproduction_tools import discover_reproduction_evidence
 from quantlab.lab.workspace import (
     REQUIRED_EXPERIMENT_FIELDS,
     guard_research_id,
@@ -206,3 +211,165 @@ def test_factor_evaluate_neutralize_correlate_and_lookahead(lab_env):
     assert -1.0 <= m["expr_1"]["expr_2"]["rank"]["mean"] <= 1.0
     with pytest.raises(ValueError):
         correlate_factors(store, expressions=[expr], start=start, end=end, min_names=10)
+
+
+def test_reproduction_evidence_ingestion_pass_and_failure(lab_env, tmp_path):
+    store, _provider, _data_dir, _art_dir = lab_env
+    rid = "unit_repro_pass"
+    init_workspace(store, rid, question="Q?", hypothesis="H1")
+    rec_dir = research_workspace_dir(store, rid) / "metrics"
+    rec_dir.mkdir(parents=True, exist_ok=True)
+    (rec_dir / "reproduce_full_uncached_recompute.json").write_text(json.dumps({
+        "schema": "quantlab.lab_reproduction_record.v1", "research_id": rid,
+        "mode": "full_uncached_recompute", "classification": "NUMERICALLY_EQUIVALENT", "identical": False,
+        "reproduce": {"research_id": rid, "mode": "full_uncached_recompute", "classification": "NUMERICALLY_EQUIVALENT", "identical": False, "numeric_diffs": []},
+    }), encoding="utf-8")
+    ev = discover_reproduction_evidence(store, rid)
+    assert ev["status"] == "PASS" and ev["classification"] == "NUMERICALLY_EQUIVALENT" and ev["best"]["mode"] == "full_uncached_recompute"
+    aud = audit_research(store, rid)
+    rep_finding = next(f for f in aud["findings"] if f["check_id"] == "reproducibility")
+    assert rep_finding["status"] == "PASS" and "NUMERICALLY_EQUIVALENT" in rep_finding["detail"]
+    val = validate_research(store, rid)
+    rc = next(c for c in val["checks"] if c["check_id"] == "reproduction_evidence")
+    assert rc["status"] == "PASS" and val["reproduction"]["status"] == "PASS"
+
+    # canonical engine record under phase4_1/reproductions is also ingested
+    rid2 = "unit_repro_fail"
+    init_workspace(store, rid2, question="Q?", hypothesis="H1")
+    canon = Path(store.settings.artifacts_dir) / "research" / "phase4_1" / "reproductions" / rid2
+    canon.mkdir(parents=True, exist_ok=True)
+    (canon / "reproduce_cache_verification.json").write_text(json.dumps({
+        "schema": "quantlab.reproduction_record.v1", "research_id": rid2, "mode": "cache_verification",
+        "classification": "IDENTICAL", "identical": True,
+        "result": {"research_id": rid2, "mode": "cache_verification", "classification": "IDENTICAL", "identical": True},
+    }), encoding="utf-8")
+    (canon / "reproduce_full_uncached_recompute.json").write_text(json.dumps({
+        "schema": "quantlab.reproduction_record.v1", "research_id": rid2, "mode": "full_uncached_recompute",
+        "classification": "DIFFERENT", "identical": False,
+        "result": {"research_id": rid2, "mode": "full_uncached_recompute", "classification": "DIFFERENT", "identical": False, "diffs": ["metric changed"]},
+    }), encoding="utf-8")
+    ev2 = discover_reproduction_evidence(store, rid2)
+    assert ev2["status"] == "FAIL" and ev2["classification"] == "DIFFERENT"
+    aud2 = audit_research(store, rid2)
+    rep_finding2 = next(f for f in aud2["findings"] if f["check_id"] == "reproducibility")
+    assert rep_finding2["status"] == "FAIL"
+    # explicit evidence path works even outside canonical discovery roots
+    extra = tmp_path / "custom_repro.json"
+    extra.write_text(json.dumps({"reproduce": {"research_id": rid2, "mode": "cache_verification", "classification": "IDENTICAL", "identical": True}}), encoding="utf-8")
+    assert discover_reproduction_evidence(store, rid2, extra_paths=[extra])["evidence_count"] >= 3
+
+
+def test_matched_random_key_collision_is_disambiguated_and_duplicate_rejected(lab_env):
+    from quantlab.engine.compiler import compile_spec_v2
+    from quantlab.engine.report import build_payload
+    from quantlab.engine.spec_v2 import ResearchSpecV2Error, validate_spec_v2
+    from tests.phase41_helpers import mutation_spec
+
+    store, provider, _data_dir, _art_dir = lab_env
+    dv = store.compute_data_version(record=False)
+    raw = mutation_spec(provider)
+    raw["spec"]["data"]["version"] = dv
+    raw["spec"]["benchmarks"] = [
+        "theoretical_equal_weight", "csi500",
+        {"name": "randomized_matched_sampling", "match_variables": ["market_cap"], "target_feature": "vol_20", "max_distance": 0.5, "top_n": 10, "seed": 0},
+        {"name": "randomized_matched_sampling", "match_variables": ["amount_mean_20"], "target_feature": "vol_20", "max_distance": 0.5, "top_n": 10, "seed": 0},
+        {"name": "deterministic_nearest_match", "match_variables": ["market_cap"], "target_feature": "vol_20", "max_distance": 0.5, "top_n": 10, "seed": 0},
+    ]
+    raw["spec"]["portfolio"]["rebalance"] = "every_n"
+    raw["spec"]["portfolio"]["rebalance_every_n"] = 7
+    raw["spec"]["features"]["vol_neutral"] = {"expr": 'neutralize(vol_20, existing_factor(factor="amount_mean_20"), industry)'}
+    raw["spec"]["signals"]["primary"] = {"feature": "vol_neutral", "direction": "ascending"}
+    raw["spec"]["attribution"] = {"enabled": False, "style_controls": ['existing_factor(factor="amount_mean_20")'], "industry": False, "rolling_months": 12}
+    spec = validate_spec_v2(raw)
+    assert spec["spec"]["portfolio"]["rebalance"] == "every_n"
+    assert spec["spec"]["portfolio"]["rebalance_every_n"] == 7
+    assert spec["spec"]["attribution"]["style_controls"] == ["amount_mean_20"]
+    plan = compile_spec_v2(spec)
+
+    def node_content(mode: str, seed: int, mv: list[str]) -> dict:
+        return {
+            "name": mode, "report_name": f"{mode}_seed{seed}" if mode == "randomized_matched_sampling" else mode,
+            "mode": mode, "seed": seed if mode == "randomized_matched_sampling" else None, "seed_recorded": seed,
+            "sampling": "random_eligible" if mode == "randomized_matched_sampling" else None,
+            "match_variables": mv, "top_n": 10, "target_feature": "vol_20",
+            "periods": {"full": {"diagnostics": {"aggregate": {"n": 1}}, "metrics": {"cumulative_return": 0.01}, "overlap_vs_deterministic_nearest": 0.5}},
+        }
+
+    results = {
+        "experiments": {"by_id": {}}, "analytics": {}, "benchmarks": {"indices": {}},
+        "validation": {}, "quality_gate": {}, "acceptance": {},
+        "matched_random": {
+            "benchmark.randomized_matched_sampling.0": node_content("randomized_matched_sampling", 0, ["market_cap"]),
+            "benchmark.randomized_matched_sampling.1": node_content("randomized_matched_sampling", 0, ["amount_mean_20"]),
+            "benchmark.deterministic_nearest_match": node_content("deterministic_nearest_match", 0, ["market_cap"]),
+        },
+    }
+    payload = build_payload(spec, plan, results)
+    mr = payload["benchmark_validity"]["matched_random"]
+    assert len(mr) == 3, mr.keys()
+    assert "randomized_matched_sampling_seed0" in mr
+    assert any(k.startswith("randomized_matched_sampling_seed0__") for k in mr)
+    collisions = payload["benchmark_validity"]["matched_random_key_collisions"]
+    assert len(collisions) == 1 and collisions[0]["original_key"] == "randomized_matched_sampling_seed0"
+
+    # exact duplicate benchmark definitions are rejected with actionable E_INVALID_SPEC
+    dup = mutation_spec(provider)
+    dup["spec"]["data"]["version"] = dv
+    dup["spec"]["benchmarks"] = ["csi500", "csi500"]
+    with pytest.raises(ResearchSpecV2Error) as ei:
+        validate_spec_v2(dup)
+    assert ei.value.code == "E_INVALID_SPEC"
+    assert "duplicate benchmark" in str(ei.value).lower()
+
+
+def test_backtest_results_subperiod_indices_and_cost_components(tmp_path):
+    from quantlab.lab.backtest_tools import backtest_results
+
+    art = tmp_path / "artifacts"
+    data = tmp_path / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    out = art / "research" / "phase4_1" / "subperiod_test"
+    (out / "report").mkdir(parents=True, exist_ok=True)
+    report = {
+        "research_id": "subperiod_test", "research_stage": "EXPLORATORY", "data_version": "dv_test",
+        "plan_hash": "p", "spec_hash": "s", "periods": ["p1", "p2"],
+        "headline_metrics": {"cumulative_return": 0.1, "sharpe": 0.5},
+        "benchmark_validity": {
+            "all_benchmark_metrics": {
+                "p1": {"theoretical_equal_weight": {"cumulative_return": 0.02, "sharpe": 0.1}},
+                "p2": {"theoretical_equal_weight": {"cumulative_return": -0.01, "sharpe": -0.1}},
+            },
+            "indices": {"csi500": {
+                "p1": {"metrics": {"cumulative_return": 0.03, "annualized_return": 0.02, "sharpe": 0.2, "max_drawdown": -0.1}, "symbol": "000905", "dates": ["2020-01-02"], "nav": [1.0]},
+                "p2": {"metrics": {"cumulative_return": -0.02, "annualized_return": -0.01, "sharpe": -0.1, "max_drawdown": -0.2}, "symbol": "000905", "dates": ["2021-01-04"], "nav": [1.0]},
+            }},
+            "matched_random": {"randomized_matched_sampling_seed0": {"mode": "randomized_matched_sampling", "seed": 0, "periods": {"p1": {"metrics": {"cumulative_return": -0.05, "sharpe": -0.3}}}}},
+            "matched_random_key_collisions": [{"original_key": "x", "disambiguated_key": "x__mv_a", "seed": 0, "match_variables": ["a"]}],
+        },
+        "trading_cost": {"baseline": {"total_costs": 100.0, "total_commission": 40.0, "total_stamp_duty": 20.0, "total_transfer_fee": 5.0, "total_slippage_cost": 35.0, "commission": 40.0, "components_available": True}},
+        "trading_cost_policy": "null means not tracked; never zero-filled",
+        "quality_gate": {"overall_status": "FAIL", "formal_alpha_allowed": False, "checks": []},
+        "failed_experiments": [], "known_limitations": ["exploratory"],
+    }
+    (out / "report" / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    (out / "experiments.json").write_text(json.dumps({"experiments": [{"name": "baseline", "experiment_id": "e1", "status": "ok", "period": "p1", "metrics": {"cumulative_return": 0.1, "total_commission": 40.0, "total_stamp_duty": 20.0, "total_transfer_fee": 5.0, "total_slippage_cost": 35.0}}]}), encoding="utf-8")
+    store = DataStore(Settings(data_dir=data, artifacts_dir=art))
+    res = backtest_results(store, "subperiod_test")
+    assert res["periods"] == ["p1", "p2"] and res["primary_period"] == "p1"
+    csi = res["benchmarks"]["csi500"]
+    assert csi["available"] is True and csi["period"] == "p1" and csi["cumulative_return"] == pytest.approx(0.03)
+    assert set(csi["by_period"]) == {"p1", "p2"} and csi["by_period"]["p2"]["cumulative_return"] == pytest.approx(-0.02)
+    ew = res["benchmarks"]["theoretical_equal_weight"]
+    assert ew["available"] is True and ew["by_period"]["p2"]["cumulative_return"] == pytest.approx(-0.01)
+    assert res["trading_cost"]["baseline"]["total_commission"] == 40.0
+    assert any("collision" in w.lower() for w in res["warnings"])
+    detail = backtest_results(store, "subperiod_test", experiment="baseline")
+    assert detail["experiment"]["trading_cost"]["total_costs"] == 100.0
+    assert detail["experiment"]["metrics"]["total_commission"] == 40.0
+    # missing index metrics -> explicit unavailable reason/next_actions, never fake values
+    report["benchmark_validity"]["indices"]["csi500"]["p2"] = {"dates": [], "nav": []}
+    (out / "report" / "report.json").write_text(json.dumps(report), encoding="utf-8")
+    res2 = backtest_results(store, "subperiod_test")
+    # p1 is primary and available; p2 stays explicit unavailable in by_period
+    if "by_period" in res2["benchmarks"]["csi500"]:
+        assert res2["benchmarks"]["csi500"]["by_period"]["p2"]["available"] is False
