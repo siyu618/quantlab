@@ -526,7 +526,14 @@ def _register_lab_apps(app: typer.Typer) -> None:
         ctx: typer.Context,
         config: Path | None = typer.Option(None, "--config", "-c", help="Research Spec V2 YAML/JSON path."),
         expression: str | None = typer.Option(None, "--expression", "-e", help="Safe factor expression (builds a generic Spec V2 automatically)."),
-        research_id: str | None = typer.Option(None, "--research-id", help="Research id (workspace + registry id)."),
+        custom_factor: bool = typer.Option(False, "--custom-factor", help="Backtest a registered custom factor's frozen values (requires --factor-id and a validation PASS including look-ahead checks)."),
+        factor_id: str | None = typer.Option(None, "--factor-id", help="Custom factor id (used with --custom-factor)."),
+        factor_version: str | None = typer.Option(None, "--factor-version", help="Custom factor version (default latest registered)."),
+        factor_run_id: str | None = typer.Option(None, "--factor-run-id", help="Recorded factor run id whose frozen values to use (default latest covering run on current data version)."),
+        factor_research_id: str | None = typer.Option(None, "--factor-research-id", help="Workspace research id holding the custom factor (defaults to --research-id)."),
+        robustness: str | None = typer.Option(None, "--robustness", help="JSON list of robustness sweeps, e.g. '[{\"parameter\": \"portfolio.top_n\", \"values\": [20, 50]}]'."),
+        variations: str | None = typer.Option(None, "--variations", help="JSON list of experiment variations ({name, overrides} or {parameter/path, values})."),
+        research_id: str | None = typer.Option(None, "--research-id", help="Research id (workspace + registry id). For --custom-factor this is the backtest study id; --factor-research-id defaults to it."),
         name: str | None = typer.Option(None, "--name"),
         question: str | None = typer.Option(None, "--question"),
         hypothesis: str | None = typer.Option(None, "--hypothesis"),
@@ -557,15 +564,32 @@ def _register_lab_apps(app: typer.Typer) -> None:
         config_out: Path | None = typer.Option(None, "--config-out", help="Write the resolved Spec V2 YAML here."),
         as_json: bool = typer.Option(False, "--json"),
     ) -> None:
-        """Run a generic V2 backtest (from spec YAML or expression) and ingest experiment records.
+        """Run a generic V2 backtest (from spec YAML, expression, or a validated custom factor's frozen values) and ingest experiment records.
 
         Example: quantlab lab backtest run --expression 'rolling_std(daily_return, 20)' --research-id my_study --json
+        Example (custom factor): quantlab lab backtest run --custom-factor --factor-id <fid> --research-id <rid> --start <s> --end <e> --benchmarks theoretical_equal_weight,csi500,random_top_n --neutralize cap,industry --robustness '[{"parameter":"portfolio.top_n","values":[20,50]}]' --json
         """
         from quantlab.lab.backtest_tools import run_backtest
 
         try:
+            def _json_list_opt(value: str | None, opt: str) -> list[Any] | None:
+                if not value or not str(value).strip():
+                    return None
+                try:
+                    parsed = json.loads(value)
+                except Exception as exc:  # noqa: BLE001
+                    raise ValueError(f"{opt} must be valid JSON: {exc}") from exc
+                if not isinstance(parsed, list):
+                    raise ValueError(f"{opt} must be a JSON list")
+                return parsed
+
             params: dict[str, Any] = {
-                "config_path": config, "expression": expression, "research_id": research_id, "name": name,
+                "config_path": config, "expression": expression, "custom_factor": custom_factor,
+                "factor_id": factor_id, "factor_version": factor_version,
+                "factor_run_id": factor_run_id, "factor_research_id": factor_research_id,
+                "robustness": _json_list_opt(robustness, "--robustness"),
+                "variations": _json_list_opt(variations, "--variations"),
+                "research_id": research_id, "name": name,
                 "question": question, "hypothesis": hypothesis, "start": start, "end": end,
                 "warmup_days": warmup_days, "horizon": horizon, "direction": direction,
                 "top_n": top_n, "rebalance": rebalance, "rebalance_every_n": rebalance_every_n,
@@ -599,6 +623,7 @@ def _register_lab_apps(app: typer.Typer) -> None:
                     f"uv run quantlab lab backtest results --id {res.get('research_id')} --json",
                     f"uv run quantlab lab report inspect --id {res.get('research_id')} --json",
                     f"uv run quantlab lab quality audit --id {res.get('research_id')} --json",
+                    f"uv run quantlab research reproduce --id {res.get('research_id')} --mode full --json",
                 ]
             payload = _ok(
                 f"lab backtest {res.get('research_id')} {status} (n_experiments={res.get('n_experiments')}, elapsed={res.get('elapsed_seconds')}s)",
@@ -608,6 +633,12 @@ def _register_lab_apps(app: typer.Typer) -> None:
                     "elapsed_seconds": res.get("elapsed_seconds"),
                     "peak_memory_mb": res.get("peak_memory_mb"),
                     "plan_hash": res.get("plan_hash"),
+                    "custom_factor": res.get("custom_factor"),
+                    "factor_id": res.get("factor_id"),
+                    "factor_version": res.get("factor_version"),
+                    "factor_run_id": res.get("factor_run_id"),
+                    "factor_code_hash": ((res.get("external_factor") or {}).get("code_hash")),
+                    "factor_values_sha256": ((res.get("external_factor") or {}).get("values_sha256")),
                     "headline": res.get("headline_metrics"),
                     "quality_gate": res.get("quality_gate_summary"),
                     "acceptance_status": res.get("acceptance_status"),

@@ -317,6 +317,19 @@ def build_payload(
         "economic_rationale": sp["economic_rationale"],
     }
     limitations = list(results.get("known_limitations") or _default_limitations(spec, results))
+    from quantlab.engine import external_factors as extf
+
+    external_prov = [
+        {"feature": fname, **{
+            k: ext.get(k) for k in (
+                "research_id", "factor_id", "factor_version", "factor_run_id", "definition_type",
+                "source_type", "code_hash", "metadata_hash", "content_hash", "data_version",
+                "as_of", "computed_at", "values_sha256", "values_meta_sha256",
+                "validation_evidence_sha256", "validation_status", "approved", "approval_id",
+            )
+        }}
+        for fname, ext in extf.iter_external_features(spec)
+    ]
     payload = {
         "research_id": md["id"],
         "title": sp["reporting"].get("title") or md["name"],
@@ -339,6 +352,7 @@ def build_payload(
             "n_experiments": len(exp_plan.get("experiments", [])),
             "periods": exp_plan.get("periods"),
             "stats": exp_plan.get("stats"),
+            **({"external_factor_provenance": external_prov} if external_prov else {}),
             "experiments": [
                 {"experiment_id": e["experiment_id"], "name": e["name"], "source": e["source"], "parameter": e.get("parameter"), "value": e.get("value"), "period": e["period"],
                  "universe_signature": (results.get("experiment_universes") or {}).get(e["experiment_id"], {}).get("universe_signature"),
@@ -393,6 +407,7 @@ def build_payload(
         "primary_period": primary_period,
         "periods": period_names,
         "baseline_experiment": baseline_name,
+        **({"external_factor_provenance": external_prov} if external_prov else {}),
     }
     return payload
 

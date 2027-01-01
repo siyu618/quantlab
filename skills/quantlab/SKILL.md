@@ -91,6 +91,12 @@ uv run quantlab factor validate --research-id <rid> --factor-id <fid> --start <s
 uv run quantlab factor run --research-id <rid> --factor-id <fid> --start <s> --end <e> --json
 uv run quantlab factor inspect --research-id <rid> --factor-id <fid> --json
 uv run quantlab factor reproduce --research-id <rid> --factor-id <fid> --run-id <run_id> --json
+# portfolio backtest of validated frozen values + report/reproduce
+uv run quantlab lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid> \
+  --factor-run-id <run_id> --research-id <rid> --start <s> --end <e> --top-n 30 --rebalance weekly \
+  --neutralize cap,industry --benchmarks theoretical_equal_weight,csi500,random_top_n \
+  --robustness '[{"parameter":"portfolio.top_n","values":[20,50]}]' --json
+uv run quantlab research reproduce --id <rid> --mode full --json
 ```
 
 - Declarative expressions run in the safe expression engine (no approval); Python runs only
@@ -99,6 +105,11 @@ uv run quantlab factor reproduce --research-id <rid> --factor-id <fid> --run-id 
   may be UNAVAILABLE with install instructions.
 - Custom factors are research assets under `artifacts/research/<rid>/factors/<fid>/`; they
   never auto-enter the built-in registry, paper trading or the formal strategy library.
+- A validated custom factor drives the existing generic portfolio backtest engine through
+  frozen factor values (`lab backtest run --custom-factor`): PIT universe, neutralization,
+  costs, EW/CSI500/random-control benchmarks, robustness/variations, immutable experiment
+  records and report; `research reproduce --mode full` recomputes the approved factor code
+  and re-runs the engine. Cache verification hash-verifies frozen values without executing code.
 - Lifecycle: `DRAFT → VALIDATING → VALIDATED → RESEARCHED` (+ explicit REJECTED/ARCHIVED);
   `RESEARCHED` = exploratory evaluation, not an alpha verdict.
 

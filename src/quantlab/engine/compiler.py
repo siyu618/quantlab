@@ -18,6 +18,7 @@ import math
 from typing import Any
 
 from quantlab.engine import expressions as ex
+from quantlab.engine import external_factors as extf
 from quantlab.engine import operators as ops
 from quantlab.engine import spec_v2 as sv2
 from quantlab.engine.expander import plan_experiments
@@ -205,6 +206,16 @@ def validate_semantics(spec: dict[str, Any], *, store: Any = None, allow_data_mi
                 errors.append(f"validation.{key} start must be < end")
     if sp["validation"].get("walk_forward", {}).get("enabled") and sp["experiments"].get("type") != "walk_forward":
         errors.append("validation.walk_forward.enabled=true requires experiments.type=walk_forward (splits are only materialized by walk_forward experiments)")
+    # external frozen factor provenance preflight (when a store is available)
+    if store is not None:
+        for _fname, meta in sp["features"].items():
+            ext = extf.external_meta_from_spec_feature(meta)
+            if ext is None:
+                continue
+            try:
+                extf.verify_external_artifacts(ext, data_version=data["version"], start=data["start"], end=data["end"])
+            except extf.ExternalFactorError as exc:
+                raise CompileError(str(exc), code=exc.code, detail=exc.detail) from exc
     # expression functions availability
     referenced_operators: list[str] = []
     for fname, meta in sp["features"].items():
@@ -374,12 +385,50 @@ def compile_spec_v2(
     feature_keys: dict[str, str] = {}
     feature_datasets: dict[str, set[str]] = {}
     for fname, meta in sp["features"].items():
+        ext_ref = extf.external_meta_from_spec_feature(meta)
+        if ext_ref is not None:
+            ext_hash = extf.external_ref_hash(ext_ref)
+            fkey = cache_key(
+                node_type="feature", operator_id="frozen_factor_values", operator_version="1",
+                effective_params={
+                    "external_factor": ext_ref, "external_ref_hash": ext_hash,
+                    "source_expression": meta.get("expression"),
+                    "missing_policy": "drop", "adjustment": data["adjustment"],
+                    "window_mode": "trading_days",
+                },
+                input_artifact_ids=[data_key], data_version=data_version,
+                code_fingerprint=component_fp["engine"], adjustment_version=adjustment_version,
+            )
+            feature_keys[fname] = fkey
+            feature_datasets[fname] = {"stock_bars"}
+            add_node(
+                f"feature.{fname}", "frozen_factor_values", "external/frozen_factor",
+                inputs={"panel": data_node_id, "external_factor": f"external:{ext_ref.get('research_id')}/{ext_ref.get('factor_id')}@{ext_ref.get('factor_version')}"},
+                outputs={f"feature.{fname}": "daily->signal matrix"},
+                deps=[data_node_id],
+                effective_params={
+                    "external_factor": ext_ref, "external_ref_hash": ext_hash,
+                    "expression": meta.get("expression"),
+                    "provenance": meta.get("provenance") or {},
+                    "time_dependency": meta.get("time_dependency") or {},
+                    "missing_policy": "drop", "adjustment": data["adjustment"],
+                },
+                key=fkey, data_deps=sorted(feature_datasets[fname]),
+                quality_requirements=["no_lookahead", "truncation_test", "data_coverage"],
+                estimated_resources={"relative": "low", "memory_mb": 300, "note": "frozen external factor values loaded and hash-verified"},
+                description=f"feature {fname}: frozen external factor {ext_ref.get('factor_id')}@{ext_ref.get('factor_version')} (content={str(ext_ref.get('content_hash') or '')[:12]})",
+            )
+            continue
         expanded = meta.get("expanded_ast") or meta["ast"]
         deps_ds = _ast_datasets(expanded)
         deps_for_key = [data_key]
         for ref in meta.get("referenced_features") or []:
             if ref in feature_keys:
                 deps_for_key.append(feature_keys[ref])
+            if ref in feature_datasets:
+                deps_ds |= feature_datasets[ref]
+        if meta.get("external_features"):
+            deps_ds |= {"stock_bars"}
         fkey = cache_key(
             node_type="feature", operator_id="factor_expression", operator_version=ex.EXPRESSION_VERSION,
             effective_params={

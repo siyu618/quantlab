@@ -1,7 +1,8 @@
 # Phase 8.4.2 — Results (implementation stage)
 
-**Status: implementation complete; independent acceptance A–D (fresh Claude Code / Codex
-agents) and independent reviews A–D are PENDING coordinator.** Nothing in this document
+**Status: implementation complete (including the post-checkpoint generic portfolio backtest
+integration); independent acceptance A–D (fresh Claude Code / Codex agents) and independent
+reviews A–D are PENDING coordinator.** Nothing in this document
 claims acceptance or review outcomes. All factor flows verified here use **synthetic TEST
 DATA** fixtures (`synthetic_test` / `TEST_DATA`); no real-market factor performance result
 is reported in this implementation stage.
@@ -64,6 +65,21 @@ started.
   perturbation, symbol permutation, repeat determinism, NaN injection, short-history
   boundary, duplicate vs built-ins, independent reference (must not import factor.py),
   resource limits, advisory static scan.
+- **Portfolio backtest integration (post-checkpoint fix):** validated custom factors
+  (expression or Python) drive the existing generic Spec V2 portfolio engine through
+  **frozen factor values** (`engine/external_factors.py`, `lab/custom_factor_backtest.py`,
+  `lab/backtest_tools.py` `--custom-factor`, `--robustness`, `--variations`): factor
+  validation PASS (including 3-way truncation/future perturbation) and a recorded `factor
+  run` covering the backtest window on the current `data_version` are required; the engine
+  hash-verifies values/meta/validation evidence, aligns to the PIT panel (masking values
+  after spec `end`), and applies universe/PIT, neutralization, next-open/lots/T+1 costs,
+  EW/CSI500/random-control (and optional matched-random) benchmarks, robustness/variation
+  experiment expansion, immutable experiment records carrying factor lineage, deterministic
+  report with `external_factor_provenance`, and `research reproduce --mode
+  cache_verification|full` (full recomputes the approved factor code via the controlled
+  backend then re-executes the engine in an isolated directory; cache hash-verifies frozen
+  lineage without executing factor code). Factor code is never executed by the backtest
+  engine. Docs: `docs/CUSTOM_FACTOR_SDK.md` §Portfolio backtest integration.
 - **CLI** (extending existing apps): `research workspace create|inspect`; `factor
   init|register|test|run|inspect|versions|diff|restore|reproduce`; unified `factor validate`
   (legacy `factor validate --expression` unchanged); `research execution
@@ -87,9 +103,10 @@ started.
 
 | Check | Command | Observed |
 |---|---|---|
-| Backend full regression | `uv run pytest -q` | **714 passed, 2 skipped, 0 failed** (Phase 8.4.1 baseline 697 passed / 2 skipped + 17 new tests: 12 unit custom-factor, 3 CLI integration, 2 web) |
+| Backend full regression | `uv run pytest -q` | **717 passed, 2 skipped, 0 failed** (Phase 8.4.1 baseline 697 passed / 2 skipped + 20 new tests: 12 unit custom-factor, 2 unit custom-factor backtest integration, 4 CLI integration, 2 web) |
 | New unit tests | `uv run pytest tests/unit/test_phase8_4_2_custom_factors.py -q` | 12 passed |
-| New CLI integration | `uv run pytest tests/integration/test_phase8_4_2_cli.py -q` | 3 passed |
+| New custom-factor backtest integration | `uv run pytest tests/unit/test_phase8_4_2_backtest_integration.py -q` | 2 passed |
+| New CLI integration | `uv run pytest tests/integration/test_phase8_4_2_cli.py -q` | 4 passed |
 | New web API tests | `uv run pytest tests/unit/test_phase8_4_2_web.py -q` | 2 passed |
 | Ruff | `uv run ruff check .` | clean (all changed/new files) |
 | Frontend typecheck | `cd web && npm run typecheck` | passed |
@@ -130,6 +147,24 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
   two workspaces is isolated;
 - Web: custom factor list/detail fields, failure reason, reproduction/run resource data,
   405 on POST/DELETE, artifacts hash unchanged; DEMO mode shows no custom assets.
+- Custom-factor portfolio backtest (synthetic TEST DATA): Python factor validate PASS →
+  factor run (frozen values + lineage) → `lab backtest run --custom-factor` with PIT
+  universe(min_listing_days=250), industry neutralization, costs, theoretical EW + CSI500
+  index + random_top_n benchmarks, robustness sweeps (top_n 3, monthly rebalance) →
+  3 immutable lab experiment records (baseline + 2 robustness variants) carrying
+  factor_id/version/code_hash/content_hash/values_sha256/run_id/definition_type →
+  report JSON/Markdown/HTML with `external_factor_provenance` and full cost components →
+  `research reproduce --mode cache_verification` IDENTICAL (no factor code recompute) →
+  `research reproduce --mode full`: approved factor code recomputed through the trusted
+  backend (`external_factor_reproduction.classification = IDENTICAL`,
+  `recomputation_performed = true`), engine re-executed in isolated directory, overall
+  classification `NUMERICALLY_EQUIVALENT` (tiny neutralization numerical differences),
+  baseline report bytes unchanged. Rejections verified: unvalidated factor
+  (`E_FACTOR_NOT_VALIDATED`), missing run values (`E_FACTOR_VALUES_NOT_FOUND`), tampered
+  values/meta/validation evidence (`E_EXTERNAL_FACTOR_PROVENANCE`), wrong data_version
+  (`E_DATA_VERSION_MISMATCH`), period coverage (`E_EXTERNAL_FACTOR_COVERAGE`), missing
+  approval on full recompute (`APPROVAL_REQUIRED` in `external_factor_reproduction`,
+  study classification FAILED), values after spec end masked to NaN.
 
 ## 4. Before (Phase 8.4.1) vs After (Phase 8.4.2) capability table
 
@@ -141,10 +176,12 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
 | Custom factor validation | Expression parse + truncation check only | 18-check unified validation (report/reference/permutation/determinism/NaN/short-history/duplicate/limits) with samples/diffs |
 | Controlled execution / approval | None for research code; directory isolation only | `TrustedSubprocessBackend` with explicit content-hash approval + limits/cancel/records; `IsolatedContainerBackend` live-probed (`UNAVAILABLE` here) with instructions |
 | Resource limits | Spec V2 budgets only; timeout/memory not enforced | Factor-code timeout, RLIMIT_CPU/FSIZE, approximate RSS-poll kill, concurrency 1, output/stdout caps, cleanup; backtest engine separate 32 GiB reference profile |
-| Experiment/run lineage | Lab immutable experiment records | Custom factor run creates experiment + run/value/reproduction records; `factor inspect` asset queries; reproduce classifications |
+| Experiment/run lineage | Lab immutable experiment records | Custom factor run creates experiment + run/value/reproduction records; `factor inspect` asset queries; reproduce classifications; portfolio backtest experiments carry factor_id/version/code/content/values hashes + run_id/research_id lineage |
+| Custom factor portfolio backtest | Custom factors not usable in portfolio engine | **Integrated** via frozen values into the existing generic Spec V2 engine (`lab backtest run --custom-factor`): PIT universe, neutralization, costs, EW/CSI500/random-control benchmarks, robustness/variations, immutable experiment archive, deterministic report with provenance, cache + full recomputation reproduction |
+| Custom factor reproduction | Factor values/metrics reproduce only | Factor reproduce + study cache verification + study full reproduction (approved factor code recomputed via controlled backend, then engine rerun in isolated dir; baseline untouched) |
 | Agent discovery/tools | 66 tool descriptors (8.4.1) | 80 descriptors (+14) and capabilities map; 3 new Skills + references + executed example |
 | Web | Factor Library/Detail built-in/legacy only | Read-only custom research factor rows/detail panel (definition/version/validation/runs/resources/reproduction/failure reason); GET-only preserved |
-| Tests | 697 passed / 2 skipped; 59 Vitest; 28 Playwright | **714 passed / 2 skipped; 60 Vitest; 28 Playwright**; ruff clean |
+| Tests | 697 passed / 2 skipped; 59 Vitest; 28 Playwright | **717 passed / 2 skipped; 60 Vitest; 28 Playwright**; ruff clean |
 | Formal alpha/paper trading promotion | Forbidden/absent | Still forbidden/absent (custom factors are research assets only) |
 
 ## 5. Ten final questions (implementation-stage answers; acceptance marked pending)
@@ -153,9 +190,10 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
    Implemented and verified in synthetic tests (expression + Python SDK + CLI + Skills).
    *Fresh-agent independent confirmation: PENDING acceptance A–D.*
 2. **Are declarative and Python paths unified?** Yes for metadata contract, PIT slices,
-   validation checks, evaluation analytics, experiment records and reproduction. They differ
-   intentionally in execution (safe engine vs approval-gated Python) and portfolio-backtest
-   availability (Python factors are factor-evaluation assets only).
+   validation checks, evaluation analytics, portfolio backtest integration (both drive the
+   generic Spec V2 engine via frozen values), immutable experiment records, reports and
+   reproduction. They differ intentionally only in execution (safe engine vs
+   approval-gated Python through the controlled backend).
 3. **Is Agent-generated Python actually sandboxed?** **No** on this host. Only reviewed,
    explicitly approved code runs via `TrustedSubprocessBackend`
    (`REVIEWED_TRUSTED_LOCAL_SUBPROCESS_NOT_OS_SANDBOX`); isolated container is `UNAVAILABLE`
@@ -176,7 +214,11 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
    editing under an existing version rejected; diff/restore; runs/values/experiments
    append-only; `factor reproduce` classifies IDENTICAL/NUMERICALLY_EQUIVALENT/DIFFERENT/
    MISSING_ARTIFACT (synthetic flows reproduce IDENTICAL); completed experiments cannot be
-   overwritten.
+   overwritten; custom-factor backtest study `research reproduce --mode full` recomputes the
+   approved factor code via the controlled backend and re-runs the engine in an isolated
+   directory (synthetic: factor IDENTICAL, study NUMERICALLY_EQUIVALENT/IDENTICAL; cache
+   verification IDENTICAL; baseline untouched); tampering with frozen values/meta/validation
+   evidence is rejected via sha256 verification.
 8. **Are resource limits enforced as documented?** Factor compute defaults 4 CPU / 8 GiB /
    900 s / concurrency 1 / 512 MiB output; trusted backend enforces wall timeout,
    RLIMIT_CPU/FSIZE, approximate RSS-poll kill, global lock, stdout/stderr caps and process
@@ -190,10 +232,14 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
    metadata/code-hash). WARNs (e.g. no reference, not-enforced isolation) are disclosed.
 10. **What remains open?** (a) container backend real execution / network-blocked /
     unmounted-data tests unverified until a runtime is enabled; (b) trusted subprocess is not
-    an OS sandbox; (c) Python custom factors not wired into portfolio backtest/paper;
-    (d) validation cost (~9 executions) on full market; (e) small-sample duplicate check and
-    advisory static scan limits; (f) **independent acceptance A–D and independent reviews
-    A–D pending coordinator**; all 2016–2025 work remains EXPLORATORY.
+    an OS sandbox; (c) custom factors still never auto-enter paper trading / formal strategy
+    library (forbidden promotion); (d) validation cost (~9 executions) on full market;
+    (e) small-sample duplicate check and advisory static scan limits; (f) custom-factor
+    backtest uses frozen values over the recorded period/data_version (a wider window or
+    different data_version requires re-running the factor), and look-ahead invariance is
+    verified at validation time + full-reproduction recompute rather than re-derived from an
+    AST inside the engine; (g) **independent acceptance A–D and independent reviews A–D
+    pending coordinator**; all 2016–2025 work remains EXPLORATORY.
 
 ## 6. Coordinator instructions — fresh independent acceptance A–D
 
@@ -257,7 +303,9 @@ real acceptance. If the agent edits `factor.py`, `metadata.yaml`, `tests/referen
 `tests/test_factor.py` afterwards, it must bump `factor_version`, re-register and obtain a
 new approval.)
 
-Then the agent continues:
+Then the agent continues (include the full required flow: evaluate -> validate ->
+portfolio backtest with costs/CSI500/random control/robustness -> report -> experiment
+archive -> full recomputation reproduction):
 
 ```bash
 $R factor test --research-id <rid> --factor-id <fid> --json
@@ -266,7 +314,34 @@ $R factor run --research-id <rid> --factor-id <fid> --start 2016-01-01 --end 202
   --horizon 5 --decay-horizons 1,5,10,20 --frequency weekly --min-names 30 --json
 $R factor reproduce --research-id <rid> --factor-id <fid> --run-id <run_id> --json
 $R factor inspect --research-id <rid> --factor-id <fid> --json
+
+# portfolio backtest of the validated frozen values through the generic Spec V2 engine
+$R lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid> \
+  --factor-version <ver> --factor-run-id <run_id> --research-id <rid> \
+  --start 2016-01-01 --end 2025-12-31 --horizon 5 --top-n 30 --rebalance weekly \
+  --max-weight 0.10 --neutralize cap,industry \
+  --benchmarks theoretical_equal_weight,csi500,random_top_n \
+  --robustness '[{"parameter":"portfolio.top_n","values":[20,50]},{"parameter":"portfolio.rebalance","values":["monthly"]}]' \
+  --json
+$R lab backtest results --id <rid> --json
+$R lab report inspect --id <rid> --json
+$R lab experiment list --research-id <rid> --json
+$R research reproduce --id <rid> --mode cache_verification --json
+$R research reproduce --id <rid> --mode full --json
 ```
+
+If the factor workspace id differs from the backtest study id, set `--factor-research-id`
+to the factor workspace and `--research-id` to the backtest study; the factor run period
+must cover the backtest window on the current `data_version`, and validation must have
+PASSed. `--benchmarks` defaults to theoretical EW + CSI500 + random_top_n; `--robustness`
+and `--variations` accept JSON lists (generic parameter sweeps/overrides); `--neutralize`
+accepts `cap`, `float_cap`, `industry`, `liquidity` or fields/factors. Because the factor
+files/tests/reference were already approved and unchanged, `research reproduce --mode full`
+recomputes the approved Python code through the controlled backend; if approvals are
+missing it reports `APPROVAL_REQUIRED` honestly. Evidence to preserve now also includes the
+backtest workspace (`configs/spec_v2.yaml`, experiments, report JSON/Markdown/HTML), lab
+experiment records with factor lineage, and the reproduction result JSON with
+`external_factor_reproduction`.
 
 Acceptance evidence to preserve (under an isolated directory): workspace manifest/plan,
 factor metadata/versions, validation.json, run result JSON + values, experiment record,
@@ -278,3 +353,54 @@ data/ or production artifacts; trust/subprocess isolation is NOT an OS sandbox (
 After acceptance, the coordinator can optionally store sanitized evidence under
 `docs/research/phase8_4_2/` and update this RESULTS doc's acceptance section (not pre-filled
 here).
+
+## 7. Post-checkpoint fix — generic custom factor portfolio backtest integration
+
+The earlier checkpoint (`5802ee4`) disclosed "Python factors are factor-evaluation assets
+only / not wired into portfolio backtest". That limitation is **fixed generically** without
+a duplicate engine or task-specific code:
+
+- **Generic engine mechanism:** `engine/external_factors.py` adds an `external_factor`
+  feature kind to Spec V2; `spec_v2._norm_features`, `compiler`, `executor`, `report`,
+  `expander`, `registry` support frozen external factor values with full lineage
+  (factor_id/version/research_id/run_id, code/metadata/content hashes, data_version, as_of,
+  computed_at, values/meta/validation sha256, lookahead PASS evidence, approval id). Values
+  are hash-verified, aligned to the PIT panel, masked to NaN after the spec data `end`
+  (future labels never enter), and recorded in lineage artifacts. During full study
+  reproduction the engine's truncation check uses the recorded 3-way look-ahead validation
+  evidence for external features and still re-evaluates expression features built on them.
+- **Custom factor -> engine bridge:** `lab/custom_factor_backtest.py` resolves a registered
+  factor version + recorded run (validation PASS with `truncation_check` and
+  `future_data_perturbation` PASS; frozen values covering the backtest window on the current
+  `data_version`; approval recorded for Python) into the external reference, and
+  `prepare_full_reproduction` recomputes the approved factor code during
+  `research reproduce --mode full`, compares recomputed values to the frozen artifact, and
+  feeds numerically equivalent recomputed values to the isolated engine rerun.
+- **Existing engine reused unchanged for portfolio semantics:** PIT universe filters,
+  neutralize transformations (`cap`/`float_cap`/`industry`/`liquidity`/fields),
+  next-open/lots/T+1/delisting execution, transaction costs (commission/min/stamp/transfer/
+  slippage/multiplier), benchmarks (`theoretical_equal_weight`, `csi500` index,
+  `random_top_n` control, optional matched-random), robustness and variation expansion,
+  immutable lab experiment records (now carrying factor lineage), and deterministic 26-
+  section report with `external_factor_provenance`.
+- **CLI:** `lab backtest run --custom-factor --factor-id <fid> [--factor-version <v>]
+  [--factor-run-id <run>] [--factor-research-id <rid>] [--robustness JSON]
+  [--variations JSON]`; `factor run` next actions link to this command; `research
+  reproduce --id <study> --mode cache_verification|full`; `lab experiment reproduce` routes
+  through the registered study and returns `external_factor_reproduction`.
+- **Web:** read-only custom factor detail now also aggregates linked backtest experiments
+  (including cross-workspace records with matching `factor_research_id`) and exposes
+  factor values hash/run lineage; no new write endpoints or frontend changes.
+- **Synthetic evidence:** see §3 bullet "Custom-factor portfolio backtest" and
+  `tests/unit/test_phase8_4_2_backtest_integration.py`,
+  `tests/integration/test_phase8_4_2_cli.py::test_cli_python_custom_factor_portfolio_backtest_report_reproduce`.
+  Measured full regression after the fix: **717 passed / 2 skipped** backend, ruff clean;
+  frontend unchanged (60 Vitest / 28 Playwright from prior checkpoint remain valid; no
+  frontend files touched by this fix).
+- **Remaining honest limits after fix:** custom factors still never auto-enter paper
+  trading/formal strategy library; backtest consumes frozen values for the recorded period
+  and data_version (wider window/different data_version requires re-running the factor);
+  full recomputation reproduction requires the recorded approval and re-executes approved
+  code via the controlled backend (container backend still UNAVAILABLE on this host);
+  engine look-ahead evidence for an external feature is the recorded validation evidence
+  plus the full-reproduction value comparison rather than an AST re-evaluation.

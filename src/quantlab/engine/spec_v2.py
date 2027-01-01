@@ -382,25 +382,29 @@ def _norm_universe(raw: Any, data: dict[str, Any], errors: list[str]) -> dict[st
 def _norm_features(raw: Any, errors: list[str]) -> dict[str, dict[str, Any]]:
     """Normalize feature definitions.
 
-    Features may reference other features defined in the same spec (for example
-    ``return_20: pct_change(close, 20)``, ``reversal_20: negate(return_20)``,
-    ``size: log(market_cap)``, ``residual_reversal: neutralize(reversal_20, size)``).
-    The parser accepts a reference only to a declared feature name; structured
-    form ``{"op": "feature_ref", "name": ...}`` or ``{"feature": ...}`` is also
-    supported. Undefined references and cycles fail explicitly; dependency order
-    and resolved (expanded) AST/provenance are recorded for evaluation reuse and
-    truncation checks. Time semantics: every feature is available at the close
-    of day t; references are same-t (never future) and trailing windows compose.
+    Features may be:
+
+    * safe expressions (optionally referencing other declared features), or
+    * ``{"external_factor": {...}, "description": ...}`` referencing frozen
+      factor values produced by a reviewed custom factor run (generic external
+      frozen factor values: hash/data_version/PIT/validation lineage verified at
+      compile/load time by :mod:`quantlab.engine.external_factors`).
+
+    Expression features may reference other expression features (expanded
+    inline) or external frozen features (kept as ``feature_ref`` nodes resolved
+    from the pre-computed external array at evaluation time). Undefined
+    references and cycles fail explicitly; dependency order and resolved
+    provenance are recorded for evaluation reuse and truncation checks.
     """
+    from quantlab.engine import external_factors as extf
     from quantlab.engine.expressions import (
         collect_feature_refs,
-        expand_feature_refs,
         feature_dependency_order,
     )
 
     path = "spec.features"
     if not isinstance(raw, dict) or not raw:
-        _err(errors, path, "must be a non-empty mapping of feature name -> expression")
+        _err(errors, path, "must be a non-empty mapping of feature name -> expression or {external_factor: ...}")
         return {}
     names: list[str] = []
     for name in raw:
@@ -412,9 +416,21 @@ def _norm_features(raw: Any, errors: list[str]) -> dict[str, dict[str, Any]]:
             continue
         names.append(name)
     name_set = set(names)
+    external_raw: dict[str, tuple[dict[str, Any], str | None]] = {}
     parsed: dict[str, tuple[dict[str, Any], dict[str, Any], str | None]] = {}
     for name in names:
         val = raw[name]
+        if isinstance(val, dict) and "external_factor" in val:
+            extra = set(val) - {"external_factor", "description", "notes"}
+            if extra:
+                _err(errors, f"{path}.{name}", f"unknown external feature option(s) {sorted(extra)}; allowed: external_factor, description, notes")
+            ext_norm, ext_errs = extf.normalize_external_ref(val.get("external_factor"))
+            for e in ext_errs:
+                _err(errors, f"{path}.{name}.external_factor", e)
+            if ext_errs:
+                continue
+            external_raw[name] = (ext_norm, val.get("description"))
+            continue
         meta_desc = None
         if isinstance(val, dict) and "expr" in val:
             extra = set(val) - {"expr", "description", "notes"}
@@ -435,24 +451,94 @@ def _norm_features(raw: Any, errors: list[str]) -> dict[str, dict[str, Any]]:
                 raise ResearchSpecV2Error(str(exc), code=UNSUPPORTED_CAPABILITY, errors=[f"{path}.{name}: {exc}"]) from exc
             continue
         parsed[name] = (ast, {"description": meta_desc}, expr_src)
-    # cycle / dependency validation on the parsed DAG
-    asts = {n: v[0] for n, v in parsed.items()}
+    # cycle / dependency validation on the parsed DAG (external features are leaf nodes)
+    asts: dict[str, dict[str, Any]] = {n: v[0] for n, v in parsed.items()}
+    for n in external_raw:
+        asts[n] = extf.external_sentinel_ast(n)
     try:
         order = feature_dependency_order(asts)
     except ExpressionError as exc:
         raise ResearchSpecV2Error(str(exc), code=getattr(exc, "code", "E_INVALID_SPEC"), errors=[str(exc)]) from exc
+    external_names = set(external_raw)
+
+    def _expand_preserving_external(ast: dict[str, Any], _stack: tuple[str, ...] = ()) -> dict[str, Any]:
+        if ast.get("op") == "feature_ref":
+            nm = str(ast["name"])
+            if nm in external_names:
+                # external frozen feature is resolved at evaluation time from feature_arrays
+                return {"op": "feature_ref", "name": nm}
+            if nm in FIELDS:
+                raise ExpressionError(f"feature reference {nm!r} collides with a built-in field", code="E_INVALID_SPEC")
+            if nm not in asts:
+                raise ExpressionError(f"undefined feature reference {nm!r}", code="E_UNDEFINED_FEATURE")
+            if nm in _stack:
+                chain = " -> ".join([*_stack, nm])
+                raise ExpressionError(f"cyclic feature reference detected: {chain}", code="E_CYCLE")
+            return _expand_preserving_external(asts[nm], (*_stack, nm))
+        out = dict(ast)
+        if "args" in ast:
+            out["args"] = [_expand_preserving_external(a, _stack) for a in ast.get("args", [])]
+        return out
+
     out: dict[str, dict[str, Any]] = {}
     for name in order:
+        if name in external_raw:
+            ext_norm, meta_desc = external_raw[name]
+            sentinel = extf.external_sentinel_ast(name)
+            display = extf.external_feature_display(ext_norm)
+            out[name] = {
+                "name": name,
+                "source": extf.EXTERNAL_FEATURE_SOURCE,
+                "external_factor": ext_norm,
+                "ast": sentinel,
+                "expanded_ast": sentinel,
+                "expression": display,
+                "expanded_expression": display,
+                "description": meta_desc,
+                "deps": {
+                    "fields": [], "functions": [], "existing_factors": [], "feature_refs": [],
+                    "external_features": [], "max_daily_lookback": 0, "cross_section": False,
+                },
+                "referenced_features": [],
+                "transitive_features": [],
+                "external_features": [],
+                "expression_hash": extf.external_ref_hash(ext_norm),
+                "provenance": {
+                    "fields": [],
+                    "existing_factors": [],
+                    "features": [],
+                    "external_factor": {
+                        k: ext_norm.get(k) for k in (
+                            "research_id", "factor_id", "factor_version", "factor_run_id",
+                            "definition_type", "source_type", "code_hash", "metadata_hash",
+                            "content_hash", "data_version", "as_of", "values_sha256",
+                            "validation_status", "approved", "approval_id",
+                        )
+                    },
+                    "max_daily_lookback": 0,
+                    "cross_section": False,
+                    "available_at": "close of day t (frozen factor values; PIT/no-lookahead validated)",
+                    "uses_future_data": False,
+                },
+                "time_dependency": {
+                    "available_at": "close of day t",
+                    "max_daily_lookback": 0,
+                    "references_same_day_features_only": True,
+                    "uses_future_data": False,
+                },
+            }
+            continue
         if name not in parsed:
             continue
         ast = parsed[name][0]
         meta_desc = parsed[name][1].get("description")
         try:
-            expanded = expand_feature_refs(ast, asts)
+            expanded = _expand_preserving_external(ast)
         except ExpressionError as exc:
             raise ResearchSpecV2Error(str(exc), code=getattr(exc, "code", "E_INVALID_SPEC"), errors=[str(exc)]) from exc
         deps = expression_deps(expanded)
-        if len(deps["fields"]) == 0 and not deps.get("existing_factors"):
+        ext_refs = sorted(set(deps.get("feature_refs") or []) & external_names)
+        if len(deps["fields"]) == 0 and not deps.get("existing_factors") and not deps.get("feature_refs"):
             raise ResearchSpecV2Error(
                 f"{path}.{name}: expression has no market fields (constant feature not allowed)",
                 code="E_INVALID_SPEC", errors=[f"{path}.{name}: expression has no market fields"],
@@ -465,7 +551,8 @@ def _norm_features(raw: Any, errors: list[str]) -> dict[str, dict[str, Any]]:
             if r in transitive:
                 continue
             transitive.add(r)
-            stack.extend(collect_feature_refs(asts.get(r, {})))
+            if r not in external_names:
+                stack.extend(collect_feature_refs(asts.get(r, {})))
         out[name] = {
             "name": name,
             "ast": ast,
@@ -476,11 +563,13 @@ def _norm_features(raw: Any, errors: list[str]) -> dict[str, dict[str, Any]]:
             "deps": deps,
             "referenced_features": direct,
             "transitive_features": sorted(transitive),
+            "external_features": sorted((set(transitive) & external_names) | set(ext_refs)),
             "expression_hash": expression_hash(expanded),
             "provenance": {
                 "fields": list(deps["fields"]),
                 "existing_factors": list(deps.get("existing_factors") or []),
                 "features": sorted(transitive),
+                "external_features": sorted((set(transitive) & external_names) | set(ext_refs)),
                 "max_daily_lookback": int(deps.get("max_daily_lookback") or 0),
                 "cross_section": bool(deps.get("cross_section")),
                 "available_at": "close of day t (same-t feature references; trailing-only windows)",
@@ -1478,7 +1567,7 @@ def _consumer_for(path: str) -> str:
         if key in FIELD_CONSUMERS:
             return FIELD_CONSUMERS[key]
     if path.startswith("spec.features."):
-        return "factor expression evaluator"
+        return "factor expression evaluator (or frozen external factor loader for external_factor features)"
     if path.startswith("spec.transformations."):
         return "cross_section transformation"
     if path.startswith("spec.signals."):

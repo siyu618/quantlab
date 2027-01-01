@@ -923,5 +923,14 @@ tradable EW flag, isolation not OS sandbox, timeout/memory not enforced. Reviews
   `tests/unit/test_phase8_4_2_custom_factors.py`, `tests/unit/test_phase8_4_2_web.py`,
   `tests/integration/test_phase8_4_2_cli.py` (synthetic TEST DATA only). Independent acceptance
   A–D (fresh agents) and independent reviews pending coordinator; honest gap: OS container backend
-  UNAVAILABLE on this host, arbitrary untrusted Python disabled, Python custom factors are
-  factor-evaluation assets (not wired into the portfolio backtest engine/paper trading).
+  UNAVAILABLE on this host, arbitrary untrusted Python disabled, custom factors never auto-promote
+  to paper trading/formal strategy library. Portfolio backtest integration (fix at Phase 8.4.2):
+  validated custom factors drive the existing generic Spec V2 engine through frozen values
+  (`lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid> --factor-run-id <run_id>
+  --research-id <study> ...`, `--robustness`, `--variations`), with universe/PIT, neutralization,
+  costs, EW/CSI500/random-control benchmarks, immutable experiment records carrying factor
+  lineage, deterministic report with `external_factor_provenance`, and `research reproduce
+  --mode cache_verification|full` (full recomputes approved factor code via controlled backend
+  then re-executes engine; cache hash-verifies frozen lineage). Engine-side generic mechanism:
+  `engine/external_factors.py`, `lab/custom_factor_backtest.py`; values metadata records
+  code/content/metadata hashes, data_version, as_of, computed_at, period, values sha256.

@@ -47,6 +47,10 @@ _ALLOWED_PAYLOAD_KEYS = set(REQUIRED_EXPERIMENT_FIELDS) | {
     "factor_definition_type",
     "factor_parameters",
     "factor_source_type",
+    "factor_research_id",
+    "factor_content_hash",
+    "factor_values_sha256",
+    "factor_run_id",
 }
 
 
@@ -117,6 +121,10 @@ def create_experiment(
         "factor_definition_type": raw.get("factor_definition_type"),
         "factor_parameters": _clean_json(raw.get("factor_parameters") or {}),
         "factor_source_type": raw.get("factor_source_type"),
+        "factor_research_id": raw.get("factor_research_id"),
+        "factor_content_hash": raw.get("factor_content_hash"),
+        "factor_values_sha256": raw.get("factor_values_sha256"),
+        "factor_run_id": raw.get("factor_run_id"),
         "dataset_version": dv,
         "universe_definition": raw.get("universe_definition"),
         "code_version": raw.get("code_version") or _code_version(),
@@ -236,9 +244,18 @@ def _compact(rec: dict[str, Any]) -> dict[str, Any]:
     )
     return {
         "research_id": rec.get("research_id"),
+        "study_id": rec.get("study_id"),
         "experiment_id": rec.get("experiment_id"),
         "experiment_name": rec.get("experiment_name"),
         "status": rec.get("status"),
+        "factor_id": rec.get("factor_id"),
+        "factor_version": rec.get("factor_version"),
+        "factor_code_hash": rec.get("factor_code_hash"),
+        "factor_content_hash": rec.get("factor_content_hash"),
+        "factor_research_id": rec.get("factor_research_id"),
+        "factor_values_sha256": rec.get("factor_values_sha256"),
+        "factor_run_id": rec.get("factor_run_id"),
+        "factor_definition_type": rec.get("factor_definition_type"),
         "dataset_version": rec.get("dataset_version"),
         "factor_definition": rec.get("factor_definition"),
         "benchmark": rec.get("benchmark"),
@@ -358,8 +375,9 @@ def reproduce_experiment_record(
             "reproduced_dir": res.get("reproduced_dir"),
             "run_status": res.get("run_status") or res.get("status"),
             "tolerance": {"abs": abs_tol, "rel": rel_tol},
+            "external_factor_reproduction": res.get("external_factor_reproduction"),
             "study_reproduce": {
-                k: res.get(k) for k in ("classification", "identical", "elapsed_seconds", "reason")
+                k: res.get(k) for k in ("classification", "identical", "elapsed_seconds", "reason", "external_factor_reproduction")
             },
             "record_metrics": rec.get("metrics") or {},
             "artifacts": rec.get("artifacts") or [],
@@ -465,13 +483,46 @@ def import_study_experiments(store: Any, research_id: str, *, elapsed_seconds: f
         while eid in seen_ids:
             eid = f"{eid}__{idx}"
         seen_ids.add(eid)
+        from quantlab.engine import external_factors as extf
+
+        ext_feats = extf.iter_external_features(spec)
+        ext_primary = ext_feats[0][1] if ext_feats else None
+        ext_prov = [
+            {"feature": fn, **{k: ext.get(k) for k in (
+                "research_id", "factor_id", "factor_version", "factor_run_id", "definition_type",
+                "source_type", "code_hash", "metadata_hash", "content_hash", "data_version",
+                "as_of", "values_sha256", "validation_evidence_sha256", "validation_status",
+                "approved", "approval_id",
+            )}}
+            for fn, ext in ext_feats
+        ]
         payload = {
             "experiment_id": eid,
             "experiment_name": e.get("name"),
             "parent_experiment_id": None,
             "question": sp.get("question"),
             "hypothesis": sp.get("hypothesis"),
-            "factor_definition": {"features": sp.get("features"), "signals": sp.get("signals"), "transformations": sp.get("transformations")},
+            "factor_definition": {
+                "features": sp.get("features"), "signals": sp.get("signals"),
+                "transformations": sp.get("transformations"),
+                **({"external_factor_provenance": ext_prov} if ext_prov else {}),
+            },
+            **(
+                {
+                    "factor_research_id": ext_primary.get("research_id"),
+                    "factor_id": ext_primary.get("factor_id"),
+                    "factor_version": ext_primary.get("factor_version"),
+                    "factor_code_hash": ext_primary.get("code_hash"),
+                    "factor_metadata_hash": ext_primary.get("metadata_hash"),
+                    "factor_content_hash": ext_primary.get("content_hash"),
+                    "factor_definition_type": ext_primary.get("definition_type"),
+                    "factor_source_type": ext_primary.get("source_type"),
+                    "factor_values_sha256": ext_primary.get("values_sha256"),
+                    "factor_run_id": ext_primary.get("factor_run_id"),
+                    "factor_parameters": ext_primary.get("parameters") or {},
+                }
+                if ext_primary else {}
+            ),
             "dataset_version": sp.get("data", {}).get("version"),
             "universe_definition": sp.get("universe"),
             "strategy_parameters": {"portfolio": sp.get("portfolio"), "execution": sp.get("execution"), "experiment": e.get("name")},
@@ -490,7 +541,8 @@ def import_study_experiments(store: Any, research_id: str, *, elapsed_seconds: f
             "metrics": e.get("metrics") or {},
             "warnings": ([f"error: {e.get('error')}"] if e.get("error") else [])
             + (["execution_time_seconds is the total study runtime shared across expanded experiments"] if study_elapsed is not None and len(experiments) > 1 else []),
-            "artifacts": [str(out_dir / "report" / "report.json"), str(out_dir / "run_summary.json")],
+            "artifacts": [str(out_dir / "report" / "report.json"), str(out_dir / "run_summary.json")]
+            + ([str(ext_primary.get("values_path"))] if ext_primary and ext_primary.get("values_path") else []),
             "conclusion": _auto_conclusion(e, period_name),
             "error": e.get("error"),
             "study_id": research_id,

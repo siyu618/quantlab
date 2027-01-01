@@ -40,6 +40,39 @@ are performed by the coordinator after this checkpoint and are **not** claimed h
 - **Derived from real bugs found by tests, not hardcoded results.** Acceptance A–D will be
   run independently by the coordinator.
 
+## Post-checkpoint fix review — portfolio backtest integration
+
+The checkpoint review below found that Python custom factors could not complete the full
+research flow (Top30 portfolio backtest, costs, CSI500/random controls, robustness,
+experiment archive, report, full recomputation reproduction). This was fixed generically:
+
+- Added frozen external factor values as a first-class generic Spec V2 feature kind
+  (`engine/external_factors.py`; additive `spec_v2`/`compiler`/`executor`/`report`/
+  `expander`/`registry` changes) and a custom-factor -> engine bridge
+  (`lab/custom_factor_backtest.py`, `lab/backtest_tools.py --custom-factor`,
+  `--robustness`, `--variations`). No duplicate backtest engine, no factor-specific code.
+- Defects found and fixed during this fix: (1) `run_backtest` custom branch fell through
+  into the expression branch because the config condition was not `elif` (fixed); (2)
+  feature dependency expansion had a list/set union error for expression features
+  referencing external values (fixed); (3) `lab experiment list` compact view dropped
+  factor lineage fields (extended); (4) value metadata lacked full lineage
+  (metadata/content hashes, data_version, as_of, computed_at, period, run_id) required for
+  backtest provenance (extended; backward-compatible readers); (5) factor-level
+  reproduction wrote history records during study full reproduction (added
+  `record_reproduction=False` + recomputed-value export).
+- Verified by `tests/unit/test_phase8_4_2_backtest_integration.py` and
+  `tests/integration/test_phase8_4_2_cli.py`: evaluate → validate → backtest (PIT universe,
+  industry neutralization, costs, EW/CSI500/random_top_n, robustness sweeps) → immutable
+  experiment records with factor lineage → report with `external_factor_provenance` →
+  cache verification IDENTICAL → full reproduction recomputes approved factor code through
+  the trusted backend (`external_factor_reproduction.classification=IDENTICAL`) and
+  re-executes the engine in an isolated directory (`NUMERICALLY_EQUIVALENT` / `IDENTICAL`,
+  baseline untouched). Unvalidated/missing/tampered/data_version/coverage/approval-removal
+  rejection paths are tested; values after spec end are masked to NaN.
+- The checkpoint limitation "Python custom factors are factor-evaluation assets only" is
+  therefore **resolved for portfolio backtesting**; custom factors still never auto-enter
+  paper trading or the formal strategy library (intentional).
+
 ## Remaining gaps / limitations (honest)
 
 1. **Isolated container backend not verified live** on this host (Docker daemon absent,
@@ -50,10 +83,14 @@ are performed by the coordinator after this checkpoint and are **not** claimed h
 2. **Trusted subprocess is not an OS sandbox**: approved local code could still read other
    readable files or open sockets. Protection is explicit review/approval plus API-level
    data boundary and resource/cleanup controls.
-3. **Python custom factors are factor-evaluation assets only** — not wired into the
-   portfolio backtest engine or paper trading (Spec V2/portfolio engine consumes safe
-   expressions); promotion to formal strategy library/paper trading intentionally not
-   implemented.
+3. **Paper trading / formal strategy library promotion remains forbidden/not implemented**
+   for custom factors (research assets only). Portfolio backtesting is supported through
+   frozen values (`lab backtest run --custom-factor`); a backtest window outside the factor
+   run period or on a different data_version requires re-running the factor; the engine
+   never executes factor code during backtest (only `reproduce --mode full` recomputes the
+   approved code via the controlled backend). For external features the engine's truncation
+   check relies on the recorded 3-way validation evidence plus full-reproduction value
+   comparison rather than re-evaluating an AST.
 4. **Validation cost**: Python validation executes code up to 9 times (full, truncated,
    future-perturbed, sample baseline/repeat/permuted/NaN-injected/reference, short history).
    Full-market runs are bounded by the 15 min default timeout and 8 GiB RSS-poll limit but
@@ -69,7 +106,10 @@ are performed by the coordinator after this checkpoint and are **not** claimed h
    most recently registered asset (CLI `factor inspect` without `--research-id` errors when
    ambiguous).
 7. **Test suite runtime**: validation tests spawn many subprocesses (synthetic data only);
-   all other Phase 1–8.4.1 behavior preserved (full regression reported in RESULTS).
+   all other Phase 1–8.4.1 behavior preserved (full regression 717 passed / 2 skipped
+   reported in RESULTS). Full reproduction of a custom-factor study re-runs both the
+   approved factor code and all backtest experiments in an isolated directory (synthetic
+   runs take seconds; real full-market runs are longer, bounded by the factor timeout).
 8. **Independent acceptance A–D and reviews A–D pending coordinator.**
 
 ## Self-review checklist
@@ -82,6 +122,10 @@ are performed by the coordinator after this checkpoint and are **not** claimed h
 - [x] Unified validation checks incl. 3-way truncation/future perturbation/permutation/
       determinism/NaN/short history/duplicate/reference/limits with samples/diffs.
 - [x] Workspace layout/versioning/diff/restore/lifecycle/asset queries/reproduce.
+- [x] Validated Python CustomFactor frozen values drive the existing generic portfolio
+      backtest engine (PIT universe, neutralization, costs, EW/CSI500/random-control
+      benchmarks, robustness/variations, immutable experiments, report, cache+full
+      reproduction) without executing factor code in the engine.
 - [x] Skills generic, Claude/Codex compatible, example executed in tests.
 - [x] Read-only Web extension; GET-only preserved; artifact bytes unchanged in test.
 - [x] Tests + ruff + frontend checks + full regression (see RESULTS).

@@ -905,22 +905,35 @@ def find_factor_assets(
 
 
 def _factor_experiments(store: Any, research_id: str, factor_id: str) -> list[dict[str, Any]]:
-    """Experiment records in a workspace that reference factor_id."""
-    exp_dir = _research_ws(store, research_id) / "experiments"
+    """Experiment records in the workspace (and linked backtest workspaces) referencing factor_id."""
+    root = (Path(store.settings.artifacts_dir) / "research").resolve()
+    candidates: list[tuple[Path, bool]] = []
+    own = _research_ws(store, research_id) / "experiments"
+    if own.is_dir():
+        candidates.append((own, True))
+    if root.is_dir():
+        for ws in sorted(root.iterdir()):
+            if not ws.is_dir() or ws.name in ("phase4", "phase4_1", "phase3", "phase3_5", "phase5", "phase6", "papers"):
+                continue
+            if ws.name == research_id:
+                continue
+            ed = ws / "experiments"
+            if ed.is_dir():
+                candidates.append((ed, False))
     out: list[dict[str, Any]] = []
-    if not exp_dir.is_dir():
-        return out
-    for p in sorted(exp_dir.glob("*.json")):
-        try:
-            rec = _read_json(p)
-        except Exception:  # noqa: BLE001
-            continue
-        if not isinstance(rec, dict):
-            continue
-        fd = rec.get("factor_definition")
-        if rec.get("factor_id") == factor_id or (
-            isinstance(fd, dict) and fd.get("factor_id") == factor_id
-        ):
+    for exp_dir, is_own in candidates:
+        for p in sorted(exp_dir.glob("*.json")):
+            try:
+                rec = _read_json(p)
+            except Exception:  # noqa: BLE001
+                continue
+            if not isinstance(rec, dict):
+                continue
+            fd = rec.get("factor_definition")
+            if not (rec.get("factor_id") == factor_id or (isinstance(fd, dict) and fd.get("factor_id") == factor_id)):
+                continue
+            if not is_own and rec.get("factor_research_id") != research_id:
+                continue
             out.append(rec)
     return out
 

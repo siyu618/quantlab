@@ -85,3 +85,15 @@ with `E_INVALID_OUTPUT`.
 - Validation checks: `skills/factor-validation/SKILL.md`
 - Execution backend/approval: `skills/research-execution/SKILL.md`
 - Expression language: `docs/FACTOR_EXPRESSION.md`
+
+## Backtest integration (frozen values)
+
+`factor run` saves long-format frozen values (`symbol,date,factor_value`) plus
+`.meta.json` with lineage: `factor_id`, `factor_version`, `factor_run_id`,
+`code_hash`, `metadata_hash`, `content_hash`, `data_version`, `parameters`, `as_of`,
+`period`, `calendar`, `symbols`, `window_start_row`, `values_sha256`, `values_bytes`,
+`computed_at`, `labels_included: false`. `lab backtest run --custom-factor` embeds this
+lineage as an `external_factor` feature in the Spec V2 (`values_path`, `values_sha256`,
+`values_meta_sha256`, `validation_evidence_path/sha256`, `lookahead` PASS, `approved`,
+`approval_id`, `as_of`, `computed_at`), and the engine hash-verifies/aligns it without
+executing factor code. Labels and portfolio analytics stay in the engine process.

@@ -143,7 +143,31 @@ uv run quantlab factor versions --research-id <rid> --factor-id <fid> --json
 uv run quantlab factor diff --research-id <rid> --factor-id <fid> --from-version A --to-version B --json
 uv run quantlab factor restore --research-id <rid> --factor-id <fid> --version V --json
 uv run quantlab factor reproduce --research-id <rid> --factor-id <fid> [--run-id <run_id>] --json
+
+# generic portfolio backtest of the validated frozen factor values
+uv run quantlab lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid> \
+  --factor-version <ver> --factor-run-id <run_id> --research-id <study_id> \
+  --start <start> --end <end> --horizon 5 --top-n 30 --rebalance weekly --max-weight 0.10 \
+  --neutralize cap,industry --benchmarks theoretical_equal_weight,csi500,random_top_n \
+  --robustness '[{"parameter":"portfolio.top_n","values":[20,50]}]' \
+  --variations '[{"name":"monthly","overrides":{"portfolio":{"rebalance":"monthly"}}}]' --json
+uv run quantlab lab backtest results --id <study_id> --json
+uv run quantlab lab report inspect --id <study_id> --json
+uv run quantlab research reproduce --id <study_id> --mode cache_verification --json
+uv run quantlab research reproduce --id <study_id> --mode full --json
 ```
+
+`--factor-research-id` defaults to `--research-id`; when the factor workspace and the
+backtest study share an id the commands are shorter. `--factor-run-id` defaults to the
+latest recorded factor run whose frozen values cover `--start..--end` on the current
+`data_version`. The backtest requires factor validation `PASS` (including
+`truncation_check` and `future_data_perturbation`) and runs through the existing generic
+Spec V2 engine (PIT universe, neutralization, next-open/lots/T+1/costs, EW/CSI500/random
+control/matched-random benchmarks, robustness/variations expansion, immutable lab
+experiment records, deterministic report). `lab experiment reproduce`/`research reproduce
+--mode full` recomputes the approved factor code through the controlled backend and
+re-executes the engine in an isolated directory; `--mode cache_verification` hash-verifies
+the frozen values/lineage and uses engine caches (no factor code execution).
 
 Execution-related options on `test/validate/run/reproduce`: `--backend auto|trusted_subprocess|isolated_container`,
 `--timeout SECONDS`, `--memory-mb MB`, `--cpu-cores N`, `--max-output-bytes BYTES`.
@@ -198,12 +222,59 @@ source (source_type/source_reference/author_type/research_id/hypothesis), whethe
 files match the registered version, and the explicit statement that formal promotion is
 not implemented.
 
+## Portfolio backtest integration (frozen values)
+
+Python custom factors (and expression custom factors) drive the **same generic portfolio
+backtest engine** as built-in/expression features through frozen factor values:
+
+1. `factor validate` must PASS (including `truncation_check` and
+   `future_data_perturbation`).
+2. `factor run` records frozen long-format values (`symbol,date,factor_value`) + metadata
+   with lineage (`factor_id`, `factor_version`, `factor_run_id`, `code_hash`,
+   `metadata_hash`, `content_hash`, `data_version`, `as_of`, `computed_at`, `period`,
+   `calendar`, `symbols`, `window_start_row`, `values_sha256`, `values_bytes`,
+   `labels_included: false`) and an immutable factor evaluation experiment record.
+3. `lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid>
+   --factor-run-id <run_id> --research-id <study_id> ...` resolves the frozen values and
+   embeds an `external_factor` feature in the Spec V2 (`values_path`, `values_sha256`,
+   `values_meta_sha256`, `validation_evidence_path/sha256`, `lookahead`, `approved`,
+   `approval_id`, `data_version`, `as_of`, `computed_at`). The engine hash-verifies and
+   aligns values to the PIT panel (masking values after the spec `end` to NaN), records
+   lineage, and applies the spec universe/PIT filters, neutralization, costs, benchmarks
+   (theoretical EW, CSI500 index, random control, optional matched-random), robustness and
+   variation experiments, immutable lab experiment records (carrying
+   `factor_id/version/code_hash/content_hash/values_sha256/run_id`), and a deterministic
+   report with `external_factor_provenance`. Factor computation and label/backtest
+   evaluation remain separate processes: the engine never executes factor code.
+4. `research reproduce --id <study_id> --mode cache_verification` re-verifies frozen values
+   hashes/data_version/lineage and engine caches without executing factor code.
+   `--mode full` recomputes the approved factor code through the controlled backend
+   (approval still required), compares recomputed values to the frozen artifact, and
+   re-executes the engine in an isolated directory; baseline artifacts are never
+   overwritten. Classifications `IDENTICAL` / `NUMERICALLY_EQUIVALENT` / `DIFFERENT` /
+   `MISSING_ARTIFACT` / `FAILED` are recorded with `external_factor_reproduction` details.
+5. Tampering with frozen values/meta/validation evidence is rejected by sha256 verification
+   (`E_EXTERNAL_FACTOR_PROVENANCE`); data-version/period/coverage mismatches are rejected
+   (`E_DATA_VERSION_MISMATCH`, `E_EXTERNAL_FACTOR_COVERAGE`,
+   `E_FACTOR_VALUES_NOT_FOUND`); unvalidated factors are rejected
+   (`E_FACTOR_NOT_VALIDATED`).
+
+The engine-side generic mechanism (`src/quantlab/engine/external_factors.py`) accepts any
+external frozen factor artifact; no factor-specific logic exists in the engine or CLI.
+
 ## Known limitations
 
-- Python custom factors are factor-evaluation assets, **not** wired into the portfolio
-  backtest engine / paper trading; use the declarative expression path for
-  `lab backtest run --expression`.
 - Only daily frequency is supported; other frequencies are explicitly unavailable.
+- Python custom factors still never enter paper trading or the formal strategy library
+  (no auto-promotion); portfolio backtest is a research study only.
+- Custom factor backtest uses the **frozen** values artifact for the recorded period; a
+  backtest window extending beyond the factor run period or on a different data_version is
+  rejected (`E_EXTERNAL_FACTOR_COVERAGE` / `E_FACTOR_VALUES_NOT_FOUND`).
+- The portfolio engine does not re-evaluate factor code during backtest; look-ahead
+  invariance is enforced at validation time (3-way truncation/future perturbation) and
+  re-verified during `reproduce --mode full` by recomputing the approved code.
+- Factor values after `as_of`/spec end are masked to NaN; full-market backtests can be
+  memory/time heavy (engine not forced into the 8 GiB factor-compute limit).
 - Data gaps are shared with the platform (ST SH/BJ unknown, suspension/limit history
   incomplete, delisted float shares estimated overlay, PIT industry from 2015-01-30,
   price-index benchmarks). PIT market-cap/float fields may be missing for delisted SH/SZ

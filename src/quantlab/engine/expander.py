@@ -138,7 +138,12 @@ def apply_overrides(spec: dict[str, Any], overrides: dict[str, Any]) -> dict[str
         feats = ov.pop("features")
         if not isinstance(feats, dict):
             raise sv2.ResearchSpecV2Error("features override must be a mapping", errors=["features override must be a mapping"])
-        raw_features: dict[str, Any] = {name: meta["expression"] for name, meta in sp["features"].items()}
+        raw_features: dict[str, Any] = {}
+        for name, meta in sp["features"].items():
+            if meta.get("source") == "external_frozen_factor" and isinstance(meta.get("external_factor"), dict):
+                raw_features[name] = {"external_factor": copy.deepcopy(meta["external_factor"]), "description": meta.get("description")}
+            else:
+                raw_features[name] = meta["expression"]
         for name, val in feats.items():
             if val is None:
                 raw_features.pop(name, None)

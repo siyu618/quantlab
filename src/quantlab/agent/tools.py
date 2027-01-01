@@ -379,10 +379,10 @@ TOOLS: list[dict[str, Any]] = [
     {
         "name": "quantlab.lab_backtest_run",
         "category": "research",
-        "description": "Run a generic Research Spec V2 backtest from YAML or --expression; registers, executes next-open/costs/benchmarks, ingests experiment records, writes workspace artifacts.",
-        "cli": "uv run quantlab lab backtest run --expression 'rolling_std(daily_return, 20)' --research-id <id> --json",
-        "returns": ["run_id", "status", "data_version", "metrics", "artifacts", "next_actions"],
-        "error_codes": ["E_INVALID_SPEC", "E_DATA_VERSION_MISMATCH", "E_WORKFLOW_FAILED"],
+        "description": "Run a generic Research Spec V2 backtest from YAML, --expression, or a validated custom factor's frozen values (--custom-factor --factor-id <fid> --factor-research-id <rid> --factor-run-id <run_id>); applies PIT universe, neutralization, costs, EW/CSI500/random benchmarks, robustness/variations; ingests immutable experiment records and writes report artifacts with external-factor provenance.",
+        "cli": "uv run quantlab lab backtest run --expression 'rolling_std(daily_return, 20)' --research-id <id> --json  |  lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid> --factor-run-id <run_id> --research-id <rid> --start <s> --end <e> --benchmarks theoretical_equal_weight,csi500,random_top_n --neutralize cap,industry --robustness '[{\"parameter\":\"portfolio.top_n\",\"values\":[20,50]}]' --json",
+        "returns": ["run_id", "status", "data_version", "metrics", "artifacts", "next_actions", "external_factor", "headline"],
+        "error_codes": ["E_INVALID_SPEC", "E_DATA_VERSION_MISMATCH", "E_WORKFLOW_FAILED", "E_FACTOR_NOT_VALIDATED", "E_FACTOR_VALUES_NOT_FOUND", "E_EXTERNAL_FACTOR_PROVENANCE", "E_EXTERNAL_FACTOR_COVERAGE"],
     },
     {
         "name": "quantlab.lab_backtest_status",

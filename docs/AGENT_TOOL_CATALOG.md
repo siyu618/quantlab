@@ -107,3 +107,17 @@ next_actions}`; errors exit non-zero with stable codes. `capabilities --json` ad
 `custom_factor_development` / `research_execution` command map and `custom_factor_skills`.
 Skills: `skills/custom-factor-development/SKILL.md`, `skills/research-execution/SKILL.md`,
 `skills/factor-validation/SKILL.md`; router `skills/quantlab/SKILL.md`.
+
+### Backtest integration additions (Phase 8.4.2 fix)
+
+`quantlab lab backtest run` now accepts `--custom-factor --factor-id <fid>
+[--factor-version <v>] [--factor-run-id <run>] [--factor-research-id <rid>]` to backtest a
+validated custom factor's frozen values through the generic portfolio engine, plus
+`--robustness '<JSON list>'` and `--variations '<JSON list>'`. The envelope adds
+`custom_factor`, `factor_id/version/research_id/run_id`, `factor_code_hash`,
+`factor_values_sha256`, `external_factor` lineage and `external_factor_provenance`; report
+payloads add `external_factor_provenance`. New error codes: `E_FACTOR_NOT_VALIDATED`,
+`E_FACTOR_VALUES_NOT_FOUND`, `E_EXTERNAL_FACTOR_PROVENANCE`, `E_EXTERNAL_FACTOR_COVERAGE`,
+`E_EXTERNAL_FACTOR_ALIGNMENT`, `E_INVALID_EXTERNAL_FACTOR`. `research reproduce --mode full`
+returns `external_factor_reproduction` (approved factor recompute + engine rerun);
+`lab experiment list` exposes factor lineage fields.

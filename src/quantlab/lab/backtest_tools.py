@@ -66,6 +66,9 @@ def build_default_spec(
     seed: int = 0,
     neutralize: list[str] | None = None,
     benchmarks: list[Any] | None = None,
+    external_factor: dict[str, Any] | None = None,
+    robustness: list[dict[str, Any]] | None = None,
+    variations: list[dict[str, Any]] | None = None,
     min_listing_days: int = 250,
     st_mode: str = "research",
     walk_forward: bool = False,
@@ -77,6 +80,8 @@ def build_default_spec(
 ) -> dict[str, Any]:
     if direction not in ("ascending", "descending"):
         raise ValueError("direction must be ascending|descending")
+    if external_factor is not None and expression is not None:
+        raise ValueError("provide either a safe expression or external frozen factor values, not both")
     controls = [_transform_control(c) for c in (neutralize or []) if str(c).strip()]
     transformations: list[dict[str, Any]] = []
     signal_feature = "signal"
@@ -133,7 +138,22 @@ def build_default_spec(
                 "exclude_zero_volume": True,
                 "min_listing_days": int(min_listing_days),
             },
-            "features": {"signal": {"expr": str(expression), "description": "user-supplied safe factor expression"}},
+            "features": (
+                {
+                    "signal": {
+                        "external_factor": copy.deepcopy(external_factor),
+                        "description": (
+                            "frozen values of registered custom factor "
+                            f"{external_factor.get('factor_id')}@{external_factor.get('factor_version')} "
+                            f"(content_hash={str(external_factor.get('content_hash') or '')[:12]}, "
+                            f"data_version={external_factor.get('data_version')}); "
+                            "portfolio backtest executed by the generic engine on hash-verified PIT values"
+                        ),
+                    }
+                }
+                if external_factor is not None
+                else {"signal": {"expr": str(expression), "description": "user-supplied safe factor expression"}}
+            ),
             "transformations": transformations,
             "signals": {"primary": {"feature": signal_feature, "direction": direction}},
             "portfolio": {
@@ -169,7 +189,7 @@ def build_default_spec(
             "experiments": {
                 "type": "baseline",
                 "baseline": {},
-                "variations": [],
+                "variations": copy.deepcopy(list(variations or [])),
                 "periods": [{"name": "full", "start": start, "end": end}],
             },
             "validation": {
@@ -194,7 +214,7 @@ def build_default_spec(
                 "industry": bool(attribution),
                 "rolling_months": 12,
             },
-            "robustness": [],
+            "robustness": copy.deepcopy(list(robustness or [])),
             "quality_gates": ["all"],
             "acceptance_criteria": ["Exploratory only; judge factor IC and net performance on the recorded artifacts."],
             "rejection_criteria": ["Reject if Rank IC is insignificant after controls or net performance does not survive costs."],
@@ -257,6 +277,11 @@ def run_backtest(
     *,
     config_path: Path | str | None = None,
     expression: str | None = None,
+    custom_factor: bool = False,
+    factor_id: str | None = None,
+    factor_version: str | None = None,
+    factor_run_id: str | None = None,
+    factor_research_id: str | None = None,
     research_id: str | None = None,
     name: str | None = None,
     question: str | None = None,
@@ -271,6 +296,8 @@ def run_backtest(
     rebalance_every_n: int = 5,
     neutralize: list[str] | None = None,
     benchmarks: list[Any] | None = None,
+    robustness: list[dict[str, Any]] | None = None,
+    variations: list[dict[str, Any]] | None = None,
     seed: int = 0,
     max_weight: float = 0.10,
     cash_buffer: float = 0.01,
@@ -291,11 +318,52 @@ def run_backtest(
     from quantlab.engine.spec_v2 import load_spec_v2, validate_spec_v2
 
     config_src: Path | None = Path(config_path) if config_path else None
-    if config_src is None and not expression:
-        raise ValueError("provide --config <spec_v2.yaml> or --expression '<safe factor expression>'")
-    if config_src is not None and expression:
-        raise ValueError("provide either --config or --expression, not both")
-    if config_src is not None:
+    modes = sum(bool(x) for x in (config_src is not None, bool(expression), bool(custom_factor)))
+    if modes != 1:
+        raise ValueError(
+            "provide exactly one of --config <spec_v2.yaml>, --expression '<safe factor expression>' "
+            "or --custom-factor --factor-id <fid>"
+        )
+    external_resolved: dict[str, Any] | None = None
+    if custom_factor:
+        if not factor_id:
+            raise ValueError("--custom-factor requires --factor-id <custom factor id>")
+        from quantlab.lab.custom_factor_backtest import resolve_external_factor_for_backtest
+
+        fr_id = str(factor_research_id or research_id or "")
+        if not fr_id:
+            raise ValueError("--custom-factor requires --research-id <study id> or --factor-research-id <factor workspace id>")
+        dv_now = _data_version(store) or "UNKNOWN"
+        external_resolved = resolve_external_factor_for_backtest(
+            store, factor_research_id=fr_id, factor_id=factor_id, factor_version=factor_version,
+            factor_run_id=factor_run_id, start=start, end=end, data_version=dv_now,
+        )
+        rid = str(research_id or f"{factor_id}_backtest")
+        flabel = f"{factor_id}@{external_resolved['factor_version']}"
+        spec = build_default_spec(
+            research_id=rid,
+            question=question or f"Does custom factor {flabel} produce net excess returns after costs, controls and benchmarks?",
+            hypothesis=hypothesis or (
+                f"H1: custom factor {flabel} (factor research id {fr_id}, frozen values "
+                f"sha256={external_resolved['external']['values_sha256'][:12]}, data_version {dv_now}) "
+                "has a cross-sectional relation and net portfolio performance after costs and controls."
+            ),
+            expression=None,
+            data_version=dv_now,
+            start=start, end=end, warmup_days=warmup_days, horizon=horizon,
+            direction=direction, top_n=top_n, rebalance=rebalance, rebalance_every_n=rebalance_every_n,
+            max_weight=max_weight, cash_buffer=cash_buffer, initial_capital=initial_capital,
+            commission_rate=commission_rate, min_commission=min_commission,
+            slippage_bps=slippage_bps, cost_multiplier=cost_multiplier, seed=seed,
+            neutralize=neutralize, benchmarks=benchmarks,
+            external_factor=external_resolved["external"],
+            robustness=robustness, variations=variations,
+            min_listing_days=min_listing_days, st_mode=st_mode,
+            walk_forward=walk_forward, attribution=attribution,
+            title=name or f"Lab custom-factor backtest: {flabel}",
+        )
+        spec = validate_spec_v2(spec)
+    elif config_src is not None:
         spec = load_spec_v2(config_src)
         spec.pop("_config_path", None)
         rid = str(research_id or spec["metadata"]["id"])
@@ -328,6 +396,21 @@ def run_backtest(
         spec = validate_spec_v2(spec)
     spec.pop("_config_path", None)
     rid = str(research_id or spec["metadata"]["id"])
+    # external frozen factor provenance present in spec (custom-factor path or YAML config)
+    from quantlab.engine import external_factors as extf
+
+    external_spec_features = [
+        {"feature": fname, "external_factor": ext, "lineage": {
+            k: ext.get(k) for k in (
+                "research_id", "factor_id", "factor_version", "factor_run_id",
+                "definition_type", "source_type", "code_hash", "metadata_hash",
+                "content_hash", "data_version", "as_of", "computed_at",
+                "values_sha256", "values_meta_sha256", "validation_evidence_sha256",
+                "validation_status", "approved", "approval_id",
+            )
+        }}
+        for fname, ext in extf.iter_external_features(spec)
+    ]
     spec["metadata"]["id"] = rid
     if not question:
         question = spec["spec"].get("question")
@@ -342,6 +425,12 @@ def run_backtest(
         return {
             "research_id": rid,
             "status": "DRY_RUN",
+            "custom_factor": bool(custom_factor) or bool(external_spec_features),
+            "factor_id": (external_resolved or {}).get("factor_id"),
+            "factor_version": (external_resolved or {}).get("factor_version"),
+            "factor_research_id": (external_resolved or {}).get("factor_research_id"),
+            "external_factor": (external_resolved or {}).get("external"),
+            "external_factor_provenance": external_spec_features,
             "plan_hash": plan["plan_hash"],
             "spec_hash": _spec_hash(spec),
             "n_nodes": len(plan["nodes"]),
@@ -376,7 +465,19 @@ def run_backtest(
                 store, rid, name=name or rid, error=f"{type(exc).__name__}: {exc}",
                 payload={
                     "question": question, "hypothesis": hypothesis,
-                    "factor_definition": {"expression": expression} if expression else spec["spec"].get("features"),
+                    "factor_definition": (
+                        {"expression": expression} if expression
+                        else {"features": spec["spec"].get("features"), "external_factor_provenance": external_spec_features}
+                    ),
+                    "factor_research_id": (external_resolved or {}).get("factor_research_id"),
+                    "factor_id": (external_resolved or {}).get("factor_id"),
+                    "factor_version": (external_resolved or {}).get("factor_version"),
+                    "factor_code_hash": ((external_resolved or {}).get("external") or {}).get("code_hash"),
+                    "factor_content_hash": ((external_resolved or {}).get("external") or {}).get("content_hash"),
+                    "factor_values_sha256": ((external_resolved or {}).get("external") or {}).get("values_sha256"),
+                    "factor_run_id": (external_resolved or {}).get("factor_run_id"),
+                    "factor_definition_type": ((external_resolved or {}).get("external") or {}).get("definition_type"),
+                    "factor_source_type": ((external_resolved or {}).get("external") or {}).get("source_type"),
                     "dataset_version": _data_version(store),
                     "universe_definition": spec["spec"].get("universe"),
                     "strategy_parameters": spec["spec"].get("portfolio"),
@@ -410,6 +511,14 @@ def run_backtest(
         "research_id": reg["research_id"],
         "status": res.get("status"),
         "data_version": metrics["data_version"],
+        "custom_factor": bool(custom_factor) or bool(external_spec_features),
+        "factor_id": (external_resolved or {}).get("factor_id"),
+        "factor_version": (external_resolved or {}).get("factor_version"),
+        "factor_research_id": (external_resolved or {}).get("factor_research_id"),
+        "factor_run_id": (external_resolved or {}).get("factor_run_id"),
+        "external_factor": (external_resolved or {}).get("external"),
+        "external_factor_provenance": external_spec_features,
+        "backtest_engine": "Research Spec V2 generic portfolio engine (next-open, lots/T+1, costs, benchmarks, random controls)",
         "plan_hash": res.get("plan_hash") or reg["plan_hash"],
         "spec_hash": reg["spec_hash"],
         "n_experiments": res.get("n_experiments"),

@@ -225,6 +225,13 @@ uv run quantlab factor validate --research-id <rid> --factor-id <fid> --start <s
 uv run quantlab factor run --research-id <rid> --factor-id <fid> --start <s> --end <e> --json
 uv run quantlab factor inspect --research-id <rid> --factor-id <fid> --json
 uv run quantlab factor reproduce --research-id <rid> --factor-id <fid> --run-id <run_id> --json
+# generic portfolio backtest of the validated frozen factor values (PIT/costs/benchmarks/random control/robustness)
+uv run quantlab lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid> \
+  --factor-version <ver> --factor-run-id <run_id> --research-id <rid> \
+  --start <s> --end <e> --horizon 5 --top-n 30 --rebalance weekly --max-weight 0.10 \
+  --neutralize cap,industry --benchmarks theoretical_equal_weight,csi500,random_top_n \
+  --robustness '[{"parameter":"portfolio.top_n","values":[20,50]}]' --json
+uv run quantlab research reproduce --id <rid> --mode full --json
 ```
 
 - `EXPRESSION` factors run in the safe expression engine (no approval). `PYTHON` factors run
@@ -239,6 +246,14 @@ uv run quantlab factor reproduce --research-id <rid> --factor-id <fid> --run-id 
   `E_FACTOR_VERSION_CONFLICT`, `E_FACTOR_VERSION_MISMATCH`,
   `E_FACTOR_VALIDATION_FAILED`, `E_FACTOR_EXECUTION_FAILED`, `E_EXECUTION_BUSY`,
   `E_WORKSPACE_NOT_FOUND`, `E_FACTOR_RUN_NOT_FOUND`.
-- Known limitation: Python custom factors are factor-evaluation assets (IC/RankIC/quantile/
-  turnover/experiments); they are not wired into the portfolio backtest engine. Use the
-  declarative expression path for `lab backtest run --expression`.
+- Portfolio backtest: a validated custom factor (expression or Python) drives the same
+  generic Spec V2 portfolio engine as other features through frozen factor values
+  (`lab backtest run --custom-factor`), with universe/PIT, neutralization, costs,
+  EW/CSI500/random-control benchmarks, robustness/variations, immutable experiment records
+  and report. The engine never executes factor code; `research reproduce --mode full`
+  recomputes the approved factor code through the controlled backend and reruns the engine.
+  Requirements: validation PASS incl. look-ahead checks; recorded `factor run` frozen values
+  covering the backtest window on the current `data_version`.
+- Additional error codes for backtests: `E_FACTOR_NOT_VALIDATED`,
+  `E_FACTOR_VALUES_NOT_FOUND`, `E_EXTERNAL_FACTOR_PROVENANCE`,
+  `E_EXTERNAL_FACTOR_COVERAGE`, `E_EXTERNAL_FACTOR_ALIGNMENT`.

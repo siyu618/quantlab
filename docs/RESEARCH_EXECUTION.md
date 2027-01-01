@@ -161,6 +161,16 @@ Cancellation writes `cancel.flag` in the execution directory and sends `SIGTERM`
 `SIGKILL`) to the process group; the monitor records `CANCELLED` even if the process exits
 on the signal before the next poll. Cancelling a terminal execution is a no-op.
 
+## Backtest reproduction and code execution boundary
+
+`lab backtest run --custom-factor` never executes factor code: it hash-verifies the frozen
+values artifact produced by an approved `factor run` and hands it to the existing Spec V2
+portfolio engine (see `docs/CUSTOM_FACTOR_SDK.md`). Only study `research reproduce --mode
+full` (or `factor reproduce`) invokes the controlled execution backend again to recompute
+the approved factor code and verify the frozen values before re-running the engine. Removing
+the approval record causes full reproduction to fail honestly (`APPROVAL_REQUIRED` in
+`external_factor_reproduction`) rather than silently reusing or skipping the recomputation.
+
 ## Data boundary
 
 - `ResearchDataProvider` (`lab/research_data.py`) loads the shared PIT panel once, computes

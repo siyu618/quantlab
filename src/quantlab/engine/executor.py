@@ -41,6 +41,7 @@ from quantlab.agent.quality_gate import run_quality_gate
 from quantlab.agent.study_common import summarize_result
 from quantlab.data.remediation import load_overlay
 from quantlab.engine import analytics as an
+from quantlab.engine import external_factors as extf
 from quantlab.engine import matched_random as mr
 from quantlab.engine import spec_v2 as sv2
 from quantlab.engine.expander import apply_overrides
@@ -722,8 +723,18 @@ class ResearchExecutor:
                 continue
             meta = feats[fname]
             node = self._node(f"feature.{fname}")
+            ext_ref = extf.external_meta_from_spec_feature(meta)
             eh = meta.get("expression_hash") or expression_hash(meta.get("expanded_ast") or meta["ast"])
-            if eh in hash_to_array:
+            external_prov = None
+            if ext_ref is not None:
+                dense_ext, external_prov = extf.load_external_dense(
+                    ext_ref, panel,
+                    start_date=self.sp["data"]["start"], end_date=self.sp["data"]["end"],
+                )
+                arr32 = np.asarray(dense_ext, dtype=np.float32)
+                reused_from = None
+                hash_to_array.setdefault(eh, arr32)
+            elif eh in hash_to_array:
                 arr32 = np.asarray(hash_to_array[eh], dtype=np.float32)
                 reused_from = next((n for n, m in feats.items() if n in self._feature_arrays and (m.get("expression_hash") == eh)), None)
             else:
@@ -735,21 +746,24 @@ class ResearchExecutor:
             for ref in meta.get("referenced_features") or []:
                 if ref in self._feature_artifact_ids:
                     inputs.append(self._feature_artifact_ids[ref])
+            is_external = ext_ref is not None
             rec = self.lineage.put_array(
                 kind="feature_matrix",
                 arr=arr32,
-                producer_operator="factor_expression",
+                producer_operator="frozen_factor_values" if is_external else "factor_expression",
                 producer_version=node["operator_version"],
                 inputs=sorted(set(inputs)),
                 data_version=self.data_version,
                 config_hash=self.plan["spec_hash"],
-                code_fingerprint=component_code_fingerprint("expression"),
+                code_fingerprint=component_code_fingerprint("engine" if is_external else "expression"),
                 metadata={
                     "node_id": node["node_id"], "feature": fname, "expression": meta["expression"],
                     "expanded_expression": meta.get("expanded_expression", meta["expression"]),
                     "expression_hash": eh, "referenced_features": meta.get("referenced_features") or [],
                     "provenance": meta.get("provenance") or {}, "time_dependency": meta.get("time_dependency") or {},
                     "reused_from_feature": reused_from, "plan_cache_key": node["cache_key"],
+                    **({"external_factor_provenance": external_prov, "hash_verified": True,
+                        "pit_boundary": external_prov.get("pit_boundary")} if external_prov else {}),
                 },
             )
             self.lineage.store_node(cache_key_value=node["cache_key"], artifact_id=rec["artifact_id"], node_type="feature", key_payload=node["effective_params"])
@@ -1905,11 +1919,47 @@ class ResearchExecutor:
 
         order = feature_dependency_order({n: m["ast"] for n, m in self.sp["features"].items()})
         trunc_arrays: dict[str, np.ndarray] = {}
+        external_results: dict[str, dict[str, Any]] = {}
         for fname in order:
             meta = self.sp["features"][fname]
+            ext_ref = extf.external_meta_from_spec_feature(meta)
+            if ext_ref is not None:
+                full_arr = self._feature_arrays.get(fname)
+                if full_arr is not None:
+                    trunc_arrays[fname] = np.asarray(full_arr[: cutoff_row + 1], dtype=np.float32)
+                try:
+                    ev = extf.verify_validation_evidence(ext_ref)
+                    passed_ext = (
+                        ev.get("status") == "PASS"
+                        and ev.get("truncation_check") == "PASS"
+                        and ev.get("future_data_perturbation") == "PASS"
+                    )
+                    external_results[fname] = {
+                        "passed": bool(passed_ext),
+                        "method": "external_frozen_factor_validation_evidence",
+                        "cutoff_date": cutoff_date.isoformat(),
+                        "evidence": ev,
+                        "note": (
+                            "frozen precomputed factor values; trailing-only invariance is verified by the 3-way "
+                            "truncation/future-perturbation check on the approved factor code during `factor validate` "
+                            "(the backtest engine hash-verifies and reloads frozen values rather than re-evaluating code)"
+                        ),
+                    }
+                except Exception as exc:  # noqa: BLE001
+                    external_results[fname] = {
+                        "passed": False, "method": "external_frozen_factor_validation_evidence",
+                        "cutoff_date": cutoff_date.isoformat(),
+                        "error": f"{type(exc).__name__}: {exc}",
+                    }
+                continue
             arr = evaluate_dense(meta["ast"], trunc_panel, feature_arrays=trunc_arrays)
             trunc_arrays[fname] = np.asarray(arr, dtype=np.float32)
         for fname in order:
+            if extf.external_meta_from_spec_feature(self.sp["features"][fname]) is not None:
+                res_ext = external_results.get(fname) or {"passed": False, "method": "external_frozen_factor_validation_evidence", "error": "not evaluated"}
+                per_feature[fname] = res_ext
+                all_passed = all_passed and bool(res_ext.get("passed"))
+                continue
             full = self._feature_arrays.get(fname)
             if full is None:
                 full = trunc_arrays[fname]

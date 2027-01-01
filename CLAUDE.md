@@ -605,5 +605,10 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
   `tests/unit/test_phase8_4_2_custom_factors.py`, `tests/unit/test_phase8_4_2_web.py`,
   `tests/integration/test_phase8_4_2_cli.py` (synthetic TEST DATA only). Independent acceptance
   A–D (fresh agents) and independent reviews pending coordinator; honest gap: OS container backend
-  UNAVAILABLE on this host, arbitrary untrusted Python disabled, Python custom factors are
-  factor-evaluation assets (not wired into the portfolio backtest engine/paper trading).
+  UNAVAILABLE on this host, arbitrary untrusted Python disabled, custom factors never auto-promote
+  to paper trading/formal strategy library. Portfolio backtest integration: validated custom factors
+  drive the existing generic Spec V2 engine through frozen values (`lab backtest run --custom-factor
+  --factor-research-id <rid> --factor-id <fid> --factor-run-id <run_id> --research-id <study> ...`,
+  `--robustness`, `--variations`) with PIT/neutralization/costs/EW+CSI500+random benchmarks,
+  immutable experiment lineage, report provenance and full recomputation reproduction
+  (`research reproduce --id <study> --mode full`).

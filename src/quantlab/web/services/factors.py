@@ -770,15 +770,33 @@ def _load_custom_assets(ctx: Any) -> list[dict[str, Any]]:
                     if isinstance(r, dict) and str(r.get("factor_id")) == fid and str(r.get("factor_version")) == ver:
                         executions.append(r)
             experiments: list[dict[str, Any]] = []
-            exp_root = root / rid / "experiments"
-            if exp_root.is_dir():
+            seen_exp_ids: set[str] = set()
+            exp_roots: list[tuple[Path, bool]] = []
+            own_exp_root = root / rid / "experiments"
+            if own_exp_root.is_dir():
+                exp_roots.append((own_exp_root, True))
+            if root.is_dir():
+                for ws in sorted(root.iterdir()):
+                    if not ws.is_dir() or ws.name == rid or ws.name in ("phase4", "phase4_1", "phase3", "phase3_5", "phase5", "phase6", "papers"):
+                        continue
+                    ed = ws / "experiments"
+                    if ed.is_dir():
+                        exp_roots.append((ed, False))
+            for exp_root, is_own in exp_roots:
                 for ep in sorted(exp_root.glob("*.json")):
                     e = _read_json_file(ep)
                     if not isinstance(e, dict):
                         continue
                     fd = e.get("factor_definition") if isinstance(e.get("factor_definition"), dict) else {}
-                    if str(e.get("factor_id") or fd.get("factor_id") or "") == fid:
-                        experiments.append(e)
+                    if str(e.get("factor_id") or fd.get("factor_id") or "") != fid:
+                        continue
+                    if not is_own and e.get("factor_research_id") != rid:
+                        continue
+                    eid = str(e.get("experiment_id") or ep.stem)
+                    if eid in seen_exp_ids:
+                        continue
+                    seen_exp_ids.add(eid)
+                    experiments.append(e)
             out.append({
                 "research_id": rid,
                 "factor_id": fid,
@@ -978,8 +996,12 @@ def _custom_factor_detail(ctx: Any, asset: dict[str, Any]) -> dict[str, Any]:
             "status": e.get("status"),
             "created_at": e.get("created_at"),
             "dataset_version": e.get("dataset_version"),
+            "study_id": e.get("study_id"),
+            "factor_research_id": e.get("factor_research_id"),
             "factor_version": e.get("factor_version"),
             "factor_code_hash": e.get("factor_code_hash"),
+            "factor_values_sha256": e.get("factor_values_sha256"),
+            "factor_run_id": e.get("factor_run_id"),
             "metrics": e.get("metrics") or {},
             "conclusion": sanitize_text(str(e.get("conclusion") or ""))[:400] or None,
             "error": sanitize_text(str(e.get("error") or ""))[:300] or None,

@@ -29,8 +29,11 @@ Only `daily` frequency is supported; other frequencies are explicitly UNAVAILABL
 | `EXPRESSION` | definition expressible in the safe expression language (`docs/FACTOR_EXPRESSION.md`) | in-process safe expression engine, **no approval needed** |
 | `PYTHON` | custom Python statistics / loops / conditionals via `CustomFactor.compute(data, context)` | reviewed-code execution backend; **explicit approval required** while no container runtime is available |
 
-Both store the same metadata, validate through the same checks and evaluate with the same
-analytics. Choose expression first when it suffices; choose Python when the definition needs
+Both store the same metadata, validate through the same checks, evaluate with the same
+analytics and can drive the **same generic portfolio backtest engine** through frozen
+factor values (`lab backtest run --custom-factor`, hash/data_version/PIT/validation
+lineage; full recomputation reproduction recomputes the approved factor code and re-runs the
+engine). Choose expression first when it suffices; choose Python when the definition needs
 custom logic. Never edit files under `src/quantlab/` to add a factor.
 
 ## Workspace layout (`artifacts/research/<research_id>/`)
@@ -73,10 +76,21 @@ uv run quantlab factor validate --research-id <rid> --factor-id <fid> --start <s
 uv run quantlab factor run --research-id <rid> --factor-id <fid> --start <start> --end <end> \
   --horizon 5 --decay-horizons 1,5,10 --frequency weekly --min-names 30 --json
 
-# 6. asset queries + reproduction
+# 6. generic portfolio backtest of the validated frozen factor values
+#    (PIT universe, neutralization, costs, benchmarks incl. CSI500 and random control, robustness)
+uv run quantlab lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid> \
+  --factor-version <ver> --factor-run-id <run_id> --research-id <rid> \
+  --start <start> --end <end> --horizon 5 --top-n 30 --rebalance weekly --max-weight 0.10 \
+  --neutralize cap,industry --benchmarks theoretical_equal_weight,csi500,random_top_n \
+  --robustness '[{"parameter":"portfolio.top_n","values":[20,50]}]' \
+  --variations '[{"name":"monthly","overrides":{"portfolio":{"rebalance":"monthly"}}}]' --json
+
+# 7. asset queries + reproduction (cache and full recomputation)
 uv run quantlab factor inspect --research-id <rid> --factor-id <fid> --json
 uv run quantlab factor versions --research-id <rid> --factor-id <fid> --json
 uv run quantlab factor reproduce --research-id <rid> --factor-id <fid> --run-id <run_id> --json
+uv run quantlab research reproduce --id <rid> --mode cache_verification --json
+uv run quantlab research reproduce --id <rid> --mode full --json
 ```
 
 When working files change after registration, bump `factor_version` in `metadata.yaml`
@@ -137,6 +151,13 @@ Reference details: `references/sdk.md`. Full workflow and error recovery:
   approval; no auto-approval exists.
 - Report lifecycle honestly: `DRAFT → VALIDATING → VALIDATED → RESEARCHED`
   (`REJECTED`/`ARCHIVED` explicit). `RESEARCHED` means evaluated as EXPLORATORY, not proven alpha.
+- Portfolio backtest requires `factor validate` PASS (including look-ahead checks) and a
+  recorded `factor run` with frozen values covering the backtest window on the current
+  `data_version`; the backtest uses frozen values only (no code execution) except
+  `research reproduce --mode full`, which recomputes the approved factor code via the
+  controlled backend and compares before re-running the engine.
+- Before backtesting, freeze/read the universe/PIT, neutralization, costs, benchmarks
+  (CSI500 + random control) and robustness plan; report every FAIL/WARN honestly.
 - State `data_version`, period, artifact paths, warnings and failed checks in final answers.
 - Works for Claude Code and Codex CLI alike: plain shell commands + `--json` envelopes.
 

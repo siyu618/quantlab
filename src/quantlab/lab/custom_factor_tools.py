@@ -748,9 +748,20 @@ def _write_values_parquet(
     window_start_row: int,
     code_hash: str,
     data_version: str | None,
+    metadata_hash: str | None = None,
+    content_hash: str | None = None,
+    definition_type: str | None = None,
+    source_type: str | None = None,
+    parameters: dict[str, Any] | None = None,
+    as_of: str | None = None,
+    period_start: str | None = None,
+    period_end: str | None = None,
+    out_dir: Path | None = None,
+    extra_meta: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    vdir = version_dir(store, research_id, factor_id, version)
-    out_dir = vdir / "values"
+    if out_dir is None:
+        vdir = version_dir(store, research_id, factor_id, version)
+        out_dir = vdir / "values"
     out_dir.mkdir(parents=True, exist_ok=True)
     rows_sym: list[str] = []
     rows_date: list[dt.date] = []
@@ -769,10 +780,19 @@ def _write_values_parquet(
     meta = {
         "schema": "quantlab.factor_values.v1",
         "run_id": run_id,
+        "factor_run_id": run_id,
+        "research_id": research_id,
         "factor_id": factor_id,
         "factor_version": version,
+        "definition_type": definition_type,
+        "source_type": source_type,
         "code_hash": code_hash,
+        "metadata_hash": metadata_hash,
+        "content_hash": content_hash,
         "data_version": data_version,
+        "parameters": dict(parameters or {}),
+        "as_of": as_of or (calendar[n_days - 1].isoformat() if n_days else None),
+        "period": {"start": period_start, "end": period_end},
         "calendar": [d.isoformat() for d in calendar[:n_days]],
         "symbols": list(symbols),
         "window_start_row": int(window_start_row),
@@ -781,9 +801,14 @@ def _write_values_parquet(
         "n_values": len(rows_val),
         "values_sha256": hashlib.sha256(pq.read_bytes()).hexdigest(),
         "values_bytes": int(pq.stat().st_size),
+        "computed_at": now_iso(),
+        "labels_included": False,
+        "note": "Frozen PIT factor values long format (symbol,date,factor_value); forward labels never included.",
+        **(extra_meta or {}),
     }
-    _json_write(out_dir / f"{run_id}.meta.json", meta)
-    return {"values_path": str(pq), "values_meta_path": str(out_dir / f"{run_id}.meta.json"), **meta}
+    meta_for_file = {k: v for k, v in meta.items() if k not in ("values_path", "values_meta_path")}
+    _json_write(out_dir / f"{run_id}.meta.json", meta_for_file)
+    return {"values_path": str(pq), "values_meta_path": str(out_dir / f"{run_id}.meta.json"), **meta_for_file}
 
 
 def _load_values_dense(parquet_path: str | Path, meta_path: str | Path) -> tuple[np.ndarray, dict[str, Any]]:
@@ -905,16 +930,28 @@ def run_custom_factor(
     result["research_id"] = research_id
     result["parameters"] = params
     result["exploratory_warning"] = (
-        "EXPLORATORY factor evaluation only: 2016-2025 history was viewed in earlier phases; not an alpha verdict; "
-        "custom factors never auto-enter paper trading or the formal strategy library."
+        "EXPLORATORY factor evaluation metrics (IC/quantiles/turnover; no portfolio costs applied in this record): "
+        "2016-2025 history was viewed in earlier phases; not an alpha verdict; portfolio backtest is recorded "
+        "separately by `lab backtest run --custom-factor`; custom factors never auto-enter paper trading or the formal strategy library."
     )
     result.setdefault("warnings", []).append(result["exploratory_warning"])
 
-    # Persist values for new-window rows only (optional but default on)
+    # Persist values for in-window rows only (optional but default on)
     values_info: dict[str, Any] | None = None
     run_stamp = dt.datetime.now(dt.UTC).strftime("%Y%m%dT%H%M%S%fZ")
+    exp_id = f"factor_{factor_id}_{ver}_{frequency}_{run_stamp}"
+    lineage_kwargs = {
+        "metadata_hash": rec.get("metadata_hash"),
+        "content_hash": rec.get("content_hash"),
+        "definition_type": rec.get("definition_type"),
+        "source_type": rec.get("source_type"),
+        "parameters": params,
+        "as_of": end_d.isoformat(),
+        "period_start": start_d.isoformat(),
+        "period_end": end_d.isoformat(),
+    }
     if save_values:
-        tmp_run_id = f"{factor_id}_{ver}_{run_stamp}"
+        tmp_run_id = exp_id
         if values_dense_window is not None:
             # execution path: slice-ended calendar (no label buffer)
             sl_calendar = loaded.panel.calendar[: loaded.end_row + 1]
@@ -923,16 +960,19 @@ def run_custom_factor(
                 sl_calendar, loaded.panel.symbols,
                 window_start_row=window_start_from_panel(loaded, 0, start_d),
                 code_hash=str(rec.get("code_hash")), data_version=loaded.data_version,
+                **lineage_kwargs,
             )
         else:
             # expression path: recompute dense on full panel (in-process safe expression)
             ast_obj = normalize_expression(parse_expression(str(rec.get("expression") or "")))
             dense_expr = evaluate_dense(ast_obj, loaded.panel, eligibility=loaded.eligibility)
+            cal_end = loaded.panel.calendar[: loaded.end_row + 1]
             values_info = _write_values_parquet(
-                store, research_id, factor_id, ver, tmp_run_id, dense_expr,
-                loaded.panel.calendar, loaded.panel.symbols,
+                store, research_id, factor_id, ver, tmp_run_id, dense_expr[: loaded.end_row + 1],
+                cal_end, loaded.panel.symbols,
                 window_start_row=window_start_from_panel(loaded, 0, start_d),
                 code_hash=str(rec.get("code_hash")), data_version=loaded.data_version,
+                **lineage_kwargs,
             )
     if output_path is not None:
         p = Path(output_path)
@@ -954,7 +994,7 @@ def run_custom_factor(
         "factor_mean": (result.get("factor_stats") or {}).get("mean"),
         "factor_std": (result.get("factor_stats") or {}).get("std"),
         "elapsed_seconds": result.get("elapsed_seconds"),
-        "quantity_type": "factor_evaluation_metrics_not_portfolio_returns",
+        "quantity_type": "factor_evaluation_metrics_not_portfolio_returns (backtest portfolio metrics are recorded by `lab backtest run --custom-factor`)",
     }
     ws_dir = research_workspace_dir(store, research_id)
     result_path = ws_dir / "metrics" / f"factor_{factor_id}_{ver}_{dt.datetime.now(dt.UTC).strftime('%Y%m%dT%H%M%S%fZ')}.json"
@@ -993,7 +1033,7 @@ def run_custom_factor(
             "horizon": int(horizon), "frequency": frequency, "top_n": int(top_n),
             "direction": direction, "min_names": int(min_names), "parameters": params,
         },
-        "transaction_cost_model": {"note": "factor evaluation only; no portfolio backtest, no paper trading, no costs applied"},
+        "transaction_cost_model": {"note": "factor evaluation record only (no costs applied here); portfolio backtest with costs/benchmarks is recorded separately by `lab backtest run --custom-factor`"},
         "benchmark": [],
         "random_seed": 0,
         "test_period": {"start": start_d.isoformat(), "end": end_d.isoformat()},
@@ -1005,14 +1045,13 @@ def run_custom_factor(
         "warnings": result.get("warnings") or [],
         "artifacts": artifacts_list,
         "conclusion": (
-            "EXPLORATORY factor evaluation recorded (factor metrics only, no tradability/alpha claim); "
-            "custom factor never auto-promoted."
+            "EXPLORATORY factor evaluation recorded (factor metrics only here, no tradability/alpha claim); "
+            "backtest via `lab backtest run --custom-factor`; custom factor never auto-promoted."
         ),
         "research_stage": "EXPLORATORY",
         "started_at": result.get("start"),
         "finished_at": now_iso(),
     }
-    exp_id = f"factor_{factor_id}_{ver}_{frequency}_{run_stamp}"
     exp_rec = create_experiment(store, research_id, experiment_id=exp_id, name=payload["name"], payload=payload)
     run_entry = {
         "run_id": exp_rec["experiment_id"],
@@ -1066,6 +1105,11 @@ def run_custom_factor(
     result["next_actions"] = [
         f"uv run quantlab factor inspect --research-id {research_id} --factor-id {factor_id} --json",
         f"uv run quantlab factor reproduce --research-id {research_id} --factor-id {factor_id} --run-id {exp_rec['experiment_id']} --json",
+        (
+            f"uv run quantlab lab backtest run --custom-factor --factor-research-id {research_id} "
+            f"--factor-id {factor_id} --factor-version {ver} --factor-run-id {exp_rec['experiment_id']} "
+            f"--research-id {research_id} --start {start_d.isoformat()} --end {end_d.isoformat()} --json"
+        ),
         f"uv run quantlab lab experiment show {exp_rec['experiment_id']} --json",
     ]
     return result
@@ -1141,6 +1185,8 @@ def reproduce_factor(
     version: str | None = None,
     backend: str = "auto",
     limits: dict[str, Any] | None = None,
+    record_reproduction: bool = True,
+    save_recomputed_to: Path | str | None = None,
 ) -> dict[str, Any]:
     # locate run across versions
     all_versions = list_versions(store, research_id, factor_id)
@@ -1301,6 +1347,43 @@ def reproduce_factor(
             classification = "NUMERICALLY_EQUIVALENT"
         else:
             classification = "DIFFERENT"
+        if save_recomputed_to is not None and classification in ("IDENTICAL", "NUMERICALLY_EQUIVALENT"):
+            out_dir = Path(save_recomputed_to)
+            out_dir.mkdir(parents=True, exist_ok=True)
+            recomputed = _write_values_parquet(
+                store, research_id, factor_id, ver, str(run_entry.get("run_id")), new_dense,
+                saved_cal, saved_syms,
+                window_start_row=ws_row,
+                code_hash=str(rec.get("code_hash")),
+                data_version=loaded.data_version,
+                metadata_hash=rec.get("metadata_hash"),
+                content_hash=rec.get("content_hash"),
+                definition_type=rec.get("definition_type"),
+                source_type=rec.get("source_type"),
+                parameters=params,
+                as_of=str(saved_meta.get("as_of") or saved_cal[-1].isoformat()),
+                period_start=(saved_meta.get("period") or {}).get("start"),
+                period_end=(saved_meta.get("period") or {}).get("end"),
+                out_dir=out_dir,
+                extra_meta={
+                    "recomputed_at": now_iso(),
+                    "reproduced_from_run": run_entry.get("run_id"),
+                    "reproduction_classification": classification,
+                    "original_values_sha256": saved_meta.get("values_sha256"),
+                },
+            )
+            meta_path = Path(recomputed["values_meta_path"])
+            recomputed_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+            recomputed_meta["run_id"] = saved_meta.get("run_id", run_entry.get("run_id"))
+            _json_write(meta_path, recomputed_meta)
+            recomputed["values_meta_sha256"] = hashlib.sha256(meta_path.read_bytes()).hexdigest()
+            value_cmp["recomputed_values"] = {
+                "values_path": recomputed["values_path"],
+                "values_meta_path": str(meta_path),
+                "values_sha256": recomputed["values_sha256"],
+                "values_meta_sha256": recomputed["values_meta_sha256"],
+                "classification": classification,
+            }
     else:
         classification = "MISSING_ARTIFACT"
         warnings.append("saved factor values artifact missing; reproduction classified MISSING_ARTIFACT (metrics recomputed)")
@@ -1329,22 +1412,26 @@ def reproduce_factor(
         ],
         "elapsed_seconds": round(time.perf_counter() - t0, 3),
     }
-    reproductions = read_reproductions(store, research_id, factor_id, ver)
-    reproductions.append(
-        {
-            "reproduced_at": now_iso(),
-            "run_id": run_entry.get("run_id"),
-            "classification": classification,
-            "identical": result["identical"],
-            "metrics_max_abs_diff": metrics_max_diff,
-            "data_version_recorded": run_entry.get("data_version"),
-            "data_version_reproduced": loaded.data_version,
-            "code_hash": rec.get("code_hash"),
-            "execution_id": (execution_rec or {}).get("execution_id") if execution_rec else None,
-        }
-    )
-    rp = write_version_file(store, research_id, factor_id, ver, "reproductions.json", reproductions)
-    result["reproduction_artifact"] = str(rp)
+    if record_reproduction:
+        reproductions = read_reproductions(store, research_id, factor_id, ver)
+        reproductions.append(
+            {
+                "reproduced_at": now_iso(),
+                "run_id": run_entry.get("run_id"),
+                "classification": classification,
+                "identical": result["identical"],
+                "metrics_max_abs_diff": metrics_max_diff,
+                "data_version_recorded": run_entry.get("data_version"),
+                "data_version_reproduced": loaded.data_version,
+                "code_hash": rec.get("code_hash"),
+                "execution_id": (execution_rec or {}).get("execution_id") if execution_rec else None,
+            }
+        )
+        rp = write_version_file(store, research_id, factor_id, ver, "reproductions.json", reproductions)
+        result["reproduction_artifact"] = str(rp)
+    else:
+        result["reproduction_artifact"] = None
+        result["reproduction_recorded"] = False
     result["next_actions"] = [f"uv run quantlab factor inspect --research-id {research_id} --factor-id {factor_id} --json"]
     return result
 

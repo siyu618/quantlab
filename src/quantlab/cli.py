@@ -6165,6 +6165,8 @@ def capabilities_cmd(
                 "factor run --research-id <rid> --factor-id <fid> --start <s> --end <e>",
                 "factor inspect --research-id <rid> --factor-id <fid>", "factor reproduce --research-id <rid> --factor-id <fid> --run-id <run_id>",
                 "factor versions|diff|restore --research-id <rid> --factor-id <fid>",
+                "lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid> --factor-run-id <run_id> --research-id <study_id> --start <s> --end <e> --benchmarks theoretical_equal_weight,csi500,random_top_n --neutralize cap,industry --robustness '[{\"parameter\":\"portfolio.top_n\",\"values\":[20,50]}]'",
+                "research reproduce --id <study_id> --mode full",
             ],
             "research_execution": [
                 "research execution backends --json", "research execution approve --research-id <rid> --factor-id <fid> --version <ver> --approver <name> --review-hash <hash>",

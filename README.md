@@ -1041,8 +1041,17 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   `skills/factor-validation/`, updated `skills/quantlab/SKILL.md` router; docs
   `PHASE8_4_2_{EXTENSION_AUDIT,DESIGN,RESULTS,REVIEW}.md`, `CUSTOM_FACTOR_SDK.md`,
   `RESEARCH_EXECUTION.md`, `RESEARCH_ISOLATION.md`.
+* **Portfolio backtest integration (fix):** validated custom factors (expression or
+  Python) drive the existing generic Spec V2 portfolio engine through frozen factor values:
+  `lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid>
+  --factor-run-id <run> --research-id <study>` with PIT universe, neutralization, costs,
+  EW/CSI500/random-control benchmarks, robustness/variations, immutable experiment records
+  with factor lineage, deterministic report provenance and `research reproduce --mode
+  cache_verification|full` (full recomputes approved factor code via the controlled backend
+  then re-executes the engine; cache hash-verifies frozen values). Frozen metadata records
+  code/content/metadata hashes, data_version, as_of, computed_at, period and sha256; engine
+  never executes factor code.
 * **Status:** implementation complete with synthetic TEST DATA tests; independent
   acceptance A–D (fresh Claude Code/Codex agents: custom illiquidity, market-model residual
   vol, downside/ordinary/upside beta, independent novel factor) and independent reviews are
-  pending coordinator; Python custom factors are factor-evaluation assets only (not wired
-  into the portfolio backtest engine/paper trading).
+  pending coordinator; custom factors never auto-promote to paper trading/formal library.

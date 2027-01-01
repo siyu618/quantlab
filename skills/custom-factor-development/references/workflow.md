@@ -20,9 +20,23 @@
 10. `factor inspect --research-id <rid> --factor-id <fid> --json`.
 11. `factor reproduce --research-id <rid> --factor-id <fid> --run-id <run_id> --json`
     → `IDENTICAL | NUMERICALLY_EQUIVALENT | DIFFERENT | MISSING_ARTIFACT`.
-12. Optionally run a strategy backtest via `lab backtest run --expression ...` (a Python
-    custom factor cannot be wired into the portfolio engine; use the declarative
-    expression path for backtests or report factor metrics only).
+12. Portfolio backtest of the validated frozen factor values through the generic engine:
+    `lab backtest run --custom-factor --factor-research-id <rid> --factor-id <fid>
+     --factor-version <ver> --factor-run-id <run_id> --research-id <rid>
+     --start <start> --end <end> --top-n 30 --rebalance weekly --max-weight 0.10
+     --neutralize cap,industry --benchmarks theoretical_equal_weight,csi500,random_top_n
+     --robustness '[{"parameter":"portfolio.top_n","values":[20,50]}]' --no-attribution --json`
+    (drop `--no-attribution` to include attribution when available). The engine applies
+    PIT universe filters, neutralization, next-open/lots/T+1 execution, costs, benchmarks
+    (EW, CSI500 index, random control, optional matched-random), robustness/variation
+    experiments, immutable lab experiment records, and a deterministic report with
+    external-factor provenance. Requirements: validation PASS (lookahead checks PASS),
+    recorded `factor run` values covering the backtest window on the current data_version.
+13. Study reproduction: `research reproduce --id <rid> --mode cache_verification --json`
+    (hash-verifies frozen values + engine caches) and
+    `research reproduce --id <rid> --mode full --json` (recomputes the approved factor code
+    through the controlled backend, compares to the frozen values artifact, re-executes the
+    portfolio engine in an isolated directory, and never overwrites the baseline).
 
 ## Changing a factor after review
 
@@ -52,6 +66,11 @@ registered snapshot. Historical versions, runs and experiment records remain int
 | `E_FACTOR_VALIDATION_FAILED` | one or more validation checks FAIL | read `validation.checks[].detail`/`samples`; fix; new version; re-approve |
 | `E_FACTOR_EXECUTION_FAILED` | runtime error/timeout/limit/invalid output | inspect `research execution status --run-id <exec>` |
 | `E_FACTOR_RUN_NOT_FOUND` | no recorded run for reproduce | run the factor first |
+| `E_FACTOR_NOT_VALIDATED` | factor validation missing/FAIL or look-ahead check not PASS | `factor validate ...`; fix FAILs; new version + re-approve |
+| `E_FACTOR_VALUES_NOT_FOUND` | no frozen values covering the backtest period/data_version/run | `factor run ... --start <s> --end <e>` on current data_version |
+| `E_EXTERNAL_FACTOR_PROVENANCE` | frozen values/meta/validation hash mismatch or tampering | re-run factor run/validate; do not modify frozen artifacts |
+| `E_EXTERNAL_FACTOR_COVERAGE` | factor values period/as_of does not cover backtest window | re-run factor over covering period or shrink backtest window |
+| `E_EXTERNAL_FACTOR_ALIGNMENT` | symbol/date grid mismatch vs warehouse panel | re-run factor on current data_version |
 | `E_EXECUTION_BUSY` | another heavy execution is running (concurrency 1) | wait or cancel it |
 | `E_BACKEND_UNAVAILABLE` | isolated container requested but unavailable | use approved trusted_subprocess or enable runtime |
 

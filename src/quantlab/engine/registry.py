@@ -28,6 +28,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+from quantlab.engine import external_factors as extf
 from quantlab.engine import spec_v2 as sv2
 from quantlab.engine.compiler import compile_spec_v2
 from quantlab.engine.executor import execute_plan
@@ -656,6 +657,7 @@ def _reproduce_research_impl(store: Any, research_id: str, version: int | None =
             "additive_fields": cmp.get("additive_fields") or [],
             "run_status": run.get("status"), "reproduced_dir": str(repro_out),
             "baseline_report_unchanged": (out_dir / "report" / "report.json").read_bytes() == baseline_report if baseline_report is not None else None,
+            **({"external_factor_note": "cache_verification re-verifies frozen factor value hashes/data_version/lineage and engine caches; use --mode full to recompute approved factor code", "external_factor_recomputation": False} if extf.has_external_factors(rec["spec"]) else {}),
         }
     # mode == full: uncached recompute into isolated output root (never overwrite baseline)
     from quantlab.config import Settings
@@ -674,8 +676,34 @@ def _reproduce_research_impl(store: Any, research_id: str, version: int | None =
     iso_settings = Settings(data_dir=store.settings.data_dir, artifacts_dir=repro_root)
     iso_store = DataStore(iso_settings)
     spec = rec["spec"]
+    external_repro = None
+    spec_to_run = spec
+    if extf.has_external_factors(spec):
+        try:
+            from quantlab.lab.custom_factor_backtest import prepare_full_reproduction
+
+            prep = prepare_full_reproduction(store, spec, repro_root)
+            spec_to_run = prep["spec"]
+            external_repro = prep["report"]
+        except Exception as exc:  # noqa: BLE001
+            err = f"{type(exc).__name__}: {exc}"
+            return {
+                "research_id": research_id, "mode": "full_uncached_recompute", "classification": "FAILED",
+                "identical": False, "reason": f"external factor recomputation failed: {err}",
+                "external_factor_reproduction": {"classification": "FAILED", "error": err},
+                "reproduced_dir": str(repro_root), "diffs": [err], "numeric_diffs": [],
+            }
+        if external_repro and external_repro.get("classification") in ("DIFFERENT", "FAILED"):
+            return {
+                "research_id": research_id, "mode": "full_uncached_recompute",
+                "classification": external_repro["classification"], "identical": False,
+                "reason": external_repro.get("reason") or "external factor recomputation differ/failed",
+                "external_factor_reproduction": external_repro, "reproduced_dir": str(repro_root),
+                "diffs": [external_repro.get("reason") or "external factor recomputation differ"],
+                "numeric_diffs": [],
+            }
     # metadata id same; compile fresh with isolated store
-    plan = compile_spec_v2(spec, store=iso_store, lineage=None)
+    plan = compile_spec_v2(spec_to_run, store=iso_store, lineage=None)
     run = execute_plan(iso_store, plan, force=True)
     iso_out = repro_root / "research" / "phase4_1" / research_id
     repro_records = {}
@@ -702,12 +730,17 @@ def _reproduce_research_impl(store: Any, research_id: str, version: int | None =
         except Exception:  # noqa: BLE001
             same_payload = False
         cls = "IDENTICAL" if (cmp["exact"] and same_payload) else ("NUMERICALLY_EQUIVALENT" if cmp["within"] else "DIFFERENT")
+    if external_repro and external_repro.get("classification") == "NUMERICALLY_EQUIVALENT" and cls == "IDENTICAL":
+        cls = "NUMERICALLY_EQUIVALENT"
+    elif external_repro and external_repro.get("classification") == "DIFFERENT":
+        cls = "DIFFERENT"
     return {
         "research_id": research_id, "mode": "full_uncached_recompute", "classification": cls, "identical": cls == "IDENTICAL",
         "reproduced_dir": str(iso_out), "elapsed_seconds": run.get("elapsed_seconds"),
         "peak_memory_mb": run.get("peak_memory_mb"), "diffs": cmp["diffs"], "numeric_diffs": cmp["numeric_diffs"],
         "additive_fields": cmp.get("additive_fields") or [],
         "run_status": run.get("status"), "nodes_computed": run.get("nodes_computed"),
+        **({"external_factor_reproduction": external_repro} if external_repro is not None else {}),
     }
 
 

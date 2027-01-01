@@ -383,6 +383,127 @@ def test_cli_expression_validation_legacy_and_inline(cli_env):
     assert bad_ws.exit_code == 1 and _parse(bad_ws)["errors"][0]["code"] == "E_WORKSPACE_NOT_FOUND"
 
 
+
+def test_cli_python_custom_factor_portfolio_backtest_report_reproduce(cli_env):
+    d, a = cli_env["data_dir"], cli_env["art_dir"]
+    start, end = cli_env["start"], cli_env["end"]
+    rid = "cli_custom_bt"
+    fid = "cli_bt_illiq"
+    ws = _parse(_cli(d, a, "research", "workspace", "create", "--research-id", rid,
+                     "--question", "Synthetic TEST DATA portfolio backtest?",
+                     "--hypothesis", "H1 synthetic custom factor relation", "--json"))
+    assert ws["success"] is True
+    ini = _cli(
+        d, a, "factor", "init", "--research-id", rid, "--factor-id", fid, "--definition-type", "python",
+        "--name", "CLI Synthetic illiq", "--description", "Synthetic TEST DATA mean abs return per scaled amount",
+        "--formula", "rolling_mean(|daily_return| / (amount/1e8), window)", "--required-fields", "daily_return,amount",
+        "--lookback", "5", "--parameters", '{"window": 5}', "--source-type", "AGENT_GENERATED",
+        "--source-reference", "cli-integration-test", "--hypothesis", "H1 synthetic", "--json",
+    )
+    assert ini.exit_code == 0, ini.output
+    fdir = a / "research" / rid / "factors" / fid
+    ws_dir = a / "research" / rid
+    (fdir / "factor.py").write_text(FACTOR_CODE.replace("cli_illiq", fid), encoding="utf-8")
+    (ws_dir / "tests" / "reference.py").write_text(REFERENCE_CODE, encoding="utf-8")
+    (ws_dir / "tests" / "test_factor.py").write_text(TEST_CODE, encoding="utf-8")
+    reg = _parse(_cli(d, a, "factor", "register", "--research-id", rid, "--factor-id", fid, "--json"))
+    assert reg["success"] is True and reg["factor"]["created"] is True
+    code_hash = reg["factor"]["code_hash"]
+    ap = _cli(d, a, "research", "execution", "approve", "--research-id", rid, "--factor-id", fid,
+              "--version", "1.0.0", "--approver", "coordinator", "--review-hash", "e" * 64, "--json")
+    assert ap.exit_code == 0, ap.output
+    t = _cli(d, a, "factor", "test", "--research-id", rid, "--factor-id", fid, "--json")
+    assert t.exit_code == 0, t.output
+    v = _cli(d, a, "factor", "validate", "--research-id", rid, "--factor-id", fid,
+             "--start", start, "--end", end, "--warmup-days", "120", "--json")
+    assert v.exit_code == 0, v.output
+    run = _parse(_cli(d, a, "factor", "run", "--research-id", rid, "--factor-id", fid,
+                      "--start", start, "--end", end, "--warmup-days", "120", "--horizon", "5",
+                      "--decay-horizons", "5", "--frequency", "weekly", "--min-names", "10", "--json"))
+    assert run["success"] is True
+    factor_run_id = run["run_id"]
+    assert any("--custom-factor" in x for x in run["factor_run"]["next_actions"])
+
+    robustness = json.dumps([{"parameter": "portfolio.top_n", "values": [3]}])
+    bt = _cli(
+        d, a, "lab", "backtest", "run", "--custom-factor",
+        "--factor-research-id", rid, "--factor-id", fid, "--factor-version", "1.0.0",
+        "--factor-run-id", factor_run_id, "--research-id", rid,
+        "--start", start, "--end", end, "--horizon", "5", "--top-n", "5", "--rebalance", "weekly",
+        "--max-weight", "0.25", "--min-listing-days", "250", "--warmup-days", "400",
+        "--neutralize", "industry", "--benchmarks", "theoretical_equal_weight,csi500,random_top_n",
+        "--robustness", robustness, "--no-attribution", "--seed", "0", "--json",
+    )
+    assert bt.exit_code == 0, bt.output
+    pbt = _parse(bt)
+    assert pbt["success"] is True and pbt["status"] == "COMPLETED"
+    m = pbt["metrics"]
+    assert m["custom_factor"] is True and m["factor_id"] == fid and m["factor_run_id"] == factor_run_id
+    assert m["factor_code_hash"] == code_hash and len(m["factor_values_sha256"]) == 64
+    assert m["n_experiments"] == 2 and m["ingested_experiments"] == 2
+    assert m["headline"]["cumulative_return"] is not None and m["headline"]["sharpe"] is not None
+    res = pbt["backtest"]
+    assert res["external_factor"]["approved"] is True
+    assert res["external_factor"]["data_version"] == cli_env["store"].compute_data_version(record=False)
+    report_json = Path(pbt["artifacts"]["report_json"])
+    report_md = Path(pbt["artifacts"]["report_markdown"])
+    assert report_json.exists() and report_md.exists()
+    rep = json.loads(report_json.read_text(encoding="utf-8"))
+    assert rep["external_factor_provenance"][0]["factor_id"] == fid
+    assert rep["external_factor_provenance"][0]["values_sha256"] == m["factor_values_sha256"]
+    assert "csi500" in (rep["benchmark_validity"].get("indices") or {})
+    assert "random_top_n" in rep["benchmark_validity"]
+    assert rep["trading_cost"]["baseline"]["total_costs"] > 0
+    assert len(rep["robustness"]["table"]["rows"]) == 2
+    assert "external_factor_provenance" in report_md.read_text(encoding="utf-8")
+
+    # results / experiments / factor inspect lineage
+    results = _parse(_cli(d, a, "lab", "backtest", "results", "--id", rid, "--json"))
+    assert results["success"] is True and results["metrics"]["cumulative_return"] is not None
+    exps = _parse(_cli(d, a, "lab", "experiment", "list", "--research-id", rid, "--json"))
+    bt_exps = [e for e in exps["experiments"] if e.get("study_id") == rid and e.get("factor_id") == fid]
+    assert len(bt_exps) == 2
+    assert all(e.get("factor_research_id") == rid and e.get("factor_code_hash") == code_hash for e in bt_exps)
+    assert all(e.get("factor_values_sha256") == m["factor_values_sha256"] for e in bt_exps)
+    insp = _parse(_cli(d, a, "factor", "inspect", "--research-id", rid, "--factor-id", fid, "--json"))
+    assert len(insp["factor"]["experiments"]) >= 3  # factor evaluation run + 2 backtest experiments
+
+    # cache + full study reproduction (full recomputes approved factor code and engine)
+    cache = _cli(d, a, "research", "reproduce", "--id", rid, "--mode", "cache_verification", "--json")
+    assert cache.exit_code == 0, cache.output
+    assert _parse(cache)["metrics"]["classification"] == "IDENTICAL"
+    full = _cli(d, a, "research", "reproduce", "--id", rid, "--mode", "full", "--json")
+    assert full.exit_code == 0, full.output
+    pfull = _parse(full)
+    assert pfull["metrics"]["classification"] in ("IDENTICAL", "NUMERICALLY_EQUIVALENT")
+    ext_rep = pfull["reproduce"]["external_factor_reproduction"]
+    assert ext_rep["classification"] == "IDENTICAL"
+    assert ext_rep["features"][0]["execution"]["status"] == "SUCCEEDED"
+    exp_id = bt_exps[0]["experiment_id"]
+    e_rep = _parse(_cli(d, a, "lab", "experiment", "reproduce", exp_id, "--mode", "cache_verification", "--json"))
+    assert e_rep["success"] is True and e_rep["reproduce"]["classification"] == "IDENTICAL"
+
+    # error envelopes: unvalidated factor, missing factor id, unknown factor
+    rid2 = "cli_unvalidated"
+    _parse(_cli(d, a, "research", "workspace", "create", "--research-id", rid2, "--json"))
+    _parse(_cli(d, a, "factor", "init", "--research-id", rid2, "--factor-id", "unval_factor",
+                "--description", "unvalidated", "--formula", "x", "--required-fields", "daily_return",
+                "--lookback", "5", "--json"))
+    (a / "research" / rid2 / "factors" / "unval_factor" / "factor.py").write_text(
+        FACTOR_CODE.replace("cli_illiq", "unval_factor"), encoding="utf-8"
+    )
+    _parse(_cli(d, a, "factor", "register", "--research-id", rid2, "--factor-id", "unval_factor", "--json"))
+    bad = _cli(d, a, "lab", "backtest", "run", "--custom-factor", "--factor-research-id", rid2,
+               "--factor-id", "unval_factor", "--research-id", rid2, "--start", start, "--end", end, "--json")
+    assert bad.exit_code == 1
+    pbad = _parse(bad)
+    assert pbad["errors"][0]["code"] == "E_FACTOR_NOT_VALIDATED" and pbad["next_actions"]
+    bad2 = _cli(d, a, "lab", "backtest", "run", "--custom-factor", "--research-id", rid, "--start", start, "--end", end, "--json")
+    assert bad2.exit_code == 1 and _parse(bad2)["errors"][0]["code"] == "E_INVALID_INPUT"
+    bad3 = _cli(d, a, "lab", "backtest", "run", "--custom-factor", "--factor-research-id", rid,
+                "--factor-id", "no_such_factor", "--research-id", rid, "--start", start, "--end", end, "--json")
+    assert bad3.exit_code == 1 and _parse(bad3)["errors"][0]["code"] == "E_FACTOR_NOT_REGISTERED"
+
 def test_skills_exist_and_generic_example_runs():
     skill_files = {
         "skills/custom-factor-development/SKILL.md": ["factor init", "factor register", "factor validate", "research execution approve"],

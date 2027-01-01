@@ -50,6 +50,15 @@ lab/cli_custom.py  ──►  lab/custom_factor_tools.py  ──►  lab/workspa
         │
         ▼
 lab/factor_validation.py (18 structured checks, 3-way truncation/perturbation, reference, duplicate, limits)
+        │  (validation PASS + approved factor run frozen values)
+        ▼
+lab/custom_factor_backtest.py → engine.external_factors.py
+        │  external_factor feature lineage (values/meta/validation sha256, data_version, as_of, approval)
+        ▼
+existing Research Spec V2 generic portfolio engine (spec_v2/compiler/executor/report/expander/registry)
+   universe/PIT · neutralization · next-open/lots/T+1 · costs · EW/CSI500/random/matched benchmarks
+   robustness & variation experiments · immutable lab experiment records · deterministic report
+   research reproduce --mode cache_verification (hash/caches) | --mode full (approved factor recompute + engine)
         │
         ▼
 Web read-only services/factors.py + FactorDetailPage/AlphaLibraryPage (custom factor panel, no writes)
@@ -66,8 +75,19 @@ Web read-only services/factors.py + FactorDetailPage/AlphaLibraryPage (custom fa
 | `factor_validation.py` | unified validation for expression and Python factors (see checks table), structured PASS/WARN/FAIL/SKIP with samples/diffs, persisted `validation.json`, validation-driven lifecycle transition |
 | `custom_factor_tools.py` | high-level `init_factor`, `register`, `run_factor_test`, `run_custom_factor`, `reproduce_factor`, workspace create/inspect, templates, values parquet persistence, experiment record linkage, lifecycle transitions |
 | `cli_custom.py` | Typer commands attached to existing `factor`/`research` apps; unified `factor validate` dispatcher used by additive edit in `cli.py` |
+| `lab/custom_factor_backtest.py` | resolve validated custom factor run -> external frozen factor ref lineage; full-reproduction factor recompute + spec external-ref rebuild |
+| `engine/external_factors.py` | generic external frozen factor feature: normalization, sha256/validation/data_version verification, PIT-aligned dense loading, masking values after spec end |
 
-Modified existing files (additive): `lab/cli.py` (attach custom commands),
+Modified existing files (additive): `engine/spec_v2.py` (external_factor feature normalization),
+`engine/compiler.py` (frozen_factor_values node + provenance preflight),
+`engine/executor.py` (external feature load/lineage/truncation evidence),
+`engine/report.py` (external_factor_provenance in payload/sections),
+`engine/expander.py` (preserve external features in overrides),
+`engine/registry.py` (full reproduction recomputes approved factor code then engine),
+`lab/custom_factor_tools.py` (values metadata lineage, reproduce recomputed values, cross-workspace experiments),
+`lab/experiment_tools.py` (factor lineage fields/ingestion),
+`lab/backtest_tools.py` (`--custom-factor`, robustness, variations),
+`lab/cli.py` (attach custom commands + `lab backtest run` options),
 `lab/workspace.py` (add `factors/`, `tests/`, `execution/` dirs + `plan.json`),
 `lab/factor_tools.py` (extracted `evaluate_dense_on_panel` shared by expression & Python
 paths), `lab/experiment_tools.py` (allow factor fields in immutable experiment records),
@@ -99,6 +119,28 @@ midpoint, compare rows ≤ cutoff; samples/diffs on mismatch), `future_data_pert
 `factor.py`), `resource_limits`, `static_safety_scan` (advisory only, explicitly NOT a
 sandbox). PASS requires zero FAIL; warnings disclosed. `APPROVAL_REQUIRED`/`UNAVAILABLE`
 short-circuit execution without claiming validation results.
+
+## Portfolio backtest integration (Python CustomFactor)
+
+`factor run` records frozen values (`symbol,date,factor_value` parquet + `.meta.json`
+lineage: factor_id/version/run_id, code/metadata/content hashes, data_version, as_of,
+computed_at, period, calendar, symbols, window_start_row, values_sha256/bytes,
+`labels_included=false`). `lab backtest run --custom-factor` requires factor validation
+PASS (including 3-way truncation/future perturbation), resolves a recorded run covering the
+backtest window on the current `data_version`, and builds a normal Spec V2 whose
+`features.signal` is `{"external_factor": {...lineage...}}`. The engine adds a generic
+`frozen_factor_values` feature node (hash-verified load aligned to the PIT panel, values
+after spec `end` masked to NaN, lineage artifact recorded), and all existing engine
+machinery applies unchanged: universe/PIT filters, neutralization transformations,
+next-open/lots/T+1/delisting settlement, transaction costs, EW/CSI500/random-control/
+matched-random benchmarks, robustness and variation experiment expansion, immutable lab
+experiment records carrying factor lineage, deterministic report with
+`external_factor_provenance`. Backtests never execute factor code. `research reproduce
+--mode full` recomputes the approved factor code via the controlled backend, compares
+values to the frozen artifact (IDENTICAL/NUMERICALLY_EQUIVALENT/DIFFERENT), re-executes
+the engine in an isolated directory and never overwrites the baseline; `--mode
+cache_verification` hash-verifies frozen lineage and uses engine caches. Tampering, period/
+data_version/alignment mismatches and unvalidated factors are rejected with stable codes.
 
 ## Lifecycle
 
@@ -150,6 +192,14 @@ Skills are generic (no factor answers/conclusions), Claude Code/Codex compatible
 shell + `--json`), and their example is executed in tests.
 
 ## Tests
+
+Unit (`tests/unit/test_phase8_4_2_backtest_integration.py`): Python custom factor evaluate
+-> validate -> portfolio backtest (PIT universe, industry neutralization, costs,
+theoretical EW + CSI500 + random_top_n benchmarks, robustness sweeps) -> immutable
+experiment records with factor lineage -> report with external provenance -> cache and full
+reproduction (approved factor recompute + engine rerun in isolated dir) -> unvalidated /
+missing-values / tampered-values-meta-validation / data_version / coverage / approval-
+removal rejections + PIT masking after spec end.
 
 Unit (`tests/unit/test_phase8_4_2_custom_factors.py`): SDK/metadata/registry collision,
 versioning/diff/restore, approval gating & hash binding, execution limits (timeout,

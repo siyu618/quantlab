@@ -40,6 +40,26 @@ _EXTRA_NEXT_ACTIONS: dict[str, list[str]] = {
     "E_FACTOR_EXECUTION_FAILED": ["uv run quantlab research execution status --run-id <execution_id> --json"],
     "E_APPROVAL_INVALID": ["--approver and --review-hash/--review-file are required; Agent-generated code is never auto-approved"],
     "E_WORKSPACE_NOT_FOUND": ["uv run quantlab research workspace create --research-id <rid> --json"],
+    "E_FACTOR_NOT_VALIDATED": [
+        "uv run quantlab factor validate --research-id <rid> --factor-id <fid> --start <start> --end <end> --json",
+        "fix FAIL checks, bump factor_version, re-register, re-approve",
+    ],
+    "E_FACTOR_VALUES_NOT_FOUND": [
+        "uv run quantlab factor run --research-id <rid> --factor-id <fid> --start <start> --end <end> --json",
+        "uv run quantlab factor inspect --research-id <rid> --factor-id <fid> --json",
+    ],
+    "E_EXTERNAL_FACTOR_PROVENANCE": [
+        "re-run the recorded factor run/validation; frozen factor values/validation evidence must not be modified",
+        "uv run quantlab factor reproduce --research-id <rid> --factor-id <fid> --run-id <run_id> --json",
+    ],
+    "E_EXTERNAL_FACTOR_COVERAGE": [
+        "run the factor over a period covering the backtest window (`quantlab factor run ... --start <s> --end <e>`)",
+        "use the same data_version as the current warehouse",
+    ],
+    "E_EXTERNAL_FACTOR_ALIGNMENT": [
+        "re-run the factor with the current data_version/panel; symbol/date grids must match the warehouse panel",
+    ],
+    "E_INVALID_EXTERNAL_FACTOR": ["check the external_factor feature lineage fields in the spec YAML"],
 }
 _ERROR_NEXT_ACTIONS.update(_EXTRA_NEXT_ACTIONS)
 
