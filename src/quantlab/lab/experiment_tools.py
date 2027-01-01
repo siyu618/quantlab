@@ -337,6 +337,7 @@ def reproduce_experiment_record(
             "reason": res.get("reason"),
             "diffs": res.get("diffs") or [],
             "numeric_diffs": res.get("numeric_diffs") or [],
+            "additive_fields": res.get("additive_fields") or [],
             "elapsed_seconds": res.get("elapsed_seconds"),
             "nodes_computed": res.get("nodes_computed"),
             "nodes_cached": res.get("nodes_cached"),

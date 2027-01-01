@@ -823,6 +823,17 @@ def test_multiperiod_report_and_universe_period_cache_invalidation(synth_env):
     d["e"]["metrics"]["x"] = 2.0
     cmp2 = _compare_records(a, d)
     assert cmp2["within"] is False and cmp2["diffs"]
+    # additive metric fields present only in reproduced record are noted, not DIFFERENT
+    e = copy.deepcopy(a)
+    e["e"]["metrics"]["y_new"] = 3.0
+    cmp3 = _compare_records(a, e)
+    assert cmp3["exact"] is False and cmp3["within"] is True and not cmp3["diffs"]
+    assert cmp3["additive_fields"][0]["path"] == "e.metrics.y_new"
+    # a baseline metric missing from reproduction is still a real difference
+    f = copy.deepcopy(a)
+    f["e"]["metrics"].pop("x")
+    cmp4 = _compare_records(a, f)
+    assert cmp4["within"] is False and cmp4["diffs"]
 
 
 def test_concurrent_independent_runs_and_cache_keys(tmp_path: Path):

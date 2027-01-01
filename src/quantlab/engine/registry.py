@@ -460,10 +460,11 @@ def _compare_records(base: dict[str, Any], repro: dict[str, Any], *, abs_tol: fl
     within = True
     diffs: list[str] = []
     numeric: list[dict[str, Any]] = []
+    additive: list[dict[str, Any]] = []
     for eid, brec in base.items():
         rrec = repro.get(eid)
         if rrec is None:
-            return {"exact": False, "within": False, "diffs": [f"missing reproduced experiment {eid}"], "numeric_diffs": []}
+            return {"exact": False, "within": False, "diffs": [f"missing reproduced experiment {eid}"], "numeric_diffs": [], "additive_fields": []}
         if rrec.get("status") != brec.get("status"):
             exact = within = False
             diffs.append(f"{eid}: status {brec.get('status')} != {rrec.get('status')}")
@@ -471,6 +472,15 @@ def _compare_records(base: dict[str, Any], repro: dict[str, Any], *, abs_tol: fl
         bm = brec.get("metrics") or {}
         rm = rrec.get("metrics") or {}
         for k in sorted(set(bm) | set(rm)):
+            if k not in bm and k in rm:
+                # additive schema evolution: newer code records an extra metric absent from baseline.
+                exact = False
+                additive.append({"path": f"{eid}.metrics.{k}", "reproduced": rm.get(k), "note": "new metric field absent in baseline (additive)"})
+                continue
+            if k in bm and k not in rm:
+                exact = within = False
+                diffs.append(f"{eid}.metrics.{k}: baseline has {bm.get(k)!r} but reproduced is missing")
+                continue
             eq, ok, d = _num_compare(bm.get(k), rm.get(k), abs_tol=abs_tol, rel_tol=rel_tol)
             if not eq:
                 exact = False
@@ -520,7 +530,7 @@ def _compare_records(base: dict[str, Any], repro: dict[str, Any], *, abs_tol: fl
                         diffs.append(f"{eid}.{field}: {a} != {b}")
                     else:
                         numeric.append({"path": f"{eid}.{field}", "abs_diff": d})
-    return {"exact": exact, "within": within, "diffs": diffs, "numeric_diffs": numeric}
+    return {"exact": exact, "within": within, "diffs": diffs, "numeric_diffs": numeric, "additive_fields": additive}
 
 
 def _record_reproduction_evidence(store: Any, research_id: str, result: dict[str, Any]) -> None:
@@ -643,6 +653,7 @@ def _reproduce_research_impl(store: Any, research_id: str, version: int | None =
             "research_id": research_id, "mode": "cache_verification", "classification": cls, "identical": cls == "IDENTICAL",
             "nodes_cached": run.get("nodes_cached"), "nodes_computed": run.get("nodes_computed"),
             "elapsed_seconds": run.get("elapsed_seconds"), "diffs": cmp["diffs"], "numeric_diffs": cmp["numeric_diffs"],
+            "additive_fields": cmp.get("additive_fields") or [],
             "run_status": run.get("status"), "reproduced_dir": str(repro_out),
             "baseline_report_unchanged": (out_dir / "report" / "report.json").read_bytes() == baseline_report if baseline_report is not None else None,
         }
@@ -695,6 +706,7 @@ def _reproduce_research_impl(store: Any, research_id: str, version: int | None =
         "research_id": research_id, "mode": "full_uncached_recompute", "classification": cls, "identical": cls == "IDENTICAL",
         "reproduced_dir": str(iso_out), "elapsed_seconds": run.get("elapsed_seconds"),
         "peak_memory_mb": run.get("peak_memory_mb"), "diffs": cmp["diffs"], "numeric_diffs": cmp["numeric_diffs"],
+        "additive_fields": cmp.get("additive_fields") or [],
         "run_status": run.get("status"), "nodes_computed": run.get("nodes_computed"),
     }
 
