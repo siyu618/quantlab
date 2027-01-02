@@ -2,12 +2,14 @@
 
 Status: **self-review (implementation stage) + independent acceptance A–D completed +
 independent review round 1 A–D completed at `a05d30b` (FIX REQUIRED, 0 P0) + independent
-review round 2 A–D completed at `218428c` (FIX REQUIRED, 0 P0, 4 P1), with all P1 and
-feasible P2 findings fixed on this branch**. Fresh independent acceptance A–D is recorded
+review round 2 A–D completed at `218428c` (FIX REQUIRED, 0 P0, 4 P1) + independent
+review round 3 A–D completed at `402c07a` (PASS A, B, C, D; 0 P0, 0 P1, non-blocking P2
+notes documented), with all P1 and feasible P2 findings fixed on this branch**. Fresh independent acceptance A–D is recorded
 in `docs/research/phase8_4_2/` (summary in `docs/PHASE8_4_2_RESULTS.md` §9); the
 independent review round 1 and round 2 reports are summarized in the sections
-"Independent review round 1 (a05d30b) findings and fixes" and "Independent review round 2
-(218428c) findings and fixes" below, and acceptance-report corrections are in
+"Independent review round 1 (a05d30b) findings and fixes", "Independent review round 2
+(218428c) findings and fixes" and "Independent review round 3 (402c07a) verification"
+below, and acceptance-report corrections are in
 `docs/PHASE8_4_2_CORRECTIONS.md`.
 
 ## Defects found during implementation and fixed
@@ -98,7 +100,7 @@ experiment archive, report, full recomputation reproduction). This was fixed gen
    approved code via the controlled backend). For external features the engine's truncation
    check relies on the recorded 3-way validation evidence plus full-reproduction value
    comparison rather than re-evaluating an AST.
-4. **Validation cost**: Python validation executes code up to 9 times (full, truncated,
+4. **Validation cost**: Python validation executes code up to ~13 times (full, truncated,
    future-perturbed, sample baseline/repeat/permuted/NaN-injected/reference, short history).
    Full-market runs are bounded by the 15 min default timeout and 8 GiB RSS-poll limit but
    can be slow; sample checks are small.
@@ -376,3 +378,26 @@ production data/DBs were not modified; acceptance JSON artifacts were not regene
   `E_SPEC_IMMUTABLE` (documented; no identical-record reuse).
 - Trusted subprocess is not an OS sandbox; approval is procedural; all 2016–2025 results
   remain EXPLORATORY with quality gate FAIL; acceptance artifacts were not regenerated.
+
+## Independent review round 3 (402c07a) verification — PASS A–D
+
+The same four independent reviewers re-reviewed the round-2 fixes on commit `402c07a`
+(read-only; full reports in `docs/research/phase8_4_2/reviews/review_{a,b,c,d}_round3.md`
+and rounds 1–2 alongside):
+
+| Reviewer | Verdict | P0 | P1 | Non-blocking notes |
+|---|---|---|---|---|
+| A — correctness/statistics/look-ahead | **PASS** | 0 | 0 | REVIEW validation execution-count wording (fixed here to ~13); archived acceptance D JSON/MD tables stay pre-fix with added corrections caveats |
+| B — security/isolation/resource/data protection | **PASS** | 0 | 0 | Legacy scheme-1 records cannot detect edits to the four un-hashed metadata fields until a new version; minor notes |
+| C — Agent UX/Skills/CLI/Web | **PASS** | 0 | 0 | Cosmetic placeholders in one next_actions string (`<rid>/<fid>`) |
+| D — assets/versioning/traceability/reproducibility | **PASS** | 0 | 0 | Legacy four-field edit detection; re-validation then identical backtest rerun yields documented E_SPEC_IMMUTABLE |
+
+Round-3 verified: A-P1-R1 engine backtest quantile path (actual horizon/frequency, correct
+note, non-overlapping levels, overlap warning, rendered excess-return definition); B-N-P1-1/
+C-R2-P2 optional reference deletion non-blocking and consistent `E_FACTOR_CONTENT_MISMATCH`
+for present-but-changed/extra aux files; C-R2-P1 first executed validation writes
+`validation.json` exactly once (no null placeholder; legacy null upgraded once; immutable
+thereafter); D-R2-P1 scheme-versioned metadata hash with legacy compatibility verified on
+read-only copies of acceptance A/B/C/D workspaces and synthetic legacy records. Consumers
+of this branch should still treat all 2016–2025 acceptance output as EXPLORATORY and
+non-formal; the honest unresolved limits listed after round 2 remain unchanged.
