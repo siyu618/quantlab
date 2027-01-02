@@ -80,7 +80,11 @@ _ERROR_NEXT_ACTIONS: dict[str, list[str]] = {
     "E_ARTIFACT_MISSING": ["uv run quantlab lab backtest status --id <id> --json", "run the study first (`quantlab lab backtest run ...`)"],
     "E_SPEC_NOT_FOUND": ["uv run quantlab research list --scope study --json", "uv run quantlab lab experiment list --json"],
     "E_WORKFLOW_FAILED": ["inspect the study/experiment status and error detail", "uv run quantlab lab experiment list --status FAILED --json"],
-    "E_SPEC_IMMUTABLE": ["reuse the existing research_id/config or choose a new research_id", "uv run quantlab research list --scope study --json"],
+    "E_SPEC_IMMUTABLE": [
+        "reuse the existing research_id/config or choose a new research_id",
+        "note: re-running factor validation changes the latest pinned validation record; use a new research_id for a new backtest study",
+        "uv run quantlab research list --scope study --json",
+    ],
     "E_REPRODUCTION_UNVERIFIED": ["presence-only checks are not recomputation; link the experiment to a registered study", "uv run quantlab research reproduce --id <study_id> --mode cache_verification|full --json"],
     "E_WORKFLOW_BUDGET_EXCEEDED": ["reduce variations/periods in the spec budget", "see `uv run quantlab lab experiment list --json` for retained attempts"],
     "E_LOOKAHEAD_FAILED": ["rewrite the expression using trailing-only operations", "uv run quantlab capabilities --json"],

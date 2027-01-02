@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import shutil
 import sqlite3
+import tempfile
 import threading
 from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
@@ -189,30 +191,77 @@ class MetadataDB:
 
     @contextmanager
     def _connect_ro(self) -> Iterator[sqlite3.Connection | None]:
-        """Read-only connection for pure reads.
+        """Read-only connection for pure reads; avoid new sidecars in the data directory.
 
-        Uses ``mode=ro`` (+ ``immutable=1`` when the WAL file is absent/empty, so
-        SQLite never creates transient -shm/-wal sidecars in the data directory)
-        and ``PRAGMA query_only=ON``.  Yields ``None`` when the database file does
-        not exist yet, so read paths never create an empty database.
+        * WAL absent/empty: SQLite ``mode=ro&immutable=1`` (no -shm/-wal created).
+        * Non-empty WAL with an existing ``-shm`` wal-index (normal active/uncheckpointed
+          WAL): open the database directly with ``mode=ro`` (the sidecar already exists;
+          no new data-dir files are created) and ``PRAGMA query_only=ON``.
+        * Non-empty WAL **without** ``-shm`` (crash residual or read-only data directory):
+          SQLite would need to create a wal-index sidecar in the data directory, so copy
+          the database + WAL into a private temporary directory and read that snapshot
+          there (``mode=ro`` + ``query_only=ON``); the temp directory is removed after the
+          connection closes.  The copy is retried briefly because an active writer may
+          checkpoint/remove the WAL mid-copy, in which case we fall back to the direct
+          read-only URI.
+        * Yields ``None`` when the database file does not exist so reads never create an
+          empty database.
         """
         if not self.path.exists():
             yield None
             return
         wal = Path(str(self.path) + "-wal")
+        shm = Path(str(self.path) + "-shm")
         try:
-            wal_empty = (not wal.exists()) or wal.stat().st_size == 0
+            wal_nonempty = wal.exists() and wal.stat().st_size > 0
         except OSError:
-            wal_empty = True
-        uri = f"file:{self.path}?mode=ro" + ("&immutable=1" if wal_empty else "")
-        con = sqlite3.connect(uri, uri=True, timeout=30.0)
-        con.row_factory = sqlite3.Row
+            wal_nonempty = False
+        tmp_dir: Path | None = None
+        con: sqlite3.Connection | None = None
         try:
+            if not wal_nonempty:
+                uri = f"file:{self.path}?mode=ro&immutable=1"
+            elif shm.exists():
+                uri = f"file:{self.path}?mode=ro"
+            else:
+                for _ in range(3):
+                    try:
+                        if not wal.exists() or wal.stat().st_size == 0:
+                            break
+                        cand_dir = Path(tempfile.mkdtemp(prefix="quantlab_meta_ro_"))
+                        try:
+                            snap = cand_dir / self.path.name
+                            shutil.copy2(self.path, snap)
+                            shutil.copy2(wal, Path(str(snap) + "-wal"))
+                        except OSError:
+                            shutil.rmtree(cand_dir, ignore_errors=True)
+                            continue
+                        tmp_dir = cand_dir
+                        break
+                    except OSError:
+                        continue
+                if tmp_dir is not None:
+                    uri = f"file:{tmp_dir / self.path.name}?mode=ro"
+                else:
+                    try:
+                        still_nonempty = wal.exists() and wal.stat().st_size > 0
+                    except OSError:
+                        still_nonempty = False
+                    uri = (
+                        f"file:{self.path}?mode=ro"
+                        if still_nonempty
+                        else f"file:{self.path}?mode=ro&immutable=1"
+                    )
+            con = sqlite3.connect(uri, uri=True, timeout=30.0)
+            con.row_factory = sqlite3.Row
             con.execute("PRAGMA query_only=ON")
             con.execute("PRAGMA busy_timeout=30000")
             yield con
         finally:
-            con.close()
+            if con is not None:
+                con.close()
+            if tmp_dir is not None:
+                shutil.rmtree(tmp_dir, ignore_errors=True)
 
     # ------------------------------------------------------------------ runs
     def create_run(

@@ -229,11 +229,13 @@ def quantiles(
     min_names: int = 50,
     horizon_days: int | None = None,
     frequency: str = "weekly",
+    signal_spacing_days: int | None = None,
 ) -> dict[str, Any]:
     return _quantile_analysis(
         feature_signal, fwd_signal, elig_signal, mask_dates,
         n_groups=int(n_groups), min_names=int(min_names), direction_low_first=True,
         horizon_days=horizon_days, frequency=frequency,
+        signal_spacing_days=signal_spacing_days,
     )
 
 

@@ -666,12 +666,44 @@ def _reproduce_research_impl(store: Any, research_id: str, version: int | None =
         }
     if mode == "cache_verification":
         lin = LineageStore(store)
-        plan = compile_spec_v2(rec["spec"], store=store, lineage=lin)
-        plan["registered_version"] = rec["version"]
         repro_out = _root(store) / "reproductions" / research_id / "cache"
-        if repro_out.exists():
-            shutil.rmtree(repro_out)
-        run = execute_plan(store, plan, force=False, lineage=lin, out_dir=repro_out)
+        try:
+            plan = compile_spec_v2(rec["spec"], store=store, lineage=lin)
+            plan["registered_version"] = rec["version"]
+            if repro_out.exists():
+                shutil.rmtree(repro_out)
+            run = execute_plan(store, plan, force=False, lineage=lin, out_dir=repro_out)
+        except Exception as exc:  # noqa: BLE001
+            # Provenance/compile failures (e.g. deleted/corrupted frozen external factor
+            # values) return a structured classification instead of an uncaught error.
+            err = f"{type(exc).__name__}: {exc}"
+            code = getattr(exc, "code", None)
+            msg = str(exc).lower()
+            has_ext = extf.has_external_factors(rec["spec"])
+            if code == "E_ARTIFACT_MISSING" or "missing" in msg or "not found" in msg:
+                cls = "MISSING_ARTIFACT"
+            elif has_ext and any(
+                tok in msg
+                for tok in ("sha256 mismatch", "modified", "does not match", "tampered", "mismatch")
+            ):
+                cls = "DIFFERENT"
+            else:
+                cls = "FAILED"
+            ext_err = {"classification": cls, "error": err, "error_code": code} if has_ext else None
+            return {
+                "research_id": research_id, "mode": "cache_verification",
+                "classification": cls, "identical": False,
+                "reason": err, "error_code": code,
+                "diffs": [err], "numeric_diffs": [],
+                **({
+                    "external_factor_reproduction": ext_err,
+                    "external_factor_note": (
+                        "cache_verification re-verifies frozen factor value hashes/data_version/lineage and engine caches; "
+                        "use --mode full to recompute approved factor code"
+                    ),
+                    "external_factor_recomputation": False,
+                } if has_ext else {}),
+            }
         repro_records = {}
         for exp in plan["experiment_plan"]["experiments"]:
             aid = (run.get("artifact_ids") or {}).get(f"experiment.{exp['experiment_id']}")

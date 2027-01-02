@@ -377,27 +377,66 @@ _COSMETIC_METADATA_FIELDS = (
 )
 
 
-def metadata_hash(meta: dict[str, Any]) -> str:
-    """Hash of the *execution-relevant* metadata (identity, fields, params, direction, source/author)."""
+# Versioned metadata hash scheme.  Scheme 1 (legacy, versions registered before
+# commit f936a83) hashed only identity/fields/params/expression; scheme 2 adds
+# direction/source_type/source_reference/author_type.  New version records store
+# ``metadata_hash_version: 2``; records without the marker are verified against
+# either scheme so previously registered immutable versions keep working after
+# upgrade (see docs/CUSTOM_FACTOR_SDK.md "Version/hash compatibility").
+METADATA_HASH_VERSION = 2
+_METADATA_HASH_FIELDS_V1 = (
+    "factor_id",
+    "factor_version",
+    "definition_type",
+    "required_fields",
+    "lookback",
+    "frequency",
+    "parameters",
+    "expression",
+)
+_METADATA_HASH_FIELDS_V2 = _METADATA_HASH_FIELDS_V1 + (
+    "direction",
+    "source_type",
+    "source_reference",
+    "author_type",
+)
+
+
+def _metadata_core(meta: dict[str, Any], fields: tuple[str, ...]) -> dict[str, Any]:
     m = normalize_metadata(meta)
-    core = {
-        k: m.get(k)
-        for k in (
-            "factor_id",
-            "factor_version",
-            "definition_type",
-            "required_fields",
-            "lookback",
-            "frequency",
-            "parameters",
-            "expression",
-            "direction",
-            "source_type",
-            "source_reference",
-            "author_type",
-        )
-    }
-    return sha256_text(canonical_json(core))
+    return {k: m.get(k) for k in fields}
+
+
+def legacy_metadata_hash(meta: dict[str, Any]) -> str:
+    """Scheme-1 metadata hash (direction/source/author excluded) for legacy version records."""
+    return sha256_text(canonical_json(_metadata_core(meta, _METADATA_HASH_FIELDS_V1)))
+
+
+def metadata_hash(meta: dict[str, Any]) -> str:
+    """Current (scheme 2) hash of execution/identity-relevant metadata."""
+    return sha256_text(canonical_json(_metadata_core(meta, _METADATA_HASH_FIELDS_V2)))
+
+
+def metadata_hash_matches(meta: dict[str, Any], version_record: dict[str, Any]) -> bool:
+    """True if working metadata matches the registered version under its hash scheme.
+
+    Version records carry ``metadata_hash_version`` (2 for new records).  Legacy
+    records without the marker (registered before the scheme-2 change) are
+    accepted when the recomputed current *or* legacy hash equals the stored hash.
+    """
+    stored = version_record.get("metadata_hash")
+    if not stored:
+        return False
+    scheme = version_record.get("metadata_hash_version")
+    if scheme is None:
+        return stored in (metadata_hash(meta), legacy_metadata_hash(meta))
+    try:
+        scheme_int = int(scheme)
+    except (TypeError, ValueError):
+        return stored in (metadata_hash(meta), legacy_metadata_hash(meta))
+    if scheme_int >= 2:
+        return stored == metadata_hash(meta)
+    return stored == legacy_metadata_hash(meta)
 
 
 def effective_content_hash(meta: dict[str, Any], code_hash: str | None) -> str:
@@ -406,6 +445,20 @@ def effective_content_hash(meta: dict[str, Any], code_hash: str | None) -> str:
         canonical_json(
             {
                 "metadata_hash": metadata_hash(m),
+                "code_hash": code_hash,
+                "definition_type": m["definition_type"],
+                "expression": m.get("expression"),
+            }
+        )
+    )
+
+
+def legacy_effective_content_hash(meta: dict[str, Any], code_hash: str | None) -> str:
+    m = normalize_metadata(meta)
+    return sha256_text(
+        canonical_json(
+            {
+                "metadata_hash": legacy_metadata_hash(m),
                 "code_hash": code_hash,
                 "definition_type": m["definition_type"],
                 "expression": m.get("expression"),
@@ -516,16 +569,36 @@ def _read_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def parse_version_key(version: Any) -> tuple[Any, ...]:
-    """Semantic-ish numeric version sort key (1.10.0 > 1.9.0 > 1.2.0; prerelease text sorted after numbers)."""
-    parts = re.findall(r"\d+|[A-Za-z]+", str(version or ""))
-    key: list[tuple[int, int, str]] = []
-    for part in parts:
+def _version_token_key(text: str) -> tuple[tuple[int, int, str], ...]:
+    tokens: list[tuple[int, int, str]] = []
+    for part in re.findall(r"\d+|[A-Za-z]+", text):
         if part.isdigit():
-            key.append((1, int(part), ""))
+            tokens.append((0, int(part), ""))
         else:
-            key.append((0, 0, part.lower()))
-    return (tuple(key), str(version or ""))
+            tokens.append((1, 0, part.lower()))
+    return tuple(tokens)
+
+
+def parse_version_key(version: Any) -> tuple[Any, ...]:
+    """Semantic version sort key.
+
+    Numeric release components sort numerically (``1.10.0 > 1.9.0 > 1.2.0``) and
+    a prerelease sorts *before* its final release (``2.0.0-rc1 < 2.0.0``), per
+    SemVer precedence.  Build metadata (``+...``) is ignored for ordering; the
+    raw string is a final deterministic tie-break.  Non-semver labels fall back
+    to token ordering.
+    """
+    raw = str(version or "").strip()
+    core = raw.split("+", 1)[0]
+    if "-" in core:
+        head, prerelease = core.split("-", 1)
+        if re.fullmatch(r"[vV]?\d+(?:\.\d+)*", head):
+            release = tuple(int(x) for x in head.lstrip("vV").split("."))
+            return (release, 0, _version_token_key(prerelease), raw)
+    if re.fullmatch(r"[vV]?\d+(?:\.\d+)*", core):
+        release = tuple(int(x) for x in core.lstrip("vV").split("."))
+        return (release, 1, (), raw)
+    return ((), 1, _version_token_key(raw), raw)
 
 
 def list_versions(store: Any, research_id: str, factor_id: str) -> list[dict[str, Any]]:
@@ -589,10 +662,10 @@ def working_matches_version(
         code_hash = sha256_bytes(paths["python"].read_bytes())
         if code_hash != version_record.get("code_hash"):
             return False, "working factor.py differs from registered version (register a new version)"
-        if metadata_hash(meta) != version_record.get("metadata_hash"):
+        if not metadata_hash_matches(meta, version_record):
             return False, "working metadata.yaml differs from registered version (register a new version)"
     else:
-        if metadata_hash(meta) != version_record.get("metadata_hash"):
+        if not metadata_hash_matches(meta, version_record):
             return False, "working metadata.yaml differs from registered version (register a new version)"
     return True, None
 
@@ -691,12 +764,19 @@ def register_factor(store: Any, research_id: str, factor_id: str, *, version: st
         code_hash = expression_hash(expression_ast)
     mhash = metadata_hash(meta)
     chash = effective_content_hash(meta, code_hash)
+    legacy_chash = legacy_effective_content_hash(meta, code_hash)
     ver = str(meta["factor_version"])
     vdir = version_dir(store, research_id, factor_id, ver)
     existing = vdir / "metadata.json"
     if existing.exists():
         rec = _read_json(existing)
-        if rec.get("content_hash") == chash:
+        same_content = rec.get("content_hash") == chash
+        if not same_content and rec.get("metadata_hash_version") is None:
+            # Pre-scheme-2 records (or records written without a marker) from before the
+            # direction/source/author hash fields were added: an unchanged workspace whose
+            # legacy content hash matches is still the same immutable version.
+            same_content = rec.get("content_hash") == legacy_chash
+        if same_content:
             if version_override:
                 _write_working_metadata_version(store, research_id, factor_id, paths, meta["factor_version"])
             return {"created": False, "record": rec}
@@ -743,7 +823,9 @@ def register_factor(store: Any, research_id: str, factor_id: str, *, version: st
         "code_hash": code_hash,
         "python_code_hash": code_hash if def_type == "python" else None,
         "metadata_hash": mhash,
+        "metadata_hash_version": METADATA_HASH_VERSION,
         "content_hash": chash,
+        "content_hash_version": METADATA_HASH_VERSION,
         "dependency_version": {
             "package_version": _package_version(),
             "expression_version": "1",
@@ -756,10 +838,10 @@ def register_factor(store: Any, research_id: str, factor_id: str, *, version: st
         "updated_at": now_iso(),
         "registry_scope": "RESEARCH_CUSTOM_FACTOR_ASSET (never builtin FactorRegistry / paper trading)",
     }
-    # lifecycle event first (immutable files get written before metadata.json becomes visible)
+    # lifecycle event first (immutable files get written before metadata.json becomes visible).
+    # No validation.json placeholder is written: it is created by the FIRST executed
+    # validation and is immutable from then on (legacy null placeholders are upgraded once).
     _write_json_atomic(vdir / "lifecycle.json", [{"status": "DRAFT", "at": rec["created_at"], "reason": "registered", "actor": "quantlab"}])
-    if def_type == "python":
-        _write_json_atomic(vdir / "validation.json", None)  # placeholder: overwritten on validation
     _write_json_atomic(vdir / "metadata.json", rec)
     if version_override:
         # keep working metadata.yaml version in sync so working files match the registered snapshot
@@ -842,40 +924,76 @@ def version_auxiliary_files(store: Any, research_id: str, factor_id: str, versio
 
 
 def auxiliary_snapshot_mismatches(store: Any, research_id: str, factor_id: str, version: str) -> list[dict[str, Any]]:
-    """Compare current workspace tests/reference files with the immutable version snapshot.
+    """Blocking differences between workspace tests/reference files and the version snapshot.
 
     Workspace auxiliary files are bound to the version snapshot at approval and
-    execution: any difference (changed, added or removed file vs the snapshot)
-    is reported as a mismatch so approval/execution can fail with
-    ``E_FACTOR_CONTENT_MISMATCH`` instead of silently running unregistered tests.
+    execution: a *present* workspace file whose content differs from the
+    snapshot, or an extra workspace auxiliary file not present in the snapshot,
+    is a mismatch (``E_FACTOR_CONTENT_MISMATCH``; restore or register a new
+    version).  The optional ``tests/reference.py`` / ``tests/test_factor.py``
+    files being absent from the workspace are NOT mismatches (the validation
+    WARN explicitly allows deleting the unimplemented reference stub, and
+    `factor test` simply skips absent optional workspace tests); snapshot-only
+    files are reported separately by ``auxiliary_snapshot_missing_optional``.
     """
     ws = workspace_auxiliary_files(store, research_id, factor_id)
     snap = version_auxiliary_files(store, research_id, factor_id, version)
     out: list[dict[str, Any]] = []
-    for rel in sorted(set(ws) | set(snap)):
-        w = ws.get(rel)
-        sp = snap.get(rel)
-        if w is None and sp is not None:
+    for rel in sorted(set(ws) & set(snap)):
+        w, sp = ws[rel], snap[rel]
+        wh, sh = sha256_bytes(w.read_bytes()), sha256_bytes(sp.read_bytes())
+        if wh != sh:
             out.append({
-                "file": rel, "reason": "missing_in_workspace",
-                "workspace_sha256": None,
-                "snapshot_sha256": sha256_bytes(sp.read_bytes()),
+                "file": rel, "reason": "content_differs_from_registered_version_snapshot",
+                "workspace_sha256": wh, "snapshot_sha256": sh,
             })
-        elif w is not None and sp is None:
-            out.append({
-                "file": rel, "reason": "not_in_registered_version_snapshot",
-                "workspace_sha256": sha256_bytes(w.read_bytes()),
-                "snapshot_sha256": None,
-            })
-        else:
-            assert w is not None and sp is not None
-            wh, sh = sha256_bytes(w.read_bytes()), sha256_bytes(sp.read_bytes())
-            if wh != sh:
-                out.append({
-                    "file": rel, "reason": "content_differs_from_registered_version_snapshot",
-                    "workspace_sha256": wh, "snapshot_sha256": sh,
-                })
+    for rel in sorted(set(ws) - set(snap)):
+        w = ws[rel]
+        out.append({
+            "file": rel, "reason": "not_in_registered_version_snapshot",
+            "workspace_sha256": sha256_bytes(w.read_bytes()),
+            "snapshot_sha256": None,
+        })
     return out
+
+
+def auxiliary_snapshot_missing_optional(
+    store: Any, research_id: str, factor_id: str, version: str
+) -> list[dict[str, Any]]:
+    """Snapshot auxiliary files absent from the workspace (optional, not a mismatch)."""
+    ws = workspace_auxiliary_files(store, research_id, factor_id)
+    snap = version_auxiliary_files(store, research_id, factor_id, version)
+    out: list[dict[str, Any]] = []
+    for rel in sorted(set(snap) - set(ws)):
+        out.append({
+            "file": rel,
+            "reason": "absent_in_workspace_optional",
+            "snapshot_sha256": sha256_bytes(snap[rel].read_bytes()),
+        })
+    return out
+
+
+def auxiliary_snapshot_mismatch_message(mismatches: list[dict[str, Any]], version: str) -> str:
+    """Human/agent-readable guidance for blocking workspace auxiliary mismatches."""
+    changed = [m["file"] for m in mismatches if m.get("reason") == "content_differs_from_registered_version_snapshot"]
+    extra = [m["file"] for m in mismatches if m.get("reason") == "not_in_registered_version_snapshot"]
+    parts: list[str] = []
+    if changed:
+        parts.append(
+            f"changed vs registered version snapshot: {changed} "
+            f"(restore with `factor restore --version {version}` or register the changed tests/reference as a new version)"
+        )
+    if extra:
+        parts.append(
+            f"not in registered version snapshot: {extra} "
+            "(remove the extra workspace tests/reference file or register it as a new version)"
+        )
+    other = [m["file"] for m in mismatches if m.get("reason") not in (
+        "content_differs_from_registered_version_snapshot", "not_in_registered_version_snapshot"
+    )]
+    if other:
+        parts.append(f"differ from registered version snapshot: {other}")
+    return "auxiliary file(s) " + "; ".join(parts) if parts else "auxiliary files differ from registered version snapshot"
 
 
 # ---------------------------------------------------------------------------
@@ -891,9 +1009,12 @@ def write_validation_record(
     """Append an immutable execution validation record.
 
     Writes ``validation_records/<validated_at stamp>_<sha12>.json`` (content-addressed;
-    never overwrites an existing file) and writes ``validation.json`` ONLY if it does
-    not already exist (legacy/first-record path, immutable once written).  Re-running
-    validation therefore never changes bytes pinned by completed study specs.
+    never overwrites an existing file) and writes ``validation.json`` as the legacy
+    copy of the FIRST executed validation record.  A missing ``validation.json`` or a
+    legacy ``null`` placeholder (written by pre-fix registration for Python factors)
+    is replaced exactly once; any existing non-null ``validation.json`` (including one
+    pinned by completed study specs) is NEVER overwritten.  Re-running validation
+    therefore never changes bytes pinned by completed study specs.
     """
     body = (json.dumps(payload, ensure_ascii=False, indent=2, sort_keys=True, default=str) + "\n").encode("utf-8")
     sha = hashlib.sha256(body).hexdigest()
@@ -919,7 +1040,16 @@ def write_validation_record(
     record_rel = f"validation_records/{p.name}"
     legacy_path = vd / "validation.json"
     legacy_written = False
-    if not legacy_path.exists():
+    legacy_replaceable = not legacy_path.exists()
+    if not legacy_replaceable:
+        # Upgrade a legacy null placeholder exactly once; any non-null existing record
+        # (or unreadable/corrupt file) is left untouched and treated as immutable.
+        try:
+            existing_legacy = _read_json(legacy_path)
+        except Exception:  # noqa: BLE001
+            existing_legacy = {"_unreadable": True}
+        legacy_replaceable = existing_legacy is None
+    if legacy_replaceable:
         tmp = legacy_path.with_suffix(".json.tmp")
         tmp.write_bytes(body)
         tmp.replace(legacy_path)
@@ -1217,6 +1347,12 @@ def inspect_factor(
             if chk.get("check_id") == "duplicate_factor":
                 correlated = (chk.get("evidence") or {}).get("correlations")
     working_matches, working_reason = working_matches_version(store, research_id, factor_id, rec)
+    aux_mismatches = auxiliary_snapshot_mismatches(store, research_id, factor_id, ver)
+    aux_missing_optional = auxiliary_snapshot_missing_optional(store, research_id, factor_id, ver)
+    effective_working_match = bool(working_matches and not aux_mismatches)
+    effective_working_reason = working_reason
+    if working_matches and aux_mismatches:
+        effective_working_reason = auxiliary_snapshot_mismatch_message(aux_mismatches, ver)
     return {
         "factor_id": factor_id,
         "research_id": research_id,
@@ -1272,8 +1408,13 @@ def inspect_factor(
             "research_id": rec.get("research_id"),
             "hypothesis": rec.get("hypothesis"),
         },
-        "working_files_match_registered_version": working_matches,
-        "working_files_mismatch_reason": working_reason,
+        "working_files_match_registered_version": effective_working_match,
+        "working_files_mismatch_reason": effective_working_reason,
+        "working_code_metadata_match_registered_version": working_matches,
+        "auxiliary_snapshot_matches_registered_version": not aux_mismatches,
+        "auxiliary_snapshot_mismatches": aux_mismatches,
+        "auxiliary_snapshot_missing_optional_files": aux_missing_optional,
+        "metadata_hash_version": rec.get("metadata_hash_version"),
         "formal_strategy_library_promotion": "NOT_IMPLEMENTED_FORBIDDEN (custom factors never auto-enter paper trading)",
     }
 
@@ -1303,12 +1444,18 @@ __all__ = [
     "SOURCE_TYPES",
     "SUPPORTED_FIELDS",
     "SUPPORTED_FREQUENCIES",
+    "METADATA_HASH_VERSION",
     "append_lifecycle",
+    "auxiliary_snapshot_mismatch_message",
     "auxiliary_snapshot_mismatches",
+    "auxiliary_snapshot_missing_optional",
     "builtin_factor_ids",
     "canonical_json",
     "diff_versions",
     "effective_content_hash",
+    "legacy_effective_content_hash",
+    "legacy_metadata_hash",
+    "metadata_hash_matches",
     "factor_dir",
     "factor_reference_file",
     "factor_test_file",

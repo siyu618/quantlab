@@ -239,7 +239,8 @@ def register_custom_commands(factor_app: typer.Typer, research_app: typer.Typer)
                 env.emit(payload, as_json=as_json)
                 return
             code = (
-                "E_APPROVAL_REQUIRED" if status == "APPROVAL_REQUIRED"
+                "E_FACTOR_CONTENT_MISMATCH" if status == "CONTENT_MISMATCH"
+                else "E_APPROVAL_REQUIRED" if status == "APPROVAL_REQUIRED"
                 else "E_BACKEND_UNAVAILABLE" if status == "UNAVAILABLE"
                 else "E_FACTOR_TEST_FAILED"
             )
@@ -831,14 +832,31 @@ def run_unified_validate(
             env.emit(payload, as_json=as_json)
             return
         code = (
-            "E_APPROVAL_REQUIRED" if status == "APPROVAL_REQUIRED"
+            "E_FACTOR_CONTENT_MISMATCH" if status == "CONTENT_MISMATCH"
+            else "E_APPROVAL_REQUIRED" if status == "APPROVAL_REQUIRED"
             else "E_BACKEND_UNAVAILABLE" if status == "UNAVAILABLE"
             else "E_FACTOR_VALIDATION_FAILED"
         )
+        mismatch_detail = next(
+            (
+                c.get("detail") for c in (res.get("checks") or [])
+                if c.get("check_id") == "auxiliary_snapshot_binding"
+            ),
+            None,
+        )
         payload = env.fail(
             code,
-            f"factor validation {status}: failed checks={res.get('failed_checks')}",
-            detail={"failed_checks": res.get("failed_checks"), "summary": res.get("summary"), "status": status},
+            (
+                f"factor validation blocked (CONTENT_MISMATCH): {mismatch_detail}"
+                if status == "CONTENT_MISMATCH"
+                else f"factor validation {status}: failed checks={res.get('failed_checks')}"
+            ),
+            detail={
+                "failed_checks": res.get("failed_checks"),
+                "summary": res.get("summary"),
+                "status": status,
+                **({"reason": mismatch_detail} if mismatch_detail else {}),
+            },
             next_actions=res.get("next_actions") or _ERROR_NEXT_ACTIONS.get(code),
             warnings=warnings,
         )

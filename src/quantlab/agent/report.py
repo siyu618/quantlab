@@ -234,6 +234,8 @@ def _section_body(sec_id: str, payload: dict[str, Any]) -> str:
         parts = []
         if ex.get("table"):
             parts.append(_table(ex["table"]["rows"], ex["table"].get("headers")))
+        if ex.get("definition"):
+            parts.append(f"<p class='muted'><b>Definition:</b> {_esc(str(ex.get('definition')))}</p>")
         if ex.get("series") and ex.get("dates"):
             parts.append(_line_chart(ex["series"], title="Excess return vs benchmark"))
         return "\n".join(parts) or _pre_json(ex)

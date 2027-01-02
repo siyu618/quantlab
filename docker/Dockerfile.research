@@ -3,6 +3,14 @@
 #   docker build -t quantlab-research-sandbox:latest -f docker/Dockerfile.research .
 # The container is started with --read-only --network none --user 65534:65534
 # and only read-only /input and /code plus writable /output mounts.
+#
+# .dockerignore excludes data/, artifacts/, .venv/, .git/, web/node_modules and
+# local secrets; only pyproject.toml and src/quantlab are copied explicitly.
+# Dependencies cover the sandbox runner/test path: quantlab.lab imports are lazy
+# (PEP 562) so quantlab.lab.custom_factor_runner / quantlab.lab.custom_factor
+# need only numpy + pyyaml (+ polars for DataFrame outputs), and test mode needs
+# pytest.  duckdb/pyarrow/web/provider packages are NOT required (never imported
+# by the runner path) and the full QuantLab web/provider stack is not installed.
 FROM python:3.11-slim
 
 ENV PYTHONHASHSEED=0 \
@@ -14,7 +22,8 @@ ENV PYTHONHASHSEED=0 \
     VECLIB_MAXIMUM_THREADS=1 \
     PYTHONPATH=/opt/quantlab/src
 
-RUN pip install --no-cache-dir numpy polars
+RUN pip install --no-cache-dir numpy polars pyyaml pytest
 
-COPY . /opt/quantlab
+COPY pyproject.toml /opt/quantlab/pyproject.toml
+COPY src/quantlab /opt/quantlab/src/quantlab
 WORKDIR /tmp

@@ -608,9 +608,10 @@ def _choose_lookahead_cutoffs(
     # A cutoff is only meaningful when there are finite factor values on both
     # sides: enough finite values at/before the cutoff to compare (>= min_overlap)
     # and at least one finite value after the cutoff that perturbation can change.
-    # Returns one or two cutoffs (nearest the midpoint first, then an upper
-    # finite-support cutoff); empty list means no valid cutoff exists and the
-    # look-ahead checks must not report PASS.
+    # Returns up to three cutoffs: nearest the midpoint, ~75% of finite support,
+    # and finally the last row that still has a finite value after it (hi), so
+    # look-ahead leaks activating in the late tail are compared too.  Empty list
+    # means no valid cutoff exists and the look-ahead checks must not report PASS.
     arr = np.asarray(full_values[: end_row + 1])
     row_counts = np.isfinite(arr).sum(axis=1)
     total = int(row_counts.sum())
@@ -633,6 +634,11 @@ def _choose_lookahead_cutoffs(
     second = min(candidates, key=lambda r: (abs(r - target), r == primary, r))
     if second != primary and abs(second - primary) >= 5:
         chosen.append(second)
+    # Late-tail cutoff: the last candidate row (last finite row with at least one finite
+    # value after it).  Comparing full vs truncated/perturbed through `hi` covers the
+    # final quarter of finite support where a leak could otherwise escape the ~75% cutoff.
+    if hi not in chosen:
+        chosen.append(hi)
     return chosen
 
 
@@ -799,6 +805,44 @@ def validate_factor(
         ):
             out.append(_check(cid, "SKIP", reason))
         return out
+
+    # Present-but-changed/extra workspace tests/reference files are a blocked preflight
+    # (E_FACTOR_CONTENT_MISMATCH), not an executed validation FAIL: nothing is persisted,
+    # metadata/lifecycle are untouched, and no code is executed before restore/new version.
+    if not inline and research_id and factor_id:
+        from quantlab.lab.custom_factor import (
+            auxiliary_snapshot_mismatch_message,
+            auxiliary_snapshot_mismatches,
+            auxiliary_snapshot_missing_optional,
+        )
+
+        aux_mismatches = auxiliary_snapshot_mismatches(store, research_id, factor_id, ver)
+        if aux_mismatches:
+            mismatch_msg = auxiliary_snapshot_mismatch_message(aux_mismatches, ver)
+            checks.append(
+                _check(
+                    "auxiliary_snapshot_binding",
+                    "FAIL",
+                    mismatch_msg,
+                    evidence={
+                        "mismatches": aux_mismatches,
+                        "missing_optional_files": auxiliary_snapshot_missing_optional(
+                            store, research_id, factor_id, ver
+                        ),
+                    },
+                    critical=True,
+                )
+            )
+            checks.extend(_skip_rest("skipped because workspace auxiliary files differ from the registered version snapshot"))
+            return _finalize_validation(
+                store, research_id, factor_id, ver, rec, checks, warnings,
+                executions=[], start_d=start_d, end_d=end_d,
+                elapsed=time.perf_counter() - t0, status_override="CONTENT_MISMATCH",
+                next_actions=_validation_next_actions(
+                    research_id, factor_id, ver, "CONTENT_MISMATCH",
+                ),
+                save=False, validation_started_at=started_at_iso,
+            )
 
     loaded = load_panel(store, start=start_d, end=end_d, warmup_days=warm, universe=un)
     full_slice = make_slice(loaded, row_end=loaded.end_row)
@@ -1444,6 +1488,12 @@ def _validation_next_actions(
         f"uv run quantlab research execution approve --research-id {research_id} --factor-id {factor_id} "
         f"--version {version} --approver <name> --review-hash <sha256-of-reviewed-diff> --json"
     )
+    if status == "CONTENT_MISMATCH":
+        return [
+            f"uv run quantlab factor restore --research-id {research_id} --factor-id {factor_id} --version {version} --json",
+            "or remove extra workspace tests/reference files / bump factor_version, register a new version and re-approve",
+            base,
+        ]
     if status == "APPROVAL_REQUIRED":
         return [
             approve_action,
@@ -1544,7 +1594,9 @@ def _finalize_validation(
         "validation_tool_version": "1",
         "next_actions": next_actions,
         "validated_at": validated_at,
-        "persisted": False,
+        # Set before the immutable record is serialized so the on-disk evidence says
+        # persisted=true when written (path/hash linkage stays in the API response).
+        "persisted": bool(save and research_id),
     }
     if save and research_id:
         from quantlab.lab.custom_factor import (

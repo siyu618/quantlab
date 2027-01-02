@@ -127,10 +127,16 @@ def resolve_external_factor_for_backtest(
             },
         )
     # Current explicit approval is required for Python factor versions; approval auxiliary
-    # hashes must cover the immutable version snapshot tests/reference files.
-    from quantlab.lab.custom_factor import version_auxiliary_files
+    # hashes must cover the immutable version snapshot tests/reference files that are
+    # present in the workspace (absent optional files are not executed/required).
+    from quantlab.lab.custom_factor import version_auxiliary_files, workspace_auxiliary_files
 
-    snapshot_aux = {rel: sha256_file(p) for rel, p in version_auxiliary_files(store, factor_research_id, factor_id, ver).items()}
+    ws_aux = workspace_auxiliary_files(store, factor_research_id, factor_id)
+    snapshot_aux = {
+        rel: sha256_file(p)
+        for rel, p in version_auxiliary_files(store, factor_research_id, factor_id, ver).items()
+        if rel in ws_aux
+    }
     approval = None
     if rec.get("definition_type") == "python":
         try:

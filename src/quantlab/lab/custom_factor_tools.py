@@ -31,6 +31,9 @@ from quantlab.engine.expressions import (
 from quantlab.lab.custom_factor import (
     FactorAssetError,
     append_lifecycle,
+    auxiliary_snapshot_mismatch_message,
+    auxiliary_snapshot_mismatches,
+    auxiliary_snapshot_missing_optional,
     diff_versions,
     factor_dir,
     factor_reference_file,
@@ -507,6 +510,14 @@ def versions(store: Any, research_id: str, factor_id: str) -> dict[str, Any]:
     recs = list_versions(store, research_id, factor_id)
     if not recs:
         raise FactorAssetError(f"factor {factor_id!r} has no registered versions in {research_id!r}", code="E_FACTOR_NOT_REGISTERED")
+    latest = recs[-1]
+    latest_ver = str(latest.get("factor_version"))
+    work_match, work_reason = working_matches_version(store, research_id, factor_id, latest)
+    aux_mismatch = auxiliary_snapshot_mismatches(store, research_id, factor_id, latest_ver)
+    aux_missing = auxiliary_snapshot_missing_optional(store, research_id, factor_id, latest_ver)
+    effective_reason = work_reason
+    if work_match and aux_mismatch:
+        effective_reason = auxiliary_snapshot_mismatch_message(aux_mismatch, latest_ver)
     return {
         "research_id": research_id,
         "factor_id": factor_id,
@@ -518,6 +529,7 @@ def versions(store: Any, research_id: str, factor_id: str) -> dict[str, Any]:
                 "content_hash": r.get("content_hash"),
                 "code_hash": r.get("code_hash"),
                 "metadata_hash": r.get("metadata_hash"),
+                "metadata_hash_version": r.get("metadata_hash_version"),
                 "lifecycle_status": r.get("lifecycle_status"),
                 "validation_status": r.get("validation_status"),
                 "registered_at": r.get("registered_at"),
@@ -528,8 +540,10 @@ def versions(store: Any, research_id: str, factor_id: str) -> dict[str, Any]:
             for r in recs
         ],
         "working_matches_latest": {
-            "matches": working_matches_version(store, research_id, factor_id, recs[-1])[0],
-            "reason": working_matches_version(store, research_id, factor_id, recs[-1])[1],
+            "matches": bool(work_match and not aux_mismatch),
+            "reason": effective_reason,
+            "auxiliary_snapshot_mismatches": aux_mismatch,
+            "auxiliary_snapshot_missing_optional_files": aux_missing,
         },
     }
 
@@ -628,6 +642,28 @@ def run_factor_test(
             "executions": [],
             "next_actions": ["fix static checks, bump factor_version, register and re-approve"],
         }
+    # Present-but-changed/extra workspace tests/reference files are a snapshot mismatch
+    # for every definition type (absent optional files are not mismatches).
+    aux_mismatch = auxiliary_snapshot_mismatches(store, research_id, factor_id, ver)
+    if aux_mismatch:
+        mismatch_msg = auxiliary_snapshot_mismatch_message(aux_mismatch, ver)
+        return {
+            "research_id": research_id,
+            "factor_id": factor_id,
+            "factor_version": ver,
+            "status": "CONTENT_MISMATCH",
+            "passed": False,
+            "static_checks": static_checks,
+            "executions": [],
+            "reason": mismatch_msg,
+            "auxiliary_snapshot_mismatches": aux_mismatch,
+            "auxiliary_snapshot_missing_optional_files": auxiliary_snapshot_missing_optional(store, research_id, factor_id, ver),
+            "next_actions": [
+                f"uv run quantlab factor restore --research-id {research_id} --factor-id {factor_id} --version {ver} --json",
+                "or remove extra workspace tests/reference files / bump factor_version, register a new version and re-approve",
+            ],
+            "warning": "Workspace tests/reference must match the registered version snapshot.",
+        }
     smoke_start, smoke_end = _smoke_window(store)
     if rec.get("definition_type") == "expression":
         # Expression factors: platform-safe in-process smoke evaluation on a small slice (no approval needed)
@@ -654,32 +690,9 @@ def run_factor_test(
             "executions": [],
             "next_actions": [f"uv run quantlab factor validate --research-id {research_id} --factor-id {factor_id} --version {ver} --json"],
         }
-    # Python: workspace tests/reference must match the registered version snapshot
-    from quantlab.lab.custom_factor import auxiliary_snapshot_mismatches
+    # Python: approval must cover the workspace auxiliary files actually staged.
     from quantlab.lab.research_execution import _aux_files_for, find_approval
 
-    aux_mismatch = auxiliary_snapshot_mismatches(store, research_id, factor_id, ver)
-    if aux_mismatch:
-        files = [m["file"] for m in aux_mismatch]
-        return {
-            "research_id": research_id,
-            "factor_id": factor_id,
-            "factor_version": ver,
-            "status": "APPROVAL_REQUIRED",
-            "passed": False,
-            "static_checks": static_checks,
-            "executions": [],
-            "reason": (
-                f"auxiliary file(s) differ from registered version snapshot: {files}; restore the snapshot with "
-                f"`factor restore --version {ver}` or register the changed tests/reference as a new version and re-approve"
-            ),
-            "auxiliary_snapshot_mismatches": aux_mismatch,
-            "next_actions": [
-                f"uv run quantlab factor restore --research-id {research_id} --factor-id {factor_id} --version {ver} --json",
-                _approve_action(research_id, factor_id, ver),
-            ],
-            "warning": "Python factor execution requires workspace tests/reference to match the registered version snapshot and explicit approval.",
-        }
     aux_files = _aux_files_for(store, research_id, factor_id)
     aux_hashes = {rel: sha256_bytes(p.read_bytes()) for rel, p in aux_files.items()}
     approval, approve_reason = find_approval(
@@ -737,9 +750,13 @@ def run_factor_test(
         executions.append(_compact_run(smoke_exec))
     except ExecutionError as exc:
         if exc.code == "E_FACTOR_CONTENT_MISMATCH":
-            content_mismatch = {"code": exc.code, "error": str(exc)}
-            smoke_exec = {"status": "APPROVAL_REQUIRED", "reason": str(exc), "error": str(exc), "error_code": exc.code}
-            executions.append({"status": "APPROVAL_REQUIRED", "error_code": exc.code, "error": str(exc)})
+            content_mismatch = {
+                "code": exc.code,
+                "error": str(exc),
+                "mismatches": (exc.detail or {}).get("mismatches") if isinstance(exc.detail, dict) else None,
+            }
+            smoke_exec = {"status": "CONTENT_MISMATCH", "reason": str(exc), "error": str(exc), "error_code": exc.code}
+            executions.append({"status": "CONTENT_MISMATCH", "error_code": exc.code, "error": str(exc)})
         elif exc.code == "E_EXECUTION_BUSY":
             raise
         else:
@@ -748,7 +765,7 @@ def run_factor_test(
     ok_test = test_exec is None or test_exec.get("status") == "SUCCEEDED"
     ok_smoke = smoke_exec.get("status") == "SUCCEEDED"
     if content_mismatch is not None:
-        status = "APPROVAL_REQUIRED"
+        status = "CONTENT_MISMATCH"
     else:
         status = "PASS" if ok_test and ok_smoke else (
             "APPROVAL_REQUIRED" if any(e.get("status") == "APPROVAL_REQUIRED" for e in executions) else (
@@ -758,6 +775,11 @@ def run_factor_test(
     next_actions: list[str] = []
     if status == "PASS":
         next_actions = [f"uv run quantlab factor validate --research-id {research_id} --factor-id {factor_id} --version {ver} --json"]
+    elif status == "CONTENT_MISMATCH":
+        next_actions = [
+            f"uv run quantlab factor restore --research-id {research_id} --factor-id {factor_id} --version {ver} --json",
+            "or remove extra workspace tests/reference files / bump factor_version, register a new version and re-approve",
+        ]
     elif status == "APPROVAL_REQUIRED":
         next_actions = [
             _approve_action(research_id, factor_id, ver),
@@ -803,6 +825,7 @@ def run_factor_test(
         "smoke_execution": _compact_run(smoke_exec),
         "executions": executions,
         "reason": (content_mismatch or {}).get("error") if content_mismatch else None,
+        **({"auxiliary_snapshot_mismatches": content_mismatch.get("mismatches")} if content_mismatch and content_mismatch.get("mismatches") else {}),
         "failure_diagnostics": diagnostics,
         "next_actions": next_actions,
         "warning": "Reviewed trusted local subprocess (or container if available): see execution isolation_claim; NOT an OS sandbox when trusted_subprocess.",
@@ -942,6 +965,15 @@ def run_custom_factor(
             f"working files do not match registered version {ver}: {reason}",
             code="E_FACTOR_VERSION_MISMATCH",
             detail={"hint": "register the edited working files as a new version first"},
+        )
+    # Snapshot binding applies to every definition type at run time too: a present-but-changed
+    # or extra workspace tests/reference file requires restore or a new registered version.
+    aux_mismatch = auxiliary_snapshot_mismatches(store, research_id, factor_id, ver)
+    if aux_mismatch:
+        raise FactorAssetError(
+            auxiliary_snapshot_mismatch_message(aux_mismatch, ver),
+            code="E_FACTOR_CONTENT_MISMATCH",
+            detail={"mismatches": aux_mismatch, "factor_version": ver},
         )
     lookback = int(rec.get("lookback") or 1)
     warm = effective_warmup(None, int(warmup_days), lookback)
@@ -1388,135 +1420,231 @@ def reproduce_factor(
     values_info = run_entry.get("values_info")
     value_cmp: dict[str, Any] | None = None
     classification = None
-    if values_info and Path(str(values_info.get("values_path"))).exists() and Path(str(values_info.get("values_meta_path"))).exists():
-        saved_dense, saved_meta = _load_values_dense(values_info["values_path"], values_info["values_meta_path"])
-        # Verify the saved values manifest before comparing content: the parquet sha must
+    expected_ws_row = int(window_start_from_panel(loaded, 0, start_d))
+    values_path_obj = Path(str(values_info.get("values_path"))) if values_info else None
+    meta_path_obj = Path(str(values_info.get("values_meta_path"))) if values_info else None
+    if (
+        values_info
+        and values_path_obj is not None and meta_path_obj is not None
+        and values_path_obj.is_file() and meta_path_obj.is_file()
+    ):
+        # Verify the saved values manifest BEFORE parsing the parquet: the parquet sha must
         # match meta.values_sha256, the saved window_start_row must match the lineage-derived
-        # window, and identity fields must match the registered version. A manifest mismatch
-        # can never be classified IDENTICAL.
+        # window, and identity fields must match the registered version.  A manifest mismatch
+        # or corrupt/truncated parquet can never be classified IDENTICAL: it yields a
+        # structured DIFFERENT (or MISSING_ARTIFACT for unreadable meta) without an uncaught
+        # parser exception.
         manifest_issues: list[dict[str, Any]] = []
-        saved_pq_actual_sha = hashlib.sha256(Path(str(values_info["values_path"])).read_bytes()).hexdigest()
-        recorded_values_sha = saved_meta.get("values_sha256")
-        if recorded_values_sha and recorded_values_sha != saved_pq_actual_sha:
+        saved_pq_actual_sha: str | None = None
+        try:
+            saved_pq_actual_sha = hashlib.sha256(values_path_obj.read_bytes()).hexdigest()
+        except OSError as exc:
             manifest_issues.append({
-                "issue": "saved_values_sha256_mismatch",
-                "recorded_values_sha256": recorded_values_sha,
-                "actual_values_sha256": saved_pq_actual_sha,
+                "issue": "saved_values_parquet_unreadable",
+                "error": f"{type(exc).__name__}: {exc}",
             })
-        expected_ws_row = int(window_start_from_panel(loaded, 0, start_d))
-        saved_ws_row = int(saved_meta.get("window_start_row") or 0)
-        if saved_ws_row != expected_ws_row:
-            manifest_issues.append({
-                "issue": "window_start_row_mismatch",
-                "saved_window_start_row": saved_ws_row,
+        saved_meta: dict[str, Any] | None = None
+        meta_load_error: str | None = None
+        try:
+            loaded_meta = json.loads(meta_path_obj.read_text(encoding="utf-8"))
+            if not isinstance(loaded_meta, dict):
+                raise ValueError("values meta is not a JSON object")
+            saved_meta = loaded_meta
+        except Exception as exc:  # noqa: BLE001
+            meta_load_error = f"{type(exc).__name__}: {exc}"
+            manifest_issues.append({"issue": "saved_values_meta_unreadable", "error": meta_load_error})
+        if saved_meta is None:
+            classification = "MISSING_ARTIFACT"
+            value_cmp = {
+                "n_compared": None,
+                "exact_match": False,
+                "numerically_equivalent": False,
+                "max_abs_diff": None,
+                "n_mismatch_exact": None,
+                "n_mismatch_tolerance": None,
+                "samples": [],
+                "tolerance": {"atol": 1e-8, "rtol": 1e-7},
+                "saved_values_path": str(values_path_obj),
+                "saved_values_sha256_actual": saved_pq_actual_sha,
+                "recorded_values_sha256": None,
+                "saved_window_start_row": None,
                 "expected_window_start_row": expected_ws_row,
-            })
-        for field_name, expected_val in (
-            ("factor_id", factor_id),
-            ("factor_version", ver),
-            ("code_hash", rec.get("code_hash")),
-            ("content_hash", rec.get("content_hash")),
-        ):
-            if saved_meta.get(field_name) not in (None, expected_val):
-                manifest_issues.append({
-                    "issue": "saved_meta_identity_mismatch",
-                    "field": field_name,
-                    "saved": saved_meta.get(field_name),
-                    "expected": expected_val,
-                })
-        # align recomputed dense to saved grid
-        new_dense = np.full_like(saved_dense, np.nan)
-        cal_index = {d: i for i, d in enumerate(rec_values_calendar)}
-        sym_index = {s: j for j, s in enumerate(rec_values_symbols)}
-        saved_cal = [dt.date.fromisoformat(d) for d in saved_meta["calendar"]]
-        saved_syms = list(saved_meta["symbols"])
-        for r, d in enumerate(saved_cal):
-            rr = cal_index.get(d)
-            if rr is None:
-                continue
-            for c, s in enumerate(saved_syms):
-                cc = sym_index.get(s)
-                if cc is not None:
-                    new_dense[r, c] = dense_full[rr, cc]
-        from quantlab.lab.factor_validation import compare_arrays
-
-        ws_row = saved_ws_row
-        saved_cmp = saved_dense[ws_row:]
-        new_cmp = new_dense[ws_row:]
-        cal_cmp = saved_cal[ws_row:]
-        exact = compare_arrays(
-            saved_cmp, new_cmp, calendar=cal_cmp, symbols=saved_syms, atol=0.0, rtol=0.0,
-        )
-        close = compare_arrays(
-            saved_cmp, new_cmp, calendar=cal_cmp, symbols=saved_syms, atol=1e-8, rtol=1e-7,
-        )
-        value_cmp = {
-            "n_compared": exact.get("n_compared"),
-            "exact_match": bool(exact.get("passed")),
-            "numerically_equivalent": bool(close.get("passed")),
-            "max_abs_diff": exact.get("max_abs_diff"),
-            "n_mismatch_exact": exact.get("n_mismatch"),
-            "n_mismatch_tolerance": close.get("n_mismatch"),
-            "samples": (close.get("samples") or [])[:5],
-            "tolerance": {"atol": 1e-8, "rtol": 1e-7},
-            "saved_values_path": values_info["values_path"],
-            "saved_values_sha256_actual": saved_pq_actual_sha,
-            "recorded_values_sha256": recorded_values_sha,
-            "saved_window_start_row": saved_ws_row,
-            "expected_window_start_row": expected_ws_row,
-            "manifest_issues": manifest_issues,
-            "manifest_valid": not manifest_issues,
-        }
-        if manifest_issues:
-            classification = "DIFFERENT"
-            warnings.append(
-                "saved values manifest verification failed ("
-                + "; ".join(str(m.get("issue")) for m in manifest_issues)
-                + "); reproduction classified DIFFERENT, not IDENTICAL"
-            )
-        elif exact.get("passed") and metrics_max_diff <= 1e-12:
-            classification = "IDENTICAL"
-        elif close.get("passed") and metrics_max_diff <= 1e-7:
-            classification = "NUMERICALLY_EQUIVALENT"
-        else:
-            classification = "DIFFERENT"
-        if save_recomputed_to is not None and classification in ("IDENTICAL", "NUMERICALLY_EQUIVALENT"):
-            out_dir = Path(save_recomputed_to)
-            out_dir.mkdir(parents=True, exist_ok=True)
-            recomputed = _write_values_parquet(
-                store, research_id, factor_id, ver, str(run_entry.get("run_id")), new_dense,
-                saved_cal, saved_syms,
-                window_start_row=ws_row,
-                code_hash=str(rec.get("code_hash")),
-                data_version=loaded.data_version,
-                metadata_hash=rec.get("metadata_hash"),
-                content_hash=rec.get("content_hash"),
-                definition_type=rec.get("definition_type"),
-                source_type=rec.get("source_type"),
-                parameters=params,
-                as_of=str(saved_meta.get("as_of") or saved_cal[-1].isoformat()),
-                period_start=(saved_meta.get("period") or {}).get("start"),
-                period_end=(saved_meta.get("period") or {}).get("end"),
-                out_dir=out_dir,
-                extra_meta={
-                    "recomputed_at": now_iso(),
-                    "reproduced_from_run": run_entry.get("run_id"),
-                    "reproduction_classification": classification,
-                    "original_values_sha256": saved_meta.get("values_sha256"),
-                },
-            )
-            meta_path = Path(recomputed["values_meta_path"])
-            recomputed_meta = json.loads(meta_path.read_text(encoding="utf-8"))
-            recomputed_meta["run_id"] = saved_meta.get("run_id", run_entry.get("run_id"))
-            _json_write(meta_path, recomputed_meta)
-            recomputed["values_meta_sha256"] = hashlib.sha256(meta_path.read_bytes()).hexdigest()
-            value_cmp["recomputed_values"] = {
-                "values_path": recomputed["values_path"],
-                "values_meta_path": str(meta_path),
-                "values_sha256": recomputed["values_sha256"],
-                "values_meta_sha256": recomputed["values_meta_sha256"],
-                "classification": classification,
+                "manifest_issues": manifest_issues,
+                "manifest_valid": False,
+                "saved_values_parquet_parsed": False,
+                "parse_skipped_reason": "saved_values_meta_unreadable",
+                "parse_error": None,
             }
+            warnings.append(
+                f"saved factor values metadata is unreadable/corrupt ({meta_load_error}); reproduction classified MISSING_ARTIFACT"
+            )
+        else:
+            recorded_values_sha = saved_meta.get("values_sha256")
+            if recorded_values_sha and saved_pq_actual_sha is not None and recorded_values_sha != saved_pq_actual_sha:
+                manifest_issues.append({
+                    "issue": "saved_values_sha256_mismatch",
+                    "recorded_values_sha256": recorded_values_sha,
+                    "actual_values_sha256": saved_pq_actual_sha,
+                })
+            saved_ws_row = int(saved_meta.get("window_start_row") or 0)
+            if saved_ws_row != expected_ws_row:
+                manifest_issues.append({
+                    "issue": "window_start_row_mismatch",
+                    "saved_window_start_row": saved_ws_row,
+                    "expected_window_start_row": expected_ws_row,
+                })
+            for field_name, expected_val in (
+                ("factor_id", factor_id),
+                ("factor_version", ver),
+                ("code_hash", rec.get("code_hash")),
+                ("content_hash", rec.get("content_hash")),
+            ):
+                if saved_meta.get(field_name) not in (None, expected_val):
+                    manifest_issues.append({
+                        "issue": "saved_meta_identity_mismatch",
+                        "field": field_name,
+                        "saved": saved_meta.get(field_name),
+                        "expected": expected_val,
+                    })
+            saved_dense: np.ndarray | None = None
+            parse_error: str | None = None
+            parse_skipped_reason: str | None = None
+            sha_mismatch = any(i.get("issue") == "saved_values_sha256_mismatch" for i in manifest_issues)
+            parquet_unreadable = any(i.get("issue") == "saved_values_parquet_unreadable" for i in manifest_issues)
+            if sha_mismatch or parquet_unreadable:
+                parse_skipped_reason = (
+                    "saved_values_sha256_mismatch" if sha_mismatch else "saved_values_parquet_unreadable"
+                )
+            else:
+                try:
+                    saved_dense, _ = _load_values_dense(values_path_obj, meta_path_obj)
+                except Exception as exc:  # noqa: BLE001
+                    parse_error = f"{type(exc).__name__}: {exc}"
+                    manifest_issues.append({"issue": "saved_values_parquet_unreadable", "error": parse_error})
+            if saved_dense is None:
+                classification = "DIFFERENT"
+                value_cmp = {
+                    "n_compared": None,
+                    "exact_match": False,
+                    "numerically_equivalent": False,
+                    "max_abs_diff": None,
+                    "n_mismatch_exact": None,
+                    "n_mismatch_tolerance": None,
+                    "samples": [],
+                    "tolerance": {"atol": 1e-8, "rtol": 1e-7},
+                    "saved_values_path": str(values_path_obj),
+                    "saved_values_sha256_actual": saved_pq_actual_sha,
+                    "recorded_values_sha256": recorded_values_sha,
+                    "saved_window_start_row": saved_ws_row,
+                    "expected_window_start_row": expected_ws_row,
+                    "manifest_issues": manifest_issues,
+                    "manifest_valid": False,
+                    "saved_values_parquet_parsed": False,
+                    "parse_skipped_reason": parse_skipped_reason,
+                    "parse_error": parse_error,
+                }
+                warnings.append(
+                    "saved factor values parquet could not be verified/parsed ("
+                    + "; ".join(str(m.get("issue")) for m in manifest_issues)
+                    + "); reproduction classified DIFFERENT, not IDENTICAL"
+                )
+            else:
+                # align recomputed dense to saved grid
+                new_dense = np.full_like(saved_dense, np.nan)
+                cal_index = {d: i for i, d in enumerate(rec_values_calendar)}
+                sym_index = {s: j for j, s in enumerate(rec_values_symbols)}
+                saved_cal = [dt.date.fromisoformat(d) for d in saved_meta["calendar"]]
+                saved_syms = list(saved_meta["symbols"])
+                for r, d in enumerate(saved_cal):
+                    rr = cal_index.get(d)
+                    if rr is None:
+                        continue
+                    for c, s in enumerate(saved_syms):
+                        cc = sym_index.get(s)
+                        if cc is not None:
+                            new_dense[r, c] = dense_full[rr, cc]
+                from quantlab.lab.factor_validation import compare_arrays
+
+                ws_row = saved_ws_row
+                saved_cmp = saved_dense[ws_row:]
+                new_cmp = new_dense[ws_row:]
+                cal_cmp = saved_cal[ws_row:]
+                exact = compare_arrays(
+                    saved_cmp, new_cmp, calendar=cal_cmp, symbols=saved_syms, atol=0.0, rtol=0.0,
+                )
+                close = compare_arrays(
+                    saved_cmp, new_cmp, calendar=cal_cmp, symbols=saved_syms, atol=1e-8, rtol=1e-7,
+                )
+                value_cmp = {
+                    "n_compared": exact.get("n_compared"),
+                    "exact_match": bool(exact.get("passed")),
+                    "numerically_equivalent": bool(close.get("passed")),
+                    "max_abs_diff": exact.get("max_abs_diff"),
+                    "n_mismatch_exact": exact.get("n_mismatch"),
+                    "n_mismatch_tolerance": close.get("n_mismatch"),
+                    "samples": (close.get("samples") or [])[:5],
+                    "tolerance": {"atol": 1e-8, "rtol": 1e-7},
+                    "saved_values_path": values_info["values_path"],
+                    "saved_values_sha256_actual": saved_pq_actual_sha,
+                    "recorded_values_sha256": recorded_values_sha,
+                    "saved_window_start_row": saved_ws_row,
+                    "expected_window_start_row": expected_ws_row,
+                    "manifest_issues": manifest_issues,
+                    "manifest_valid": not manifest_issues,
+                    "saved_values_parquet_parsed": True,
+                    "parse_skipped_reason": None,
+                    "parse_error": None,
+                }
+                if manifest_issues:
+                    classification = "DIFFERENT"
+                    warnings.append(
+                        "saved values manifest verification failed ("
+                        + "; ".join(str(m.get("issue")) for m in manifest_issues)
+                        + "); reproduction classified DIFFERENT, not IDENTICAL"
+                    )
+                elif exact.get("passed") and metrics_max_diff <= 1e-12:
+                    classification = "IDENTICAL"
+                elif close.get("passed") and metrics_max_diff <= 1e-7:
+                    classification = "NUMERICALLY_EQUIVALENT"
+                else:
+                    classification = "DIFFERENT"
+                if save_recomputed_to is not None and classification in ("IDENTICAL", "NUMERICALLY_EQUIVALENT"):
+                    out_dir = Path(save_recomputed_to)
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    recomputed = _write_values_parquet(
+                        store, research_id, factor_id, ver, str(run_entry.get("run_id")), new_dense,
+                        saved_cal, saved_syms,
+                        window_start_row=ws_row,
+                        code_hash=str(rec.get("code_hash")),
+                        data_version=loaded.data_version,
+                        metadata_hash=rec.get("metadata_hash"),
+                        content_hash=rec.get("content_hash"),
+                        definition_type=rec.get("definition_type"),
+                        source_type=rec.get("source_type"),
+                        parameters=params,
+                        as_of=str(saved_meta.get("as_of") or saved_cal[-1].isoformat()),
+                        period_start=(saved_meta.get("period") or {}).get("start"),
+                        period_end=(saved_meta.get("period") or {}).get("end"),
+                        out_dir=out_dir,
+                        extra_meta={
+                            "recomputed_at": now_iso(),
+                            "reproduced_from_run": run_entry.get("run_id"),
+                            "reproduction_classification": classification,
+                            "original_values_sha256": saved_meta.get("values_sha256"),
+                        },
+                    )
+                    meta_path = Path(recomputed["values_meta_path"])
+                    recomputed_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+                    recomputed_meta["run_id"] = saved_meta.get("run_id", run_entry.get("run_id"))
+                    _json_write(meta_path, recomputed_meta)
+                    recomputed["values_meta_sha256"] = hashlib.sha256(meta_path.read_bytes()).hexdigest()
+                    value_cmp["recomputed_values"] = {
+                        "values_path": recomputed["values_path"],
+                        "values_meta_path": str(meta_path),
+                        "values_sha256": recomputed["values_sha256"],
+                        "values_meta_sha256": recomputed["values_meta_sha256"],
+                        "classification": classification,
+                    }
     else:
         classification = "MISSING_ARTIFACT"
         warnings.append("saved factor values artifact missing; reproduction classified MISSING_ARTIFACT (metrics recomputed)")

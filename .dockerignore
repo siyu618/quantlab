@@ -1,0 +1,29 @@
+# Build context hygiene for docker/Dockerfile.research: never copy local data,
+# production artifacts/SQLite DBs, virtualenvs, git metadata, frontend deps or
+# large docs/screenshots into the sandbox image.
+.git
+.gitignore
+.venv
+venv
+data
+artifacts
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.ruff_cache
+web/node_modules
+web/dist
+web/.vite
+docs
+tests
+configs
+scripts
+*.sqlite
+*.sqlite-*
+*.parquet
+*.duckdb
+*.pem
+*.key
+.env
+.env.*
+.DS_Store

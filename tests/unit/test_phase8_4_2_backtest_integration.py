@@ -9,6 +9,7 @@ experiment/study reproduction (cache + full factor-and-engine recomputation).
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import shutil
 from pathlib import Path
@@ -232,6 +233,20 @@ def bt_env(tmp_path_factory):
     }
 
 
+def _ensure_base_study(store, bt_env):
+    """Ensure the base custom-factor study exists so tests are order-independent standalone."""
+    rid = bt_env["rid"]
+    if ereg.get_spec_record(store, rid) is not None:
+        return
+    bt = run_backtest(
+        store, custom_factor=True, factor_id=bt_env["fid"], factor_research_id=rid, research_id=rid,
+        start=bt_env["start"], end=bt_env["end"], horizon=5, top_n=5, rebalance="weekly",
+        max_weight=0.25, min_listing_days=250, warmup_days=400, neutralize=["industry"],
+        attribution=False, robustness=EXPECTED_ROBUSTNESS, seed=0,
+    )
+    assert bt["status"] == "COMPLETED", bt.get("error")
+
+
 def test_backtest_full_flow_report_experiments_and_full_reproduce(bt_env):
     store = bt_env["store"]
     rid, fid, start, end = bt_env["rid"], bt_env["fid"], bt_env["start"], bt_env["end"]
@@ -274,7 +289,12 @@ def test_backtest_full_flow_report_experiments_and_full_reproduce(bt_env):
     assert prov[0]["data_version"] == bt["data_version"] and prov[0]["as_of"] == end
     assert prov[0]["validation_status"] == "PASS"
     assert "external_factor_provenance" in report["experiment_design"]
-    assert "external_factor_provenance" in rep_md.read_text(encoding="utf-8")
+    rep_md_text = rep_md.read_text(encoding="utf-8")
+    rep_html_text = rep_html.read_text(encoding="utf-8")
+    assert "external_factor_provenance" in rep_md_text
+    definition = "Excess ann vs EW = 252 * mean(daily strategy return - daily EW return)"
+    assert report["excess_return"]["definition"].startswith(definition)
+    assert definition in rep_md_text and definition in rep_html_text
     # benchmarks (EW, CSI500 index, random control) + costs + robustness + neutralization
     bv = report["benchmark_validity"]
     assert "theoretical_equal_weight" in bv and "random_top_n" in bv
@@ -370,6 +390,7 @@ def test_backtest_full_flow_report_experiments_and_full_reproduce(bt_env):
 def test_backtest_preflight_rejects_unvalidated_missing_tampered_and_pit_violations(bt_env):
     store = bt_env["store"]
     rid, start, end = bt_env["rid"], bt_env["start"], bt_env["end"]
+    _ensure_base_study(store, bt_env)
     dv = store.compute_data_version(record=False)
     ext = resolve_external_factor_for_backtest(
         store, factor_research_id=rid, factor_id="bt_illiq", factor_version="1.0.0",
@@ -787,6 +808,7 @@ def test_factor_reproduce_manifest_tamper_and_missing_external_artifact(bt_env, 
     D-P2-3: missing frozen artifact is MISSING_ARTIFACT (never NUMERICALLY_EQUIVALENT), no uncaught CompileError."""
     store = bt_env["store"]
     rid, fid = bt_env["rid"], bt_env["fid"]
+    _ensure_base_study(store, bt_env)
     run_id = bt_env["factor_run"]["run_id"]
     meta_path = Path(bt_env["factor_run"]["artifacts"]["values_meta"])
     orig_meta_bytes = meta_path.read_bytes()
@@ -810,8 +832,45 @@ def test_factor_reproduce_manifest_tamper_and_missing_external_artifact(bt_env, 
     rp_ok = reproduce_factor(store, rid, fid, run_id=run_id, record_reproduction=False)
     assert rp_ok["classification"] == "IDENTICAL"
 
-    # missing frozen values artifact -> structured MISSING_ARTIFACT (never NUMERICALLY_EQUIVALENT)
+    # D-P2-1: truncated/corrupt parquet is verified via manifest sha BEFORE parsing and
+    # wrapped as structured DIFFERENT / MISSING_ARTIFACT (no uncaught polars error)
     values_path = Path(bt_env["factor_run"]["artifacts"]["values_parquet"])
+    values_backup = values_path.read_bytes()
+    try:
+        values_path.write_bytes(values_backup[: max(8, len(values_backup) // 2)] + b"not-a-parquet")
+        rp_corrupt = reproduce_factor(store, rid, fid, run_id=run_id, record_reproduction=False)
+        assert rp_corrupt["classification"] == "DIFFERENT"
+        vc = rp_corrupt["values_comparison"]
+        assert any(i["issue"] == "saved_values_sha256_mismatch" for i in vc["manifest_issues"])
+        assert vc["saved_values_parquet_parsed"] is False
+        assert vc["parse_skipped_reason"] == "saved_values_sha256_mismatch"
+        # cache verification also returns structured DIFFERENT when frozen values are tampered
+        cache_tampered = ereg.reproduce_research(store, rid, mode="cache_verification")
+        assert cache_tampered["classification"] == "DIFFERENT", cache_tampered
+        assert cache_tampered["external_factor_reproduction"]["classification"] == "DIFFERENT"
+
+        # corrupt bytes whose sha matches the manifest -> parse error wrapped as DIFFERENT
+        bad_meta = json.loads(orig_meta_bytes)
+        bad_meta["values_sha256"] = hashlib.sha256(values_path.read_bytes()).hexdigest()
+        meta_path.write_text(json.dumps(bad_meta), encoding="utf-8")
+        rp_corrupt2 = reproduce_factor(store, rid, fid, run_id=run_id, record_reproduction=False)
+        assert rp_corrupt2["classification"] == "DIFFERENT"
+        vc2 = rp_corrupt2["values_comparison"]
+        assert any(i["issue"] == "saved_values_parquet_unreadable" for i in vc2["manifest_issues"])
+        assert vc2["saved_values_parquet_parsed"] is False and vc2.get("parse_error")
+
+        # corrupt/unreadable meta -> structured MISSING_ARTIFACT
+        meta_path.write_text("{not json", encoding="utf-8")
+        rp_meta_bad = reproduce_factor(store, rid, fid, run_id=run_id, record_reproduction=False)
+        assert rp_meta_bad["classification"] == "MISSING_ARTIFACT"
+        assert any(i["issue"] == "saved_values_meta_unreadable" for i in rp_meta_bad["values_comparison"]["manifest_issues"])
+    finally:
+        values_path.write_bytes(values_backup)
+        meta_path.write_bytes(orig_meta_bytes)
+    rp_ok2 = reproduce_factor(store, rid, fid, run_id=run_id, record_reproduction=False)
+    assert rp_ok2["classification"] == "IDENTICAL"
+
+    # missing frozen values artifact -> structured MISSING_ARTIFACT (never NUMERICALLY_EQUIVALENT)
     backup = values_path.with_suffix(".parquet.bak")
     values_path.rename(backup)
     try:
@@ -823,6 +882,10 @@ def test_factor_reproduce_manifest_tamper_and_missing_external_artifact(bt_env, 
         assert report["classification"] != "NUMERICALLY_EQUIVALENT"
         full_missing = ereg.reproduce_research(store, rid, mode="full")
         assert full_missing["classification"] == "MISSING_ARTIFACT", full_missing
+        cache_missing = ereg.reproduce_research(store, rid, mode="cache_verification")
+        assert cache_missing["classification"] == "MISSING_ARTIFACT", cache_missing
+        assert cache_missing["external_factor_reproduction"]["classification"] == "MISSING_ARTIFACT"
+        assert "missing" in (cache_missing.get("reason") or "").lower()
     finally:
         backup.rename(values_path)
 
@@ -864,3 +927,37 @@ def test_prepare_full_reproduction_classification_priority(monkeypatch, tmp_path
     })
     assert r["classification"] == "MISSING_ARTIFACT"
     assert r["classification"] != "NUMERICALLY_EQUIVALENT"
+
+def test_engine_backtest_report_horizon20_quantiles_and_excess_definition(bt_env):
+    """A-P1-R1 / A-P2-5: engine backtest report quantiles pass the actual label horizon
+    and signal spacing (no '5d' note / no weekly-compounded overlapping 20d returns) and
+    the excess-return definition is rendered in report HTML/Markdown."""
+    store = bt_env["store"]
+    start, end = bt_env["start"], bt_env["end"]
+    bt = run_backtest(
+        store, expression="rolling_std(daily_return, 5)", research_id="unit_h20_report",
+        start=start, end=end, horizon=20, top_n=5, rebalance="weekly", max_weight=0.25,
+        min_listing_days=250, warmup_days=400, attribution=False,
+    )
+    assert bt["status"] == "COMPLETED", bt.get("error")
+    report = json.loads(Path(bt["artifacts"]["report_json"]).read_text(encoding="utf-8"))
+    quant = report["factor_analysis"]["quantiles"]
+    assert "signal" in quant, sorted(quant)
+    q = quant["signal"]
+    assert q["horizon_days"] == 20 and q["signal_spacing_days"] == 5 and q["frequency"] == "weekly"
+    assert "20d forward returns" in q["note"]
+    assert "NOT weekly portfolio returns" in q["note"]
+    assert q["overlapping_forward_returns"] is True
+    assert q["metrics_basis"] == "non_overlapping_horizon_aligned_periods"
+    assert q["group_mean_weekly_return"] is None
+    assert q["group_mean_period_return"] is not None
+    assert q["overlap_warning"] and "not weekly portfolio returns" in q["overlap_warning"].lower()
+    assert q["periods_per_year"] == pytest.approx(252.0 / 20.0)
+    md = Path(bt["artifacts"]["report_markdown"]).read_text(encoding="utf-8")
+    html = Path(bt["artifacts"]["report_html"]).read_text(encoding="utf-8")
+    assert "20d forward returns" in md and "Mean period" in md
+    assert "not weekly portfolio returns" in md.lower()
+    assert "Warning:" in md
+    definition = "Excess ann vs EW = 252 * mean(daily strategy return - daily EW return)"
+    assert report["excess_return"]["definition"].startswith(definition)
+    assert definition in md and definition in html

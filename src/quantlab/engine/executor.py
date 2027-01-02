@@ -1771,7 +1771,10 @@ class ResearchExecutor:
                             u_per_out[per["name"]] = res
                             u_series_out[per["name"]] = series
                         else:
-                            u_per_out[per["name"]] = an.quantiles(fmat, fwd, elig, lmask, n_groups=10, min_names=50)
+                            u_per_out[per["name"]] = an.quantiles(
+                                fmat, fwd, elig, lmask, n_groups=10, min_names=50,
+                                horizon_days=horizon, frequency="weekly", signal_spacing_days=5,
+                            )
                     u_per_out["universe_meta"] = {
                         "universe_signature": un_meta["universe_signature"],
                         "reference_universe": un_meta["reference_universe"],

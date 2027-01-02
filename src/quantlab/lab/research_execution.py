@@ -239,14 +239,15 @@ def record_approval(
         )
     # Workspace tests/reference files must match the immutable registered version snapshot;
     # otherwise the reviewer would approve files that differ from what the version records.
-    from quantlab.lab.custom_factor import auxiliary_snapshot_mismatches
+    from quantlab.lab.custom_factor import (
+        auxiliary_snapshot_mismatch_message,
+        auxiliary_snapshot_mismatches,
+    )
 
     mismatches = auxiliary_snapshot_mismatches(store, research_id, factor_id, ver)
     if mismatches:
-        detail = ", ".join(f"{m['file']} ({m['reason']})" for m in mismatches)
         raise ExecutionError(
-            f"auxiliary file(s) differ from registered version snapshot: {detail}; restore the snapshot "
-            f"(`quantlab factor restore --version {ver}`) or register the changed tests/reference as a new version first",
+            auxiliary_snapshot_mismatch_message(mismatches, ver),
             code="E_FACTOR_CONTENT_MISMATCH",
             detail={"mismatches": mismatches, "factor_version": ver},
         )
@@ -868,7 +869,7 @@ def _container_test_command(
     """Hardened pytest-mode container command (same flags as factor mode + PYTHONPATH=/work)."""
     cmd = _container_base_args(runtime, image, limits=limits, container_name=container_name)
     cmd += [
-        "-e", "PYTHONPATH=/work",
+        "-e", "PYTHONPATH=/work:/opt/quantlab/src",
         "-e", "PYTHONDONTWRITEBYTECODE=1",
         "-v", f"{work_dir}:/work:ro",
         "-w", "/tmp",
@@ -984,16 +985,18 @@ def execute_code(
         if reference_path is not None:
             aux_paths[f"tests/{reference_path.name}"] = reference_path
     aux_hashes = {rel: _file_sha256(path) for rel, path in aux_paths.items()}
-    # Workspace tests/reference must match the immutable registered version snapshot;
-    # otherwise execution fails with E_FACTOR_CONTENT_MISMATCH (restore or register a new version).
-    from quantlab.lab.custom_factor import auxiliary_snapshot_mismatches
+    # Present-but-changed/extra workspace tests/reference files must match the immutable
+    # registered version snapshot; otherwise execution fails with E_FACTOR_CONTENT_MISMATCH
+    # (restore or register a new version).  Absent optional files are not mismatches.
+    from quantlab.lab.custom_factor import (
+        auxiliary_snapshot_mismatch_message,
+        auxiliary_snapshot_mismatches,
+    )
 
     aux_mismatches = auxiliary_snapshot_mismatches(store, research_id, factor_id, version)
     if aux_mismatches:
-        detail_txt = ", ".join(f"{m['file']} ({m['reason']})" for m in aux_mismatches)
         raise ExecutionError(
-            f"auxiliary file(s) differ from registered version snapshot: {detail_txt}; restore the snapshot "
-            f"(`quantlab factor restore --version {version}`) or register the changed tests/reference as a new version",
+            auxiliary_snapshot_mismatch_message(aux_mismatches, version),
             code="E_FACTOR_CONTENT_MISMATCH",
             detail={"mismatches": aux_mismatches, "factor_version": version},
         )
@@ -1127,9 +1130,11 @@ def execute_code(
             "--output", str(output_dir), "--mode", mode,
         ]
     container_name: str | None = None
+    container_runtime: str | None = None
     if selected == BACKEND_CONTAINER:
         image = str(container_info.get("image"))
         runtime = str(container_info.get("runtime"))
+        container_runtime = runtime
         container_name = f"quantlab_research_{exec_id}"
         # container user 65534 needs read access to ro mounts and write access to /output
         with contextlib.suppress(OSError):
@@ -1180,6 +1185,8 @@ def execute_code(
             "fields_requested": sorted(field_names),
             "labels_included": False,
             "container_name": container_name,
+            "container_runtime": container_runtime,
+            "runtime": container_runtime,
             "limits_enforced": (
                 ["wall_timeout", "RLIMIT_CPU", "RLIMIT_FSIZE", "rss_poll_kill_approximate", "concurrency_lock", "sanitized_env", "process_group_cleanup"]
                 if selected == BACKEND_TRUSTED
@@ -1425,11 +1432,18 @@ def cancel_execution(store: Any, execution_id: str, *, research_id: str | None =
             with contextlib.suppress(Exception):
                 os.kill(pid, signal.SIGTERM)
                 killed = True
-    # container executions: also ask the runtime to stop the named container
+    # container executions: also ask the detected/stored runtime to stop the named container
+    # (never assume "docker": use the runtime recorded on the execution, the env override, or
+    # the live probe result; if no runtime is known, process-group kill is the fallback).
     container_name = rec.get("container_name")
     if rec.get("backend") == BACKEND_CONTAINER and container_name:
-        runtime = os.environ.get("QUANTLAB_CONTAINER_RUNTIME", "").strip().lower() or "docker"
-        exe = shutil.which(runtime)
+        runtime = str(rec.get("container_runtime") or rec.get("runtime") or "").strip().lower()
+        if not runtime:
+            runtime = os.environ.get("QUANTLAB_CONTAINER_RUNTIME", "").strip().lower()
+        if not runtime:
+            with contextlib.suppress(Exception):
+                runtime = str(detect_container_runtime().get("runtime") or "").strip().lower()
+        exe = shutil.which(runtime) if runtime else None
         if exe:
             with contextlib.suppress(Exception):
                 subprocess.run([exe, "kill", str(container_name)], capture_output=True, text=True, timeout=3.0, check=False)

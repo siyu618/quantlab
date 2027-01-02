@@ -346,7 +346,13 @@ def quantile_analysis(
     else:
         stride = 1
         period_series = group_returns
-        periods_per_year = 52.0
+        # Frequency-aware annualization when horizon == signal spacing: keep the
+        # historical 52-period convention for weekly signals and use trading-day
+        # spacing otherwise (daily h=1 -> 252, monthly spacing 21 -> 12, ...).
+        if str(frequency).lower() == "weekly":
+            periods_per_year = 52.0
+        else:
+            periods_per_year = 252.0 / float(max(spacing, 1))
         basis = "signal_rebalance_periods"
     period_means = [float(np.mean(g)) if g else None for g in period_series]
     cum = [float(np.prod([1.0 + r for r in g]) - 1.0) if g else None for g in period_series]

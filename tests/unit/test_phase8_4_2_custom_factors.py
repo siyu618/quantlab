@@ -11,7 +11,11 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import json
+import os
+import shutil
 import sqlite3
+import subprocess
+import sys
 import textwrap
 import threading
 import time
@@ -436,7 +440,7 @@ def test_approval_gating_and_execution_record(env):
     _approve(env, rid, "approval_factor", version="1.0.2")
     (ws / "tests" / "reference.py").write_text(GOOD_REFERENCE + "\n# changed reference\n")
     t4 = run_factor_test(store, rid, "approval_factor", version="1.0.2")
-    assert t4["status"] == "APPROVAL_REQUIRED"
+    assert t4["status"] == "CONTENT_MISMATCH"
     assert "auxiliary file" in (t4.get("reason") or "")
     # approvals are auditable
     recs = list_executions(store, research_id=rid)
@@ -695,10 +699,9 @@ def test_container_backend_unavailability_and_structure(env):
     )
     tjoined = " ".join(tcmd)
     for flag in ("--network none", "--read-only", "--cap-drop ALL", "--security-opt no-new-privileges",
-                 "--user 65534:65534", "-e PYTHONPATH=/work", "-v /tmp/work:/work:ro", "/work/test_factor.py"):
+                 "--user 65534:65534", "-e PYTHONPATH=/work:/opt/quantlab/src", "-v /tmp/work:/work:ro", "/work/test_factor.py"):
         assert flag in tjoined
-    # tmp quota is disclosed as not enforced on the trusted backend
-    assert "tmp_quota_not_enforced" in smoke_limits if isinstance((smoke_limits := locals().get("smoke_limits")), list) else True
+    # tmp quota is disclosed as not enforced on the trusted backend (record assertion above)
     # resource limit profiles: factor compute default vs full backtest engine (not 8GB)
     assert factor_limits()["memory_mb"] == 8192 and factor_limits()["concurrency"] == 1
     assert factor_limits()["timeout_seconds"] == 900 and factor_limits()["cpu_cores"] == 4
@@ -1067,7 +1070,7 @@ def test_factor_matches_reference():
     ref_path = research_workspace_dir(store, rid) / "tests" / "reference.py"
     ref_path.write_text(GOOD_REFERENCE + "\n# changed reference after approval\n", encoding="utf-8")
     t2 = run_factor_test(store, rid, "ref_import_factor")
-    assert t2["status"] == "APPROVAL_REQUIRED"
+    assert t2["status"] == "CONTENT_MISMATCH"
     assert "auxiliary file" in (t2.get("reason") or "")
     # approval cannot bind workspace tests/reference that differ from the registered version snapshot
     with pytest.raises(ExecutionError) as emis:
@@ -1125,6 +1128,12 @@ def test_semantic_version_ordering(env):
     assert resolve_version(store, rid, "order_factor", "1.9.0")["factor_version"] == "1.9.0"
     vlist = list_versions_tool(store, rid, "order_factor")
     assert [v["factor_version"] for v in vlist["versions"]] == ["1.2.0", "1.9.0", "1.10.0"]
+    # prerelease sorts before its final release (2.0.0-rc1 < 2.0.0), never as "latest"
+    for ver in ("2.0.0", "2.0.0-rc1"):
+        assert register(store, rid, "order_factor", version=ver)["created"] is True
+    ordered2 = [r["factor_version"] for r in list_versions(store, rid, "order_factor")]
+    assert ordered2 == ["1.2.0", "1.9.0", "1.10.0", "2.0.0-rc1", "2.0.0"]
+    assert resolve_version(store, rid, "order_factor")["factor_version"] == "2.0.0"
 
 
 def test_optional_reference_stub_and_expression_reference_do_not_fail_validation(env):
@@ -1212,15 +1221,22 @@ def test_immutable_validation_evidence_and_blocked_preflight(env):
     rid = "unit_val_immutable"
     _write_and_register(env, rid, "immutable_val_factor")
     _approve(env, rid, "immutable_val_factor")
-    v1 = _validate_short(env, rid, "immutable_val_factor")
-    assert v1["status"] == "PASS" and v1["persisted"] is True
     vdir = version_dir(store, rid, "immutable_val_factor", "1.0.0")
     legacy = vdir / "validation.json"
+    # registration does not write a null placeholder; the first executed validation creates it
+    assert not legacy.exists()
+    v1 = _validate_short(env, rid, "immutable_val_factor")
+    assert v1["status"] == "PASS" and v1["persisted"] is True
+    assert legacy.exists()
     legacy_bytes = legacy.read_bytes()
+    legacy_payload = json.loads(legacy_bytes.decode("utf-8"))
+    assert legacy_payload["status"] == "PASS" and legacy_payload["persisted"] is True
     meta1 = json.loads((vdir / "metadata.json").read_text())
     hist1 = list(meta1["validation_history"])
     first_record = meta1["latest_validation_record"]
     assert len(hist1) == 1 and hist1[0]["status"] == "PASS"
+    record_payload = json.loads((vdir / first_record).read_text())
+    assert record_payload["status"] == "PASS" and record_payload["persisted"] is True
     assert (vdir / first_record).is_file()
 
     # (a) blocked preflight (approval missing) must not write validation evidence or mutate metadata/lifecycle
@@ -1387,6 +1403,18 @@ def test_quantile_horizon_labels_and_overlap_semantics():
     assert q5["overlap_warning"] is None
     assert q5["group_1_minus_last"]["overlap_aware_hac_lag"] == 4
     assert q5["periods_per_year"] == 52.0
+    # equal horizon==spacing with non-weekly frequency is annualized with trading-day spacing
+    qd = quantile_analysis(
+        factor, fwd, elig, mask, n_groups=2, min_names=10,
+        horizon_days=1, frequency="daily", signal_spacing_days=1,
+    )
+    assert qd["periods_per_year"] == 252.0 and qd["overlap_warning"] is None
+    qm = quantile_analysis(
+        factor, fwd, elig, mask, n_groups=2, min_names=10,
+        horizon_days=21, frequency="monthly", signal_spacing_days=21,
+    )
+    assert qm["periods_per_year"] == 12.0 and qm["horizon_days"] == 21
+    assert "21d forward returns" in qm["note"]
 
 
 def test_short_history_slice_uses_recent_rows(env):
@@ -1397,3 +1425,376 @@ def test_short_history_slice_uses_recent_rows(env):
     assert sl.n_days == 4
     assert sl.calendar[-1] == loaded.panel.calendar[loaded.end_row]
     assert sl.rows.tolist() == list(range(loaded.end_row - 3, loaded.end_row + 1))
+
+# ---------------------------------------------------------------------------
+# 10. Review round-2 regressions / P1 and P2 fixes
+# ---------------------------------------------------------------------------
+def test_optional_reference_and_test_deletion_and_present_change_mismatch(env):
+    """B-N-P1-1 / C-R2-P2: deleting optional tests/reference does not block test/run/validate;
+    a present-but-changed reference gives consistent E_FACTOR_CONTENT_MISMATCH (not
+    APPROVAL_REQUIRED, no persisted validation FAIL) and factor inspect reflects it."""
+    store = env.store
+    rid = "unit_optional_aux"
+    _write_and_register(env, rid, "opt_aux_factor")
+    _approve(env, rid, "opt_aux_factor")
+    ws = research_workspace_dir(store, rid)
+    ref = ws / "tests" / "reference.py"
+    test = ws / "tests" / "test_factor.py"
+    assert ref.exists() and test.exists()
+
+    # 1) delete the optional reference stub: validation WARNs no-reference and PASSes
+    ref.unlink()
+    v = _validate_short(env, rid, "opt_aux_factor")
+    assert v["status"] == "PASS", [(c["check_id"], c["status"], c["detail"]) for c in v["checks"] if c["status"] == "FAIL"]
+    by = {c["check_id"]: c for c in v["checks"]}
+    assert by["reference_comparison"]["status"] == "WARN"
+    t = run_factor_test(store, rid, "opt_aux_factor")
+    assert t["status"] == "PASS", t
+    insp = inspect_factor(store, rid, "opt_aux_factor")
+    assert insp["working_files_match_registered_version"] is True
+    assert insp["auxiliary_snapshot_mismatches"] == []
+    assert [m["file"] for m in insp["auxiliary_snapshot_missing_optional_files"]] == ["tests/reference.py"]
+
+    # 2) delete the optional test file too: factor test runs smoke only, validation and run work
+    test.unlink()
+    t2 = run_factor_test(store, rid, "opt_aux_factor")
+    assert t2["status"] == "PASS" and t2["test_execution"] is None, t2
+    v2 = _validate_short(env, rid, "opt_aux_factor")
+    assert v2["status"] == "PASS"
+    run = run_custom_factor(
+        store, rid, "opt_aux_factor", start=env.short_start, end=env.end, horizon=5,
+        decay_horizons=[5], frequency="weekly", min_names=10, warmup_days=120,
+    )
+    assert run["lifecycle_updated_to_researched"] is True
+
+    # 3) present-but-different reference: consistent CONTENT_MISMATCH, no persisted evidence
+    vdir = version_dir(store, rid, "opt_aux_factor", "1.0.0")
+    meta_before = (vdir / "metadata.json").read_bytes()
+    val_json = vdir / "validation.json"
+    val_before = val_json.read_bytes()
+    records_before = sorted(p.name for p in (vdir / "validation_records").iterdir())
+    ref.write_text(GOOD_REFERENCE + "\n# changed after approval\n", encoding="utf-8")
+
+    t3 = run_factor_test(store, rid, "opt_aux_factor")
+    assert t3["status"] == "CONTENT_MISMATCH" and t3["passed"] is False
+    assert "auxiliary file" in (t3.get("reason") or "") and "tests/reference.py" in (t3.get("reason") or "")
+    assert any("factor restore" in a for a in t3["next_actions"])
+    assert not any("research execution approve" in a for a in t3["next_actions"])
+
+    v3 = _validate_short(env, rid, "opt_aux_factor")
+    assert v3["status"] == "CONTENT_MISMATCH" and v3["persisted"] is False
+    assert "auxiliary_snapshot_binding" in v3["failed_checks"]
+    assert (vdir / "metadata.json").read_bytes() == meta_before
+    assert val_json.read_bytes() == val_before
+    assert sorted(p.name for p in (vdir / "validation_records").iterdir()) == records_before
+    assert any("factor restore" in a for a in v3["next_actions"])
+
+    with pytest.raises(FactorAssetError) as e_run:
+        run_custom_factor(store, rid, "opt_aux_factor", start=env.short_start, end=env.end, min_names=10, warmup_days=120)
+    assert e_run.value.code == "E_FACTOR_CONTENT_MISMATCH"
+
+    insp2 = inspect_factor(store, rid, "opt_aux_factor")
+    assert insp2["working_files_match_registered_version"] is False
+    assert [m["file"] for m in insp2["auxiliary_snapshot_mismatches"]] == ["tests/reference.py"]
+    assert "auxiliary file" in (insp2["working_files_mismatch_reason"] or "")
+
+    with pytest.raises(ExecutionError) as e_ap:
+        _approve(env, rid, "opt_aux_factor")
+    assert e_ap.value.code == "E_FACTOR_CONTENT_MISMATCH"
+
+    # restore the snapshot reference -> test passes again; approval stays valid
+    restored = restore_version(store, rid, "opt_aux_factor", "1.0.0")
+    assert "tests/reference.py" in restored["restored_files"]
+    t4 = run_factor_test(store, rid, "opt_aux_factor")
+    assert t4["status"] == "PASS", t4
+
+
+def test_legacy_metadata_hash_scheme_compatibility(env):
+    """D-R2-P1: pre-upgrade (scheme-1) version records keep working: working match,
+    idempotent re-register, approval/test/validate, legacy null validation.json upgrade."""
+    import yaml
+
+    from quantlab.lab.custom_factor import (
+        METADATA_HASH_VERSION,
+        legacy_effective_content_hash,
+        legacy_metadata_hash,
+    )
+
+    store = env.store
+    rid = "unit_legacy_hash"
+    _write_and_register(env, rid, "legacy_hash_factor")
+    vdir = version_dir(store, rid, "legacy_hash_factor", "1.0.0")
+    rec = json.loads((vdir / "metadata.json").read_text())
+    assert rec["metadata_hash_version"] == METADATA_HASH_VERSION
+    meta_path = research_workspace_dir(store, rid) / "factors" / "legacy_hash_factor" / "metadata.yaml"
+    meta = normalize_metadata(yaml.safe_load(meta_path.read_text(encoding="utf-8")))
+    # simulate a pre-fix record: scheme-1 hashes, no scheme marker, null validation.json placeholder
+    rec["metadata_hash"] = legacy_metadata_hash(meta)
+    rec["content_hash"] = legacy_effective_content_hash(meta, rec["code_hash"])
+    rec.pop("metadata_hash_version", None)
+    rec.pop("content_hash_version", None)
+    (vdir / "metadata.json").write_text(json.dumps(rec, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    (vdir / "validation.json").write_text("null\n", encoding="utf-8")
+
+    assert working_matches_version(store, rid, "legacy_hash_factor", rec) == (True, None)
+    reg = register(store, rid, "legacy_hash_factor")
+    assert reg["created"] is False and reg["content_hash"] == rec["content_hash"]
+
+    # "copy acceptance-like legacy workspace": copy the workspace to a fresh artifacts root
+    # and verify the copied legacy record still matches / re-registers idempotently.
+    copy_root = env.base / "legacy_workspace_copy"
+    shutil.copytree(
+        research_workspace_dir(store, rid),
+        copy_root / "research" / rid,
+    )
+    copy_store = SimpleNamespace(settings=SimpleNamespace(artifacts_dir=str(copy_root), data_dir=str(env.base / "legacy_copy_data")))
+    copied_rec = resolve_version(copy_store, rid, "legacy_hash_factor", "1.0.0")
+    assert copied_rec.get("metadata_hash_version") is None
+    assert working_matches_version(copy_store, rid, "legacy_hash_factor", copied_rec) == (True, None)
+    copied_insp = inspect_factor(copy_store, rid, "legacy_hash_factor")
+    assert copied_insp["working_files_match_registered_version"] is True
+    assert register(copy_store, rid, "legacy_hash_factor")["created"] is False
+
+    _approve(env, rid, "legacy_hash_factor")
+    t = run_factor_test(store, rid, "legacy_hash_factor")
+    assert t["status"] == "PASS", t
+    v1 = _validate_short(env, rid, "legacy_hash_factor")
+    assert v1["status"] == "PASS" and v1["persisted"] is True
+    assert v1["legacy_validation_json_written"] is True
+    legacy_payload = json.loads((vdir / "validation.json").read_text(encoding="utf-8"))
+    assert legacy_payload["status"] == "PASS" and legacy_payload["persisted"] is True
+    legacy_bytes = (vdir / "validation.json").read_bytes()
+    # re-validation is append-only: legacy validation.json bytes stay pinned
+    v2 = _validate_short(env, rid, "legacy_hash_factor")
+    assert v2["status"] == "PASS" and v2["legacy_validation_json_written"] is False
+    assert (vdir / "validation.json").read_bytes() == legacy_bytes
+    insp = inspect_factor(store, rid, "legacy_hash_factor")
+    assert insp["working_files_match_registered_version"] is True
+    # working metadata edits covered by the legacy scheme (parameters) remain detected
+    raw = yaml.safe_load(meta_path.read_text(encoding="utf-8"))
+    raw["parameters"] = {"window": 6}
+    meta_path.write_text(yaml.safe_dump(raw, sort_keys=False), encoding="utf-8")
+    with pytest.raises(FactorAssetError) as e_mm:
+        run_custom_factor(store, rid, "legacy_hash_factor", start=env.short_start, end=env.end, min_names=10, warmup_days=120)
+    assert e_mm.value.code == "E_FACTOR_VERSION_MISMATCH"
+
+
+def test_validation_placeholder_upgrade_and_immutability(env):
+    """C-R2-P1: null placeholder upgraded once; non-null validation.json never overwritten."""
+    from quantlab.lab.custom_factor import write_validation_record
+
+    store = env.store
+    rid = "unit_val_record"
+    _write_and_register(env, rid, "val_record_factor", reference=None, test=None)
+    vdir = version_dir(store, rid, "val_record_factor", "1.0.0")
+    assert not (vdir / "validation.json").exists()
+    (vdir / "validation.json").write_text("null\n", encoding="utf-8")
+    r1 = write_validation_record(store, rid, "val_record_factor", "1.0.0", {"status": "PASS", "n": 1})
+    assert r1["legacy_written"] is True
+    first = json.loads((vdir / "validation.json").read_text(encoding="utf-8"))
+    assert first == {"status": "PASS", "n": 1}
+    first_bytes = (vdir / "validation.json").read_bytes()
+    r2 = write_validation_record(store, rid, "val_record_factor", "1.0.0", {"status": "PASS", "n": 2})
+    assert r2["legacy_written"] is False
+    assert (vdir / "validation.json").read_bytes() == first_bytes
+    assert r1["record_rel_path"] != r2["record_rel_path"]
+    assert json.loads((vdir / r1["record_rel_path"]).read_text())["n"] == 1
+    assert json.loads((vdir / r2["record_rel_path"]).read_text())["n"] == 2
+
+
+def test_late_tail_lookahead_cutoff_and_final_quarter_leak(env):
+    """A-P2-1: look-ahead cutoffs include the late tail, so a leak activating in the final
+    quarter of finite support is caught (not only midpoint / ~75%)."""
+    from quantlab.lab.factor_validation import _choose_lookahead_cutoffs
+
+    arr = np.full((101, 4), 1.0, dtype=np.float64)
+    cutoff_rows = _choose_lookahead_cutoffs(arr, start_row=0, end_row=100, min_overlap=10)
+    assert len(cutoff_rows) >= 2 and max(cutoff_rows) == 99  # last row with a finite value after it
+    assert 50 in cutoff_rows
+    # finite support ending early still selects the late-tail row inside that support
+    sparse = np.full((101, 4), np.nan, dtype=np.float64)
+    sparse[20:61, 0] = 1.0
+    sparse_cut = _choose_lookahead_cutoffs(sparse, start_row=0, end_row=100, min_overlap=10)
+    assert max(sparse_cut) == 59  # row before the last finite row 60
+
+    rid = "unit_late_leak"
+    late_body = """        r = data.field("daily_return")
+        out = np.full(r.shape, 0.001, dtype=np.float64)
+        cut = int(r.shape[0] * 0.85)
+        for t in range(cut, r.shape[0] - 1):
+            out[t] = r[t + 1]
+        return out"""
+    _write_and_register(
+        env, rid, "late_leak_factor", late_body, fields=("daily_return",),
+        reference=None, test=None,
+    )
+    _approve(env, rid, "late_leak_factor")
+    vl = _validate_short(env, rid, "late_leak_factor")
+    assert vl["status"] == "FAIL", [(c["check_id"], c["status"]) for c in vl["checks"]]
+    assert "truncation_check" in vl["failed_checks"]
+    assert "future_data_perturbation" in vl["failed_checks"]
+
+
+def test_container_running_record_runtime_and_cancel(env, monkeypatch, tmp_path):
+    """B-N-P2-4: container RUNNING record stores the detected runtime/name and cancel uses
+    that runtime (podman here), never hardcoded docker."""
+    from quantlab.lab import research_execution as rex
+    from quantlab.lab.research_data import load_panel, sample_slice
+
+    store = env.store
+    rid = "unit_container_runtime"
+    body = "return np.zeros(data.field('daily_return').shape)"
+    _write_and_register(env, rid, "container_cancel_factor", body, fields=("daily_return",), reference=None, test=None)
+    _approve(env, rid, "container_cancel_factor")
+    rec = resolve_version(store, rid, "container_cancel_factor")
+    loaded = load_panel(store, start=env.short_start, end=env.end, warmup_days=60)
+    sl = sample_slice(loaded, lookback=5)
+    ctx = {
+        "factor_id": "container_cancel_factor", "factor_version": "1.0.0",
+        "research_id": rid, "frequency": "daily", "as_of": sl.calendar[-1].isoformat(),
+        "start": loaded.start.isoformat(), "end": loaded.end.isoformat(), "lookback": 5,
+        "parameters": {}, "data_version": loaded.data_version,
+    }
+    fake_dir = tmp_path / "fakebin"
+    fake_dir.mkdir()
+    log_path = tmp_path / "podman_calls.log"
+    fake = fake_dir / "podman"
+    fake.write_text(
+        "#!/usr/bin/env python3\n"
+        "import pathlib, sys, time\n"
+        f"log = pathlib.Path({str(log_path)!r})\n"
+        "with log.open('a') as fh:\n"
+        "    fh.write(' '.join(sys.argv[1:]) + '\\n')\n"
+        "if len(sys.argv) > 1 and sys.argv[1] == 'run':\n"
+        "    time.sleep(30)\n"
+        "sys.exit(0)\n",
+        encoding="utf-8",
+    )
+    fake.chmod(0o755)
+    real_which = shutil.which
+    monkeypatch.setattr(rex.shutil, "which", lambda name: str(fake) if name == "podman" else real_which(name))
+    monkeypatch.setattr(
+        rex, "select_backend",
+        lambda store_, requested="auto", force=False: (
+            BACKEND_CONTAINER,
+            {"available": True, "runtime": "podman", "image": "quantlab-research-sandbox:latest"},
+        ),
+    )
+    out: dict[str, object] = {}
+
+    def _run():
+        out["rec"] = execute_code(
+            store, research_id=rid, factor_id="container_cancel_factor", version_record=rec,
+            kind="unit_container_cancel", mode="factor", sl=sl, field_names=["daily_return"],
+            parameters={}, context=ctx, window_start_row=0, backend=BACKEND_CONTAINER,
+            limits={}, execution_id="exec_container_cancel_unit",
+        )
+
+    th = threading.Thread(target=_run)
+    th.start()
+    record_path = research_workspace_dir(store, rid) / "execution" / "exec_container_cancel_unit" / "record.json"
+    deadline = time.time() + 10
+    record = None
+    while time.time() < deadline:
+        if record_path.exists():
+            try:
+                record = json.loads(record_path.read_text())
+            except Exception:  # noqa: BLE001
+                record = None
+            if record and record.get("status") == "RUNNING":
+                break
+        time.sleep(0.05)
+    assert record is not None and record.get("status") == "RUNNING", record
+    assert record["backend"] == BACKEND_CONTAINER
+    assert record["container_runtime"] == "podman" and record["runtime"] == "podman"
+    assert record["container_name"].startswith("quantlab_research_exec_")
+    assert record["command"][0] == str(fake)
+    # wait until the fake runtime process has actually started executing the "run" command
+    run_deadline = time.time() + 10
+    while time.time() < run_deadline:
+        if log_path.exists() and "run " in log_path.read_text(encoding="utf-8"):
+            break
+        time.sleep(0.05)
+    assert log_path.exists() and "run " in log_path.read_text(encoding="utf-8")
+    c = cancel_execution(store, "exec_container_cancel_unit", research_id=rid)
+    th.join(timeout=10)
+    assert not th.is_alive()
+    assert c["cancelled"] is True and c["status"] == "CANCELLED"
+    final = out.get("rec") or {}
+    assert final.get("status") == "CANCELLED" and final.get("killed_for_cancel") is True
+    calls = log_path.read_text(encoding="utf-8").splitlines()
+    assert calls and calls[0].startswith("run ")
+    assert any(f"kill {record['container_name']}" == line for line in calls[1:]), calls
+    assert all("docker" not in line for line in calls)
+
+
+def test_lab_lazy_exports_dockerfile_dependencies_and_dockerignore():
+    """B-N-P2-3 / C-P2-1: sandbox runner path imports only lightweight deps (no duckdb/
+    pyarrow/web via quantlab.lab.__init__); Dockerfile installs runner/test deps and copies
+    explicit paths, with .dockerignore excluding data/artifacts/.venv/.git."""
+    repo = Path(__file__).resolve().parents[2]
+    script = (
+        "import sys\n"
+        "import quantlab.lab\n"
+        "assert 'quantlab.lab.doctor' not in sys.modules\n"
+        "assert 'run_doctor' in quantlab.lab.__all__\n"
+        "import quantlab.lab.custom_factor_runner\n"
+        "import quantlab.lab.custom_factor\n"
+        "bad = [m for m in ('duckdb', 'pyarrow', 'pandas', 'quantlab.storage.duckdb_store', 'quantlab.web') if m in sys.modules]\n"
+        "print(','.join(bad))\n"
+    )
+    env_vars = dict(os.environ)
+    env_vars["PYTHONPATH"] = str(repo / "src")
+    res = subprocess.run([sys.executable, "-c", script], env=env_vars, capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stderr
+    assert res.stdout.strip() == "", res.stdout
+
+    dockerfile = (repo / "docker" / "Dockerfile.research").read_text(encoding="utf-8")
+    assert "COPY . " not in dockerfile
+    assert "COPY pyproject.toml" in dockerfile and "COPY src/quantlab" in dockerfile
+    for dep in ("numpy", "polars", "pyyaml", "pytest"):
+        assert dep in dockerfile
+    ignore = {line.strip() for line in (repo / ".dockerignore").read_text(encoding="utf-8").splitlines() if line.strip() and not line.strip().startswith("#")}
+    for entry in (".git", ".venv", "data", "artifacts", "web/node_modules", ".env"):
+        assert entry in ignore
+
+
+def test_warehouse_metadata_readonly_nonempty_wal_no_sidecars(tmp_path):
+    """B-N-P2-5: non-empty WAL residual is read from a private snapshot (no -shm/-wal
+    sidecar created in the data directory even when it is read-only)."""
+    base = tmp_path / "wal_meta"
+    store = DataStore(Settings(data_dir=base / "data", artifacts_dir=base / "artifacts"))
+    store.init()
+    seed_mutation_store(store)
+    db = Path(store.settings.meta_db_path)
+    con = sqlite3.connect(str(db))
+    con.execute("PRAGMA journal_mode=WAL")
+    con.execute("PRAGMA wal_autocheckpoint=0")
+    con.execute(
+        "INSERT OR REPLACE INTO runs(run_id, command, status, started_at, params_json) VALUES (?,?,?,?,?)",
+        ("wal_probe_run", "probe", "running", "2027-01-01T00:00:00Z", "{}"),
+    )
+    con.commit()
+    wal = Path(str(db) + "-wal")
+    assert wal.exists() and wal.stat().st_size > 0
+    target = tmp_path / "wal_target"
+    target.mkdir()
+    shutil.copy2(db, target / "meta.sqlite")
+    shutil.copy2(wal, target / "meta.sqlite-wal")
+    con.close()
+    target_db = target / "meta.sqlite"
+    assert sorted(p.name for p in target.iterdir()) == ["meta.sqlite", "meta.sqlite-wal"]
+    files_before = sorted(p.name for p in target.iterdir())
+    mtime_before = target_db.stat().st_mtime_ns
+    target.chmod(0o555)
+    try:
+        md = MetadataDB(target_db)
+        run = md.get_run("wal_probe_run")
+        assert run is not None and run["status"] == "running"
+        assert md.list_runs() is not None
+        files_after = sorted(p.name for p in target.iterdir())
+        assert files_after == files_before
+        assert target_db.stat().st_mtime_ns == mtime_before
+    finally:
+        target.chmod(0o755)
+    # normal clean-WAL read path remains sidecar-free too (existing test covers it)

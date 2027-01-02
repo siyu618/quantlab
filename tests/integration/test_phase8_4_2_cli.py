@@ -590,3 +590,93 @@ def test_skills_exist_and_generic_example_runs():
     assert np.isinf(out).sum() == 0
     # the example is clearly synthetic test usage only
     assert "synthetic" in ex.read_text(encoding="utf-8").lower()
+
+def test_cli_optional_aux_deletion_and_content_mismatch_consistency(cli_env):
+    """B-N-P1-1 / C-R2-P2: deleting optional reference/test files does not block CLI
+    test/validate/run; a present-but-changed reference yields E_FACTOR_CONTENT_MISMATCH
+    consistently from factor test / validate / inspect / approve (no persisted FAIL)."""
+    d, a = cli_env["data_dir"], cli_env["art_dir"]
+    start, end = cli_env["start"], cli_env["end"]
+    rid = "cli_aux_mismatch"
+    fid = "cli_aux_factor"
+    assert _parse(_cli(d, a, "research", "workspace", "create", "--research-id", rid, "--json"))["success"] is True
+    ini = _cli(
+        d, a, "factor", "init", "--research-id", rid, "--factor-id", fid, "--definition-type", "python",
+        "--name", "CLI Synthetic illiq", "--description", "Synthetic TEST DATA mean abs return per scaled amount",
+        "--formula", "rolling_mean(|daily_return| / (amount/1e8), window)",
+        "--required-fields", "daily_return,amount", "--lookback", "5",
+        "--parameters", '{"window": 5}', "--source-type", "AGENT_GENERATED",
+        "--source-reference", "cli-integration-test", "--json",
+    )
+    assert ini.exit_code == 0, ini.output
+    ws_dir = a / "research" / rid
+    fdir = ws_dir / "factors" / fid
+    factor_code = FACTOR_CODE.replace("cli_illiq", fid)
+    (fdir / "factor.py").write_text(factor_code, encoding="utf-8")
+    reg = _parse(_cli(d, a, "factor", "register", "--research-id", rid, "--factor-id", fid, "--json"))
+    assert reg["success"] is True and reg["factor"]["created"] is True
+    ap = _cli(
+        d, a, "research", "execution", "approve", "--research-id", rid, "--factor-id", fid,
+        "--version", "1.0.0", "--approver", "coordinator", "--review-hash", "b" * 64, "--json",
+    )
+    assert ap.exit_code == 0, ap.output
+    # delete the optional auto-created reference stub and test template AFTER approval
+    (ws_dir / "tests" / "reference.py").unlink()
+    (ws_dir / "tests" / "test_factor.py").unlink()
+    t = _cli(d, a, "factor", "test", "--research-id", rid, "--factor-id", fid, "--json")
+    assert t.exit_code == 0, t.output
+    pt = _parse(t)
+    assert pt["factor_test"]["status"] == "PASS" and pt["factor_test"]["test_execution"] is None
+    v = _cli(d, a, "factor", "validate", "--research-id", rid, "--factor-id", fid,
+             "--start", start, "--end", end, "--warmup-days", "120", "--json")
+    assert v.exit_code == 0, v.output
+    pv = _parse(v)
+    assert pv["factor_validation"]["status"] == "PASS"
+    checks = {c["check_id"]: c for c in pv["factor_validation"]["checks"]}
+    assert checks["reference_comparison"]["status"] == "WARN"
+    run = _cli(
+        d, a, "factor", "run", "--research-id", rid, "--factor-id", fid,
+        "--start", start, "--end", end, "--warmup-days", "120", "--horizon", "5",
+        "--decay-horizons", "5", "--frequency", "weekly", "--min-names", "10", "--json",
+    )
+    assert run.exit_code == 0, run.output
+    insp = _parse(_cli(d, a, "factor", "inspect", "--research-id", rid, "--factor-id", fid, "--json"))["factor"]
+    assert insp["working_files_match_registered_version"] is True
+    assert insp["auxiliary_snapshot_mismatches"] == []
+    val_json = fdir / "versions" / "1.0.0" / "validation.json"
+    val_bytes = val_json.read_bytes()
+    meta_bytes = (fdir / "versions" / "1.0.0" / "metadata.json").read_bytes()
+
+    # present-but-changed reference: consistent E_FACTOR_CONTENT_MISMATCH, no persisted FAIL
+    (ws_dir / "tests" / "reference.py").write_text(REFERENCE_CODE, encoding="utf-8")
+    t_bad = _cli(d, a, "factor", "test", "--research-id", rid, "--factor-id", fid, "--json")
+    assert t_bad.exit_code == 1
+    pt_bad = _parse(t_bad)
+    assert pt_bad["errors"][0]["code"] == "E_FACTOR_CONTENT_MISMATCH"
+    assert any("factor restore" in str(x) for x in pt_bad["next_actions"])
+    v_bad = _cli(d, a, "factor", "validate", "--research-id", rid, "--factor-id", fid,
+                 "--start", start, "--end", end, "--warmup-days", "120", "--json")
+    assert v_bad.exit_code == 1
+    pv_bad = _parse(v_bad)
+    assert pv_bad["errors"][0]["code"] == "E_FACTOR_CONTENT_MISMATCH"
+    assert pv_bad["factor_validation"]["status"] == "CONTENT_MISMATCH"
+    assert pv_bad["factor_validation"]["persisted"] is False
+    assert val_json.read_bytes() == val_bytes
+    assert (fdir / "versions" / "1.0.0" / "metadata.json").read_bytes() == meta_bytes
+    r_bad = _cli(d, a, "factor", "run", "--research-id", rid, "--factor-id", fid,
+                 "--start", start, "--end", end, "--warmup-days", "120", "--json")
+    assert r_bad.exit_code == 1 and _parse(r_bad)["errors"][0]["code"] == "E_FACTOR_CONTENT_MISMATCH"
+    insp_bad = _parse(_cli(d, a, "factor", "inspect", "--research-id", rid, "--factor-id", fid, "--json"))["factor"]
+    assert insp_bad["working_files_match_registered_version"] is False
+    assert [m["file"] for m in insp_bad["auxiliary_snapshot_mismatches"]] == ["tests/reference.py"]
+    ap_bad = _cli(
+        d, a, "research", "execution", "approve", "--research-id", rid, "--factor-id", fid,
+        "--version", "1.0.0", "--approver", "coordinator", "--review-hash", "b" * 64, "--json",
+    )
+    assert ap_bad.exit_code == 1 and _parse(ap_bad)["errors"][0]["code"] == "E_FACTOR_CONTENT_MISMATCH"
+    # restore the snapshot stub -> test passes again
+    restored = _parse(_cli(d, a, "factor", "restore", "--research-id", rid, "--factor-id", fid,
+                           "--version", "1.0.0", "--json"))
+    assert "tests/reference.py" in restored["restore"]["restored_files"]
+    t_ok = _cli(d, a, "factor", "test", "--research-id", rid, "--factor-id", fid, "--json")
+    assert t_ok.exit_code == 0, t_ok.output
