@@ -43,11 +43,15 @@ manifest.json  hypothesis.md  plan.json
 factors/<factor_id>/factor.py  metadata.yaml  versions/<version>/{factor.py,metadata.json,validation.json,validation_records/,tests/,runs.json,reproductions.json,values/}
 tests/test_factor.py  tests/reference.py  (per-factor: test_<fid>.py, reference_<fid>.py)
 
-`validation.json` is the FIRST executed validation record and is immutable once written;
+`validation.json` is the FIRST executed validation record (registration writes no null
+placeholder; a legacy null placeholder is replaced once) and is immutable once non-null;
 each re-validation appends an immutable `validation_records/val_<stamp>_<sha12>.json` and
 updates `metadata.json` latest pointer/history (blocked preflight never writes evidence).
-`versions/<version>/tests/` snapshots workspace tests/reference at registration; workspace
-tests/reference must match that snapshot at approval/execution (`E_FACTOR_CONTENT_MISMATCH`).
+`versions/<version>/tests/` snapshots workspace tests/reference at registration; optional
+files may be absent (not a mismatch), while a present-but-changed/extra workspace
+auxiliary file is `E_FACTOR_CONTENT_MISMATCH` from approve/test/validate/run
+(`factor validate` returns status `CONTENT_MISMATCH`, `persisted=false`, no lifecycle
+change) and is shown by `factor inspect` (`auxiliary_snapshot_mismatches`).
 configs/  runs/  metrics/  reports/  logs/  experiments/  execution/
 ```
 
@@ -168,13 +172,16 @@ Reference details: `references/sdk.md`. Full workflow and error recovery:
   backtest window on the current `data_version`; the backtest uses frozen values only (no
   code execution) except `research reproduce --mode full`, which recomputes the approved
   factor code via the controlled backend and compares before re-running the engine.
-- Version labels are ordered semantically (`1.10.0 > 1.9.0`); `factor restore --version V`
-  restores `metadata.yaml`, `factor.py` and the snapshotted `tests/*` files into the
-  workspace (workspace only; versions/runs/experiments untouched).
-- Quantile analytics state the actual forward horizon (`<h>d forward returns`); when
-  `horizon_days > signal_spacing_days`, level metrics use non-overlapping horizon-aligned
-  periods and are explicitly marked not weekly portfolio returns; the top-minus-bottom HAC t
-  keeps the overlap-aware lag.
+- Version labels are ordered semantically (`1.10.0 > 1.9.0`, `2.0.0 > 2.0.0-rc1`);
+  pre-upgrade version records (no `metadata_hash_version`) remain compatible via the
+  legacy hash and idempotent re-register; `factor restore --version V` restores
+  `metadata.yaml`, `factor.py` and the snapshotted `tests/*` files into the workspace
+  (workspace only; versions/runs/experiments untouched).
+- Quantile analytics (including the engine backtest report for `label_horizon != 5`) state
+  the actual forward horizon (`<h>d forward returns`); when `horizon_days >
+  signal_spacing_days`, level metrics use non-overlapping horizon-aligned periods and are
+  explicitly marked not weekly portfolio returns; the top-minus-bottom HAC t keeps the
+  overlap-aware lag.
 - Before backtesting, freeze/read the universe/PIT, neutralization, costs, benchmarks
   (CSI500 + random control) and robustness plan; report every FAIL/WARN honestly.
 - State `data_version`, period, artifact paths, warnings and failed checks in final answers.

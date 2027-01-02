@@ -117,8 +117,9 @@ factor panel/badges).
 `time_index`, `nan_inf`, `coverage`, `constant_factor`, `extreme_values`,
 `missing_value_handling`, `window_boundary`, `repeat_determinism`, `symbol_alignment`,
 `truncation_check` (finite-support-aware 3-way: full history vs truncated at cutoff vs
-future-perturbed after cutoff, compare rows ≤ cutoff at 1–2 cutoffs with finite values on
-both sides and ≥10 finite values compared; no cutoff → FAIL "NOT verified"; samples/diffs on
+future-perturbed after cutoff, compare rows ≤ cutoff at up to 3 cutoffs (midpoint, ~75%,
+and late-tail last finite-support row) with finite values on both sides and ≥10 finite
+values compared; no cutoff → FAIL "NOT verified"; samples/diffs on
 mismatch), `future_data_perturbation`, `duplicate_factor` (non-blocking informational WARN:
 heuristic mean cross-sectional Spearman rank correlation (fallback pooled) on a finite-rich
 sample, exact / |rank corr|≥0.9999 or ≥0.95 vs built-ins reported with full evidence/policy
@@ -133,10 +134,14 @@ all-NaN/disjoint arrays); sample/duplicate slices are chosen from the factor's f
 support. PASS requires zero FAIL; warnings (including non-blocking built-in duplicate and
 optional reference/not-enforced isolation) are disclosed. Executed validation records are
 append-only immutable (`validation_records/val_<stamp>_<sha12>.json`); `validation.json` is
-written once (first executed validation) and never overwritten, so studies pinning its sha
-keep verifying/reproducing after re-validation. `APPROVAL_REQUIRED`/`UNAVAILABLE` preflight
-is ephemeral: no evidence write, no metadata/lifecycle mutation, status-specific
-`next_actions` (approve command / `research execution backends` + install instructions).
+the first executed validation result (no registration placeholder; legacy null replaced
+once) and a non-null `validation.json` is never overwritten, so studies pinning its sha
+keep verifying/reproducing after re-validation. `APPROVAL_REQUIRED`/`UNAVAILABLE` and
+present-but-changed/extra-aux `CONTENT_MISMATCH` preflight are ephemeral: no evidence
+write, no metadata/lifecycle mutation, status-specific `next_actions` (approve command /
+`research execution backends` + install instructions / `factor restore`). Optional
+workspace tests/reference may be absent (not a mismatch); present changed/extra files
+yield `E_FACTOR_CONTENT_MISMATCH` consistently across approve/test/validate/run/inspect.
 
 ## Portfolio backtest integration (Python CustomFactor)
 

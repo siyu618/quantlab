@@ -1042,9 +1042,13 @@ compatible. Docs: `docs/PHASE4_1_*.md`, `docs/RESEARCH_SPEC_V2.md`, `docs/RESEAR
   heuristic vs built-ins (mean cross-sectional rank correlation on a finite-rich sample),
   optional independent reference (missing/stub/unapproved = non-blocking WARN; reuse/
   mismatch FAIL) and resource limits. Executed validation evidence is append-only immutable
-  (`validation_records/`; first `validation.json` never overwritten); blocked preflight is
-  ephemeral with status-specific `next_actions`. `factor restore` restores snapshotted
-  tests/reference; version ordering is semantic (`1.10.0 > 1.9.0`). Limit: checks cannot
+  (`validation_records/`; `validation.json` = first executed validation, no registration
+  placeholder, legacy null upgraded once, non-null never overwritten); blocked preflight
+  (`APPROVAL_REQUIRED`/`UNAVAILABLE`/`CONTENT_MISMATCH`) is ephemeral with status-specific
+  `next_actions`. `factor restore` restores snapshotted tests/reference (absent optional
+  files are non-blocking; present changed/extra files give `E_FACTOR_CONTENT_MISMATCH`);
+  version ordering is semantic (`1.10.0 > 1.9.0`, `2.0.0 > 2.0.0-rc1`); pre-upgrade
+  `metadata_hash` records stay compatible via the legacy hash scheme. Limit: checks cannot
   alone prove absence of look-ahead; combined with PIT slice boundary and data-access
   controls. Quantile analytics label the actual horizon and report non-overlapping
   horizon-aligned period metrics (not weekly portfolio returns) when `horizon_days >

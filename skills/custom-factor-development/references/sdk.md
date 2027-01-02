@@ -22,13 +22,18 @@
 | `expression` | expression only | safe expression text |
 
 Stored per registered version (immutable): `code_hash` (sha256 of `factor.py` or expression
-hash), `metadata_hash` (execution-relevant metadata: factor_id/version/type/fields/lookback/
-frequency/parameters/expression/direction/source_type/source_reference/author_type;
-descriptive `factor_name`/`description`/`mathematical_definition`/`hypothesis` excluded),
-`content_hash` (combined), `dependency_version`, `lifecycle_status`, `validation_status`,
-`validation_history`/`latest_validation_record` (append-only evidence pointers),
-`created_at`, `research_id`. Versions are ordered semantically (`1.10.0 > 1.9.0`; parsed
-numeric tuple) so default `--version` resolves the highest version.
+hash), `metadata_hash` (scheme 2: execution-relevant metadata
+factor_id/version/type/fields/lookback/frequency/parameters/expression/direction/
+source_type/source_reference/author_type; descriptive `factor_name`/`description`/
+`mathematical_definition`/`hypothesis` excluded), `metadata_hash_version: 2`,
+`content_hash_version: 2`, `content_hash` (combined), `dependency_version`,
+`lifecycle_status`, `validation_status`, `validation_history`/`latest_validation_record`
+(append-only evidence pointers), `created_at`, `research_id`. Pre-upgrade records without
+`metadata_hash_version` are matched by either the scheme-2 or legacy (scheme-1) hash and
+unchanged legacy content is accepted idempotently by `factor register`; legacy records do
+not bind direction/source/author edits until a new version is registered. Versions are
+ordered semantically (`1.10.0 > 1.9.0`, `2.0.0 > 2.0.0-rc1`; parsed numeric release tuple
+with prerelease before release) so default `--version` resolves the highest release.
 
 ## FactorData
 
@@ -85,12 +90,17 @@ with `E_INVALID_OUTPUT`.
   snapshotted `tests/*` files into the workspace (`restored_files` /
   `workspace_tests_restored`) without touching any registered version, run record or
   completed experiment.
-- Workspace `tests/test_factor.py` / `tests/reference.py` are bound to the version snapshot:
-  approval (`E_FACTOR_CONTENT_MISMATCH`) and execution fail if they diverge.
+- Workspace `tests/test_factor.py` / `tests/reference.py` are optional and bound to the
+  version snapshot: absent files are not a mismatch; present-but-changed/extra files are
+  `E_FACTOR_CONTENT_MISMATCH` from approval/test/validate/run and visible via `factor
+  inspect` (`auxiliary_snapshot_mismatches`); validate returns ephemeral `CONTENT_MISMATCH`
+  (no persisted FAIL).
 - Validation evidence is append-only immutable: every executed validation writes
-  `validation_records/val_<stamp>_<sha12>.json`; `validation.json` is written only once and
-  never overwritten, so completed studies pinning its sha256 stay reproducible after
-  re-validation. Blocked preflight (`APPROVAL_REQUIRED`/`UNAVAILABLE`) writes nothing.
+  `validation_records/val_<stamp>_<sha12>.json`; `validation.json` holds the FIRST executed
+  validation result (no registration placeholder; legacy null replaced once) and a non-null
+  `validation.json` is never overwritten, so completed studies pinning its sha256 stay
+  reproducible after re-validation. Blocked preflight
+  (`APPROVAL_REQUIRED`/`UNAVAILABLE`/`CONTENT_MISMATCH`) writes nothing.
 - `factor diff --from-version A --to-version B` shows unified code diff + metadata field diffs.
 - `REJECTED`/`ARCHIVED` lifecycle states are SDK-only (`append_lifecycle`); no CLI command.
 

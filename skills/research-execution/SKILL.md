@@ -62,10 +62,12 @@ Rules:
 - Approval is bound to `code_hash` + `metadata_hash` + auxiliary file hashes. Any change
   to `factor.py`, `metadata.yaml` (including `direction`/`source_type`/`source_reference`/
   `author_type`), `tests/test_factor.py` or `tests/reference.py` invalidates it →
-  re-register a new version and re-approve. Workspace tests/reference must match the
-  registered version snapshot (`versions/<ver>/tests/`); divergence fails with
-  `E_FACTOR_CONTENT_MISMATCH` at approval/execution (`factor restore --version <ver>`
-  restores the snapshot).
+  re-register a new version and re-approve. Workspace `tests/test_factor.py` /
+  `tests/reference.py` are optional: deleting them is not a mismatch; a present file that
+  differs from the registered snapshot (`versions/<ver>/tests/`) or an extra file fails
+  with `E_FACTOR_CONTENT_MISMATCH` consistently at approve/test/validate/run (validate
+  returns ephemeral `CONTENT_MISMATCH`, no persisted FAIL) and is shown by `factor
+  inspect`; `factor restore --version <ver>` restores the snapshot.
 - The authoring agent must never self-approve; the reviewer/coordinator does it explicitly.
   Approval is a **procedural** review gate (a recorded approver string + review hash), not
   a cryptographic identity control.

@@ -1,13 +1,14 @@
 # Phase 8.4.2 — Self-review (implementation stage)
 
 Status: **self-review (implementation stage) + independent acceptance A–D completed +
-independent review round 1 A–D completed at `a05d30b` (FIX REQUIRED, 0 P0) with all P1 and
+independent review round 1 A–D completed at `a05d30b` (FIX REQUIRED, 0 P0) + independent
+review round 2 A–D completed at `218428c` (FIX REQUIRED, 0 P0, 4 P1), with all P1 and
 feasible P2 findings fixed on this branch**. Fresh independent acceptance A–D is recorded
 in `docs/research/phase8_4_2/` (summary in `docs/PHASE8_4_2_RESULTS.md` §9); the
-independent review round 1 report is summarized in the section
-"Independent review round 1 (a05d30b) findings and fixes" below and acceptance-report
-corrections are in `docs/PHASE8_4_2_CORRECTIONS.md`. A second independent review round is a
-coordinator decision and is not claimed here.
+independent review round 1 and round 2 reports are summarized in the sections
+"Independent review round 1 (a05d30b) findings and fixes" and "Independent review round 2
+(218428c) findings and fixes" below, and acceptance-report corrections are in
+`docs/PHASE8_4_2_CORRECTIONS.md`.
 
 ## Defects found during implementation and fixed
 
@@ -113,8 +114,8 @@ experiment archive, report, full recomputation reproduction). This was fixed gen
    ambiguous).
 7. **Test suite runtime**: validation tests spawn many subprocesses (synthetic data only);
    all other Phase 1–8.4.1 behavior preserved (full regression 721 passed / 2 skipped at the
-   acceptance checkpoint; final count after review-round-1 fixes is in RESULTS §3:
-   732 passed / 2 skipped). Full reproduction of a custom-factor study re-runs both the approved
+   acceptance checkpoint; after review-round-1 fixes 732 passed / 2 skipped; final after
+   review-round-2 fixes: 741 passed / 2 skipped, see RESULTS §3). Full reproduction of a custom-factor study re-runs both the approved
    factor code and all backtest experiments in an isolated directory (synthetic runs take
    seconds; real full-market runs are longer, bounded by the factor timeout).
 8. **Independent acceptance A–D completed (reports in `docs/research/phase8_4_2/`; summary in RESULTS §9); independent review round 1 A–D completed at `a05d30b` and findings fixed (see below). Some optional full reproductions/liquidity variants were skipped and disclosed in the acceptance reports; acceptance report corrections are in `docs/PHASE8_4_2_CORRECTIONS.md`.**
@@ -303,3 +304,75 @@ not modified; acceptance artifacts were not regenerated (explanatory corrections
 - All 2016–2025 acceptance results are EXPLORATORY with quality gate FAIL
   (survivorship/delisting); skipped full reproductions/variants remain disclosed; a second
   independent review round is not claimed.
+
+---
+
+## Independent review round 2 (218428c) findings and fixes
+
+Independent reviewers A (validation/statistics/look-ahead), B (execution security/
+isolation/limits/data protection), C (agent UX/CLI/Skills/catalog/Web) and D (assets/
+versioning/traceability/reproducibility) reviewed the branch at `218428c` with no
+development context. All four returned **FIX REQUIRED** with **0 P0**; findings were 4 P1
+and 19 P2/residual entries (several overlapping across reviewers, e.g. legacy hash and
+Dockerfile items). Fixes were implemented on this branch (see the code/docs commit that
+follows `218428c`). Acceptance workspaces under `/tmp/ql_accept_842_*` and
+production data/DBs were not modified; acceptance JSON artifacts were not regenerated
+(explanatory Markdown corrections only, see `docs/PHASE8_4_2_CORRECTIONS.md`).
+
+### Reviewer A — round 2
+
+| Finding | Severity | Disposition | Fix / evidence |
+|---|---|---|---|
+| A-P1-R1 engine backtest report quantile path (`executor.py:1774`) still omitted `horizon_days`/`frequency`, so `label_horizon != 5` reports said "5d forward returns" and compounded overlapping 20d returns as weekly | P1 | **Fixed** | `engine/analytics.quantiles` accepts `horizon_days`/`frequency`/`signal_spacing_days`; `executor.ensure_analytics` passes `label_horizon=horizon`, `frequency="weekly"`, `signal_spacing_days=5`; report JSON/MD/HTML render actual horizon, `Mean period`, note/warning; regression test `test_engine_backtest_report_horizon20_quantiles_and_excess_definition` asserts `horizon_days==20`, note "20d forward returns", `group_mean_weekly_return is None`, `overlap_warning`, non-overlapping basis; acceptance D §6.3/§6.5 caveats added (artifacts unchanged) |
+| A-P2-1 look-ahead cutoffs sampled only midpoint/~75%; late-quarter leak passed | P2 | **Fixed** | `_choose_lookahead_cutoffs` adds the last finite-support candidate `hi` (last row with a finite value after it); tests: cutoff selection includes `hi`, final-quarter leak factor FAILs truncation/perturbation |
+| A-P2-2 legacy `metadata_hash` compatibility | P2 | **Fixed** | Same as D-R2-P1 (scheme-versioned hashes, legacy comparison, idempotent re-register) |
+| A-P2-3 `periods_per_year=52` hard-coded when `horizon == spacing` | P2 | **Fixed** | weekly keeps 52; otherwise `252/spacing` (daily h=1 → 252, monthly spacing 21 → 12); assertions added |
+| A-P2-4 immutable validation record persisted `persisted: false` | P2 | **Fixed** | `persisted` set to `bool(save and research_id)` before serializing; test reads on-disk record `persisted is True` |
+| A-P2-5 excess-return definition not rendered in HTML/MD | P2 | **Fixed** | `agent/report.py` section 10 renders `Definition: <excess_return.definition>` (HTML + Markdown); test asserts both |
+| A-P2-6 `factor inspect` ignored auxiliary snapshot mismatch | P2 | **Fixed** | `inspect_factor` computes `auxiliary_snapshot_mismatches` / `missing_optional_files`; `working_files_match_registered_version` is false on blocking aux mismatch with reason; `factor versions` latest carries aux fields; tests |
+
+### Reviewer B — round 2
+
+| Finding | Severity | Disposition | Fix / evidence |
+|---|---|---|---|
+| B-N-P1-1 deleting optional `tests/reference.py` / `tests/test_factor.py` blocked execution (`E_FACTOR_CONTENT_MISMATCH`) and persisted validation FAIL | P1 | **Fixed** | `auxiliary_snapshot_mismatches` compares only present-but-changed / extra workspace files; snapshot-only files are optional (`auxiliary_snapshot_missing_optional`); validation reports no-reference WARN and PASSes; `factor test` runs smoke only when test absent; `factor run`/`validate` work; backtest approval coverage only requires present snapshot aux; unit + CLI tests |
+| B-N-P2-1 `factor test` mismatch returned `APPROVAL_REQUIRED`/`E_APPROVAL_REQUIRED` with approve action | P2 | **Fixed** | `factor test` returns status `CONTENT_MISMATCH` → CLI `E_FACTOR_CONTENT_MISMATCH` with restore/register actions (no approve); `factor validate` returns ephemeral `CONTENT_MISMATCH` (`persisted=false`), consistent with approve/execute/inspect; CLI test |
+| B-N-P2-2 `metadata_hash` schema change broke old version records | P2 | **Fixed** | Same as D-R2-P1 |
+| B-N-P2-3 `Dockerfile.research` lacked runner deps and no `.dockerignore`/`COPY .` | P2 | **Fixed** | `.dockerignore` excludes data/artifacts/.venv/.git/web/node_modules/secrets; Dockerfile copies only `pyproject.toml` + `src/quantlab` explicitly and installs `numpy polars pyyaml pytest`; `quantlab.lab.__init__` uses lazy PEP 562 exports so runner/test path imports no duckdb/pyarrow/web; test asserts subprocess import graph + Dockerfile/.dockerignore content; docs updated |
+| B-N-P2-4 container cancel hardcoded `docker`; no RUNNING/cancel test | P2 | **Fixed** | execution record stores `container_runtime`/`runtime` + `container_name`; cancel uses stored runtime → env → live probe (never hardcoded docker); fake-podman monkeypatched test asserts RUNNING fields and cancel `kill <name>`; container test mode `PYTHONPATH=/work:/opt/quantlab/src` |
+| B-N-P2-5 non-empty WAL residual made `mode=ro` create `-shm` in data dir | P2 | **Fixed** | `_connect_ro` copies DB + non-empty WAL to a private temp dir, reads there (`mode=ro`, `query_only=ON`), removes temp dir; test on read-only target dir proves WAL rows visible and no sidecars/mtime change; clean-WAL path keeps `immutable=1` |
+| B-N-P2-6 vacuous test assertion / standalone test ordering / CLI restore coverage | P2 | **Fixed** | tautological `smoke_limits` assertion removed; `_ensure_base_study` makes preflight + manifest tests order-independent standalone; new CLI test asserts restore then `factor test` PASS |
+
+### Reviewer C — round 2
+
+| Finding | Severity | Disposition | Fix / evidence |
+|---|---|---|---|
+| C-R2-P1 `versions/<ver>/validation.json` stayed a null placeholder forever for new Python factors | P1 | **Fixed** | `register_factor` writes no placeholder; `write_validation_record` replaces absent/legacy-null `validation.json` exactly once and never overwrites existing non-null records; first executed validation writes the first record (persisted `persisted: true`); tests assert first validation content + re-validation bytes unchanged + direct null-upgrade/immutability |
+| C-P2-1 `Dockerfile.research` incomplete / no `.dockerignore` | P2 | **Fixed** | Same as B-N-P2-3 |
+| C-P2-2 aux mismatch error codes inconsistent across approve/test/validate/inspect | P2 | **Fixed** | Same as B-N-P1-1/B-N-P2-1; `factor inspect` reports aux mismatch; CLI test covers test/validate/run/inspect/approve codes |
+
+### Reviewer D — round 2
+
+| Finding | Severity | Disposition | Fix / evidence |
+|---|---|---|---|
+| D-R2-P1 `metadata_hash` algorithm change broke pre-upgrade versions (working match false, test/run `E_FACTOR_VERSION_MISMATCH`, restore no fix, re-register conflict) | P1 | **Fixed** | scheme-1 `legacy_metadata_hash`/`legacy_effective_content_hash`; new records store `metadata_hash_version: 2` / `content_hash_version: 2`; `metadata_hash_matches` accepts current or legacy hash for unmarked records; `register_factor` accepts legacy content hash idempotently; `working_matches_version`/inspect/restore/approve/test/validate/run keep working; unit test simulates old-algorithm record; read-only probe on `/tmp/ql_accept_842_*` (no writes) shows current versions match (A 1.0.0, B 1.1.2, C all, D 1.0.1); docs/SDK migration note |
+| D-P2-1 corrupt/truncated parquet raised uncaught `polars` error; manifest sha checked after parse | P2 | **Fixed** | `reproduce_factor` hashes/validates manifest before parsing; sha mismatch skips parse → structured `DIFFERENT`; corrupt bytes with matching sha → `saved_values_parquet_unreadable`/`parse_error` → `DIFFERENT`; corrupt meta → `MISSING_ARTIFACT`; tests |
+| D-P2-2 prerelease version ordering (`2.0.0-rc1` as latest) | P2 | **Fixed** | `parse_version_key` orders numeric release tuples with prerelease before release (`2.0.0 > 2.0.0-rc1`); test extended |
+| D-P2-3 manifest-tamper test failed standalone (fixture order dependence) | P2 | **Fixed** | `_ensure_base_study` ensures study exists inside preflight/manifest tests; standalone `-k` selection passes |
+| D-P2-4 re-validation then identical backtest rerun on existing `research_id` → `E_SPEC_IMMUTABLE` | P2 | **Documented** (record reuse not implemented) | Documented in `CUSTOM_FACTOR_SDK.md` known limitations, workflow error codes and CORRECTIONS: latest validation record is pinned; re-validation changes the pinned reference → use a new `research_id` or reuse the existing study; existing study remains reproducible |
+| D-P2-5 cache `research reproduce --mode cache_verification` raised `CompileError` for missing/corrupt external values | P2 | **Fixed** | registry wraps cache compile/execute failures and returns structured `MISSING_ARTIFACT`/`DIFFERENT`/`FAILED` with `reason`/`error_code` and `external_factor_reproduction`; test deletes/tampers frozen values |
+
+### Honest unresolved limits after round 2
+
+- Isolated container backend remains **UNAVAILABLE/unverified live** on this host;
+  Dockerfile/dependency/`.dockerignore` and container RUNNING/cancel are structurally/
+  unit tested only (fake-runtime test, no real container run).
+- Legacy (pre-`f936a83`) version records remain compatible via the scheme-1 hash, but
+  edits to the four fields scheme 1 did not hash (`direction`, `source_type`,
+  `source_reference`, `author_type`) are not detected on legacy records until a new
+  version is registered.
+- Re-validating a version after a study was registered changes the latest pinned
+  validation record; re-running an identical backtest on the same `research_id` fails
+  `E_SPEC_IMMUTABLE` (documented; no identical-record reuse).
+- Trusted subprocess is not an OS sandbox; approval is procedural; all 2016–2025 results
+  remain EXPLORATORY with quality gate FAIL; acceptance artifacts were not regenerated.

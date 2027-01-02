@@ -595,8 +595,11 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
   (missing/stub/unapproved = non-blocking WARN; reuse/mismatch FAIL), resource limits
   (optional reference excluded from limits FAIL). No vacuous PASS on all-NaN/disjoint arrays;
   samples chosen from finite support. Executed evidence is append-only immutable
-  (`validation_records/`; first `validation.json` never overwritten); blocked preflight
-  (`APPROVAL_REQUIRED`/`UNAVAILABLE`) is ephemeral with status-specific `next_actions`.
+  (`validation_records/`; `validation.json` = first executed validation, no registration
+  placeholder, legacy null upgraded once, non-null never overwritten); blocked preflight
+  (`APPROVAL_REQUIRED`/`UNAVAILABLE`/`CONTENT_MISMATCH`) is ephemeral with status-specific
+  `next_actions`; absent optional tests/reference are not a mismatch, present-but-changed/
+  extra auxiliary files give `E_FACTOR_CONTENT_MISMATCH` consistently.
   Lifecycle DRAFT→VALIDATING→VALIDATED→RESEARCHED (VALIDATING recorded at start; failure
   reason event; REJECTED/ARCHIVED SDK-only); RESEARCHED ≠ alpha verdict. `factor restore`
   restores snapshotted `metadata.yaml`/`factor.py`/`tests/*`; version ordering is semantic
@@ -638,6 +641,6 @@ Global options (`--data-dir`, `--artifacts-dir`, `--min-interval`,
   (`research reproduce --id <study> --mode full`).
 
 ### P1 fixes from independent acceptance A/D evidence (Phase 8.4.2)
-- `factor test` stages the approved workspace `tests/reference.py` read-only as `reference.py` (plus test file/factor.py) and approval matching covers all auxiliary hashes (test + reference); container test mode sets `PYTHONPATH=/work`. Workspace tests may `from reference import compute_reference`; changing reference/test invalidates approval until re-approved.
+- `factor test` stages the approved workspace `tests/reference.py` read-only as `reference.py` (plus test file/factor.py) and approval matching covers all auxiliary hashes (test + reference); container test mode sets `PYTHONPATH=/work:/opt/quantlab/src`. Workspace tests may `from reference import compute_reference`; changing reference/test invalidates approval until re-approved.
 - `duplicate_factor` validation is a **non-blocking informational WARN** with full evidence and policy `NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE` (exact built-in replicas such as Amihud 20d validate PASS with warnings); critical checks still FAIL/block. Validation warnings + `duplicate_factor_evidence` are retained in `validation.json` and propagated into backtest external-factor lineage, report `external_factor_provenance`, and immutable experiment records.
 - `lab backtest run` preflights spec immutability (read-only) before touching workspace config/registry: rejected changed-spec runs record only a FAILED experiment (`[code=E_SPEC_IMMUTABLE]`) and leave working config/report/registry untouched. Variation overrides are generic: `transformations: []` (or nested mappings) replace the effective transformation list, remap signals to the input feature when a transform output is removed, compute effective per-experiment signal arrays, and record distinct `config_hash`/`effective_spec_hash`/`effective_transformations` in report and experiment lineage.

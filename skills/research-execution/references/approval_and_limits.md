@@ -27,9 +27,12 @@
 - Approval is required for Python code on **every** backend (fail-closed; `auto_approval=false`
   for both trusted_subprocess and isolated_container). It is a procedural review gate, not
   a cryptographic identity control.
-- Workspace `tests/test_factor.py` / `tests/reference.py` must match the registered version
-  snapshot (`versions/<ver>/tests/`); approval/execution fail with
-  `E_FACTOR_CONTENT_MISMATCH` otherwise (`factor restore --version <ver>` restores).
+- Workspace `tests/test_factor.py` / `tests/reference.py` are optional and must match the
+  registered version snapshot (`versions/<ver>/tests/`) when present; absent optional files
+  are not a mismatch, while changed/extra files fail with `E_FACTOR_CONTENT_MISMATCH`
+  consistently from approve/test/validate/run (`factor validate` returns ephemeral
+  `CONTENT_MISMATCH`, no persisted FAIL; `factor inspect` lists
+  `auxiliary_snapshot_mismatches`; `factor restore --version <ver>` restores).
 - Approval lookup requires exact `code_hash`, `metadata_hash`, and auxiliary file hashes
   for any auxiliary code executed (`tests/test_factor.py`, `tests/reference.py`).
 - No auto-approval exists; Agent-generated code is never approved automatically.
@@ -49,14 +52,19 @@
 --tmpfs /tmp:rw,noexec,nosuid,size=512m -v <input>:/input:ro -v <output>:/output:rw
 -v <work_dir>:/code:ro <image> python -s -m quantlab.lab.custom_factor_runner --code /code/<file> ...`
 
-Test mode uses the same base hardening plus `-v <work_dir>:/work:ro -e PYTHONPATH=/work`
-and pytest. Host `/code/<file>` and the read-only `/code` directory mount agree; the output
-directory is chmod 0777 for uid 65534; a RUNNING record + cancel (runtime kill) are written.
-No HOME, Docker socket or SSH/cloud credentials are mounted. A minimal
-`docker/Dockerfile.research` is shipped (not prebuilt/live-verified); the sandbox image
-(`QUANTLAB_CONTAINER_IMAGE`, default `quantlab-research-sandbox:latest`) must exist and
-contain Python 3.11 + numpy/polars/quantlab; `backends --json` verifies the image live and
-container execution remains unverified on this host.
+Test mode uses the same base hardening plus `-v <work_dir>:/work:ro -e
+PYTHONPATH=/work:/opt/quantlab/src` and pytest. Host `/code/<file>` and the read-only
+`/code` directory mount agree; the output directory is chmod 0777 for uid 65534; a RUNNING
+record stores `container_name` and the detected `container_runtime` and cancel uses that
+runtime (env override / live probe fallback, never hardcoded docker). No HOME, Docker
+socket or SSH/cloud credentials are mounted. `docker/Dockerfile.research` is shipped (not
+prebuilt/live-verified) and `.dockerignore` excludes `data/`, `artifacts/`, `.venv/`,
+`.git/`, `web/node_modules` and local secrets; it copies only `pyproject.toml` and
+`src/quantlab` explicitly and installs `numpy polars pyyaml pytest` (quantlab.lab exports
+are lazy so duckdb/pyarrow/web packages are not needed by the runner path). The sandbox
+image (`QUANTLAB_CONTAINER_IMAGE`, default `quantlab-research-sandbox:latest`) must exist;
+`backends --json` verifies the image live and container execution remains unverified on
+this host.
 
 ## Resource limit enforcement matrix
 

@@ -21,14 +21,18 @@ uv run quantlab factor validate --expression '<safe expr>' --max-depth 6 --json
 
 Expression factors run in the safe expression engine (no approval; an optional workspace
 `tests/reference.py` is executed only when approved and is a non-blocking WARN otherwise).
+Deleting optional `tests/reference.py` / `tests/test_factor.py` is allowed; a present
+changed/extra auxiliary file yields ephemeral status `CONTENT_MISMATCH`
+(`E_FACTOR_CONTENT_MISMATCH`, `persisted=false`, no persisted FAIL/lifecycle change).
 Python custom factors require explicit review approval first on every backend
 (`skills/research-execution/SKILL.md`); otherwise the command fails with
 `E_APPROVAL_REQUIRED` and returns the exact approve command in `next_actions`. Blocked
 preflight (`APPROVAL_REQUIRED`/`UNAVAILABLE`) is ephemeral: it never writes validation
 evidence or mutates metadata/lifecycle. Executed validation evidence is append-only
 immutable: a new `validation_records/val_<stamp>_<sha12>.json` per run; `validation.json`
-is written only once (first executed validation) and never overwritten, so completed
-studies remain reproducible after re-validation.
+is the first executed validation (no registration placeholder; legacy null replaced once)
+and is never overwritten once non-null, so completed studies remain reproducible after
+re-validation. Persisted record bodies carry `persisted: true`.
 
 ## Output
 
@@ -36,7 +40,7 @@ Every validation returns structured findings:
 
 ```json
 {
-  "status": "PASS | FAIL | APPROVAL_REQUIRED | UNAVAILABLE",
+  "status": "PASS | FAIL | APPROVAL_REQUIRED | UNAVAILABLE | CONTENT_MISMATCH",
   "passed": true,
   "summary": {"PASS": 18, "WARN": 1, "FAIL": 0, "SKIP": 0},  // 19 checks for Python; 18 for expression
   "failed_checks": [],
@@ -52,7 +56,8 @@ validation record/backtest lineage; built-in duplicate disclosure and optional r
 WARNs are non-blocking). **18 checks for expression factors, 19 for Python factors** (adds
 advisory `static_safety_scan`). Comparisons enforce a minimum finite overlap (`min_overlap=10`)
 so all-NaN/disjoint-support arrays never produce a vacuous PASS; look-ahead cutoffs are
-chosen where the factor has finite values on both sides (no cutoff → FAIL "NOT verified").
+chosen where the factor has finite values on both sides, spanning midpoint, ~75% and the
+late tail (no cutoff → FAIL "NOT verified").
 A validation PASS is **not** an alpha verdict; history is EXPLORATORY. Lifecycle records
 `VALIDATING` at validation start and moves `DRAFT → VALIDATING → VALIDATED` only when no
 check FAILs; failing validations append a `VALIDATING` event with reason
@@ -75,7 +80,7 @@ check FAILs; failing validations append a `VALIDATING` event with reason
 | `window_boundary` | slice shorter than lookback executes without crash/Inf | lookback edge crash |
 | `repeat_determinism` | identical input run twice must match (tight tolerance) | nondeterministic factor (randomness without seed, race) |
 | `symbol_alignment` | reversed symbol order must give identical aligned output | column-order dependence / alignment bug |
-| `truncation_check` | 3-way compare on rows <= cutoff(s): full history vs truncated at cutoff vs future-perturbed after cutoff; cutoffs are finite-support-aware (finite values before and after; 1–2 cutoffs) | look-ahead / full-sample time-statistic leak, or no valid cutoff (FAIL "NOT verified"; never vacuous PASS) |
+| `truncation_check` | 3-way compare on rows <= cutoff(s): full history vs truncated at cutoff vs future-perturbed after cutoff; cutoffs are finite-support-aware (finite values before and after; midpoint, ~75% and late-tail cutoff) | look-ahead / full-sample time-statistic leak, including late-tail leaks, or no valid cutoff (FAIL "NOT verified"; never vacuous PASS) |
 | `future_data_perturbation` | perturbing rows after cutoff must not change prior values (same finite-support-aware cutoffs) | future data leak / insufficient overlap |
 | `duplicate_factor` | heuristic mean cross-sectional Spearman rank correlation (fallback pooled) vs built-in factor library on a finite-rich sample | **non-blocking informational WARN** (exact/near built-in duplicate or corr >= 0.95, full evidence + policy `NON_BLOCKING_BUILTIN_DUPLICATE_DISCLOSURE`; does not block validation PASS or backtest; not a full-panel dedup) |
 | `reference_comparison` | workspace `tests/reference.py` independent implementation vs factor on a finite-rich sample (must NOT import/load `factor.py`, incl. `importlib.import_module`) | FAIL on reuse, numerical mismatch or insufficient overlap; **WARN (non-blocking)** if no reference, unimplemented starter stub, or reference not completed/approved |

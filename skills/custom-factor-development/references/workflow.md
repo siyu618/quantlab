@@ -65,9 +65,14 @@ uv run quantlab factor validate --research-id <rid> --factor-id <fid> --version 
 If an edit was wrong: `factor restore --version 1.0.0` restores the working `metadata.yaml`,
 `factor.py` and snapshotted `tests/*` files from the registered snapshot (`restored_files` /
 `workspace_tests_restored`). Historical versions, runs and experiment records remain intact.
-Re-running `factor validate` never overwrites `validation.json`; each executed validation
+Re-running `factor validate` never overwrites a non-null `validation.json` (first executed
+validation writes it; a legacy null placeholder is upgraded once); each executed validation
 appends an immutable `validation_records/val_<stamp>_<sha12>.json` (blocked
-`APPROVAL_REQUIRED`/`UNAVAILABLE` preflight writes nothing and mutates no metadata).
+`APPROVAL_REQUIRED`/`UNAVAILABLE`/`CONTENT_MISMATCH` preflight writes nothing and mutates no
+metadata/lifecycle). Deleting optional `tests/reference.py` / `tests/test_factor.py` is not
+an error; a present-but-changed/extra workspace auxiliary file yields
+`E_FACTOR_CONTENT_MISMATCH` consistently from approve/test/validate/run and
+`factor inspect` shows `auxiliary_snapshot_mismatches`.
 
 ## Error codes and recovery
 
@@ -80,7 +85,7 @@ appends an immutable `validation_records/val_<stamp>_<sha12>.json` (blocked
 | `E_FACTOR_VERSION_CONFLICT` | same version with different content | bump `factor_version`, register new version |
 | `E_FACTOR_VERSION_NOT_FOUND` | requested version not registered | `factor versions ...` |
 | `E_FACTOR_VERSION_MISMATCH` | working files differ from registered version | `factor register` first (new version for changes) |
-| `E_FACTOR_CONTENT_MISMATCH` | workspace tests/reference differ from registered version snapshot (or snapshot tampered) | `factor restore --version <ver>` or register a new version |
+| `E_FACTOR_CONTENT_MISMATCH` | present workspace tests/reference differ from registered version snapshot or extra file (or snapshot tampered); returned by approve/test/validate/run consistently | `factor restore --version <ver>` (or remove extra file) or register a new version |
 | `E_APPROVAL_REQUIRED` | Python code has no current approval for exact content/aux hashes (checked before backend selection) | reviewer records approval via `research execution approve` |
 | `E_APPROVAL_INVALID` | approval missing approver/review hash | provide both; no auto-approval exists |
 | `E_FACTOR_VALIDATION_FAILED` | one or more validation checks FAIL (or look-ahead could not be verified) | read `validation.checks[].detail`/`samples`; fix; new version; re-approve |
@@ -88,6 +93,7 @@ appends an immutable `validation_records/val_<stamp>_<sha12>.json` (blocked
 | `E_FACTOR_EXECUTION_FAILED` | runtime error/timeout/limit/invalid output | inspect `research execution status --run-id <exec>` |
 | `E_FACTOR_RUN_NOT_FOUND` | no recorded run for reproduce | run the factor first |
 | `E_FACTOR_NOT_VALIDATED` | factor validation missing/FAIL, look-ahead check not PASS, or validation period does not cover the backtest window | `factor validate ...` over the covering period; fix FAILs; new version (if code changed) |
+| `E_SPEC_IMMUTABLE` | lab backtest `research_id` already registered with a different spec (including a new pinned validation record after re-validation) | reuse the existing study or use a new `research_id` |
 | `E_EXECUTION_NOT_FOUND` | unknown execution id | `research execution list --json` |
 | `E_INVALID_BACKEND` | unknown `--backend` value | `auto \| trusted_subprocess \| isolated_container` |
 | `E_FACTOR_VALUES_NOT_FOUND` | no frozen values covering the backtest period/data_version/run | `factor run ... --start <s> --end <e>` on current data_version |

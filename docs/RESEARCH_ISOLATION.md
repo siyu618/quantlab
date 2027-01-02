@@ -39,7 +39,12 @@ launch GUI apps or request cloud resources — those are operator decisions.
   (`record_workspace_experiment` refuses overwrite with different content), immutable factor
   version snapshots (`E_FACTOR_VERSION_CONFLICT`), and read-only snapshot copies.
 - Formal `data/`, `artifacts/paper/`, `artifacts/forward/` and production SQLite DBs are
-  never written by custom factor commands.
+  never written by custom factor commands. Pure metadata reads use SQLite read-only URIs
+  (`mode=ro&immutable=1` when WAL is absent/empty, `PRAGMA query_only=ON`); a non-empty
+  WAL with an existing `-shm` wal-index is read directly `mode=ro` (no new sidecar), while
+  a non-empty WAL residual *without* `-shm` is copied (DB + WAL, with brief retry if an
+  active writer checkpoints/removes the WAL mid-copy) to a private temp directory and read
+  there so no `-shm`/`-wal` sidecar is created in `data/` (works on a read-only data dir).
 - **This is directory isolation by platform code, not an OS-level sandbox.** It prevents
   accidental overwrites through QuantLab commands; it does not stop arbitrary Python from
   touching other files if it is executed.
@@ -87,10 +92,15 @@ no network.
 1. Docker Desktop: start Docker so `~/.docker/run/docker.sock` responds; verify `docker info`.
    Or Podman: `podman machine init && podman machine start`; verify `podman info`.
    Or install Lima/Colima and start a VM.
-2. Build the sandbox image containing Python 3.11 + numpy + polars + quantlab:
+2. Build the sandbox image containing Python 3.11 + numpy + polars + pyyaml + pytest +
+   quantlab:
    `docker build -t quantlab-research-sandbox:latest -f docker/Dockerfile.research .`
-   (a minimal `docker/Dockerfile.research` is shipped in this repository; the image itself
-   is not prebuilt and was not built/live-verified on the development host).
+   (`docker/Dockerfile.research` is shipped in this repository and copies only
+   `pyproject.toml` + `src/quantlab` explicitly; `.dockerignore` excludes `data/`,
+   `artifacts/`, `.venv/`, `.git/`, `web/node_modules` and local secrets so production
+   data/DBs are never baked into the image; `quantlab.lab` exports are lazy so duckdb,
+   pyarrow and the web/provider stack are not required by the runner/test path. The image
+   itself is not prebuilt and was not built/live-verified on the development host).
 3. Set `QUANTLAB_CONTAINER_RUNTIME=docker|podman` (optional; auto-probed) and
    `QUANTLAB_CONTAINER_IMAGE=quantlab-research-sandbox:latest`.
 4. Run `uv run quantlab research execution backends --json` and confirm
@@ -101,8 +111,10 @@ no network.
    (nothing executed, never silent fallback). The container command builder mounts the work
    directory read-only at `/code` (`--code /code/<file>`), shares the same hardened flags in
    test mode (`--cap-drop ALL`, `no-new-privileges`, `--network none`, `--read-only`,
-   non-root), writes a RUNNING record and supports cancel via the runtime; real container
-   execution/network-blocked tests remain unverified until a runtime/image is enabled.
+   non-root; `PYTHONPATH=/work:/opt/quantlab/src`), writes a RUNNING record with
+   `container_name` and detected `container_runtime`, and supports cancel via that runtime
+   (never hardcoded docker); real container execution/network-blocked tests remain
+   unverified until a runtime/image is enabled.
 
 Until then: keep Python factor code reviewed and explicitly approved; prefer declarative
 `EXPRESSION` factors (safe expression engine, no Python execution) whenever the definition

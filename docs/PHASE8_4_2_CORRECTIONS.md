@@ -1,7 +1,8 @@
 # Phase 8.4.2 — Post-acceptance & independent-review corrections
 
 This document records corrections made after independent acceptance A–D (run on
-`e508243` / `7954fea`) and independent review round 1 (A–D at `a05d30b`). Acceptance
+`e508243` / `7954fea`) and independent review rounds 1 (A–D at `a05d30b`) and 2 (A–D at
+`218428c`). Acceptance
 artifacts under `docs/research/phase8_4_2/` and the `/tmp/ql_accept_842_*` workspaces were
 **not regenerated or deleted**; only explanatory corrections were added to the acceptance
 reports and this document, and the platform/docs were fixed. All 2016–2025 results remain
@@ -27,8 +28,14 @@ for the per-finding disposition. Summary of behavioural changes:
   non-overlapping horizon-aligned periods, `group_mean_weekly_return` is `null`, and
   `overlap_warning`/`overlapping_forward_returns` flag that these are NOT weekly portfolio
   returns; the top-minus-bottom spread HAC t keeps the overlap-aware lag. Horizon == spacing
-  (5d weekly) retains the historical weekly-portfolio semantics. Report tables now show
-  `Mean period` and the note/overlap warning.
+  (5d weekly) retains the historical weekly-portfolio semantics; equal horizon==spacing
+  annualization is frequency-aware (weekly 52, otherwise `252/spacing`). Report tables now
+  show `Mean period` and the note/overlap warning. Round-2 A-P1-R1 fix: the engine backtest
+  report path (`executor.ensure_analytics`) now passes the spec `label_horizon` and weekly
+  signal spacing too, so non-5d reports (e.g. acceptance D `horizon: 20`) label `20d
+  forward returns`, null `group_mean_weekly_return`, use non-overlapping horizon-aligned
+  level metrics and emit `overlap_warning`; the excess-return definition is rendered in
+  report HTML/Markdown.
 - **Execution lock ordering / PIT cleanup** (B-P1-1): the single-task lock is acquired
   before writing the PIT input slice; `input/*.npy` arrays are deleted on every exit path,
   including `E_EXECUTION_BUSY` (no slice written; `input_artifacts_cleaned: true`).
@@ -39,8 +46,10 @@ for the per-finding disposition. Summary of behavioural changes:
   reference PASS validation; reuse (`import factor`, `importlib.import_module("factor")`,
   `exec`/`spec_from_file_location` on `factor.py`) or numerical mismatch still FAIL.
 - **Immutable validation evidence** (C-P1-2 / D-P1-1): executed validations append an
-  immutable `validation_records/val_<stamp>_<sha12>.json`; `validation.json` is written once
-  (first executed validation) and never overwritten; `metadata.json` keeps
+  immutable `validation_records/val_<stamp>_<sha12>.json`; `validation.json` is the legacy
+  copy of the first executed validation (round-2 C-R2-P1 fix: no null placeholder is
+  written at registration and a legacy null placeholder is replaced exactly once) and any
+  non-null `validation.json` is never overwritten; `metadata.json` keeps
   `latest_validation_record`/`validation_history`; blocked preflight
   (`APPROVAL_REQUIRED`/`UNAVAILABLE`) writes nothing and mutates no metadata/lifecycle;
   failing re-validation records `VALIDATING` with a failure reason (previous VALIDATED state
@@ -97,6 +106,68 @@ for the per-finding disposition. Summary of behavioural changes:
   resamples from finite support and SKIPs with an explicit reason only if <10 finite values
   remain.
 
+## 1a. Platform findings from independent review round 2 (fixed on branch)
+
+Independent review round 2 (A–D at `218428c`) returned 0 P0 / 4 P1 / P2 residuals; all P1
+and feasible P2 findings were fixed on this branch (per-finding disposition table in
+`docs/PHASE8_4_2_REVIEW.md`). Behavioural changes:
+
+- **Engine backtest report quantiles** (A-P1-R1): `engine/analytics.quantiles` accepts
+  `horizon_days`/`frequency`/`signal_spacing_days`; `executor.ensure_analytics` passes
+  `label_horizon`, weekly frequency and spacing 5. For acceptance D (`label_horizon: 20`)
+  the previous report quantile block said "5d forward returns" and compounded overlapping
+  20d forward returns at weekly signal dates; the D §6.3/§6.5 figures (Q1 cum 45.35×/46.90×
+  etc.) are corrected in the Markdown as overlapping 20d forward-return statistics, NOT
+  weekly portfolio returns (acceptance artifacts unchanged; see §2). Report JSON/MD/HTML
+  render the actual horizon, non-overlapping level metrics, `overlap_warning` and the
+  `excess_return.definition`.
+- **Optional auxiliary files & consistent mismatch errors** (B-N-P1-1, C-R2-P2): absent
+  optional workspace `tests/reference.py` / `tests/test_factor.py` are no longer treated
+  as snapshot mismatches (deleting them does not block `factor test`/`run`/`validate`;
+  validation reports a no-reference WARN). A present-but-changed or extra workspace
+  tests/reference file yields `E_FACTOR_CONTENT_MISMATCH` consistently from
+  `research execution approve`, `factor test`, `factor validate` (ephemeral
+  `status=CONTENT_MISMATCH`, `persisted=false`, no validation record/lifecycle change),
+  `factor run`, and `factor inspect` shows
+  `working_files_match_registered_version=false` with `auxiliary_snapshot_mismatches`.
+- **`validation.json` placeholder** (C-R2-P1): registration no longer writes a `null`
+  placeholder; the first executed validation writes `validation.json` as the first
+  immutable record (legacy null placeholders are replaced exactly once); non-null
+  `validation.json` is never overwritten. Persisted validation record bodies carry
+  `persisted: true`.
+- **Legacy `metadata_hash` compatibility** (D-R2-P1): new version records store
+  `metadata_hash_version: 2` / `content_hash_version: 2`; records without the marker are
+  matched by either the scheme-2 hash or the legacy scheme-1 hash (which excluded
+  direction/source_type/source_reference/author_type) and unchanged legacy content is
+  accepted idempotently by `factor register`, so pre-upgrade immutable versions keep
+  working for inspect/test/validate/run/restore/approve; legacy records do not detect
+  edits to the four fields scheme 1 omitted until a new version is registered.
+- **Late-tail look-ahead cutoffs** (A-P2-1): cutoff selection includes the last
+  finite-support row with a finite value after it (in addition to midpoint and ~75%), so
+  leaks activating in the final quarter are caught.
+- **Container / packaging** (B-N-P2-3/4, C-P2-1): `docker/Dockerfile.research` installs
+  `numpy polars pyyaml pytest` and copies only `pyproject.toml` + `src/quantlab`
+  explicitly; `.dockerignore` excludes `data/`, `artifacts/`, `.venv/`, `.git/`,
+  `web/node_modules` and local secrets; `quantlab.lab` exports are lazy so duckdb/pyarrow/
+  web are not imported by the runner/test path; container test mode sets
+  `PYTHONPATH=/work:/opt/quantlab/src`; RUNNING records store `container_name` and
+  `container_runtime` and cancel uses the stored/detected runtime (never hardcoded
+  docker); a monkeypatched podman fake-runtime test covers RUNNING/cancel.
+- **Read-only metadata WAL edge** (B-N-P2-5): a non-empty `-wal` with an existing `-shm`
+  is read directly `mode=ro` (`query_only=ON`, no new sidecar); a non-empty `-wal`
+  residual *without* `-shm` is copied (DB + WAL, brief retry if an active writer
+  checkpoints/removes the WAL mid-copy, then direct read-only fallback) into a private
+  temp directory and read there, avoiding `-shm`/`-wal` sidecars in `data/` and working on
+  a read-only data directory; clean-WAL reads keep `mode=ro&immutable=1`.
+- **Reproduction robustness** (D-P2-1/3/4/5): `factor reproduce` verifies manifest sha and
+  identity before parsing the parquet and wraps corrupt/truncated parquet as structured
+  `DIFFERENT` (`saved_values_parquet_unreadable` / `parse_error`) and unreadable meta as
+  `MISSING_ARTIFACT`; cache verification returns structured `MISSING_ARTIFACT`/`DIFFERENT`/
+  `FAILED` for missing/tampered external artifacts; prerelease versions sort before their
+  release (`2.0.0 > 2.0.0-rc1`); tests are order-independent standalone; re-validating a
+  version then re-running an identical backtest on the existing `research_id` yields
+  `E_SPEC_IMMUTABLE` (documented in SDK/workflow; use a new `research_id`).
+
 ## 2. Acceptance report corrections (artifacts unchanged)
 
 - **`acceptance_B_residvol.md` §Reproducibility**: the sentence "recomputed values sha256
@@ -121,7 +192,16 @@ for the per-finding disposition. Summary of behavioural changes:
   horizon, uses non-overlapping horizon-aligned period metrics, nulls
   `group_mean_weekly_return` for mismatched horizons and adds an `overlap_warning`; the
   same caveat applies to B's h20 factor-run artifacts (B's report already noted
-  overlap manually). Accepted artifacts were not regenerated.
+  overlap manually). **Round-2 addition:** the engine backtest-report quantile blocks in
+  D §6.3 (neutralised `signal_neutralized`: Q1 cum 45.35× vs Q10 0.06×, Q1−Q10 mean
+  weekly 0.007741, HAC t 4.172) and §6.5 (raw: Q1 cum 46.90× vs Q10 0.02×, Q1−Q10 mean
+  weekly 0.007936, HAC t 3.221) were also produced by the pre-fix engine report path
+  (which omitted label horizon/frequency) and are overlapping **20-day** forward-return
+  statistics at weekly signal dates, **NOT weekly portfolio returns** (executable primary
+  −27.65%, raw −61.49%); those sections now carry explicit caveats. Corrected platform
+  output labels `20d forward returns`, nulls `group_mean_weekly_return`, computes
+  non-overlapping horizon-aligned levels and adds `overlap_warning`. Accepted artifacts
+  were not regenerated.
 - **`acceptance_C_beta.md`** (discarded wrong-id attempt): the killed wrong-id attempt
   `ql_accept_842_c_down` left a stale `RUNNING` row in `phase4_1/engine.sqlite`
   (`version 1`, no `runs` row), an empty study directory
@@ -192,3 +272,12 @@ for the per-finding disposition. Summary of behavioural changes:
   sampled heuristic; static scan is advisory.
 - All 2016–2025 acceptance results are EXPLORATORY; quality gate FAIL (survivorship /
   delisting); skipped full reproductions/variants remain disclosed.
+- Legacy (pre-`f936a83`) version records remain compatible via the scheme-1 hash, but
+  edits to `direction`/`source_type`/`source_reference`/`author_type` on such records are
+  not detected until a new version is registered. Re-validating a version after a study
+  was registered changes the latest pinned validation record, so re-running the identical
+  backtest command under the same `research_id` fails `E_SPEC_IMMUTABLE` (existing study
+  remains reproducible; use a new `research_id`); identical-validation record reuse is not
+  implemented. Container execution/live isolation remains unverified on this host (Docker
+  daemon/Podman VM absent); Dockerfile/dependency/.dockerignore and cancel runtime are
+  structurally/unit tested only.

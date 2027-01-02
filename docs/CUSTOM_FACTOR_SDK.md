@@ -26,7 +26,7 @@ artifacts/research/<research_id>/
     versions/<version>/
       metadata.json          # immutable snapshot metadata + hashes (lifecycle/validation latest pointer/history fields mutable)
       factor.py              # read-only code snapshot (python) or expression.json
-      validation.json        # FIRST executed validation result; IMMUTABLE once written (legacy/pinned path)
+      validation.json        # FIRST executed validation result; no null placeholder at registration; immutable once non-null (legacy null upgraded once)
       validation_records/    # append-only immutable executed validation records (val_<stamp>_<sha12>.json)
       tests/                 # snapshotted workspace tests/reference at registration (bound at approval/execution)
       runs.json              # append-only run index
@@ -67,17 +67,28 @@ data, paper/forward DBs, frozen signals and completed experiments are never writ
 Registered version record (`versions/<ver>/metadata.json`) adds: `code_hash` (sha256 of
 `factor.py`, or expression hash), `python_code_hash`, `metadata_hash`
 (factor_id/version/type/fields/lookback/frequency/parameters/expression/**direction/
-source_type/source_reference/author_type**), `content_hash` (combined),
+source_type/source_reference/author_type**), `metadata_hash_version: 2`,
+`content_hash_version: 2`, `content_hash` (combined),
 `dependency_version`, `lifecycle_status`, `validation_status`, `validation_passed`,
 `latest_validation_record`/`latest_validation_sha256`/`latest_validated_at`,
 `validation_period`, append-only `validation_history`, `created_at`, `registered_at`,
 `research_id`, `registry_scope`.
 
-`metadata_hash` includes `direction`, `source_type`, `source_reference` and `author_type`
-(changing any of them requires a new registered version and invalidates approval) and
-deliberately excludes descriptive prose (`factor_name`, `description`,
+`metadata_hash` (scheme 2) includes `direction`, `source_type`, `source_reference` and
+`author_type` (changing any of them requires a new registered version and invalidates
+approval) and deliberately excludes descriptive prose (`factor_name`, `description`,
 `mathematical_definition`, `hypothesis`) plus timestamps/status fields, so cosmetic prose
 edits do not change the hash.
+
+**Version/hash compatibility (pre-upgrade workspaces).** Versions registered before the
+scheme-2 change (commit `f936a83`) stored a scheme-1 `metadata_hash`/`content_hash` that
+excluded `direction`, `source_type`, `source_reference` and `author_type`. Records without
+a `metadata_hash_version` marker are verified against either the recomputed scheme-2 hash
+or the scheme-1 (legacy) hash, and an unchanged workspace whose legacy content hash matches
+is accepted by `factor register` as the same immutable version (no conflict); `restore`
+returns a matching state and approval/test/validate/run/inspect keep working. Limitation
+for such legacy records: edits to the four fields that scheme 1 did not hash are not
+detected until a new version is registered. Acceptance workspaces were not modified.
 
 ## Python SDK
 
@@ -215,12 +226,19 @@ listed in `docs/AGENT_TOOL_CATALOG.md`; total 79 descriptors).
 
 `factor reproduce` recomputes the recorded run (same code snapshot, parameters, period,
 current data version; warns on data-version mismatch), first verifies the saved values
-manifest (saved parquet sha256 vs `meta.values_sha256`, saved `window_start_row` vs the
-lineage-derived window, identity hashes) — a manifest mismatch can never classify
-`IDENTICAL` and yields `DIFFERENT` with `manifest_issues` — then compares saved values
-(restricted to recorded in-window rows) and headline metrics, and classifies `IDENTICAL`
-(exact), `NUMERICALLY_EQUIVALENT` (atol 1e-8 / rtol 1e-7), `DIFFERENT`, or
-`MISSING_ARTIFACT`; the record is appended to `reproductions.json`.
+manifest **before parsing the parquet** (saved parquet sha256 vs `meta.values_sha256`,
+saved `window_start_row` vs the lineage-derived window, identity hashes) — a manifest
+mismatch can never classify `IDENTICAL` and yields `DIFFERENT` with `manifest_issues`;
+truncated/corrupt parquet is reported as structured `DIFFERENT` with
+`saved_values_parquet_unreadable` / `parse_error` (parse is skipped when the sha already
+mismatches) and unreadable/corrupt values meta yields structured `MISSING_ARTIFACT` — then
+compares saved values (restricted to recorded in-window rows) and headline metrics, and
+classifies `IDENTICAL` (exact), `NUMERICALLY_EQUIVALENT` (atol 1e-8 / rtol 1e-7),
+`DIFFERENT`, or `MISSING_ARTIFACT`; the record is appended to `reproductions.json`.
+`research reproduce --mode cache_verification` for external-factor studies also returns a
+structured classification when frozen values are missing/tampered/corrupt
+(`MISSING_ARTIFACT`/`DIFFERENT`/`FAILED` with `reason`/`error_code`) instead of an uncaught
+compile error.
 
 ## Lifecycle
 
@@ -232,14 +250,19 @@ the validation start timestamp and then `VALIDATED` (all checks passed) or appen
 `VALIDATED`; a failing re-validation of a previously VALIDATED/RESEARCHED version records
 `VALIDATING` with a "previous VALIDATED state superseded" reason and sets
 `validation_status=FAIL`). Blocked preflight attempts (`APPROVAL_REQUIRED`/`UNAVAILABLE`)
-are ephemeral: they never write validation evidence or mutate metadata/lifecycle.
-Validation evidence is append-only: every executed validation writes a new immutable
-`validation_records/val_<stamp>_<sha12>.json`; `validation.json` is written only once (first
-executed validation) and is never overwritten, so completed studies pinning its sha256 keep
+are ephemeral: they never write validation evidence or mutate metadata/lifecycle. A
+present-but-changed/extra workspace tests/reference snapshot mismatch is also a blocked
+preflight (`status=CONTENT_MISMATCH`, `persisted=false`; CLI `E_FACTOR_CONTENT_MISMATCH`)
+and likewise persists no FAIL record or lifecycle change. Validation evidence is
+append-only: every executed validation writes a new immutable
+`validation_records/val_<stamp>_<sha12>.json`; `validation.json` is the legacy copy of the
+FIRST executed validation record (registration writes no placeholder; a legacy `null`
+placeholder from pre-fix registration is replaced exactly once), and any non-null
+`validation.json` is never overwritten, so completed studies pinning its sha256 keep
 verifying/reproducing after later re-validations. `metadata.json` keeps
-`validation_status`/`latest_validation_record`/`validation_history`. Events are append-only
-in `lifecycle.json`. Validation never proves alpha; a single return is never used to mark a
-valid alpha.
+`validation_status`/`latest_validation_record`/`validation_history`. The persisted record
+body carries `persisted: true` when written. Events are append-only in `lifecycle.json`.
+Validation never proves alpha; a single return is never used to mark a valid alpha.
 
 ## Asset queries (`factor inspect`)
 
@@ -333,27 +356,47 @@ external frozen factor artifact; no factor-specific logic exists in the engine o
   factor (or has insufficient finite overlap) FAILs. Expression factors with a workspace
   reference file PASS validation (reference WARN) without requiring approval of the
   expression.
-- **Workspace tests/reference are bound to the registered version snapshot.** During
-  `factor test` the approved workspace reference file is staged read-only as `reference.py`
-  in the test work dir (same resolution as reference mode; container test mode exposes it
-  through the read-only `/work` mount with `PYTHONPATH=/work`). The reference and test file
-  hashes are both part of the approval auxiliary hash check, so adding/changing
-  `tests/reference.py` or `tests/test_factor.py` requires a new approval; changes that
-  diverge from `versions/<ver>/tests/` are rejected with `E_FACTOR_CONTENT_MISMATCH` at
-  approval and execution (use `factor restore --version <ver>` or register a new version).
-  `factor restore` restores `metadata.yaml`, `factor.py` (python) and the snapshotted
-  `tests/*` files into the workspace (workspace only; versions/runs/experiments untouched),
-  reporting `restored_files` / `workspace_tests_restored`.
+- **Workspace tests/reference are bound to the registered version snapshot.** The
+  *optional* `tests/reference.py` / `tests/test_factor.py` files may be absent: deleting
+  them is not a snapshot mismatch (validation reports `reference_comparison` WARN when no
+  reference is present; `factor test` runs only existing workspace tests plus smoke). A
+  *present* workspace auxiliary file whose content differs from `versions/<ver>/tests/`, or
+  an extra workspace auxiliary file not in the snapshot, is a blocking mismatch
+  (`E_FACTOR_CONTENT_MISMATCH` consistently from `research execution approve`, `factor
+  test`, `factor validate`, `factor run`, and reflected by `factor inspect`
+  `working_files_match_registered_version=false` + `auxiliary_snapshot_mismatches`).
+  `factor test`/`factor run` return/raise the content-mismatch code (not
+  `APPROVAL_REQUIRED`); `factor validate` returns status `CONTENT_MISMATCH`
+  (`persisted=false`, no validation record/lifecycle change). Use `factor restore
+  --version <ver>` (also removes nothing: delete extra workspace files yourself) or
+  register a new version. During `factor test` the approved workspace reference file is
+  staged read-only as `reference.py` in the test work dir (same resolution as reference
+  mode; container test mode exposes it through the read-only `/work` mount with
+  `PYTHONPATH=/work:/opt/quantlab/src`). The reference and test file hashes are part of the
+  approval auxiliary hash check when present, so adding/changing `tests/reference.py` or
+  `tests/test_factor.py` in the snapshot requires re-approval. `factor restore` restores
+  `metadata.yaml`, `factor.py` (python) and the snapshotted `tests/*` files into the
+  workspace (workspace only; versions/runs/experiments untouched), reporting
+  `restored_files` / `workspace_tests_restored`.
 - **Version ordering is semantic.** `list_versions`/`resolve_version(version=None)` order
-  versions by parsed numeric version tuple (e.g. `1.10.0 > 1.9.0 > 1.2.0`, registered_at
-  tie-break), never lexicographic directory names.
+  versions by parsed numeric release tuple with prerelease before release (e.g.
+  `1.10.0 > 1.9.0 > 1.2.0`, `2.0.0 > 2.0.0-rc1`; registered_at tie-break), never
+  lexicographic directory names.
 - **Quantile horizon labelling.** `quantile_analysis` states the actual forward horizon
   (`<h>d forward returns`) and marks `overlapping_forward_returns` when
   `horizon_days > signal_spacing_days`: level metrics (cumulative/annualized/Sharpe/MDD and
   `group_mean_period_return`) are computed on non-overlapping horizon-aligned periods and
   `group_mean_weekly_return` is null for mismatched horizons; the top-minus-bottom HAC t
-  keeps the overlap-aware lag. When horizon == rebalance spacing (e.g. 5d weekly runs) the historical
-  weekly-portfolio semantics are retained.
+  keeps the overlap-aware lag. The engine backtest report path passes the spec
+  `label_horizon` and weekly signal spacing into quantiles, so non-5d backtests (e.g.
+  `horizon: 20`) label `20d forward returns`, emit `overlap_warning`, and do not present
+  overlapping 20d returns as weekly portfolio returns. When horizon == rebalance spacing
+  (e.g. 5d weekly runs) the historical weekly-portfolio semantics are retained; equal
+  horizon==spacing uses frequency-aware annualization (`weekly` → 52 periods/year,
+  otherwise `252 / spacing`, e.g. daily 252, monthly spacing 21 → 12).
+- **Validation cutoffs.** Look-ahead cutoffs include the midpoint, ~75% of finite support,
+  and the last finite-support row that still has a finite value after it, so leaks
+  activating in the late tail are compared too.
 
 ## Known limitations
 
@@ -368,6 +411,13 @@ external frozen factor artifact; no factor-specific logic exists in the engine o
   re-verified during `reproduce --mode full` by recomputing the approved code.
 - Factor values after `as_of`/spec end are masked to NaN; full-market backtests can be
   memory/time heavy (engine not forced into the 8 GiB factor-compute limit).
+- Backtest specs pin the **latest** immutable validation record path+sha256. Re-validating a
+  version after a study was registered creates a new validation record, which changes that
+  pinned reference; re-running the identical backtest command under the existing
+  `research_id` then fails `E_SPEC_IMMUTABLE` (existing study artifacts remain valid and
+  reproducible). Use a new `research_id` for a new backtest study after re-validation, or
+  reuse the existing study without re-validating; validation re-run reuse of an identical
+  prior record is not implemented.
 - Data gaps are shared with the platform (ST SH/BJ unknown, suspension/limit history
   incomplete, delisted float shares estimated overlay, PIT industry from 2015-01-30,
   price-index benchmarks). PIT market-cap/float fields may be missing for delisted SH/SZ

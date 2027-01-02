@@ -50,13 +50,19 @@ capability that is not verified live.
   /tmp:rw,noexec,nosuid,size=<tmp>m -v <input>:/input:ro -v <output>:/output:rw
   -v <work_dir>:/code:ro <image> python -s -m quantlab.lab.custom_factor_runner --code
   /code/<file> ...` (test mode uses the same base hardening plus `-v <work_dir>:/work:ro
-  -e PYTHONPATH=/work` and pytest). Host/container paths agree (`/code/<file>` inside the
-  read-only `/code` directory mount); the platform chmods the output directory 0777 and
-  input/work read-only mounts readable for uid 65534; a RUNNING `record.json` (including
-  `container_name`) is written so `status`/`cancel` work for container runs (cancel also
-  invokes the runtime `kill`). No HOME, Docker socket, SSH agent or cloud credentials are
-  mounted. A minimal `docker/Dockerfile.research` is shipped; the image is not prebuilt and
-  container execution remains unverified on this host.
+  -e PYTHONPATH=/work:/opt/quantlab/src` and pytest). Host/container paths agree
+  (`/code/<file>` inside the read-only `/code` directory mount); the platform chmods the
+  output directory 0777 and input/work read-only mounts readable for uid 65534; a RUNNING
+  `record.json` stores `container_name` and the detected `container_runtime`/`runtime` so
+  `status`/`cancel` work for container runs; cancel uses the stored runtime, then the env
+  override, then the live probe result (never hardcoded docker) and falls back to
+  process-group kill. No HOME, Docker socket, SSH agent or cloud credentials are mounted.
+  `docker/Dockerfile.research` is shipped (not prebuilt/live-verified) and `.dockerignore`
+  excludes `data/`, `artifacts/`, `.venv/`, `.git/`, `web/node_modules` and local secrets;
+  the Dockerfile copies only `pyproject.toml` + `src/quantlab` explicitly and installs
+  `numpy polars pyyaml pytest` (lazy `quantlab.lab` exports mean duckdb/pyarrow/web
+  packages are not imported by the runner/test path). Container execution remains
+  unverified on this host.
 - **Host status (2027-01-01)**: `UNAVAILABLE` (Docker CLI 29.9.1 installed but daemon socket
   absent; Podman 5.0.1 installed with no machine running; no Lima/Colima/OrbStack; QEMU binary
   present with no VM images). See `docs/RESEARCH_ISOLATION.md` for exact evidence.
@@ -111,10 +117,14 @@ Rules enforced in code:
   cryptography. The in-app assistant tool registry does not expose `approve`.
 - `factor test` stages the workspace test file, the factor snapshot and the workspace
   `reference.py` (when present) read-only; all staged auxiliary hashes must be covered by the
-  approval record. Workspace `tests/test_factor.py` / `tests/reference.py` are bound to the
-  immutable version snapshot (`versions/<ver>/tests/`): `record_approval` and `execute_code`
-  reject any divergence with `E_FACTOR_CONTENT_MISMATCH` (restore the snapshot with
-  `factor restore --version <ver>` or register a new version first).
+  approval record. Workspace `tests/test_factor.py` / `tests/reference.py` are optional and
+  bound to the immutable version snapshot (`versions/<ver>/tests/`) when present: absent
+  optional files are not a mismatch; a present-but-changed/extra file is rejected with
+  `E_FACTOR_CONTENT_MISMATCH` consistently by `record_approval`, `execute_code`,
+  `factor test`, `factor validate` (ephemeral `CONTENT_MISMATCH`, no persisted FAIL) and
+  surfaced by `factor inspect` (`auxiliary_snapshot_mismatches`). Restore the snapshot with
+  `factor restore --version <ver>` (or remove extra workspace files / register a new
+  version).
 - Approval matches exact `research_id`, `factor_id`, `factor_version`, `code_hash`,
   `metadata_hash`; auxiliary file hashes must match the approval's recorded hashes.
 - Editing `factor.py`, `metadata.yaml`, `direction`/`source_type`/`source_reference`/

@@ -106,8 +106,10 @@ uv run quantlab research reproduce --id <rid> --mode full --json
   container may be UNAVAILABLE with install instructions (an unapproved container request
   returns `APPROVAL_REQUIRED`). Approval is a procedural review gate; workspace
   tests/reference must match the registered version snapshot (`E_FACTOR_CONTENT_MISMATCH`).
-  Validation evidence is append-only immutable (`validation_records/`); `validation.json` is
-  never overwritten by re-validation.
+  Validation evidence is append-only immutable (`validation_records/`); `validation.json`
+  holds the first executed validation result (legacy null replaced once) and is never
+  overwritten by re-validation. Optional workspace tests/reference may be deleted without
+  blocking; present-but-changed/extra files yield `E_FACTOR_CONTENT_MISMATCH` consistently.
 - Custom factors are research assets under `artifacts/research/<rid>/factors/<fid>/`; they
   never auto-enter the built-in registry, paper trading or the formal strategy library.
 - A validated custom factor drives the existing generic portfolio backtest engine through

@@ -3,9 +3,11 @@
 **Status: implementation complete (including the post-checkpoint generic portfolio backtest
 integration and the P1 fixes from acceptance); independent acceptance A–D completed (see
 §9 and `docs/research/phase8_4_2/`); independent reviews round 1 A–D completed at
-`a05d30b` (FIX REQUIRED, 0 P0) and all P1 + feasible P2 findings fixed on this branch
-(see `docs/PHASE8_4_2_REVIEW.md` §"Independent review round 1 (a05d30b) findings and fixes"
-and `docs/PHASE8_4_2_CORRECTIONS.md`).** Sections 1–8
+`a05d30b` (FIX REQUIRED, 0 P0) and round 2 A–D completed at `218428c` (FIX REQUIRED, 0 P0,
+4 P1) with all P1 + feasible P2 findings fixed on this branch (see
+`docs/PHASE8_4_2_REVIEW.md` §"Independent review round 1 (a05d30b) findings and fixes" /
+§"Independent review round 2 (218428c) findings and fixes" and
+`docs/PHASE8_4_2_CORRECTIONS.md`).** Sections 1–8
 describe implementation/synthetic TEST DATA verification only (`synthetic_test` /
 `TEST_DATA`); §9 reports real 2016–2025 EXPLORATORY acceptance results and is the only
 section containing real-market factor performance, all of it non-formal and quality-gate
@@ -71,8 +73,9 @@ started.
   injection, short-history boundary, duplicate heuristic vs built-ins (mean cross-sectional
   rank correlation on a finite-rich sample), optional independent reference (non-blocking
   WARN if missing/unimplemented stub/unapproved; FAIL on reuse/mismatch), resource limits,
-  append-only immutable validation records (`validation_records/`; first `validation.json`
-  immutable), blocked preflight ephemeral.
+  append-only immutable validation records (`validation_records/`; first executed
+  validation writes `validation.json`, no registration placeholder, legacy null upgraded
+  once, non-null never overwritten), blocked preflight ephemeral.
 - **Portfolio backtest integration (post-checkpoint fix):** validated custom factors
   (expression or Python) drive the existing generic Spec V2 portfolio engine through
   **frozen factor values** (`engine/external_factors.py`, `lab/custom_factor_backtest.py`,
@@ -112,11 +115,11 @@ started.
 
 | Check | Command | Observed |
 |---|---|---|
-| Backend full regression | `uv run pytest -q` | **732 passed / 2 skipped, 0 failed** (Phase 8.4.1 baseline 697 passed / 2 skipped + 35 Phase 8.4.2 tests: 22 unit custom-factor, 7 unit custom-factor backtest integration, 4 CLI integration, 2 web; see §8 P1 fixes and review-round-1 fixes) |
-| New unit custom-factor tests | `uv run pytest tests/unit/test_phase8_4_2_custom_factors.py -q` | 22 passed |
-| New custom-factor backtest integration | `uv run pytest tests/unit/test_phase8_4_2_backtest_integration.py -q` | 7 passed |
-| New CLI integration | `uv run pytest tests/integration/test_phase8_4_2_cli.py -q` | 4 passed |
-| New web API tests | `uv run pytest tests/unit/test_phase8_4_2_web.py -q` | 2 passed |
+| Backend full regression | `uv run pytest` | **741 passed / 2 skipped, 0 failed** (Phase 8.4.1 baseline 697 passed / 2 skipped + 44 Phase 8.4.2 tests: 29 unit custom-factor, 8 unit custom-factor backtest integration, 5 CLI integration, 2 web; see §8 P1 fixes, review-round-1 and review-round-2 fixes; final run 398.64 s) |
+| New unit custom-factor tests | `uv run pytest tests/unit/test_phase8_4_2_custom_factors.py` | 29 passed |
+| New custom-factor backtest integration | `uv run pytest tests/unit/test_phase8_4_2_backtest_integration.py` | 8 passed |
+| New CLI integration | `uv run pytest tests/integration/test_phase8_4_2_cli.py` | 5 passed |
+| New web API tests | `uv run pytest tests/unit/test_phase8_4_2_web.py` | 2 passed |
 | Ruff | `uv run ruff check .` | clean (all changed/new files) |
 | Frontend typecheck | `cd web && npm run typecheck` | passed |
 | Frontend lint | `cd web && npm run lint` | 0 errors (89 warnings, pre-existing style warnings) |
@@ -193,7 +196,7 @@ Test-verified execution behaviours (synthetic, from the unit/integration suites)
 | Custom factor reproduction | Factor values/metrics reproduce only | Factor reproduce + study cache verification + study full reproduction (approved factor code recomputed via controlled backend, then engine rerun in isolated dir; baseline untouched) |
 | Agent discovery/tools | 66 tool descriptors (8.4.1) | 79 descriptors (+13; `factor versions/diff/restore` and `research execution list` are CLI-only) and capabilities map; 3 new Skills + references + executed example |
 | Web | Factor Library/Detail built-in/legacy only | Read-only custom research factor rows/detail panel (definition/version/validation/runs/resources/reproduction/failure reason); GET-only preserved |
-| Tests | 697 passed / 2 skipped; 59 Vitest; 28 Playwright | **732 passed / 2 skipped; 60 Vitest; 28 Playwright**; ruff clean |
+| Tests | 697 passed / 2 skipped; 59 Vitest; 28 Playwright | **741 passed / 2 skipped; 60 Vitest; 28 Playwright**; ruff clean |
 | Formal alpha/paper trading promotion | Forbidden/absent | Still forbidden/absent (custom factors are research assets only) |
 
 ## 5. Ten final questions (implementation-stage answers; final post-acceptance answers in §9)
@@ -440,7 +443,7 @@ Observed before fix (acceptance workspaces, read-only evidence):
    `reference.py` into `work_dir` when present, and the execution-layer approval check for
    `mode=test` includes all auxiliary hashes (`tests/test_factor.py` + `tests/reference.py`)
    so adding/changing reference or test file requires a new approval. Container test mode
-   exposes the read-only `/work` mount with `PYTHONPATH=/work` / `PYTHONDONTWRITEBYTECODE=1`
+   exposes the read-only `/work` mount with `PYTHONPATH=/work:/opt/quantlab/src` / `PYTHONDONTWRITEBYTECODE=1`
    so staged `factor.py`/`reference.py` resolve. Tests that do not import reference still
    run. Regression tests: `test_test_mode_stages_approved_reference_and_invalidates_on_change`
    (unit) and CLI integration test files now `from reference import compute_reference`.
@@ -536,6 +539,40 @@ corrections; minimal `docker/Dockerfile.research` shipped; remaining honest limi
 preserved (container backend UNAVAILABLE/unverified, trusted subprocess not a sandbox,
 approval procedural, custom factors never promoted).
 
+### Independent review round 2 findings fixed (218428c → this commit set)
+
+Independent reviews A–D round 2 at `218428c` returned FIX REQUIRED (0 P0, 4 P1, 19
+P2/residual entries); all P1 and feasible P2 findings were fixed on this branch; see
+`docs/PHASE8_4_2_REVIEW.md` §"Independent review round 2 (218428c) findings and fixes"
+for the per-finding disposition and `docs/PHASE8_4_2_CORRECTIONS.md` §1a/§2. Summary:
+engine backtest report quantiles now pass `label_horizon`/frequency/spacing (h20 reports
+label `20d forward returns`, null `group_mean_weekly_return`, non-overlapping horizon-
+aligned levels, `overlap_warning`; excess-return definition rendered in HTML/Markdown;
+D §6.3/§6.5 backtest-report quantile figures caveated as overlapping 20d, not weekly
+portfolio returns); deleting optional workspace tests/reference no longer blocks
+test/run/validate (absent optional = no mismatch, validation no-reference WARN), while
+present-but-changed/extra files give `E_FACTOR_CONTENT_MISMATCH` consistently from
+approve/test/validate/run and `factor inspect` lists `auxiliary_snapshot_mismatches`
+(validate returns ephemeral `CONTENT_MISMATCH`, no persisted FAIL/lifecycle change);
+`validation.json` placeholder fixed (no registration null placeholder; legacy null
+replaced once; non-null immutable; record bodies `persisted: true`); legacy scheme-1
+`metadata_hash` compatibility for pre-upgrade version records (scheme marker
+`metadata_hash_version: 2`, legacy hash comparison, idempotent re-register, inspect/test/
+validate/run/restore work); look-ahead cutoffs include late tail; frequency-aware
+`periods_per_year`; Dockerfile explicit COPY + deps (`numpy polars pyyaml pytest`) +
+`.dockerignore` + lazy `quantlab.lab` exports; container RUNNING stores runtime and cancel
+uses detected runtime; non-empty-WAL metadata reads copy to a private temp snapshot (no
+data/ sidecars); prerelease version ordering; corrupt parquet manifest-first structured
+classifications; structured cache-verification errors; standalone test fixes; documented
+re-validation→identical rerun `E_SPEC_IMMUTABLE`.
+
+Verification after round-2 fixes: full backend regression **741 passed / 2 skipped, 0
+failed** (`uv run pytest`, 398.64 s), ruff clean; standalone selections
+(`-k "manifest_tamper or classification_priority or rejected_immutable_spec or
+transformations_override or preflight_rejects"`) pass; frontend untouched (60 Vitest / 28
+Playwright from the prior checkpoint remain valid; no frontend files changed). No
+acceptance workspace, production artifact or data was modified.
+
 ## 9. Independent acceptance A–D (completed on commit `e508243`)
 
 Four fresh Orca workers (no development context, independent git worktrees based on
@@ -579,9 +616,13 @@ D raw full) are explicitly disclosed in the reports; no result was fabricated.
 were computed by the pre-fix platform that hard-coded a "5d forward returns" note and
 compounded overlapping 20d forward returns at weekly signal dates — direction/significance
 of the Q1−Q5 spread (overlap-aware HAC t) is unaffected, but A-level sum/Sharpe/MDD figures
-are NOT weekly portfolio returns; the corrected platform labels the actual horizon,
-computes level metrics on non-overlapping horizon-aligned periods, and nulls
-`group_mean_weekly_return` when horizon != spacing; (ii) acceptance B's Markdown sentence
+are NOT weekly portfolio returns; this also applies to D §6.3/§6.5 engine backtest-report
+quantile blocks (Q1 cum 45.35×/46.90×, "mean weekly" 0.007741/0.007936 are overlapping
+20-day forward-return statistics, not weekly portfolio returns; executable primary
+−27.65%, raw −61.49%), which now carry explicit caveats; the corrected platform labels the
+actual horizon (including the engine backtest report path), computes level metrics on
+non-overlapping horizon-aligned periods, and nulls `group_mean_weekly_return` when
+horizon != spacing; (ii) acceptance B's Markdown sentence
 claiming recomputed values sha256 "matches recorded values sha256 False" is corrected in
 that report (hashes are identical; the overall classification `NUMERICALLY_EQUIVALENT` is
 not the values sha comparison); (iii) acceptance D's record counts are corrected in that

@@ -4,10 +4,11 @@
 
 Cutoff(s) are **finite-support-aware**: a row is eligible as cutoff only when at least
 `min_overlap=10` finite factor values exist at/before it and at least one finite value exists
-after it; one to two cutoffs are chosen (nearest the midpoint first, then an upper
-finite-support cutoff). If no valid cutoff exists the look-ahead checks FAIL ("look-ahead
-invariance NOT verified") instead of passing on zero compared rows. Three executions are
-compared on every row `<= cutoff`:
+after it; up to three cutoffs are chosen (nearest the midpoint, ~75% of finite support,
+and the last finite-support row with a finite value after it). If no valid cutoff exists
+the look-ahead checks FAIL ("look-ahead invariance NOT verified") instead of passing on
+zero compared rows. The late-tail cutoff catches leaks that only activate in the final
+quarter of finite support. Three executions are compared on every row `<= cutoff`:
 
 1. **full history**: slice from warm-up start through the requested `end` date;
 2. **truncated at cutoff**: identical rows up to `cutoff` (history is identical for all rows
@@ -70,6 +71,11 @@ VALIDATED/RESEARCHED version also records `VALIDATING` with "previous VALIDATED 
 superseded"). A successful factor evaluation run records `RESEARCHED` (exploratory
 evaluation, never an alpha verdict) only from `VALIDATED`. Blocked preflight never mutates
 lifecycle/metadata or writes validation evidence. Validation evidence is append-only
-(`validation_records/val_<stamp>_<sha12>.json`); `validation.json` is immutable once
-written. Promotion into the formal strategy library / paper trading is not implemented and
-intentionally forbidden here.
+(`validation_records/val_<stamp>_<sha12>.json`); `validation.json` is the first executed
+validation result (no registration placeholder; legacy null replaced once) and is immutable
+once non-null; persisted record bodies carry `persisted: true`. Optional workspace
+`tests/reference.py` / `tests/test_factor.py` may be absent; present-but-changed/extra
+files yield ephemeral `CONTENT_MISMATCH` (`E_FACTOR_CONTENT_MISMATCH`, no persisted FAIL)
+and are shown by `factor inspect` (`auxiliary_snapshot_mismatches`). Promotion into the
+formal strategy library / paper trading is not implemented and intentionally forbidden
+here.
